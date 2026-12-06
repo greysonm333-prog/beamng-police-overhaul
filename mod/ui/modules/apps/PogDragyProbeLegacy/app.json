@@ -1,0 +1,21 @@
+{
+  "name": "POG Dragy Probe (Angular)",
+  "description": "POG milestone 0 probe: the same live speed and round-trip counter as a legacy AngularJS app",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogDragyProbeLegacy",
+  "domElement": "<pog-dragy-probe-legacy></pog-dragy-probe-legacy>",
+  "types": [
+    "ui.apps.categories.utility"
+  ],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": {
+    "top": "120px",
+    "left": "300px",
+    "width": "260px",
+    "height": "230px",
+    "min-width": "200px",
+    "min-height": "180px"
+  }
+}
