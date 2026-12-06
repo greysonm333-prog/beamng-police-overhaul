@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LuaJIT and luacheck
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q luajit luarocks
+          sudo luarocks install luacheck
+
+      - name: Lint and unit tests
+        run: ./tools/test.sh
+
+      - name: Package mod
+        run: python3 tools/package.py
+
+      - name: Upload mod zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: pog-mod
+          path: dist/*.zip
