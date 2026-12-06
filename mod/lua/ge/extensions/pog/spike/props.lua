@@ -8,7 +8,7 @@
 --
 -- Parameters (all optional):
 --   only            : config name filter (substring, case-insensitive)
---   maxStrips       : test at most this many strip configs (default 8)
+--   maxStrips       : test at most this many strip configs (default 12)
 --   maxCandidates   : deploy/retract guesses tried per strip (default 4)
 --   lookahead       : metres ahead of the player to place strips (default 40)
 --   laneFraction    : sideways offset as a fraction of road half-width; 0.5 = middle of
@@ -31,7 +31,7 @@ M.dependencies = {
 
 M.spikeInfo = {
   description = "Spawn, place, deploy, retract and delete vanilla spike strips",
-  timeout = 480,
+  timeout = 600,
 }
 
 -- Tuning --------------------------------------------------------------------
@@ -46,10 +46,12 @@ local DELETE_CHECK_S = 0.5        -- wait before checking a deleted object is go
 local POSITION_TOLERANCE_M = 1.5  -- placement error that still counts as "on target"
 local PERPENDICULAR_MIN_DEG = 75  -- strip long axis vs road tangent to count as "across"
 local ELONGATION_MIN = 2          -- length/width ratio for the long-axis test to be meaningful
-local DEFAULT_MAX_STRIPS = 8
+local DEFAULT_MAX_STRIPS = 12     -- v0.37 lists about ten strip variants
 local DEFAULT_MAX_CANDIDATES = 4
 local DEFAULT_TEST_CAR = "pickup"
-local AI_START_BEFORE_M = 45      -- drive-over car starts this far before the strip
+local AI_START_BEFORE_M = 25      -- drive-over car starts this far before the strip...
+local AI_START_MIN_M = 12         -- ...but never closer than this (too little run-up)
+local PLAYER_CLEARANCE_M = 10     -- and never within this distance ahead of the player
 local AI_SPEED_MS = 13            -- about 47 km/h
 local AI_POLL_S = 0.2
 local AI_RUN_TIMEOUT_S = 35
@@ -1003,17 +1005,20 @@ local function aiPathCommand(names, gid, tag)
   for i, n in ipairs(names) do
     quoted[i] = string.format("%q", n)
   end
-  -- ai.driveUsingPath's argument table is unverified (see docs); the probe reports any error.
+  -- Argument names follow the driveUsingPath docstring quoted on the BeamNG forum
+  -- (medium confidence for v0.40, see docs). driveUsingPath sets the speed from
+  -- routeSpeed/routeSpeedMode itself, so a separate ai.setSpeed would be overridden.
   return string.format(
-    "local ok, e = pcall(function() ai.setSpeedMode('set') ai.setSpeed(%.17g) "
-      .. "ai.driveUsingPath({wpTargetList={%s}, noOfLaps=1, aggression=0.3}) end) "
+    "local ok, e = pcall(function() ai.driveUsingPath({wpTargetList={%s}, driveInLane='on', avoidCars='off', "
+      .. "routeSpeed=%.17g, routeSpeedMode='set', aggression=0.3}) end) "
       .. "if %s then %s.report(%d,%q,{ok=ok,error=e and tostring(e) or nil}) end",
-    AI_SPEED_MS, table.concat(quoted, ","), PROBE_EXT, PROBE_EXT, gid, tag)
+    table.concat(quoted, ","), AI_SPEED_MS, PROBE_EXT, PROBE_EXT, gid, tag)
 end
 
 local function aiTrafficCommand(gid, tag)
   return string.format(
-    "local ok, e = pcall(function() ai.setMode('traffic') ai.setSpeedMode('set') ai.setSpeed(%.17g) end) "
+    "local ok, e = pcall(function() ai.setMode('traffic') ai.setSpeedMode('set') ai.setSpeed(%.17g) "
+      .. "if ai.setAvoidCars then ai.setAvoidCars('off') end end) "
       .. "if %s then %s.report(%d,%q,{ok=ok,error=e and tostring(e) or nil}) end",
     AI_SPEED_MS, PROBE_EXT, PROBE_EXT, gid, tag)
 end
@@ -1064,7 +1069,19 @@ local function stageDriveOver(r, nextStep)
       return
     end
     local function afterDeploy()
-      local carStart = G.add(p.stripPos, G.scale(p.tangent, -AI_START_BEFORE_M))
+      -- The strip sits about `lookahead` metres ahead of the player; keep the car's
+      -- start point clear of the player's own car.
+      local stripAhead = G.alongDistance(p.stripPos, p.playerPos, p.tangent) or p.lookahead
+      local startBefore = math.min(AI_START_BEFORE_M, stripAhead - PLAYER_CLEARANCE_M)
+      out.carStartBeforeStripM = round(startBefore, 1)
+      if startBefore < AI_START_MIN_M then
+        ctx.check("drive-over: room for a run-up", false, string.format(
+          "only %.1f m between player and strip; use a lookahead of at least %d", stripAhead,
+          AI_START_MIN_M + PLAYER_CLEARANCE_M))
+        nextStep()
+        return
+      end
+      local carStart = G.add(p.stripPos, G.scale(p.tangent, -startBefore))
       carStart = G.add(carStart, G.vec(0, 0, SPAWN_Z_OFFSET_M))
       local model = type(ctx.params.carModel) == "string" and ctx.params.carModel or DEFAULT_TEST_CAR
       local car, cerr = spawnTracked(r, model, nil, carStart, p.tangent, "testCar")
@@ -1075,6 +1092,11 @@ local function stageDriveOver(r, nextStep)
         return
       end
       out.carSpawnMs = round(car.spawnMs, 1)
+      local carDir = M.engine.direction(car.obj)
+      if carDir and G.normalize2(carDir) then
+        -- A large error means the spawn rotation convention is reversed for vehicles.
+        out.carHeadingErrorDeg = round(G.signedAngleDeg(p.tangent, carDir), 1)
+      end
       ctx.after(SETTLE_S, function()
         attachProbe(r, car, function(ok, perr)
           if not ok then
@@ -1135,7 +1157,10 @@ local function stageDriveOver(r, nextStep)
                   afterCrossing(false)
                   return false
                 end
-                startAlong = startAlong or along
+                if startAlong == nil then
+                  startAlong = along
+                  out.startDistanceToStripM = round(-along, 2)
+                end
                 minAbsAlong = math.min(minAbsAlong, math.abs(along))
                 if along > STRIP_CLEAR_M then
                   afterCrossing(true)
