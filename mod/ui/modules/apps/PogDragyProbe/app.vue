@@ -4,7 +4,10 @@
 // Shows the player's speed pushed from GE Lua (pog_spike_ui) and answers every
 // packet with pog_spike_ui.onAppPing(kind, n, seq) so the GE side can time the
 // round trip. A button calls pog_spike_ui.onAppCommand(kind, n) to prove that
-// clicks in a HUD app reach Lua. Later this app becomes the Dragy-style meter.
+// clicks in a HUD app reach Lua. It also polls pog_spike_ui.pollState(...)
+// through engineLua(code, callback) (the pull path), which proves Lua return
+// values reach the app and keeps the display alive if pushed events never
+// arrive. Later this app becomes the Dragy-style meter.
 //
 // Written as a render function (no <template>) so it does not depend on the
 // game compiling templates at runtime; the published TaxiDriverHUD mod for
@@ -21,6 +24,9 @@ const KIND_VUE_BRIDGE = 1
 const KIND_VUE_WINDOW = 2
 const STALE_AFTER_MS = 1500 // no packet for this long while "live" means the stream stopped
 const STALE_CHECK_MS = 500
+const POLL_IDLE_MS = 1000     // poll rate while no spike run is active
+const POLL_LIVE_MS = 250      // poll rate during a run
+const POLL_TIMEOUT_MS = 2000  // a poll with no reply for this long counts as lost
 
 // The game passes hook arguments as decoded JSON; accept a JSON string too.
 function decode(data) {
@@ -98,21 +104,68 @@ export default defineComponent({
       presses: 0,
       acks: 0,
       lastPacketAt: 0,
+      polls: 0,
+      pollReplies: 0,
+      pollLost: 0,
+      lastPollRtt: -1,
+      pollPacket: null,
+      lastPollAt: 0,
+      now: Date.now(), // refreshed by the stale check so the render re-runs
       error: link.error,
     })
 
-    function callLua(code) {
+    // Run Lua in GE. With a callback, Lua's return value is passed to it.
+    // Returns false if the call could not be made.
+    function callLua(code, callback) {
       if (!link.engineLua) {
         st.pingErrors++
         st.error = "no engineLua function found"
-        return
+        return false
       }
       try {
-        link.engineLua(code)
+        if (callback) link.engineLua(code, callback)
+        else link.engineLua(code)
+        return true
       } catch (e) {
         st.pingErrors++
         st.error = "engineLua failed: " + (e && e.message ? e.message : e)
+        return false
       }
+    }
+
+    // Pull path: ask Lua for the latest packet and time the reply (JS clock).
+    // The previous poll's round trip goes with each call, numbers only.
+    let pollTimer = null
+    let pollSentAt = 0
+    let pollInFlight = false
+    let unmounted = false
+    function poll() {
+      pollTimer = null
+      if (unmounted) return
+      const now = performance.now()
+      if (pollInFlight && now - pollSentAt < POLL_TIMEOUT_MS) {
+        pollTimer = setTimeout(poll, POLL_LIVE_MS)
+        return
+      }
+      if (pollInFlight) st.pollLost++
+      st.polls++
+      pollInFlight = true
+      pollSentAt = now
+      const sentAt = now
+      const rtt = st.lastPollRtt >= 0 ? st.lastPollRtt.toFixed(1) : "-1"
+      const ok = callLua(`pog_spike_ui and pog_spike_ui.pollState(${link.kind}, ${st.polls}, ${rtt})`, (raw) => {
+        if (unmounted || sentAt !== pollSentAt) return // a late reply to a poll already counted as lost
+        pollInFlight = false
+        st.pollReplies++
+        st.lastPollRtt = performance.now() - sentAt
+        const data = decode(raw)
+        st.pollPacket = data && data.state ? data : null
+        st.lastPollAt = Date.now()
+        st.now = st.lastPollAt
+      })
+      if (!ok) pollInFlight = false
+      const running = st.pollPacket && st.pollPacket.state === "running"
+      pollTimer = setTimeout(poll, running || st.status === "live" ? POLL_LIVE_MS : POLL_IDLE_MS)
     }
 
     function onPacket(raw) {
@@ -145,8 +198,10 @@ export default defineComponent({
         link.events.on(COMMAND_ACK_HOOK, onAck)
       }
       timer = setInterval(() => {
+        st.now = Date.now()
         if (st.status === "live" && Date.now() - st.lastPacketAt > STALE_AFTER_MS) st.status = "stale"
       }, STALE_CHECK_MS)
+      poll()
     })
     onBeforeUnmount(() => {
       if (link.events && typeof link.events.off === "function") {
@@ -154,6 +209,8 @@ export default defineComponent({
         link.events.off(COMMAND_ACK_HOOK, onAck)
       }
       if (timer) clearInterval(timer)
+      unmounted = true
+      if (pollTimer) clearTimeout(pollTimer)
     })
 
     function row(label, value) {
@@ -161,24 +218,35 @@ export default defineComponent({
     }
 
     return () => {
-      const p = st.packet || {}
-      const speedKnown = st.packet && p.speedOk
+      // Pushed packets drive the display; if none arrive but polls do, show
+      // the polled packet instead and say so in the status label.
+      const eventsLive = st.status === "live"
+      const pollLive = !eventsLive && st.pollPacket && st.pollPacket.state === "running" &&
+        st.now - st.lastPollAt < STALE_AFTER_MS
+      const shown = pollLive ? st.pollPacket : st.packet
+      const p = shown || {}
+      const speedKnown = shown && p.speedOk
+      const statusText = pollLive ? "LIVE (poll only)" : STATUS_TEXT[st.status]
+      const statusColor = pollLive ? STATUS_COLORS.stale : STATUS_COLORS[st.status]
       return h("div", { style: S.root }, [
         h("div", { style: S.title }, [
           h("span", "POG DRAGY PROBE · VUE"),
-          h("span", { style: "color:" + STATUS_COLORS[st.status] }, STATUS_TEXT[st.status]),
+          h("span", { style: "color:" + statusColor }, statusText),
         ]),
         h("div", { style: S.speed }, [
           speedKnown ? fmt(p.speedKmh, 1) : "--",
           h("span", { style: S.unit }, "km/h"),
         ]),
         h("div", { style: S.sub }, speedKnown ? fmt(p.speedMph, 1) + " mph" : "speed unknown"),
-        row("Packet #", st.packet
-          ? String(p.seq) + (st.status === "live" ? "  (" + fmt(p.remaining, 0) + " s left)" : "")
+        row("Packet #", shown
+          ? String(p.seq) + (eventsLive || pollLive ? "  (" + fmt(p.remaining, 0) + " s left)" : "")
           : "-"),
         row("Pings sent", String(st.pingsSent) + (st.pingErrors ? "  (" + st.pingErrors + " failed)" : "")),
-        row("Lua got pings", st.packet && p.pingsReceived !== undefined ? String(p.pingsReceived) : "-"),
-        row("Round trip", st.packet && p.lastRttMs >= 0 ? fmt(p.lastRttMs, 0) + " ms" : "-"),
+        row("Lua got pings", shown && p.pingsReceived !== undefined ? String(p.pingsReceived) : "-"),
+        row("Round trip", shown && p.lastRttMs >= 0 ? fmt(p.lastRttMs, 0) + " ms" : "-"),
+        row("Poll replies", String(st.pollReplies) + " / " + st.polls +
+          (st.lastPollRtt >= 0 ? "  (" + fmt(st.lastPollRtt, 0) + " ms)" : "") +
+          (st.pollLost ? "  " + st.pollLost + " lost" : "")),
         row("Lua path", link.path),
         st.error ? h("div", { style: S.error }, st.error) : null,
         h("button", { style: S.button, onClick: press },

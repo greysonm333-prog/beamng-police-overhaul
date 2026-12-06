@@ -9,6 +9,7 @@
 --   app kinds          APP_KIND codes the apps send back, kindName
 --   statistics         summarize (min, max, mean, p50, p95, standard deviation)
 --   round-trip tracker newTracker (matches app pings to the packets they echo)
+--   poll statistics    newPollStats (the pull path: apps call Lua and read its return value)
 
 local M = {}
 
@@ -18,6 +19,10 @@ local MPS_TO_MPH = 2.2369362920544
 -- Packets remembered for matching pings. At 10 Hz this is 20 s of history,
 -- far more than any plausible UI round trip, and it bounds memory.
 M.DEFAULT_HISTORY = 200
+
+-- Largest round trip an app may report for the poll path, in ms. Anything
+-- above (or negative, or not a number) is treated as "no measurement".
+M.MAX_REPORTED_RTT_MS = 10000
 
 -- Version of the packet layout. The apps show it, so a stale app is obvious.
 M.PACKET_VERSION = 1
@@ -268,6 +273,84 @@ function Tracker:report()
     rttMs = M.summarize(self.rtts),
     rttMsByApp = rttByKind,
   }
+end
+
+-- Poll statistics ------------------------------------------------------------
+-- The pull path: an app calls pog_spike_ui.pollState(kind, n, lastRttMs) through
+-- engineLua(code, callback) and reads the return value in its callback. The app
+-- times that itself (JS clock) and reports the previous poll's round trip in
+-- the next call, so GE learns both that calls arrive and that return values
+-- reach the app.
+
+local PollStats = {}
+PollStats.__index = PollStats
+
+-- A round trip reported by an app, as a number in ms, or nil if it is not a
+-- plausible measurement (missing, negative, not a number, NaN, too large).
+function M.sanitizeReportedRtt(value)
+  local n = tonumber(value)
+  if n == nil or n ~= n or n < 0 or n > M.MAX_REPORTED_RTT_MS then
+    return nil
+  end
+  return n
+end
+
+-- Create empty poll statistics.
+function M.newPollStats()
+  return setmetatable({
+    polls = 0,          -- every poll received
+    byKind = {},        -- kind code -> polls
+    maxCounter = {},    -- kind code -> highest poll counter the app reported
+    rttsByKind = {},    -- kind code -> array of app-reported round trips, ms
+  }, PollStats)
+end
+
+-- Record one poll.
+--   kind      : app kind code (APP_KIND)
+--   n         : the app's own poll counter (number or nil)
+--   reported  : the app's round trip for its previous poll, ms (or junk)
+-- Returns the accepted round trip in ms, or nil if none was reported.
+function PollStats:onPoll(kind, n, reported)
+  self.polls = self.polls + 1
+  self.byKind[kind] = (self.byKind[kind] or 0) + 1
+  n = tonumber(n)
+  if n and n > (self.maxCounter[kind] or 0) then
+    self.maxCounter[kind] = n
+  end
+  local rtt = M.sanitizeReportedRtt(reported)
+  if rtt then
+    local list = self.rttsByKind[kind]
+    if list == nil then
+      list = {}
+      self.rttsByKind[kind] = list
+    end
+    list[#list + 1] = rtt
+  end
+  return rtt
+end
+
+-- Polls received from one app kind.
+function PollStats:pollsFor(kind)
+  return self.byKind[kind] or 0
+end
+
+-- Round trips one app kind reported (count of accepted measurements).
+function PollStats:repliesFor(kind)
+  local list = self.rttsByKind[kind]
+  return list and #list or 0
+end
+
+-- Everything worth writing to the result file, keyed by app kind name.
+function PollStats:report()
+  local byApp = {}
+  for code, count in pairs(self.byKind) do
+    byApp[M.kindName(code)] = {
+      polls = count,
+      appCounter = self.maxCounter[code],
+      rttMs = M.summarize(self.rttsByKind[code]),
+    }
+  end
+  return { polls = self.polls, byApp = byApp }
 end
 
 return M

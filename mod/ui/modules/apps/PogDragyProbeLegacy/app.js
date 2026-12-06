@@ -2,7 +2,9 @@
 //
 // Same job as the Vue app (PogDragyProbe/app.vue): show the speed pushed from
 // GE Lua and answer every packet with pog_spike_ui.onAppPing(3, n, seq), so the
-// spike learns whether legacy Angular HUD apps still work in v0.40.
+// spike learns whether legacy Angular HUD apps still work in v0.40. Like the
+// Vue app it also polls pog_spike_ui.pollState(...) with
+// bngApi.engineLua(code, callback), the pull path.
 // Pattern from documentation.beamng.com/modding/ui/app_creation and the
 // HeatSoak mod (v0.40.4): a directive on the 'beamng.apps' module, custom
 // guihooks events received with scope.$on(name, fn(event, data)), Lua called
@@ -15,6 +17,9 @@ angular.module('beamng.apps')
   var KIND_ANGULAR = 3;
   var STALE_AFTER_MS = 1500;
   var STALE_CHECK_MS = 500;
+  var POLL_IDLE_MS = 1000;     // poll rate while no spike run is active
+  var POLL_LIVE_MS = 250;      // poll rate during a run
+  var POLL_TIMEOUT_MS = 2000;  // a poll with no reply for this long counts as lost
   var STATUS_TEXT = {
     live: 'LIVE',
     waiting: 'waiting for spike',
@@ -40,20 +45,24 @@ angular.module('beamng.apps')
           '<span ng-style="{color: statusColor()}">{{ statusText() }}</span>' +
         '</div>' +
         '<div style="font-size:2.6em; font-weight:800; line-height:1; font-variant-numeric:tabular-nums;">' +
-          '{{ speedKnown() ? (p.speedKmh | number:1) : "--" }}' +
+          '{{ speedKnown() ? (shown().speedKmh | number:1) : "--" }}' +
           '<span style="font-size:0.35em; font-weight:600; color:#94a3b8; margin-left:0.25em;">km/h</span>' +
         '</div>' +
         '<div style="font-size:0.85em; color:#cbd5e1;">' +
-          '{{ speedKnown() ? (p.speedMph | number:1) + " mph" : "speed unknown" }}</div>' +
+          '{{ speedKnown() ? (shown().speedMph | number:1) + " mph" : "speed unknown" }}</div>' +
         '<div style="' + ROW + '"><span style="' + LABEL + '">Packet #</span>' +
-          '<span>{{ p ? p.seq : "-" }}<span ng-if="status === \'live\'">' +
-          '&nbsp;&nbsp;({{ p.remaining | number:0 }} s left)</span></span></div>' +
+          '<span>{{ shown() ? shown().seq : "-" }}<span ng-if="isLive()">' +
+          '&nbsp;&nbsp;({{ shown().remaining | number:0 }} s left)</span></span></div>' +
         '<div style="' + ROW + '"><span style="' + LABEL + '">Pings sent</span>' +
           '<span>{{ pingsSent }}<span ng-if="pingErrors">&nbsp;&nbsp;({{ pingErrors }} failed)</span></span></div>' +
         '<div style="' + ROW + '"><span style="' + LABEL + '">Lua got pings</span>' +
-          '<span>{{ p && p.pingsReceived !== undefined ? p.pingsReceived : "-" }}</span></div>' +
+          '<span>{{ shown() && shown().pingsReceived !== undefined ? shown().pingsReceived : "-" }}</span></div>' +
         '<div style="' + ROW + '"><span style="' + LABEL + '">Round trip</span>' +
-          '<span>{{ p && p.lastRttMs >= 0 ? (p.lastRttMs | number:0) + " ms" : "-" }}</span></div>' +
+          '<span>{{ shown() && shown().lastRttMs >= 0 ? (shown().lastRttMs | number:0) + " ms" : "-" }}</span></div>' +
+        '<div style="' + ROW + '"><span style="' + LABEL + '">Poll replies</span>' +
+          '<span>{{ pollReplies }} / {{ polls }}<span ng-if="lastPollRtt >= 0">' +
+          '&nbsp;&nbsp;({{ lastPollRtt | number:0 }} ms)</span>' +
+          '<span ng-if="pollLost">&nbsp;&nbsp;{{ pollLost }} lost</span></span></div>' +
         '<div style="' + ROW + '"><span style="' + LABEL + '">Lua path</span><span>{{ path }}</span></div>' +
         '<div ng-if="error" style="font-size:0.75em; color:#f87171;">{{ error }}</div>' +
         '<button ng-click="press()" style="margin-top:auto; padding:0.35em 0.5em; font-size:0.85em;' +
@@ -68,7 +77,14 @@ angular.module('beamng.apps')
       scope.presses = 0;
       scope.acks = 0;
       scope.error = '';
+      scope.polls = 0;
+      scope.pollReplies = 0;
+      scope.pollLost = 0;
+      scope.lastPollRtt = -1;
       var lastPacketAt = 0;
+      var pollPacket = null;
+      var lastPollAt = 0;
+      var destroyed = false;
 
       function api() {
         if (window.bngApi && typeof window.bngApi.engineLua === 'function') return window.bngApi;
@@ -77,19 +93,28 @@ angular.module('beamng.apps')
       }
       scope.path = api() ? 'bngApi' : 'none';
 
-      function callLua(code) {
+      // Run Lua in GE. With a callback, Lua's return value is passed to it.
+      // Returns false if the call could not be made.
+      function callLua(code, callback) {
         var target = api();
         if (!target) {
           scope.pingErrors++;
           scope.error = 'bngApi.engineLua not found';
-          return;
+          return false;
         }
         try {
-          target.engineLua(code);
+          if (callback) target.engineLua(code, callback);
+          else target.engineLua(code);
+          return true;
         } catch (e) {
           scope.pingErrors++;
           scope.error = 'engineLua failed: ' + (e && e.message ? e.message : e);
+          return false;
         }
+      }
+
+      function clock() {
+        return window.performance && performance.now ? performance.now() : Date.now();
       }
 
       function decode(data) {
@@ -104,9 +129,51 @@ angular.module('beamng.apps')
         return isFinite(n) ? Math.floor(n) : null;
       }
 
-      scope.speedKnown = function () { return !!(scope.p && scope.p.speedOk); };
-      scope.statusText = function () { return STATUS_TEXT[scope.status]; };
-      scope.statusColor = function () { return STATUS_COLORS[scope.status]; };
+      // Pushed packets drive the display; if none arrive but polls do, the
+      // polled packet is shown instead and the status label says so.
+      function pollLive() {
+        return scope.status !== 'live' && !!pollPacket && pollPacket.state === 'running' &&
+          Date.now() - lastPollAt < STALE_AFTER_MS;
+      }
+      scope.shown = function () { return pollLive() ? pollPacket : scope.p; };
+      scope.isLive = function () { return scope.status === 'live' || pollLive(); };
+      scope.speedKnown = function () { var s = scope.shown(); return !!(s && s.speedOk); };
+      scope.statusText = function () { return pollLive() ? 'LIVE (poll only)' : STATUS_TEXT[scope.status]; };
+      scope.statusColor = function () { return pollLive() ? STATUS_COLORS.stale : STATUS_COLORS[scope.status]; };
+
+      // Pull path: ask Lua for the latest packet and time the reply.
+      var pollTimer = null;
+      var pollSentAt = 0;
+      var pollInFlight = false;
+      function poll() {
+        pollTimer = null;
+        if (destroyed) return;
+        var now = clock();
+        if (pollInFlight && now - pollSentAt < POLL_TIMEOUT_MS) {
+          pollTimer = setTimeout(poll, POLL_LIVE_MS);
+          return;
+        }
+        if (pollInFlight) scope.pollLost++;
+        scope.polls++;
+        pollInFlight = true;
+        pollSentAt = now;
+        var sentAt = now;
+        var rtt = scope.lastPollRtt >= 0 ? scope.lastPollRtt.toFixed(1) : '-1';
+        var ok = callLua('pog_spike_ui and pog_spike_ui.pollState(' + KIND_ANGULAR + ', ' + scope.polls + ', ' +
+          rtt + ')', function (raw) {
+          if (destroyed || sentAt !== pollSentAt) return; // late reply to a poll already counted as lost
+          pollInFlight = false;
+          scope.pollReplies++;
+          scope.lastPollRtt = clock() - sentAt;
+          var data = decode(raw);
+          pollPacket = data && data.state ? data : null;
+          lastPollAt = Date.now();
+          scope.$evalAsync();
+        });
+        if (!ok) pollInFlight = false;
+        var running = pollPacket && pollPacket.state === 'running';
+        pollTimer = setTimeout(poll, running || scope.status === 'live' ? POLL_LIVE_MS : POLL_IDLE_MS);
+      }
 
       scope.press = function () {
         scope.presses++;
@@ -141,8 +208,12 @@ angular.module('beamng.apps')
         if (scope.status === 'live' && Date.now() - lastPacketAt > STALE_AFTER_MS) scope.status = 'stale';
       }, STALE_CHECK_MS);
 
+      poll();
+
       scope.$on('$destroy', function () {
+        destroyed = true;
         $interval.cancel(timer);
+        if (pollTimer) clearTimeout(pollTimer);
       });
     }
   };

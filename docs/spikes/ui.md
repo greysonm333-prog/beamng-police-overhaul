@@ -15,6 +15,8 @@ spike tells us:
 - whether the **Vue** route works for a *mod* HUD app in v0.40 (BeamNG moved to Vue
   in v0.39, and v0.40 replaced `createVueApp` with `.vue` files);
 - whether the **legacy AngularJS** route still works, as a fallback;
+- whether an app can **pull** data by calling Lua and reading its return value
+  (`engineLua(code, callback)`), as a second route if pushed events do not arrive;
 - how long the GE -> app -> GE round trip takes, so we know how live a HUD meter can be.
 
 The probe app is called **POG Dragy Probe**. It is the seed of the performance meter.
@@ -30,7 +32,21 @@ The probe app is called **POG Dragy Probe**. It is the seed of the performance m
 
 No `app.png` (the app list falls back to a default picture) and no `mockdata/snapshot.json`:
 v0.40 added that file so the layout editor can preview an app with sample data, but
-its format is not documented anywhere we could read. See "Open questions".
+its format is not documented anywhere we could read (patch notes, docs site, published
+mods). See "Open questions".
+
+### Tested outside the game
+
+The game cannot run here, so this is what was checked before shipping:
+
+- Lua: unit tests for the helper and for the whole spike driven through a real session
+  with fake engine globals (`tests/spec/ui_logic_spec.lua`, `tests/spec/ui_spike_spec.lua`).
+- Both apps were mounted in a headless browser (jsdom) with the real **Vue 3.5.47** and
+  **AngularJS 1.8.3** libraries and a fake game bridge. Both rendered, showed pushed
+  packets, sent pings and button presses as the Lua strings below, received the button
+  acknowledgement, polled Lua and fell back to **LIVE (poll only)** when only polls
+  answered, and stopped calling Lua once removed. This proves the app code itself; it
+  cannot prove that BeamNG loads the apps or passes data the same way.
 
 ## Steps for Greyson
 
@@ -70,20 +86,27 @@ Do steps 1 to 6 once. After that, the apps stay on your HUD layout.
     - **Pings sent** counting up at the same rate;
     - **Lua got pings** counting up (proof Lua receives the app's calls);
     - **Round trip** in milliseconds;
+    - **Poll replies** counting up about 4 per second, with the poll round trip in ms
+      (this one also counts slowly, once a second, while no spike runs);
     - **Lua path** showing how the app calls Lua (`useBridge` or `window.bngApi` for
       Vue, `bngApi` for Angular).
+
+    If an app says **LIVE (poll only)** in orange instead of a green **LIVE**, the app
+    works and can call Lua, but the pushed packets are not reaching it. Please note
+    which apps showed this: it is an important result.
 11. Somewhere during the run, **click the blue "Send test command" button** on each app
     once or twice (move the mouse to get a cursor). The button text should change to,
     for example, `1 sent, 1 acked`. "Acked" means Lua received the click and answered.
 12. After about 45 seconds the label turns blue: **spike finished**. The console prints
-    a line like `spike 'ui' done: 7 passed, 1 failed, 45.0 s`.
+    a line like `spike 'ui' done: 10 passed, 0 failed, 45.0 s`.
 13. Send back `<user folder>/settings/pog/spike_results/ui.json`, `beamng.log`, and a
     screenshot of the two apps taken during the run if you can.
 
 Optional: `pog_spike_runner.run("ui", {duration = 20})` runs a shorter test (10 to 50 s).
 
-You can leave the apps on your layout afterwards. Outside a spike run they just show
-"waiting for spike" and send nothing to Lua.
+You can leave the apps on your layout afterwards. Outside a spike run they show
+"waiting for spike" and only ask Lua once a second whether a run has started (a tiny
+call that returns at once). Remove them from the layout once M0 is over.
 
 ## What it measures
 
@@ -94,6 +117,21 @@ The GE side times the gap between sending packet `seq` and receiving its echo, s
 whole round trip is measured on one clock. The two apps report under different `kind`
 codes (1 = Vue via `useBridge`, 2 = Vue via `window.bngApi`, 3 = Angular), so each
 app's numbers are separate.
+
+Separately, each app **polls** four times a second during a run by evaluating
+`pog_spike_ui and pog_spike_ui.pollState(kind, n, lastRttMs)` through
+`engineLua(code, callback)`. Lua returns the latest packet and the game hands it to the
+callback. The app times that itself and sends the time with its next poll, so the result
+file shows both that the calls arrive and that return values come back. If pushed
+events fail but polling works, the app still shows live speed (labelled "poll only").
+
+The strings the apps send to Lua contain only numbers, never text from a packet:
+
+```lua
+if pog_spike_ui then pog_spike_ui.onAppPing(1, 17, 230) end      -- answer packet 230
+if pog_spike_ui then pog_spike_ui.onAppCommand(1, 2) end         -- second button press
+pog_spike_ui and pog_spike_ui.pollState(1, 40, 12.5)             -- poll 40, last poll took 12.5 ms
+```
 
 ### Checks (pass/fail)
 
@@ -108,10 +146,21 @@ app's numbers are separate.
 | `round-trip p95 under 200 ms` | 95% of round trips took 200 ms or less |
 | `an open app answered at least 90% of packets` | Counting from its first answer, the best app missed under 10% |
 | `packet tick costs under 1.0 ms on average` | Building and sending a packet is cheap for the GE frame |
+| `Lua return values reach an app (engineLua callback)` | At least one app received a poll reply and reported its round trip |
+
+With both apps on the HUD and everything working, all 10 checks pass. With only one
+app working, its sibling's round-trip check fails and the rest pass: that is a useful
+result, not a broken spike. The detail text of a failed app check says whether that app
+was silent (not loaded) or polled but never received pushed packets.
 
 ### Records (measured values in `ui.json`)
 
-- `workingApps`: `vue`, `angular`, `both` or `none`. This is the headline answer.
+- `workingApps`: `vue`, `angular`, `both` or `none`: which apps received **pushed**
+  packets and answered them. This is the headline answer.
+- `workingAppsPollPath`: the same, for the **pull** path (the app received Lua return
+  values).
+- `polls`: polls per app, the app's own poll counter, and the app-measured poll round
+  trips (`rttMs`).
 - `roundTrips`: packets sent, pings per app, unmatched and duplicate pings, and
   round-trip statistics in ms (`count, min, max, mean, p50, p95, stddev`), overall and
   per app (`rttMsByApp`).
@@ -131,7 +180,10 @@ app's numbers are separate.
 - **`angular` only**: the mod Vue route does not work as we packaged it. Short term we
   build HUD apps in Angular (deprecated, so risky), and we dig into how v0.40 loads mod
   `.vue` apps before M1 UI work.
-- **`none`** with packets sent: either the apps were not on the HUD (check step 6
+- **`workingApps` = `none` but `workingAppsPollPath` = `vue`**: Vue apps work but
+  pushed hook events do not reach them. HUD apps then pull their state by polling
+  (fine at 4-10 Hz for display), and we investigate the event route before M1.
+- **Both `none`** with packets sent: either the apps were not on the HUD (check step 6
   screenshots) or neither route works. Then the HUD plan needs a rethink (for example
   imgui windows drawn from Lua).
 - **Round trip p95**: under ~100 ms means a meter can be fully live from Lua. 100-200 ms
@@ -154,6 +206,7 @@ app's numbers are separate.
 | `import { useBridge } from "@/bridge"` in a mod `app.vue`; `useBridge()` returns `{ api, events, streams }` | `@/bridge` resolves to the game's UI bridge | TaxiDriverHUD `app.vue` and `game-bridge.js` (0.40.5) | medium |
 | `useBridge().events.on(name, fn)` / `.off(name, fn)` | `fn(data)` runs for each `guihooks.trigger(name, data)` | TaxiDriverHUD `hud-model.js` (`bridge.events.on`); BeamNG.Earth research (`ui/ui-vue/src/services/events.js`) | medium |
 | `useBridge().api.engineLua(code)` | Runs `code` in the GE Lua VM | TaxiDriverHUD `game-bridge.js`; BeamNG.Earth research (`bridge/libs/BeamNGAPI.js:56-72`) | medium |
+| `engineLua(code, callback)` (both APIs) | Evaluates `code` as a Lua expression in GE and passes its return value (decoded from JSON) to `callback` | TaxiDriverHUD `hud-model.js` (`bngApi.engineLua('settings.getValue("AudioUiVol")', setGameUiVolume)`, 0.40.5); [App creation docs](https://documentation.beamng.com/modding/ui/app_creation) (Angular) | medium |
 | `window.bngApi.engineLua(code)` | Global fallback that runs `code` in GE Lua, available to Vue and Angular | BeamNG.Earth `earthSettingsStore.js` (Vue mod, 0.39/0.40); TaxiDriverHUD `hud-model.js` | medium |
 | Angular: `angular.module('beamng.apps').directive(...)`, `scope.$on(hookName, fn(event, data))` | Legacy app still loads in v0.40 and receives custom hooks | [App creation docs](https://documentation.beamng.com/modding/ui/app_creation); HeatSoak `app.js` on 0.40.4 (its author notes the on-screen display was not checked) | low-medium |
 | Plain `<script>` SFC with a render function, no `<template>` | Avoids depending on runtime template compilation | TaxiDriverHUD ships precompiled render code the same way | medium |
@@ -161,20 +214,25 @@ app's numbers are separate.
 | `be:getPlayerVehicle(0)` | Fallback for the above | BeamNGpy's GE code (`researchGE.lua`): [BeamNGpy](https://github.com/BeamNG/BeamNGpy) | high |
 | `vehicle:getVelocity()` (GE vehicle object) | A vector with `.x .y .z` in m/s | BeamNGpy `researchGE.lua` (`vel = vehicle:getVelocity()`); game `lua/ge/map.lua` (`vec3(obj:getVelocity())`) | high |
 | `vehicle:getVelocityXYZ()` | Fallback: three numbers | Game `lua/ge/map.lua` (`obj.vel:set(object:getVelocityXYZ())`) | medium |
+| `performance.now()` in the UI (Chromium Embedded Framework) | Millisecond clock for the app's poll timing | Standard web API, present in every Chromium | high |
 | `os.clock()` | Wall-clock seconds on Windows (MSVC CRT `clock()`); CPU time on Linux | C runtime documentation; cross-checked against frame time in the result | medium |
 | Adding apps: Esc > HUD Apps > Edit layout (pencil) > Add app | How a v0.40 player adds an app to the HUD | HeatSoak README (0.40.4); [v0.39 notes](https://beamng.com/game/news/patch/beamng-drive-v0-39) ("HUD Apps management and the layout editor have been fully ported to Vue"); [v0.40 notes](https://beamng.com/game/news/patch/beamng-drive-v0-40/) | medium |
 
 ## Known risks
 
-- **The mod Vue app may not load.** One mod author on 0.40.4 wrote that nothing showed
-  a mod's `app.vue` gets compiled, while another mod (TaxiDriverHUD, 0.40.5) ships one.
-  This is exactly why the Angular fallback is included. If the Vue app shows a blank
+- **The mod Vue app may not load.** We found one published mod (TaxiDriverHUD, 0.40.5)
+  that ships a Vue `app.vue` HUD app with this layout, but no BeamNG documentation of
+  how mod `.vue` apps are compiled. This is exactly why the Angular fallback is included. If the Vue app shows a blank
   panel, the console in the UI developer tools (if Greyson has them) or `beamng.log`
   may show a compile error.
+- **Pushed events may not arrive.** TaxiDriverHUD's source notes that from 0.39 some
+  `guihooks.trigger` pushes stopped reaching its *external* (browser-outside-the-game)
+  client, with no error on either side, so it polls there. Its in-game HUD still uses
+  pushed events. The poll path in this spike tells us if HUD apps are affected too.
 - **Two apps, one hook.** Both apps listen to the same hook and answer every packet,
   so Lua handles 20 calls a second instead of 10. That is still tiny, and it is
   measured (`tickCostMs`), but round trips with both apps open are slightly
-  pessimistic compared with one app.
+  pessimistic compared with one app. Polls add 8 more small calls a second.
 - **The game may batch hooks per frame**, so round trips carry at least one frame of
   delay. At 60 FPS that is ~17 ms per hop; the result records this, it does not fail it.
 - **`os.clock()`** is wall time on Windows (Greyson's PC) but would be CPU time on Linux.

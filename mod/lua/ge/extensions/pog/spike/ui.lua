@@ -8,6 +8,9 @@
 -- On every packet each app calls back pog_spike_ui.onAppPing(kind, n, seq), so
 -- the round trip GE -> UI -> GE is timed here with one clock. A button in each
 -- app calls pog_spike_ui.onAppCommand(kind, n) to prove user input reaches Lua.
+-- Each app also polls pog_spike_ui.pollState(kind, n, lastRttMs) through
+-- engineLua(code, callback): the pull path. It proves Lua return values reach
+-- the app, and still works if pushed hook events were not delivered.
 --
 -- Console: pog_spike_runner.run("ui")  or  pog_spike_runner.run("ui", {duration = 30})
 -- The apps must be on the HUD before the run; see docs/spikes/ui.md.
@@ -187,6 +190,7 @@ local function sendPacket(state, ctx, finalState)
   -- Mark as sent just before the trigger so the round trip includes queueing.
   state.tracker:markSent(state.seq, M.engine.clock())
   state.frameTracker:markSent(state.seq, ctx.elapsed())
+  state.lastPacket = packet
   if send(state, M.PACKET_HOOK, packet) then
     state.packetsOk = state.packetsOk + 1
   end
@@ -197,10 +201,10 @@ local function progressLine(state, ctx)
   local kinds = state.logic.APP_KIND
   local t = state.tracker
   M.engine.log("I", string.format(
-    "ui spike %.0f/%.0f s: %d packets sent, pings vue=%d (fallback path %d) angular=%d, last RTT %s",
+    "ui spike %.0f/%.0f s: %d packets sent, pings vue=%d (fallback path %d) angular=%d, last RTT %s; polls %d",
     ctx.elapsed(), state.duration, state.packetsOk,
     t:pingsFor(kinds.vueBridge), t:pingsFor(kinds.vueWindow), t:pingsFor(kinds.angular),
-    t.lastRttMs and string.format("%.0f ms", t.lastRttMs) or "n/a"))
+    t.lastRttMs and string.format("%.0f ms", t.lastRttMs) or "n/a", state.polls.polls))
 end
 
 local function appVerdict(vue, angular)
@@ -234,6 +238,8 @@ local function report(state, ctx)
   ctx.record("appPingCounters", state.appPingCounter)
   ctx.record("commands", state.commands)
   ctx.record("tickCostMs", logic.summarize(state.tickCosts))
+  local pollReport = state.polls:report()
+  ctx.record("polls", pollReport)
 
   ctx.check("player vehicle speed readable", state.speedReads > 0,
     state.speedReads > 0
@@ -250,14 +256,36 @@ local function report(state, ctx)
   local vuePings = tracker:pingsFor(kinds.vueBridge) + tracker:pingsFor(kinds.vueWindow)
   local vuePath = tracker:pingsFor(kinds.vueBridge) > 0 and "useBridge().api.engineLua"
     or (tracker:pingsFor(kinds.vueWindow) > 0 and "window.bngApi.engineLua" or nil)
+  local vuePolls = state.polls:pollsFor(kinds.vueBridge) + state.polls:pollsFor(kinds.vueWindow)
   ctx.check("Vue app round trip", vuePings > 0,
     vuePings > 0 and string.format("%d pings via %s", vuePings, vuePath)
-      or "no pings from the Vue app (not on the HUD, not compiled, or its Lua call failed)")
+      or (vuePolls > 0 and string.format("no pings, but %d polls arrived: the app runs and can call Lua, "
+        .. "yet the pushed hook events never reached it", vuePolls))
+      or "no pings or polls from the Vue app (not on the HUD, not compiled, or its Lua calls failed)")
   local angularPings = tracker:pingsFor(kinds.angular)
+  local angularPolls = state.polls:pollsFor(kinds.angular)
   ctx.check("Angular app round trip", angularPings > 0,
     angularPings > 0 and string.format("%d pings", angularPings)
-      or "no pings from the Angular app (not on the HUD, or Angular apps no longer load)")
+      or (angularPolls > 0 and string.format("no pings, but %d polls arrived: the app runs and can call Lua, "
+        .. "yet the pushed hook events never reached it", angularPolls))
+      or "no pings or polls from the Angular app (not on the HUD, or Angular apps no longer load)")
   ctx.record("workingApps", appVerdict(vuePings > 0, angularPings > 0))
+  -- The pull path works for an app once it reports a round trip, which it can
+  -- only measure after its engineLua callback received Lua's return value.
+  local vueReplies = state.polls:repliesFor(kinds.vueBridge) + state.polls:repliesFor(kinds.vueWindow)
+  local angularReplies = state.polls:repliesFor(kinds.angular)
+  ctx.record("workingAppsPollPath", appVerdict(vueReplies > 0, angularReplies > 0))
+  local replyParts = {}
+  for name, entry in pairs(pollReport.byApp) do
+    if entry.rttMs.count > 0 then
+      replyParts[#replyParts + 1] = string.format("%s: %d replies, p50 %.1f ms, p95 %.1f ms",
+        name, entry.rttMs.count, entry.rttMs.p50, entry.rttMs.p95)
+    end
+  end
+  table.sort(replyParts)
+  ctx.check("Lua return values reach an app (engineLua callback)", #replyParts > 0,
+    #replyParts > 0 and table.concat(replyParts, "; ")
+      or string.format("%d polls arrived but no app reported a reply", pollReport.polls))
 
   local rtt = tracker:report().rttMs
   ctx.check(string.format("round-trip p95 under %d ms", MAX_RTT_P95_MS),
@@ -313,6 +341,8 @@ function M.runSpike(ctx)
     tracker = logic.newTracker(),
     frameTracker = logic.newTracker(),
     tickCosts = {},
+    polls = logic.newPollStats(),
+    lastPacket = nil,    -- latest packet sent, returned to polling apps
     speedReads = 0,
     maxSpeedMps = 0,
     vehicleMisses = 0,
@@ -401,6 +431,29 @@ function M.onAppCommand(kind, n)
   if not ok then
     state.ctx.warn("onAppCommand: " .. tostring(err))
   end
+end
+
+-- An app polls for the latest packet (the pull path). Called as the expression
+--   pog_spike_ui and pog_spike_ui.pollState(1, 12, 23.5)
+-- through engineLua(code, callback); the return value goes to the callback.
+--   kind : APP_KIND code; n : the app's own poll counter;
+--   lastRttMs : the app's measured round trip of its previous poll, or -1
+-- Returns the latest packet, or { state = "idle" } when no run is active.
+function M.pollState(kind, n, lastRttMs)
+  local state = active
+  if not state then
+    return { state = "idle" }
+  end
+  local ok, err = pcall(function()
+    kind = tonumber(kind)
+    if kind ~= nil then
+      state.polls:onPoll(kind, n, lastRttMs)
+    end
+  end)
+  if not ok then
+    state.ctx.warn("pollState: " .. tostring(err))
+  end
+  return state.lastPacket or { v = state.logic.PACKET_VERSION, state = "running", seq = 0 }
 end
 
 -- True while a run is active (used by tests and handy in the console).
