@@ -23,6 +23,9 @@
   level ready, so the pool parked next to the player); spike log lines mirror live to beamng.log (a crash lost
   them); Dragy history write moved out of the sample task (22 ms frame), sample budget 1 ms.
 
+- **Perf spike passed in game (2026-12-07, Borderless):** baseline 13.9 ms/frame, about 0.57 ms per active police
+  car (r2 0.60, noisy), 8 cars measured, recommended unit cap 6 for a 4 ms budget. Pool placement error <0.1 mm
+  over 9 placements (M0: 58-126 m). Driver follow mode drives straight into barriers (no obstacle handling yet).
 - **Driver fixes from the in-game Run 5 (branch `m1/follow-trail`, unit-tested only):** follow now tracks the
   target's trail (it aborted on "lateral" ~5 s in, the target frame swings sideways by gap x turn angle in curves);
   pool cars send the size measured at spawn (the spawn box stays where the car spawned, so parked cars sent
@@ -40,6 +43,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Driver has no stuck detection: in the first run a follow-mode car got stuck behind a barrier and kept pushing.
+  Needed (M2): no progress for a few seconds while commanded to move -> reverse/re-route, else abort and report.
+- Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.
 - Every vehicle spawn logs `Camera switched to "orbit"`; check in game that the player's camera/vehicle focus is
   not moved by pool spawns. Renderer logs "bindless material cbv array exhausted (8192 slots)" with many cars
   (also seen in sessions without the mod's pool; watch it if hangs repeat).
