@@ -212,11 +212,23 @@ function M.install(opts)
   }
   -- Flat ground at engine.groundZ; optional walls: engine.walls = { {x1,y1,x2,y2} } block horizontal rays.
   _G.castRayStatic = function(origin, dir, maxDist)
+    local best = maxDist
     if dir.z < -1e-6 then
       local t = (origin.z - engine.groundZ) / -dir.z
-      if t >= 0 and t <= maxDist then return t end
+      if t >= 0 and t <= best then best = t end
     end
-    return maxDist
+    -- Walls: 2D segments of unlimited height. Hit distance along the (3D unit) ray.
+    for _, w in ipairs(engine.walls or {}) do
+      local ex, ey = w[3] - w[1], w[4] - w[2]
+      local den = dir.x * ey - dir.y * ex
+      if math.abs(den) > 1e-9 then
+        local ox, oy = w[1] - origin.x, w[2] - origin.y
+        local t = (ox * ey - oy * ex) / den
+        local u = (ox * dir.y - oy * dir.x) / den
+        if t >= 0 and t < best and u >= 0 and u <= 1 then best = t end
+      end
+    end
+    return best
   end
   _G.core_camera = {
     getPosition = function() return engine.camera.pos end,

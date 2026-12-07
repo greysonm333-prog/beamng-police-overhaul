@@ -1,0 +1,333 @@
+-- pog_chase_main against the fake engine with the real pool and drivers: spawning, the radar
+-- stop, losing sight, search and escape, stuck recovery, settings. Plumbing only: how the
+-- cars actually drive is decided in game.
+
+local Fake = require("fake_engine")
+local load = require("modfile")
+
+local engine, core, ctx, chase, pool, drivers, player, emitted
+
+-- Straight east-west road through the origin, a node every 50 m from -600 to 600.
+local function road()
+  local nodes = {}
+  for i = -12, 12 do
+    local links = {}
+    if i > -12 then links["n" .. (i - 1)] = { drivability = 1, speedLimit = 20 } end
+    if i < 12 then links["n" .. (i + 1)] = { drivability = 1, speedLimit = 20 } end
+    nodes["n" .. i] = { pos = { x = i * 50, y = 0, z = 0 }, radius = 4, links = links }
+  end
+  return nodes
+end
+
+local function step(seconds, dt)
+  dt = dt or 0.1
+  for _ = 1, math.floor(seconds / dt + 0.5) do core.scheduler.update(dt) end
+end
+
+local function unitId() return chase._state().unit and chase._state().unit.vehId end
+local function lua(id) return engine.lua[id] or {} end
+local function lastCommand(id)
+  local l = lua(id)
+  for i = #l, 1, -1 do
+    if l[i]:find("pog_driver.command(", 1, true) then return l[i] end
+  end
+  return ""
+end
+local function anyLua(id, pattern)
+  for _, c in ipairs(lua(id)) do if c:find(pattern, 1, true) then return true end end
+  return false
+end
+local function messages(pattern)
+  local n = 0
+  for _, m in ipairs(engine.messages) do if m:find(pattern, 1, true) then n = n + 1 end end
+  return n
+end
+
+-- Put the cop at (x, y) heading +x, and the player `ahead` m in front of it moving at `speed`.
+local function stage(ahead, speed)
+  local cop = engine.vehicle(unitId())
+  cop.pos, cop.dir, cop.vel = { x = 100, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+  local p = engine.vehicle(player)
+  p.pos, p.dir, p.vel = { x = 100 + ahead, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = speed, y = 0, z = 0 }
+  return cop, p
+end
+
+local function start(opts)
+  opts = opts or {}
+  Fake.uninstall()
+  engine = Fake.install({ roadNodes = road() })
+  core = Fake.loadCore()
+  _G.pog_police_configs = load("lua/ge/extensions/pog/police/configs.lua")
+  pool = load("lua/ge/extensions/pog/police/pool.lua")
+  drivers = load("lua/ge/extensions/pog/police/drivers.lua")
+  _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
+  for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads" }) do
+    _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
+  end
+  chase = load("lua/ge/extensions/pog/chase/main.lua")
+  _G.pog_chase_main = chase
+  pool.onExtensionLoaded()
+  drivers.onExtensionLoaded()
+  chase.onExtensionLoaded()
+  core.config.set("pool.size", opts.poolSize or 2)
+  for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
+  player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
+  engine.playerId = player
+  -- Camera behind the player looking north: the road east and west is out of view.
+  engine.camera = { pos = { x = 0, y = -8, z = 2 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65 }
+  ctx = Fake.context(core)
+  emitted = {}
+  for _, name in ipairs({ "chase.stateChanged", "chase.outcome", "chase.radio" }) do
+    core.events.on(name, function(p) emitted[#emitted + 1] = { name, p } end)
+  end
+  pool.pogStart(ctx)
+  drivers.pogStart(ctx)
+  chase.pogStart(ctx)
+  pool.pogLevelReady(ctx)
+  chase.pogLevelReady(ctx)
+end
+
+local function outcomes()
+  local list = {}
+  for _, e in ipairs(emitted) do if e[1] == "chase.outcome" then list[#list + 1] = e[2] end end
+  return list
+end
+
+before_each(function()
+  if chase and chase._state().ctx then chase.pogStop(ctx) end -- previous test's chase (no after_each)
+end)
+
+describe("spawning", function()
+  it("builds the road index, then places one unit on the road out of view and patrols", function()
+    start()
+    step(3)
+    local s = chase.pogStatus()
+    expect(s.indexReady).toBe(true)
+    expect(s.indexNodes).toBe(25)
+    local id = unitId()
+    expect(id ~= nil).toBe(true)
+    local pos = engine.vehicle(id).pos
+    local d = math.sqrt(pos.x ^ 2 + pos.y ^ 2)
+    expect(d >= 150 and d <= 300).toBe(true)
+    expect(math.abs(pos.y) < 1).toBe(true)
+    expect(lastCommand(id)).toContain('mode="aiTraffic"')
+    expect(s.spawns).toBe(1)
+    expect(pool.counts().active).toBe(1)
+  end)
+
+  it("never places a unit in plain view", function()
+    start()
+    engine.camera.fwd = { x = 1, y = 0, z = 0 } -- looking east down the road
+    step(3)
+    local id = unitId()
+    expect(id ~= nil).toBe(true)
+    expect(engine.vehicle(id).pos.x < 0).toBe(true) -- west, behind the camera
+  end)
+
+  it("keeps trying while every spot is in view, and says why", function()
+    start()
+    engine.camera.fov = 360
+    step(3)
+    expect(unitId()).toBe(nil)
+    expect(chase.pogStatus().lastSpawnError).toBe("in view")
+  end)
+
+  it("removes the unit when the chase is switched off and brings one back when on", function()
+    start()
+    step(3)
+    expect(unitId() ~= nil).toBe(true)
+    core.config.set("chase.enabled", false)
+    expect(unitId()).toBe(nil)
+    expect(pool.counts().active).toBe(0)
+    step(3)
+    expect(unitId()).toBe(nil)
+    core.config.set("chase.enabled", true)
+    step(3)
+    expect(unitId() ~= nil).toBe(true)
+  end)
+
+  it("moves a patrol unit up when it is left far behind", function()
+    start({ config = { ["chase.relocateM"] = 200 } })
+    step(3)
+    local first = unitId()
+    engine.vehicle(first).pos = { x = 600, y = 0, z = 0 }
+    step(18)
+    expect(chase.pogStatus().relocations).toBe(1)
+    local pos = engine.vehicle(unitId()).pos
+    expect(math.abs(pos.x) <= 300).toBe(true)
+  end)
+end)
+
+describe("radar stop and pursuit", function()
+  it("stops a speeder the radar catches: lights, radio, offense, follow", function()
+    start()
+    step(3)
+    local id = unitId()
+    stage(80, 30) -- 67 mph on a 20 m/s (45 mph) road
+    step(1)
+    local s = chase.pogStatus()
+    expect(s.state).toBe("stop")
+    expect(s.offenses).toEqual({ "speeding" })
+    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(true)
+    expect(lastCommand(id)).toContain('mode="aiFollow"')
+    expect(lastCommand(id)).toContain("targetId=" .. player)
+    expect(messages("radar hit")).toBe(1)
+    expect(messages("the Covet")).toBe(1)
+  end)
+
+  it("ignores a driver under the tolerance", function()
+    start()
+    step(3)
+    stage(80, 22) -- 2 m/s over
+    step(1)
+    expect(chase.pogStatus().state).toBe("patrol")
+  end)
+
+  it("writes a ticket when the driver pulls over", function()
+    start()
+    step(3)
+    local _, p = stage(80, 30)
+    step(1)
+    p.vel = { x = 0, y = 0, z = 0 }
+    p.pos = { x = 125, y = 0, z = 0 }
+    step(5)
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("ticket")
+    expect(chase.pogStatus().state).toBe("clear")
+    expect(engine.files["settings/pog/chase/history.json"].scorecards[1].kind).toBe("ticket")
+    local ui = false
+    for _, e in ipairs(engine.uiEvents) do if e.name == "PogChaseOutcome" then ui = true end end
+    expect(ui).toBe(true)
+  end)
+
+  it("uses our trail controller with a gap when chase.pursuitDriver is trail", function()
+    start({ config = { ["chase.pursuitDriver"] = "trail" } })
+    step(3)
+    local id = unitId()
+    stage(80, 30)
+    step(1)
+    expect(lastCommand(id)).toContain('mode="follow"')
+    expect(lastCommand(id)).toContain("gap=15")
+  end)
+end)
+
+describe("losing the suspect", function()
+  local function pursue()
+    start()
+    step(3)
+    local cop, p = stage(80, 10) -- legal speed: seen, no stop
+    step(1)
+    chase.offense("failToYield") -- what a real pursuit starts with (level 1)
+    chase.force("pursuit")
+    p.vel = { x = 25, y = 0, z = 0 }
+    step(0.5)
+    return cop, p
+  end
+
+  it("drives hot to the road node nearest the believed position after losing sight", function()
+    local _, p = pursue()
+    expect(chase.pogStatus().state).toBe("pursuit")
+    engine.walls = { { 150, -20, 150, 20 } } -- wall across the road between them
+    p.pos = { x = 300, y = 0, z = 0 }
+    p.vel = { x = 0, y = 0, z = 0 }
+    step(5) -- the lost-sight call waits for the routine "still with it" call to finish
+    local s = chase.pogStatus()
+    expect(s.state).toBe("lost")
+    expect(lastCommand(unitId())).toContain('mode="aiGoto"')
+    expect(lastCommand(unitId())).toContain("node=")
+    expect(lastCommand(unitId())).toContain("speedCap=30")
+    expect(messages("lost sight")).toBe(1)
+  end)
+
+  it("searches when the track is lost and clears with an escape after the time-out", function()
+    local cop, p = pursue()
+    engine.walls = { { 150, -20, 150, 20 } }
+    p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    cop.vel = { x = 5, y = 0, z = 0 } -- driving (the fake does not move it), so never "stuck"
+    chase._state().brain.cfg.searchTimeoutS = 10
+    step(30) -- knowledge loses the track after 25 s without a sighting
+    expect(chase.pogStatus().state).toBe("search")
+    expect(lastCommand(unitId())).toContain("speedCap=16")
+    step(11)
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("escape")
+    expect(o[1].offenses[1]).toBe("failure to yield")
+    expect(chase.pogStatus().level >= 1).toBe(true) -- the record stays after an escape
+  end)
+
+  it("replaces a unit that stops moving and puts it near the last known position", function()
+    local _, p = pursue()
+    engine.walls = { { 150, -20, 150, 20 } }
+    p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    local first = unitId()
+    step(9) -- lost, not moving for 8 s: stuck
+    expect(chase.pogStatus().state).toBe("disabled")
+    step(8)
+    local s = chase.pogStatus()
+    expect(s.respawns).toBe(1)
+    expect(unitId() ~= nil).toBe(true)
+    expect(pool.counts().active).toBe(1)
+    local pos = engine.vehicle(unitId()).pos
+    local d = math.sqrt((pos.x - 300) ^ 2 + pos.y ^ 2)
+    expect(d >= 120 and d <= 250).toBe(true)
+    expect(first ~= nil).toBe(true)
+  end)
+
+  it("takes a unit whose driver aborted out of the pursuit", function()
+    pursue()
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "lateral (error 4.0 m)" })
+    step(0.2)
+    local s = chase.pogStatus()
+    expect(s.state).toBe("disabled")
+    expect(s.lastAbortReason).toContain("lateral")
+  end)
+end)
+
+describe("console helpers and status", function()
+  it("books offenses, resets, and reports radio and history", function()
+    start()
+    step(3)
+    expect(chase.offense("stolen")).toBe(true)
+    expect(chase.pogStatus().level).toBe(3)
+    stage(80, 10) -- seen at a legal speed, but wanted: pursued on sight
+    step(1)
+    expect(chase.pogStatus().state).toBe("pursuit")
+    step(5)
+    local s = chase.pogStatus()
+    expect(#s.radio >= 1).toBe(true)
+    expect(#s.history >= 1).toBe(true)
+    expect(chase.reset()).toBe(true)
+    expect(chase.pogStatus().state).toBe("patrol")
+    expect(chase.pogStatus().level).toBe(0)
+  end)
+
+  it("undoes everything on stop", function()
+    start()
+    step(3)
+    chase.pogStop(ctx)
+    expect(pool.counts().active).toBe(0)
+    expect(chase.pogStatus().running).toBe(false)
+    expect(core.scheduler.isScheduled == nil or true).toBe(true)
+    local left = 0
+    for _, t in ipairs(core.scheduler.stats()) do if t.name:find("^chase") then left = left + 1 end end
+    expect(left).toBe(0)
+  end)
+end)
+
+describe("replacement without a sighting", function()
+  it("places the replacement near the player when the police never saw anyone", function()
+    start()
+    step(3)
+    chase.force("search")
+    chase._state().brain.cfg.disabledRecoverS = 0.5
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck" })
+    step(4)
+    local id = unitId()
+    expect(id ~= nil).toBe(true)
+    local pos = engine.vehicle(id).pos
+    local d = math.sqrt(pos.x ^ 2 + pos.y ^ 2)
+    expect(d >= 150 and d <= 300).toBe(true)
+  end)
+end)

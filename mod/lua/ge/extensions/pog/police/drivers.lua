@@ -3,7 +3,8 @@
 -- Each police car in the world runs pog_driver in its own vehicle VM. This subsystem
 --   * attaches cars as the pool materializes them (event "pool.materialized") and
 --     detaches them when they go back ("pool.dematerialized");
---   * forwards validated commands: idle, stop, follow, holdBeside, matchSpeed, aiTraffic;
+--   * forwards validated commands: idle, stop, follow, holdBeside, matchSpeed, aiTraffic,
+--     aiGoto (vanilla AI to a road node), aiFollow (vanilla AI follows a vehicle); light bar;
 --   * feeds each car its target's pose at drivers.poseHz (30 Hz in M0), skipping
 --     implausible readings (M0 bug 5) and estimating the target's yaw rate;
 --   * collects 5 Hz telemetry (pog_driver calls onTelemetry) for status and the overlay;
@@ -32,7 +33,9 @@ M.SETTINGS = {
     description = "Side clearance when holding beside a car, m (offset = half widths + this)." },
 }
 
-M.MODES = { idle = false, stop = false, aiTraffic = false, follow = true, holdBeside = true, matchSpeed = true }
+-- true: the mode needs the target's pose fed at drivers.poseHz.
+M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false,
+  follow = true, holdBeside = true, matchSpeed = true }
 
 local POSE_BUDGET_MS = 1.0
 local SAFETY_HZ = 2
@@ -74,7 +77,7 @@ local function send(unit)
   state.cmdSeq = state.cmdSeq + 1
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
-    cmdSeq = state.cmdSeq })
+    node = c.node, targetId = c.targetId, cmdSeq = state.cmdSeq })
 end
 
 --- Target pose packed for pog_driver.setTarget, or nil if unreadable/implausible.
@@ -171,6 +174,17 @@ function M.attach(vehId)
   return true
 end
 
+--- Light bar of an attached car: 0 off, 1 lights, 2 lights and siren. Returns true if sent.
+function M.setLights(vehId, n)
+  local unit = state.units[vehId]
+  if not unit or (n ~= 0 and n ~= 1 and n ~= 2) then
+    return false
+  end
+  unit.lights = n
+  call(vehId, "setLights", n)
+  return true
+end
+
 --- Hand a car back (brake, park, stop reporting) and forget it.
 function M.detach(vehId)
   local unit = state.units[vehId]
@@ -193,6 +207,12 @@ function M.command(vehId, cmd)
   if M.MODES[cmd.mode] and not (cmd.targetId and adapter().exists(cmd.targetId)) then
     return false, cmd.mode .. " needs an existing targetId"
   end
+  if cmd.mode == "aiGoto" and (type(cmd.node) ~= "string" or cmd.node == "") then
+    return false, "aiGoto needs a road node name"
+  end
+  if cmd.mode == "aiFollow" and not (cmd.targetId and adapter().exists(cmd.targetId)) then
+    return false, "aiFollow needs an existing targetId"
+  end
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
   end
@@ -210,7 +230,8 @@ function M.command(vehId, cmd)
   end
   local unit = state.units[vehId]
   local changed = unit.cmd.mode ~= cmd.mode
-  unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap }
+  unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
+    node = cmd.node, targetId = cmd.mode == "aiFollow" and cmd.targetId or nil }
   if unit.targetId ~= cmd.targetId then
     unit.track, unit.yawRate = nil, 0
   end

@@ -87,6 +87,7 @@ function M.draw(dt)
   end
   local drivers = status("pog_police_drivers")
   local units = drivers and drivers.units or {}
+  local chase = status("pog_chase_main")
   local a = adapter()
   local drawn = 0
   for _, slot in ipairs(pool.slots) do
@@ -96,7 +97,12 @@ function M.draw(dt)
         local top = { x = pos.x, y = pos.y, z = pos.z + MARKER_HEIGHT_M }
         a.drawSphere(top, MARKER_RADIUS_M, STATE_COLOURS[slot.state] or STATE_COLOURS.failed)
         local unit = units[slot.vehId]
-        a.drawText({ x = top.x, y = top.y, z = top.z + 0.5 }, label(slot, unit), TEXT_COLOUR)
+        local text = label(slot, unit)
+        if chase and chase.unitVehId == slot.vehId then
+          text = string.format("%s | %s %s, level %d, %s", text, tostring(chase.callsign), tostring(chase.state),
+            chase.level or 0, chase.seen and "eyes on" or ("picture " .. tostring(chase.picture)))
+        end
+        a.drawText({ x = top.x, y = top.y, z = top.z + 0.5 }, text, TEXT_COLOUR)
         local target = unit and unit.targetId and a.position(unit.targetId)
         if target then
           a.drawLine(top, { x = target.x, y = target.y, z = target.z + MARKER_HEIGHT_M }, LINE_COLOUR)

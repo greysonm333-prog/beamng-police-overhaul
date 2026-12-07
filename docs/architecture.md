@@ -72,6 +72,11 @@ it is not started.
 | `drivers.modeChanged` | `{vehId, mode}` |
 | `drivers.aborted` | `{vehId, reason}` |
 | `dragy.runFinished` | the timeslip (see `pog_dragy_meter`) |
+| `chase.stateChanged` | `{from, to, why, callsign}` |
+| `chase.radio` | `{speaker, text, priority, t, duration}` |
+| `chase.outcome` | scorecard `{kind, reason, callsign, durationS, topSpeedMph, offenses, points, level, at}` |
+
+UI events from the chase (M2): `PogChase` (2 Hz state), `PogRadio` (each transmission), `PogChaseOutcome`.
 
 ## UI
 
