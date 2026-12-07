@@ -429,9 +429,9 @@ local function maintainUnit(playerPose)
   end
   if not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
-    local respawn = state.brain.state ~= "patrol" and state.brain.state ~= "clear"
     local est = K().estimate(state.track, t)
-    local center = respawn and (est.lastPos or est.pos) or playerPose.pos
+    local respawn = state.brain.state ~= "patrol" and state.brain.state ~= "clear" and (est.lastPos or est.pos) ~= nil
+    local center = respawn and (est.lastPos or est.pos) or playerPose.pos -- no sighting yet: near the player
     if respawn then
       spawnNear(center, RESPAWN_MIN_M, RESPAWN_MAX_M, "respawn")
     else
@@ -533,8 +533,7 @@ local function tick(dt)
     finishEpisode(out.outcome)
   end
   if out.respawn then
-    state.respawns = state.respawns -- counted when the new car arrives
-    releaseUnit()
+    releaseUnit() -- the replacement is counted when it arrives
     return
   end
   applyDriver(out.driver, up)
