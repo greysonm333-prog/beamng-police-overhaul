@@ -515,6 +515,45 @@ describe("modes (closed loop)", function()
     expect(rms(steady, "gapError") < 0.3).toBe(true)
   end)
 
+  -- First in-game run: follow aborted on "lateral" 4 s into a curve, because the target
+  -- frame swings sideways by gap * turn angle. Follow now drives the target's trail.
+  it("follow drives the target's path through a 90 degree city turn", function()
+    local v = 9.0
+    local turnRate = v / 25 -- 25 m radius, left
+    local turnEnd = 6 + (math.pi / 2) / turnRate
+    local _, log, _, target = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, v), police = carWithFront(POLICE, -TARGET.length - 25, 0, 0, v),
+      targetScript = function(t) return v, (t > 6 and t < turnEnd) and turnRate or 0 end,
+      plan = { { { mode = "follow", gap = 12 }, 30 } } })
+    expect(log[#log].out.aborted).toBe(false)
+    local worst = 0
+    for _, row in ipairs(log) do
+      worst = math.max(worst, math.abs(row.out.lateralError or 0))
+    end
+    expect(worst < 1.0).toBe(true)
+    expect(C.wrapAngle(target.h - math.pi / 2)).toBeNear(0, 0.01)
+    local last = log[#log].out
+    expect(last.gapError).toBeNear(0, 0.3)
+    expect(last.lateralError).toBeNear(0, 0.1)
+  end)
+
+  it("follow takes an S-bend and a right turn without aborting", function()
+    local v = 11.0
+    local function script(t)
+      if t > 4 and t < 7 then return v, 0.25 end
+      if t > 7 and t < 10 then return v, -0.25 end
+      if t > 13 and t < 18 then return v, -0.3 end
+      return v, 0
+    end
+    local _, log = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, v), police = carWithFront(POLICE, -TARGET.length - 14, 0.5, 0, v),
+      targetScript = script, plan = { { { mode = "follow", gap = 12 }, 28 } } })
+    expect(log[#log].out.aborted).toBe(false)
+    local steady = rows(log, "follow", 0.25)
+    expect(rms(steady, "lateralError") < 0.4).toBe(true)
+    expect(minGap(log) > 0.2).toBe(true)
+  end)
+
   it("holdBeside holds its slot on a curve, on the inside and the outside", function()
     for _, side in ipairs({ "left", "right" }) do
       local ctl, log = simulate({ known = -1,
@@ -608,8 +647,11 @@ describe("transitions (closed loop)", function()
         expect(math.abs(pb - pa) <= cfg.pedalSlewRate * SIM_DT + cfg.brakeDeadband + eps).toBe(true)
       end
       if a.sDes and b.sDes then
-        expect(math.abs(b.sDes - a.sDes) <= cfg.longitudinalSlewRate * SIM_DT + eps).toBe(true)
-        expect(math.abs(b.yDes - a.yDes) <= cfg.lateralSlewRate * SIM_DT + eps).toBe(true)
+        -- Switching into or out of follow re-expresses the setpoints in the trail frame,
+        -- which agrees with the target frame to within millimetres here.
+        local frameEps = 1e-3
+        expect(math.abs(b.sDes - a.sDes) <= cfg.longitudinalSlewRate * SIM_DT + frameEps).toBe(true)
+        expect(math.abs(b.yDes - a.yDes) <= cfg.lateralSlewRate * SIM_DT + frameEps).toBe(true)
       end
     end
   end)
@@ -700,6 +742,7 @@ describe("safety", function()
     expect(ctl.aborted).toBe(false)
     for _ = 1, 4 do C.update(ctl, inputAt(13, 6), 0.25) end
     expect(ctl.abortReason).toBe("lateral")
+    expect(type(ctl.abortDetail.err)).toBe("number")
   end)
 
   it("aborts on contact", function()
@@ -765,5 +808,53 @@ describe("release and teleports", function()
     local out = C.update(ctl, inp, 0.02)
     expect(out.sDes).toBeNear(-40, 0.1)
     expect(out.yDes).toBeNear(3, 0.05)
+  end)
+end)
+
+describe("follow trail", function()
+  it("stores points at the spacing and always ends at the newest sample", function()
+    local tr = C.newTrail()
+    for i = 0, 50 do C.trailPush(tr, i * 0.25, 0, 1.0, 250) end
+    expect(tr.x[tr.n]).toBeNear(12.5, 1e-9)
+    expect(tr.arc[tr.n]).toBeNear(12.5, 1e-9)
+    expect(tr.n).toBe(14) -- 0, 1, ..., 12 and the newest 12.5
+  end)
+
+  it("drops points far behind the target", function()
+    local tr = C.newTrail()
+    for i = 0, 600 do C.trailPush(tr, i, 0, 1.0, 100) end
+    expect(tr.arc[tr.n] - tr.arc[1] <= 100 + 16 + 1e-9).toBe(true)
+    expect(tr.x[tr.n]).toBe(600)
+  end)
+
+  it("projects a point: arc behind the target, side, heading", function()
+    local tr = C.newTrail()
+    for i = 0, 20 do C.trailPush(tr, i, 0, 1.0, 250) end
+    local p = C.trailProject(tr, 5, 1.5, 3)
+    expect(p.s).toBeNear(-15, 1e-9)
+    expect(p.y).toBeNear(1.5, 1e-9)
+    expect(p.fx).toBeNear(1, 1e-9)
+    local behind = C.trailProject(tr, -10, -2, 3) -- before the first point: extended backwards
+    expect(behind.s).toBeNear(-30, 1e-9)
+    expect(behind.y).toBeNear(-2, 1e-9)
+  end)
+
+  it("measures the curvature of a circle", function()
+    local tr, r = C.newTrail(), 30
+    for i = 0, 60 do
+      local a = i / r
+      C.trailPush(tr, r * math.sin(a), r - r * math.cos(a), 1.0, 250) -- left turn from the origin
+    end
+    local a = 30 / r
+    local p = C.trailProject(tr, r * math.sin(a), r - r * math.cos(a), 3)
+    expect(p.curvature).toBeNear(1 / r, 0.002)
+    expect(p.y).toBeNear(0, 0.01)
+  end)
+
+  it("returns nil until the trail has a segment", function()
+    local tr = C.newTrail()
+    expect(C.trailProject(tr, 0, 0, 3)).toBe(nil)
+    C.trailPush(tr, 0, 0, 1.0, 250)
+    expect(C.trailProject(tr, 0, 0, 3)).toBe(nil)
   end)
 end)

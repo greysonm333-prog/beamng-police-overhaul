@@ -295,6 +295,11 @@ local function sendTelemetry()
   if ctl then
     t.mode, t.probe, t.steerSign = ctl.mode, ctl.probe.state, ctl.inputForLeft
     t.aborted, t.abortReason, t.parked = ctl.aborted, ctl.abortReason, ctl.parked
+    local d = ctl.abortDetail -- numbers only: encode() drops free text
+    if d then
+      t.abortErr, t.abortS, t.abortY, t.abortHeadingDeg = d.err, d.s, d.y, d.headingDeg
+      t.abortSpeed, t.abortTrail = d.speed, d.trail
+    end
   end
   if lastOut then
     t.gapError, t.lateralError, t.stale = lastOut.gapError, lastOut.lateralError, lastOut.stale

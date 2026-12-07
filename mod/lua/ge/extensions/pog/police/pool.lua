@@ -285,6 +285,13 @@ function M.dematerialize(slotOrVeh)
   return true
 end
 
+--- Size of a pool car, measured right after it spawned: { length, width, height, front, rear }
+-- (front/rear: m from the vehicle position to each bumper), or nil for other cars.
+function M.dimsOf(id)
+  local slot = state.byVeh[id]
+  return slot and slot.dims or nil
+end
+
 function M.isPoolVehicle(id)
   return state.byVeh[id] ~= nil
 end

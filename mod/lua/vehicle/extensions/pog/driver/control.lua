@@ -13,7 +13,13 @@
 --     target's heading (+ forward), `y` to its left (+ left). All position goals and
 --     errors are expressed in it.
 --   * The police reference point is the centre of its own FRONT bumper.
---       follow      goal (s, y) = (-gap, 0): front bumper `gap` metres behind the rear bumper
+--       follow      goal (s, y) = (-gap, 0): front bumper `gap` metres behind the rear bumper,
+--                   measured in the TRAIL FRAME instead (see below)
+--   * TRAIL FRAME (follow only): the target's recent rear-bumper path (a breadcrumb trail).
+--     `s` is the arc length along that trail relative to the target's rear bumper (- = behind),
+--     `y` the offset to the left of the trail. A car following the trail takes every curve
+--     and lane change where the target did. (The target frame swings sideways by gap * turn
+--     angle in a curve: the first in-game run aborted follow on "lateral" after 4 s.)
 --       holdBeside  goal (s, y) = (along, side * offset), offset = tw/2 + ow/2 + lateralGap
 --   * gapError = sGoal - s (+ = police must move forward); lateralError = yGoal - y
 --     (+ = police must move left).
@@ -54,6 +60,11 @@ M.DEFAULTS = {
   lateralGap = 0.5,             -- m, side-to-side clearance in holdBeside (GE setting drivers.lateralGap)
   longClearance = 2.0,          -- m, bumper clearance kept while a setpoint passes the target's lane
   pathTolerance = 0.15,         -- m, how far the car may lag its setpoint before a path step proceeds
+
+  -- follow trail (breadcrumbs of the target's rear bumper)
+  trailSpacing = 1.0,           -- m between stored trail points
+  trailLength = 250.0,          -- m of trail kept behind the target
+  trailCurvatureSpan = 3,       -- segments on each side used to estimate the trail's curvature
 
   -- setpoint and output rate limits (no steps on mode changes)
   lateralSlewRate = 1.0,        -- m/s, lateral setpoint speed (M0)
@@ -427,6 +438,114 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
 end
 
 ---------------------------------------------------------------------------
+-- follow trail
+---------------------------------------------------------------------------
+
+--- An empty trail. Points are { x, y } with cumulative arc length `arc[i]` (m).
+function M.newTrail()
+  return { x = {}, y = {}, arc = {}, n = 0 }
+end
+
+--- Append the target's rear bumper position if it moved at least `spacing` metres from the
+-- last stored point, and drop points more than `maxLength` metres of arc behind the newest.
+-- The newest point is always the latest sample (moved in place until spacing is reached),
+-- so the trail ends exactly at the target. Returns the trail.
+function M.trailPush(trail, x, y, spacing, maxLength)
+  local n = trail.n
+  if n == 0 then
+    trail.x[1], trail.y[1], trail.arc[1], trail.n = x, y, 0, 1
+    trail.fixed = 1
+    return trail
+  end
+  -- trail.fixed: index of the last point that is at least `spacing` from its predecessor.
+  local fx, fy = trail.x[trail.fixed], trail.y[trail.fixed]
+  local d = math.sqrt((x - fx) ^ 2 + (y - fy) ^ 2)
+  local i = trail.fixed + 1
+  trail.x[i], trail.y[i], trail.arc[i] = x, y, trail.arc[trail.fixed] + d
+  for k = i + 1, n do
+    trail.x[k], trail.y[k], trail.arc[k] = nil, nil, nil
+  end
+  trail.n = i
+  if d >= spacing then
+    trail.fixed = i
+  end
+  -- Drop old points in chunks (keeps at least two points).
+  local newest = trail.arc[trail.n]
+  local drop = 0
+  while drop + 2 < trail.n and newest - trail.arc[drop + 2] > maxLength do
+    drop = drop + 1
+  end
+  if drop >= 16 then
+    local nx, ny, na = {}, {}, {}
+    for k = drop + 1, trail.n do
+      nx[k - drop], ny[k - drop], na[k - drop] = trail.x[k], trail.y[k], trail.arc[k]
+    end
+    trail.x, trail.y, trail.arc = nx, ny, na
+    trail.n, trail.fixed = trail.n - drop, trail.fixed - drop
+  end
+  return trail
+end
+
+-- Unit heading of segment i (points i -> i+1), or nil if it has no length.
+local function segmentDir(trail, i)
+  local dx, dy = trail.x[i + 1] - trail.x[i], trail.y[i + 1] - trail.y[i]
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 1e-6 then
+    return nil
+  end
+  return dx / len, dy / len, len
+end
+
+--- Where a point is relative to the trail. Returns nil if the trail has no usable segment,
+-- else a table { s, y, fx, fy, curvature }:
+--   s          arc position relative to the trail's END (the target's rear bumper; - = behind).
+--              Before the first point the first segment is extended backwards, after the
+--              last point the last segment is extended forwards.
+--   y          signed offset, + = left of the trail
+--   fx, fy     trail heading at the projection
+--   curvature  1/m, + = turning left, averaged over `span` segments on each side
+function M.trailProject(trail, px, py, span)
+  local n = trail.n
+  if n < 2 then
+    return nil
+  end
+  local best, bestD2, bestT
+  for i = 1, n - 1 do
+    local fx, fy, len = segmentDir(trail, i)
+    if fx then
+      local t = (px - trail.x[i]) * fx + (py - trail.y[i]) * fy
+      local tc = M.clamp(t, 0, len)
+      if (i == 1 and t < 0) or (i == n - 1 and t > len) then
+        tc = t -- extend the first segment backwards and the last one forwards
+      end
+      local cx, cy = trail.x[i] + fx * tc, trail.y[i] + fy * tc
+      local d2 = (px - cx) ^ 2 + (py - cy) ^ 2
+      if not bestD2 or d2 < bestD2 then
+        best, bestD2, bestT = i, d2, tc
+      end
+    end
+  end
+  if not best then
+    return nil
+  end
+  local fx, fy = segmentDir(trail, best)
+  local y = fx * (py - trail.y[best]) - fy * (px - trail.x[best])
+  local s = trail.arc[best] + bestT - trail.arc[n]
+  -- Curvature: heading change across the neighbouring segments over their arc length.
+  local lo, hi = math.max(1, best - span), math.min(n - 1, best + span)
+  local curvature = 0
+  if hi > lo then
+    local lx, ly = segmentDir(trail, lo)
+    local hx, hy = segmentDir(trail, hi)
+    local arcSpan = (trail.arc[hi] + trail.arc[hi + 1]) / 2 - (trail.arc[lo] + trail.arc[lo + 1]) / 2
+    if lx and hx and arcSpan > 1e-3 then
+      curvature = M.wrapAngle(M.heading(hx, hy) - M.heading(lx, ly)) / arcSpan
+    end
+  end
+  return { s = s, y = y, fx = fx, fy = fy, curvature = curvature }
+end
+
+---------------------------------------------------------------------------
 -- modes
 ---------------------------------------------------------------------------
 
@@ -523,7 +642,8 @@ function M.new(overrides)
     mode = "idle",
     cmd = { mode = "idle" },
     modeTime = 0,
-    sDes = nil, yDes = nil,       -- slewed setpoints in the target frame (nil = latch on next step)
+    sDes = nil, yDes = nil,       -- slewed setpoints in the target (or trail) frame (nil = latch on next step)
+    trail = M.newTrail(),         -- follow: the target's rear-bumper breadcrumbs
     relCmd = 0,                   -- slewed relative speed demand (m/s)
     leftCmd = 0,                  -- rate-limited steering demand (+1 = full left)
     pedal = 0,                    -- rate-limited pedal (+ throttle, - brake)
@@ -604,10 +724,20 @@ function M.setMode(ctl, cmd)
   end
   local prevSpec = M.MODES[ctl.mode]
   local spec = M.MODES[norm.mode]
+  local wasFollow = ctl.mode == "follow"
   ctl.cmd = norm
   ctl.mode = norm.mode
   ctl.modeTime = 0
-  ctl.aborted, ctl.abortReason = false, nil
+  if (norm.mode == "follow") ~= wasFollow and ctl.sDes ~= nil then
+    -- The trail frame differs from the target frame: re-latch the setpoints in the new frame,
+    -- keeping the same offset from the car (so the demand does not step).
+    ctl.relatch = ctl.lastOffsetS and { s = ctl.lastOffsetS, y = ctl.lastOffsetY }
+    ctl.sDes, ctl.yDes = nil, nil
+  end
+  if norm.mode == "follow" and not wasFollow then
+    ctl.trail = M.newTrail()
+  end
+  ctl.aborted, ctl.abortReason, ctl.abortDetail = false, nil, nil
   ctl.staleTime, ctl.overspeedTime, ctl.lateralTime = 0, 0, 0
   ctl.releasing, ctl.parked = false, false
   ctl.stopHeading = nil
@@ -649,8 +779,8 @@ function M.onTeleport(ctl)
   resetLoops(ctl)
 end
 
-local function abort(ctl, reason)
-  ctl.aborted, ctl.abortReason = true, reason
+local function abort(ctl, reason, detail)
+  ctl.aborted, ctl.abortReason, ctl.abortDetail = true, reason, detail
   ctl.mode = "stop"
   ctl.cmd = { mode = "stop" }
   ctl.sDes, ctl.yDes = nil, nil
@@ -668,6 +798,25 @@ local function targetView(t, p)
     relHeading = M.wrapAngle(M.heading(p.fx, p.fy) - M.heading(tfx, tfy)),
     targetAlong = t.vx * tfx + t.vy * tfy,
     policeAlong = p.vx * tfx + p.vy * tfy,
+  }
+end
+
+-- Follow: the police as seen from the target's trail (see TRAIL FRAME). Same fields as
+-- targetView; yawRate is the turn rate the trail asks for at our speed, and `curvature` is
+-- kept for the steering feed-forward. nil until the trail has a usable segment (the first
+-- step of a follow uses the target frame, which agrees with the trail on a straight start).
+local function trailView(ctl, t, p, speed)
+  local proj = M.trailProject(ctl.trail, p.x, p.y, ctl.cfg.trailCurvatureSpan)
+  if not proj then
+    return nil
+  end
+  local tfx, tfy = M.unit(t.fx, t.fy)
+  return {
+    s = proj.s, y = proj.y, length = t.length, width = t.width,
+    yawRate = proj.curvature * speed, curvature = proj.curvature, trail = true,
+    relHeading = M.wrapAngle(M.heading(p.fx, p.fy) - M.heading(proj.fx, proj.fy)),
+    targetAlong = t.vx * tfx + t.vy * tfy,
+    policeAlong = p.vx * proj.fx + p.vy * proj.fy,
   }
 end
 
@@ -830,6 +979,11 @@ function M.update(ctl, inp, dt)
       if bodiesOverlap(cfg, fr, ctl.own) then
         abort(ctl, "contact")
       end
+      if ctl.mode == "follow" then
+        local t = inp.target
+        M.trailPush(ctl.trail, t.rearX, t.rearY, cfg.trailSpacing, cfg.trailLength)
+        fr = trailView(ctl, t, p, speed) or fr
+      end
     end
   end
 
@@ -845,11 +999,14 @@ function M.update(ctl, inp, dt)
   if spec.goal then
     sGoal, yGoal = spec.goal(ctl, fr)
     if ctl.sDes == nil then
-      ctl.sDes, ctl.yDes = fr.s, fr.y
+      local off = ctl.relatch or { s = 0, y = 0 }
+      ctl.sDes, ctl.yDes = fr.s + off.s, fr.y + off.y
+      ctl.relatch = nil
     end
     local sPrev = ctl.sDes
     ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
     sDesRate = (ctl.sDes - sPrev) / dt
+    ctl.lastOffsetS, ctl.lastOffsetY = ctl.sDes - fr.s, ctl.yDes - fr.y
     out.gapError, out.lateralError = sGoal - fr.s, yGoal - fr.y
     out.sDes, out.yDes = ctl.sDes, ctl.yDes
   end
@@ -904,13 +1061,21 @@ function M.update(ctl, inp, dt)
     end
     -- Our rear axle sits at the same fraction of our length as the target's (estimate).
     local lf = (1 - cfg.rearAxleFraction) * ctl.own.length
-    local ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
+    local ff
+    if fr.trail then
+      -- On a curve of curvature k, a car whose front bumper and rear axle both sit on the
+      -- trail points asin(lf * k / 2) behind the trail's heading at the front bumper.
+      ff = -math.asin(M.clamp(lf * fr.curvature / 2, -1, 1))
+    else
+      ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
+    end
     wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff) + cfg.lateralKi * ctl.latI
     -- Safety: lost the lateral position against the slewed setpoint.
     if math.abs(eY) > cfg.lateralAbort then
       ctl.lateralTime = ctl.lateralTime + dt
       if ctl.lateralTime > cfg.lateralAbortHold then
-        abort(ctl, "lateral")
+        abort(ctl, "lateral", { err = eY, s = fr.s, y = fr.y, headingDeg = math.deg(fr.relHeading),
+          speed = speed, trail = fr.trail == true })
         return finish(ctl, brakeStep(ctl, out, speed, heading, dt))
       end
     else

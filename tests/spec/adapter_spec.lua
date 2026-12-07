@@ -58,6 +58,15 @@ describe("vehicles", function()
     expect(adapter.pose(id).speed).toBeNear(5, 1e-9)
   end)
 
+  it("refuses the spawn box once the car has moved away from it", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 } })
+    local veh = engine.vehicle(id)
+    veh.pos = { x = 400, y = 20, z = 0 }
+    local d, why = adapter.dimensions(id)
+    expect(d).toBe(nil)
+    expect(why).toContain("moved")
+  end)
+
   it("reads dimensions from the spawn box", function()
     local id = engine.addVehicle({ dir = { x = 1, y = 0, z = 0 } })
     local d = adapter.dimensions(id)

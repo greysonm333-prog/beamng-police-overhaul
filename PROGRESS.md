@@ -23,6 +23,11 @@
   level ready, so the pool parked next to the player); spike log lines mirror live to beamng.log (a crash lost
   them); Dragy history write moved out of the sample task (22 ms frame), sample budget 1 ms.
 
+- **Driver fixes from the in-game Run 5 (branch `m1/follow-trail`, unit-tested only):** follow now tracks the
+  target's trail (it aborted on "lateral" ~5 s in, the target frame swings sideways by gap x turn angle in curves);
+  pool cars send the size measured at spawn (the spawn box stays where the car spawned, so parked cars sent
+  "badDims"); a lateral abort logs its error numbers in beamng.log.
+
 ## Next
 - Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
 - M2: police brains (state machine), chases, simulated radio.
