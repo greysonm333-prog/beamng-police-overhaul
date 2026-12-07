@@ -173,3 +173,18 @@ describe("abort detail", function()
     expect(found).toContain("error 4.3 m at s -14.2 y 3.1, heading -12 deg, 9.5 m/s, trail")
   end)
 end)
+
+describe("stuck report", function()
+  it("logs where a stuck car is", function()
+    local lines = {}
+    core.log.setSink(function(_, _, msg) lines[#lines + 1] = msg end)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    drivers.onTelemetry(cop, { mode = "stop", aborted = true, abortReason = "stuck", abortErr = 0,
+      abortS = -30, abortY = 0.2, abortSpeed = 0.1 })
+    local found
+    for _, m in ipairs(lines) do
+      if m:find("stopped: stuck", 1, true) then found = m end
+    end
+    expect(found).toContain("stuck (at s -30.0 y 0.2, 0.1 m/s)")
+  end)
+end)

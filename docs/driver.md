@@ -55,10 +55,22 @@ box, read right after the pool spawns the car). Target width comes from `pog_ada
   (25 m/s; M0 validated up to 18 m/s, raised after the run sheet), `drivers.followGap` (10 m),
   `drivers.lateralGap` (0.5 m).
 
+## Follow trail and speed
+
+- Follow keeps a trail of the target's rear bumper (1 m spacing, 250 m). It starts with a smooth Hermite leg
+  from the police car to the target, so a car placed before the target turned still starts on its path.
+- The car's place on the trail is searched only 10 m back to 40 m ahead of where it last was, so a trail
+  that loops back near the car cannot pull the projection onto the wrong part.
+- Speed is capped to `sqrt(5 m/s^2 / curvature)` for the sharpest trail curve from one car length behind to
+  25 m ahead, compared with the car's true speed (not its speed along the trail).
+- Steering lock: 0.9 of full lock up to 6 m/s, blending to the M0 limit 0.5 at 14 m/s (unverified in game).
+
 ## Safety layers
 
 1. **Vehicle:** no target pose for `targetTimeout` (0.5 s) → brake. Stale for `targetLostAbort` (2 s), overspeed
-   for 2 s, lateral error over 4 m for 1 s, or body contact → abort to stop.
+   for 2 s, lateral error over 4 m for 1 s, body contact, or stuck (asking for 3+ m/s with 30%+ throttle while
+   under 1 m/s for 3 s) → abort to stop. Lateral and stuck aborts send their numbers (error, s, y, heading,
+   speed, frame) and GE logs them.
 2. **Vehicle:** garbage speed readings (> 150 m/s, M0 bug 5) are skipped; teleports and resets re-latch the
    controller.
 3. **Vehicle:** a Lua error in the control step releases the pedals and sets the parking brake.

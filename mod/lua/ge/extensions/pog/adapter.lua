@@ -77,9 +77,11 @@ end
 M.xyz = xyz
 
 -- {x,y,z} -> engine vec3 (needed by map.findClosestRoad, castRayStatic, spawning).
+-- Engine constructors (vec3, ColorF, ColorI) may be functions, callable tables, or FFI
+-- ctypes, so anything non-nil is tried with pcall instead of checking for a function.
 local function vec3(p)
   local ctor = global("vec3")
-  if type(ctor) ~= "function" or p == nil then
+  if ctor == nil or p == nil then
     return nil
   end
   local ok, v = pcall(ctor, p.x, p.y, p.z or 0)
@@ -683,8 +685,10 @@ end
 local drawFailures = {}
 
 local function color(c, ctorName)
+  -- In game ColorF/ColorI are not plain functions: the type check made every colour nil, so
+  -- each debugDrawer call failed with "expect userdata, got nil" (first in-game M1 run).
   local ctor = global(ctorName or "ColorF")
-  if type(ctor) ~= "function" then
+  if ctor == nil then
     return nil
   end
   local ok, v
@@ -720,7 +724,11 @@ end
 
 function M.drawText(pos, text, rgba, background)
   local str = global("String")
-  local s = type(str) == "function" and str(text) or text
+  local s = text
+  if str ~= nil then
+    local ok, v = pcall(str, text)
+    s = ok and v or text
+  end
   return draw("drawTextAdvanced", vec3(pos), s, color(rgba), true, false,
     color(background or { 0, 0, 0, 0.6 }, "ColorI"))
 end
