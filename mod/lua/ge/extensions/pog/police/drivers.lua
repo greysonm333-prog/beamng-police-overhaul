@@ -256,6 +256,12 @@ function M.onTelemetry(vehId, t)
   end
   local wasAborted = unit.telemetry and unit.telemetry.aborted
   unit.telemetry, unit.telemetryAt = t, now()
+  -- Engine calls in the car run inside pcall; surface each new failure once (a misspelt light bar call
+  -- failed silently through the first two M2 runs).
+  if type(t.lastError) == "string" and t.lastError ~= unit.loggedError then
+    unit.loggedError = t.lastError
+    log().warn("drivers", "car %d reports engine error: %s", vehId, t.lastError)
+  end
   if t.aborted and not wasAborted then
     local reason = tostring(t.abortReason or "vehicle")
     if type(t.abortErr) == "number" and reason == "stuck" then
