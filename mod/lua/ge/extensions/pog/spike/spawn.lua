@@ -338,7 +338,7 @@ local function measureAction(ctx, action, onFirstFrame, done)
         end
       end
       if #after >= S.frames then
-        done(stats.compareWindows(before, after), result)
+        done(stats.compareWindows(before, after, result.callMs), result)
         return false
       end
     end)
