@@ -42,6 +42,11 @@
   toasts + PogRadio; vanilla AI goto/follow driver modes and light bar; stuck watchdog and replacement;
   scorecards in `settings/pog/chase/history.json`. See `docs/chase.md`; run sheet `docs/m2/RUN_SHEET.md`.
 
+- **First M2 in-game run (2026-12-07):** patrol spawn, radar stop, failure to yield, pursuit with lost/regained,
+  arrest after 72 s (level 3) all worked. Bug: a stuck unit was never replaced (no spot out of view near the last
+  known position) and the chase froze in "lost" without a car. Fixed (branch `m2/respawn-fix`): the brain runs
+  blind while no car is on the map, failed placements widen the ring, fall back to the player and are logged.
+
 ## Next
 - Greyson runs `docs/m2/RUN_SHEET.md` (after PR 6 and the M2 PR merge); tune from the log.
 - M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,

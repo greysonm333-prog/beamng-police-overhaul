@@ -65,6 +65,10 @@ local MAX_DT = 0.5                 -- s: a longer gap (pause, hitch) counts as t
 local SPAWN_RETRY_S = 2.0
 local PENDING_TIMEOUT_S = 3.0      -- s for a materialize to report back
 local RESPAWN_MIN_M, RESPAWN_MAX_M = 120, 250 -- m from the last known position after a stuck unit
+local RESPAWN_FALLBACK_FAILS = 4   -- failed respawns near the last known position before trying near the player
+local SPAWN_RING_GROWTH = 0.5      -- each failed try widens the ring by this fraction ...
+local SPAWN_RING_GROWTH_STEPS = 4  -- ... up to this many times (3x)
+local SPAWN_FAIL_LOG_EVERY = 5
 local LIMIT_LOOKUP_S = 0.5         -- s between speed-limit lookups at the player
 local GOTO_MIN_INTERVAL_S = 3.0    -- s between route changes (M0: routing must be rate-limited)
 local GOTO_REACHED_M = 20          -- m: a search waypoint this close is reached
@@ -90,7 +94,7 @@ local state = {
   unit = nil,          -- { vehId, slot, eye, applied, spawnedAt, slowFor, farFor }
   pending = nil,       -- { slot, t, purpose }
   brain = nil, track = nil, heat = nil, channel = nil,
-  playerId = nil, limit = nil, limitAt = -math.huge, lastSpawnTry = -math.huge,
+  playerId = nil, limit = nil, limitAt = -math.huge, lastSpawnTry = -math.huge, spawnFails = 0,
   pendingAbort = nil, lastAbortReason = nil, searchWp = nil,
   episode = nil, scorecards = {}, spawns = 0, respawns = 0, relocations = 0, lastSpawnError = nil,
   lastUi = nil, seen = false, lastLights = nil,
@@ -430,13 +434,28 @@ local function maintainUnit(playerPose)
   if not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
     local est = K().estimate(state.track, t)
-    local respawn = state.brain.state ~= "patrol" and state.brain.state ~= "clear" and (est.lastPos or est.pos) ~= nil
-    local center = respawn and (est.lastPos or est.pos) or playerPose.pos -- no sighting yet: near the player
+    local last = est.lastPos or est.pos
+    -- After a few failures near the last known position (every spot in view, no road), fall back to the player.
+    local chasing = state.brain.state ~= "patrol" and state.brain.state ~= "clear" and last ~= nil
+    local respawn = chasing and state.spawnFails < RESPAWN_FALLBACK_FAILS
+    local tries = (chasing and not respawn) and state.spawnFails - RESPAWN_FALLBACK_FAILS or state.spawnFails
+    local grow = 1 + SPAWN_RING_GROWTH * math.min(tries, SPAWN_RING_GROWTH_STEPS)
+    local ok, purpose
     if respawn then
-      spawnNear(center, RESPAWN_MIN_M, RESPAWN_MAX_M, "respawn")
+      purpose = "respawn"
+      ok = spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose)
     else
-      spawnNear(center, cfg("chase.spawnMinM"), math.max(cfg("chase.spawnMaxM"), cfg("chase.spawnMinM") + 30),
-        state.relocating and "relocate" or "spawn")
+      local minR = cfg("chase.spawnMinM")
+      purpose = (state.relocating and "relocate") or (state.brain.state ~= "patrol" and "respawn") or "spawn"
+      ok = spawnNear(playerPose.pos, minR * grow, math.max(cfg("chase.spawnMaxM"), minR + 30) * grow, purpose)
+    end
+    if ok then
+      state.spawnFails = 0
+    else
+      state.spawnFails = state.spawnFails + 1
+      if state.spawnFails == 1 or state.spawnFails % SPAWN_FAIL_LOG_EVERY == 0 then
+        log().warn("chase", "%s failed %d time(s): %s", purpose, state.spawnFails, tostring(state.lastSpawnError))
+      end
     end
     state.relocating = nil
   end
@@ -463,15 +482,22 @@ local function tick(dt)
   maintainUnit(pp)
   pumpRadio()
   local u = state.unit
-  if not u then
+  local up = u and a.pose(u.vehId)
+  if u and (not up or not up.valid) then
     return
   end
-  local up = a.pose(u.vehId)
-  if not up or not up.valid then
+  -- No car on the map (being replaced): the brain still runs, blind, so a chase moves on to search and
+  -- escape instead of freezing.
+  if not u and (state.brain.state == "patrol" or state.brain.state == "clear") then
     return
   end
   local t = now()
-  local seen, _, dist = P().look(u.eye, dt, up, pp, { ray = ray })
+  local seen, dist = false, nil
+  if u then
+    local why
+    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray })
+    state.lastSightReason = why
+  end
   state.seen = seen
   local limit = speedLimitAt(pp.pos)
   local speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
@@ -495,7 +521,7 @@ local function tick(dt)
     t = t, dt = dt, seen = seen, dist = seen and dist or nil, suspectSpeed = seen and speed or nil,
     suspectDir = R().compass(seen and pp.vel.x or (est.vel and est.vel.x) or 0,
       seen and pp.vel.y or (est.vel and est.vel.y) or 0),
-    est = est, radar = bstate == "patrol" and P().radar(up, pp, { ray = ray }) or nil, limit = limit,
+    est = est, radar = u and bstate == "patrol" and P().radar(up, pp, { ray = ray }) or nil, limit = limit,
     heatLevel = H().level(state.heat), verdict = verdict, driverAbort = abort,
     vehicle = state.vehicleLabel,
   }
@@ -532,8 +558,8 @@ local function tick(dt)
   if out.outcome then
     finishEpisode(out.outcome)
   end
-  if out.respawn then
-    releaseUnit() -- the replacement is counted when it arrives
+  if out.respawn or not u then
+    releaseUnit() -- the replacement is counted when it arrives (no-op while there is no car)
     return
   end
   applyDriver(out.driver, up)
@@ -706,8 +732,8 @@ function M.pogStatus()
   s.indexNodes = state.index and #state.index.list or 0
   s.indexReady = state.index and state.index.done or false
   s.spawns, s.respawns, s.relocations = state.spawns, state.respawns, state.relocations
-  s.lastSpawnError, s.lastAbortReason = state.lastSpawnError, state.lastAbortReason
-  s.speedLimit = state.limit
+  s.lastSpawnError, s.lastAbortReason, s.spawnFails = state.lastSpawnError, state.lastAbortReason, state.spawnFails
+  s.speedLimit, s.sightReason = state.limit, state.lastSightReason
   s.offenses = state.heat and H().offenseLabels(state.heat) or {}
   s.history, s.radio = hist, radioLog
   s.radioDropped = state.channel.dropped
