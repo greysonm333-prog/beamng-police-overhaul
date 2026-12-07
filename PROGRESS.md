@@ -35,6 +35,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Driver has no stuck detection: in the first run a follow-mode car got stuck behind a barrier and kept pushing.
+  Needed (M2): no progress for a few seconds while commanded to move -> reverse/re-route, else abort and report.
+- Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.
 - Every vehicle spawn logs `Camera switched to "orbit"`; check in game that the player's camera/vehicle focus is
   not moved by pool spawns. Renderer logs "bindless material cbv array exhausted (8192 slots)" with many cars
   (also seen in sessions without the mod's pool; watch it if hangs repeat).

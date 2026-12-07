@@ -47,8 +47,9 @@ pog_police_drivers.command(cop, {mode = "aiTraffic"})
 pog_core_main.dumpStatus()
 ```
 
-If a police car ever drives badly, run `pog_police_drivers.command(cop, {mode = "stop"})` and then
-`pog_core_main.dumpStatus()` straight away.
+If a police car ever drives badly or gets stuck, run `pog_police_drivers.command(cop, {mode = "stop"})` and then
+`pog_core_main.dumpStatus()` straight away. To put it back in the hidden pool, run
+`pog_police_pool.dematerialize(cop)`; the `materialize` and `follow` lines above bring it back.
 
 ### Run 6: Dragy
 
