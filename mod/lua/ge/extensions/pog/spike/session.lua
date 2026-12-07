@@ -49,6 +49,7 @@ function Session.new(spikeName, spike, options)
   self.timers = {}
   self.nextTimerId = 1
   self.finishHooks = {}
+  self.onLog = options.onLog   -- optional function(level, message): mirror log lines live
   self.result = {
     spike = spikeName,
     description = info.description,
@@ -70,6 +71,11 @@ function Session:_log(level, message)
     level = level,
     message = tostring(message),
   })
+  -- The result file is only written at the end, so a game crash would lose every line;
+  -- mirroring them to the game log keeps the progress in beamng.log.
+  if self.onLog then
+    pcall(self.onLog, level, string.format("[%s %.1fs] %s", self.spikeName, self.time, tostring(message)))
+  end
 end
 
 function Session:_guard(label, fn, ...)

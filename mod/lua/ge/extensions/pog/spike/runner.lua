@@ -153,6 +153,7 @@ function M.run(name, params)
   local spike = M.engine.loadExtension("pog_spike_" .. tostring(name))
   local session = Session.new(tostring(name), spike, {
     params = params,
+    onLog = say,
     meta = {
       gameVersion = M.engine.gameVersion(),
       level = M.engine.levelName(),

@@ -157,3 +157,38 @@ describe("cleanup", function()
     expect(engine.vehicle(orphan)).toBeNil()
   end)
 end)
+
+describe("road graph not loaded at level ready", function()
+  local function setupLateGraph()
+    local nodes = {
+      a = { pos = { x = 0, y = 0, z = 0 }, radius = 4, links = { b = {} } },
+      b = { pos = { x = 400, y = 0, z = 0 }, radius = 4, links = { a = {} } },
+    }
+    setup(1, { roadNodes = {} })
+    return nodes
+  end
+
+  it("waits for the graph, then parks on it", function()
+    local nodes = setupLateGraph()
+    frames(30)
+    expect(engine.spawnCalls).toBe(0)
+    engine.roadNodes = nodes
+    for _ = 1, 40 do frames(1) end
+    expect(engine.spawnCalls).toBe(1)
+    local veh = engine.vehicle(pool.pogStatus().slots[1].vehId)
+    expect(veh.pos.x > 300).toBe(true)
+  end)
+
+  it("builds next to the player after the wait runs out", function()
+    setupLateGraph()
+    for _ = 1, 60 * 21 do frames(1) end
+    expect(engine.spawnCalls).toBe(1)
+  end)
+
+  it("stops waiting when the level ends", function()
+    setupLateGraph()
+    pool.pogLevelEnd(ctx)
+    for _ = 1, 60 * 21 do frames(1) end
+    expect(engine.spawnCalls).toBe(0)
+  end)
+end)

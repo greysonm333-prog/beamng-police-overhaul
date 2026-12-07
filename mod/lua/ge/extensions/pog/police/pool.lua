@@ -40,6 +40,8 @@ local CLEARANCE_MARGIN_M = 1.0    -- extra space required around the car
 local PLACE_TOLERANCE_M = 1.5     -- horizontal error accepted after the teleport
 local PLACE_RETRIES = 2
 local ERROR_HISTORY = 20          -- placement errors kept for status
+local GRAPH_POLL_HZ = 2           -- how often level ready re-checks for the road graph
+local GRAPH_WAIT_S = 20           -- build anyway (parking near the player) after this long
 local DEFAULT_DIMS = { length = 5.0, width = 2.0, height = 1.5, front = 2.5, rear = 2.5 }
 
 local state = {
@@ -313,13 +315,32 @@ function M.pogStart(ctx)
   deleteOrphans()
 end
 
+local function hasRoadGraph()
+  local graph = adapter().roadGraph()
+  return type(graph) == "table" and type(graph.nodes) == "table" and next(graph.nodes) ~= nil
+end
+
+-- In game the road graph is not loaded yet when the level reports ready (seen in the first
+-- M1 run: the pool parked next to the player). Wait for it, up to GRAPH_WAIT_S, then build.
 function M.pogLevelReady(ctx)
   state.ctx = ctx
   deleteOrphans()
-  M.build()
+  if hasRoadGraph() then
+    return M.build()
+  end
+  local polls = 0
+  log().info("pool", "road graph not loaded yet; waiting up to %d s before building the pool", GRAPH_WAIT_S)
+  ctx.scheduler.every("pool.waitGraph", GRAPH_POLL_HZ, function()
+    polls = polls + 1
+    if hasRoadGraph() or polls >= GRAPH_WAIT_S * GRAPH_POLL_HZ then
+      ctx.scheduler.cancelOwner("pool.waitGraph")
+      M.build()
+    end
+  end, { owner = "pool.waitGraph" })
 end
 
 function M.pogLevelEnd(ctx)
+  ctx.scheduler.cancelOwner("pool.waitGraph")
   ctx.scheduler.cancelOwner("pool.build")
   ctx.scheduler.cancelOwner("pool")
   for _, slot in ipairs(state.slots) do
