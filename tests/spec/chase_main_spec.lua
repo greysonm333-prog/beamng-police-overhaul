@@ -331,3 +331,56 @@ describe("replacement without a sighting", function()
     expect(d >= 150 and d <= 300).toBe(true)
   end)
 end)
+
+describe("no car available", function()
+  it("keeps the chase going blind while no replacement can be placed, then places one farther out", function()
+    start()
+    step(3)
+    local _, p = stage(80, 10)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    p.vel = { x = 25, y = 0, z = 0 }
+    step(0.5)
+    chase._state().brain.cfg.searchTimeoutS = 10
+    chase._state().brain.cfg.disabledRecoverS = 0.5
+    engine.camera.fov = 360 -- every spot is in view: nothing can be placed
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck" })
+    p.pos, p.vel = { x = -400, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    step(2)
+    expect(unitId()).toBe(nil)
+    step(40) -- the track is lost after 25 s, then 10 s of search
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("escape")
+    expect(chase.pogStatus().spawnFails > 0).toBe(true)
+    expect(chase.pogStatus().lastSpawnError).toBe("in view")
+    engine.camera.fov = 65
+    step(20) -- clear -> patrol, then a normal spawn near the player
+    expect(unitId() ~= nil).toBe(true)
+    expect(chase.pogStatus().spawnFails).toBe(0)
+  end)
+
+  it("widens the ring and falls back to the player when the last known position has no usable road", function()
+    start()
+    step(3)
+    local _, p = stage(80, 10)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    step(0.5)
+    chase._state().brain.cfg.disabledRecoverS = 0.5
+    -- Last seen far east, beyond the road's end (600 m): nothing within 120-750 m of x = 1500.
+    local K = _G.pog_chase_knowledge
+    chase._state().track = K.new()
+    K.report(chase._state().track, { t = core.scheduler.time(), pos = { x = 1500, y = 0, z = 0 },
+      vel = { x = 0, y = 0 } })
+    engine.walls = { { 140, -20, 140, 20 } }
+    p.pos = { x = 0, y = 0, z = 0 }
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck" })
+    step(14)
+    expect(unitId() ~= nil).toBe(true)
+    local pos = engine.vehicle(unitId()).pos
+    expect(math.abs(pos.x) >= 150 and math.abs(pos.x) <= 300).toBe(true) -- the normal ring around the player
+  end)
+end)
