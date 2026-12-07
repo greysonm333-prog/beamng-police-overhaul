@@ -91,6 +91,19 @@ describe("vanilla AI modes and the light bar", function()
   end)
 end)
 
+describe("engine errors from the car", function()
+  it("logs each new error a car reports, once", function()
+    drivers.attach(cop)
+    drivers.onTelemetry(cop, { lastError = "lightbar" })
+    drivers.onTelemetry(cop, { lastError = "lightbar" })
+    local warned = 0
+    for _, e in ipairs(core.log.recent()) do
+      if e.message:find("engine error: lightbar", 1, true) then warned = warned + 1 end
+    end
+    expect(warned).toBe(1)
+  end)
+end)
+
 describe("pose feed", function()
   it("feeds the target about poseHz times a second, with rear and front from the live box", function()
     drivers.command(cop, { mode = "follow", targetId = player })
