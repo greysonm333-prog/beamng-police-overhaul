@@ -47,6 +47,14 @@
 - M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,
   chase scorecard popup, near-miss/wrong-way risk, night and lights-off perception.
 
+## Greyson's wishes (2026-12-07, planned, not built)
+- **Police AI quality is the top priority** of the project.
+- **Fast, modern police cars** (Charger-style sedans, fast SUVs; no slow 2010s fleet): M2/M3 unit roster work picks
+  the fastest vanilla police configs (check which exist in 0.40.6 via the config list) and tunes them; the
+  pursuit speed caps rise once the drivers are validated at speed.
+- **Neural-network chase AI:** research item after M3. Plan: rules/utility AI with tunable parameters now, record
+  chases (telemetry), then consider learned tuning or a learned policy from the recordings.
+
 ## Decisions
 - Teleport pool cars only while active: M0 showed `setPosRot` on an inactive car does not stick (58-126 m off);
   the 10-15 m "errors" on other paths were the car driving away before measurement.
