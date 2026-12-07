@@ -1,0 +1,150 @@
+-- pog_chase_heat: why the police want the suspect, how dangerous the chase is, and whether a
+-- supervisor would let it continue. Pure logic, no engine calls.
+--
+-- Two numbers, not one bar (design doc "Heat and pursuit risk"):
+--   * severity: a ledger of offenses with weights sets the response level 0..5;
+--   * risk: how dangerous the pursuit is right now (speed over the limit, near misses,
+--     wrong way, traffic), smoothed over time.
+-- Every SUPERVISOR_PERIOD_S a simulated supervisor compares them: when risk outweighs what
+-- the offenses justify, the pursuit is terminated.
+--
+--   local H = pog_chase_heat
+--   local heat = H.new()
+--   H.offense(heat, "speeding", t, { overMph = 18 })
+--   H.observeRisk(heat, t, { speed = 38, limit = 20, nearMiss = false, wrongWay = false })
+--   H.level(heat)                 -- 0..5
+--   H.supervisor(heat, t)         -- nil, or { terminate = true, reason = ... } when it is time to check
+
+local M = {}
+
+-- Offense weights (points). Level thresholds below turn points into a response level.
+M.OFFENSES = {
+  speeding = { points = 1, label = "speeding" },
+  reckless = { points = 3, label = "reckless driving" },
+  failToYield = { points = 4, label = "failure to yield" },
+  evading = { points = 6, label = "evading police" },
+  hitAndRun = { points = 6, label = "hit and run" },
+  ramPolice = { points = 10, label = "ramming a police car" },
+  stolen = { points = 10, label = "stolen vehicle" },
+}
+
+-- Minimum points for each level (index = level). Level 0 is below LEVELS[1].
+M.LEVELS = { 1, 4, 10, 18, 30 }
+
+-- What each level is worth against risk: the supervisor terminates when smoothed risk is
+-- above this for the current level. Risk is 0..1 (see riskSample).
+M.RISK_TOLERANCE = { [0] = 0.0, [1] = 0.35, [2] = 0.55, [3] = 0.7, [4] = 0.85, [5] = 1.01 }
+
+M.SUPERVISOR_PERIOD_S = 5.0     -- s between supervisor checks (design doc)
+M.RISK_SMOOTHING_S = 6.0        -- s time constant of the risk average
+M.SPEEDING_REPEAT_S = 20.0      -- s: the same offense is only booked again after this long
+M.WRONG_WAY_RISK = 0.35
+M.NEAR_MISS_RISK = 0.25
+M.NEAR_MISS_DECAY_S = 4.0       -- s a near miss keeps counting
+M.SPEED_RISK_FULL = 25.0        -- m/s over the limit that counts as full speed risk (~56 mph over)
+
+--- A new heat record.
+function M.new()
+  return { points = 0, ledger = {}, lastBooked = {}, risk = 0, riskT = nil, lastNearMiss = nil,
+    nextCheck = nil, terminated = false }
+end
+
+--- Book an offense at time t. Repeats of the same offense inside SPEEDING_REPEAT_S are
+-- ignored (one speeding episode is one offense). Returns true if it was booked.
+function M.offense(heat, name, t, detail)
+  local o = M.OFFENSES[name]
+  if not o then
+    return false
+  end
+  local last = heat.lastBooked[name]
+  if last and t - last < M.SPEEDING_REPEAT_S then
+    return false
+  end
+  heat.lastBooked[name] = t
+  heat.points = heat.points + o.points
+  heat.ledger[#heat.ledger + 1] = { name = name, label = o.label, t = t, points = o.points, detail = detail }
+  return true
+end
+
+--- Response level 0..5 from the booked points.
+function M.level(heat)
+  local lvl = 0
+  for i, minPoints in ipairs(M.LEVELS) do
+    if heat.points >= minPoints then
+      lvl = i
+    end
+  end
+  return lvl
+end
+
+--- Instantaneous risk 0..1 from one observation:
+--   obs = { speed, limit (m/s), nearMiss (bool), wrongWay (bool), traffic (0..1, optional) }
+function M.riskSample(heat, t, obs)
+  local over = math.max(0, (obs.speed or 0) - (obs.limit or 0))
+  local r = math.min(1, over / M.SPEED_RISK_FULL) * 0.6
+  if obs.nearMiss then
+    heat.lastNearMiss = t
+  end
+  if heat.lastNearMiss and t - heat.lastNearMiss <= M.NEAR_MISS_DECAY_S then
+    r = r + M.NEAR_MISS_RISK
+  end
+  if obs.wrongWay then
+    r = r + M.WRONG_WAY_RISK
+  end
+  r = r + 0.2 * math.max(0, math.min(1, obs.traffic or 0))
+  return math.min(1, r)
+end
+
+--- Fold one observation into the smoothed risk (exponential average, time constant
+-- RISK_SMOOTHING_S). Returns the smoothed risk.
+function M.observeRisk(heat, t, obs)
+  local sample = M.riskSample(heat, t, obs)
+  if heat.riskT == nil then
+    heat.risk, heat.riskT = sample, t
+    return heat.risk
+  end
+  local dt = math.max(0, t - heat.riskT)
+  local a = 1 - math.exp(-dt / M.RISK_SMOOTHING_S)
+  heat.risk = heat.risk + (sample - heat.risk) * a
+  heat.riskT = t
+  return heat.risk
+end
+
+--- Supervisor check. Call every tick during a pursuit; it only decides every
+-- SUPERVISOR_PERIOD_S. Returns nil between checks, else { terminate, reason, risk, level,
+-- tolerance }.
+function M.supervisor(heat, t)
+  if heat.nextCheck == nil then
+    heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
+    return nil
+  end
+  if t < heat.nextCheck then
+    return nil
+  end
+  heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
+  local lvl = M.level(heat)
+  local tolerance = M.RISK_TOLERANCE[lvl] or 1
+  local verdict = { terminate = heat.risk > tolerance, risk = heat.risk, level = lvl, tolerance = tolerance }
+  if verdict.terminate then
+    verdict.reason = string.format("risk %.2f over %.2f allowed at level %d", heat.risk, tolerance, lvl)
+    heat.terminated = true
+  end
+  return verdict
+end
+
+--- Start a new pursuit episode: keep the offenses (the record stays), reset risk and the
+-- supervisor clock.
+function M.newEpisode(heat)
+  heat.risk, heat.riskT, heat.lastNearMiss, heat.nextCheck, heat.terminated = 0, nil, nil, nil, false
+end
+
+--- Labels of the booked offenses, oldest first (for the scorecard).
+function M.offenseLabels(heat)
+  local out = {}
+  for _, e in ipairs(heat.ledger) do
+    out[#out + 1] = e.label
+  end
+  return out
+end
+
+return M

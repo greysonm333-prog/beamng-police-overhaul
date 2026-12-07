@@ -1,0 +1,45 @@
+local R = require("modfile")("lua/ge/extensions/pog/chase/radio.lua")
+
+describe("radio", function()
+  it("names compass directions and speeds the way officers call them", function()
+    expect(R.compass(1, 0)).toBe("eastbound")
+    expect(R.compass(0, 1)).toBe("northbound")
+    expect(R.compass(-1, -1)).toBe("southwestbound")
+    expect(R.mph(26.8)).toBe(60)
+    expect(R.mph(8.0)).toBe(18)
+  end)
+
+  it("fills templates and marks missing fields", function()
+    expect(R.phrase("lostSight", { unit = "Adam-12", dir = "northbound", speed = "60 mph" }))
+      .toBe("Adam-12, I've lost sight, last seen northbound at 60 mph.")
+    expect(R.phrase("pursuit", { unit = "Adam-12" })).toContain("unknown")
+  end)
+
+  it("never overlaps voices and plays the highest priority first", function()
+    local ch = R.newChannel()
+    R.say(ch, 0, { speaker = "A", text = "one two three four five six seven", priority = R.PRIORITY.normal })
+    R.say(ch, 0, { speaker = "B", text = "urgent", priority = R.PRIORITY.urgent })
+    local first = R.update(ch, 0)
+    expect(#first).toBe(1)
+    expect(first[1].speaker).toBe("B")
+    expect(#R.update(ch, first[1].duration - 0.01)).toBe(0) -- still talking
+    local second = R.update(ch, first[1].duration + R.GAP_S)
+    expect(second[1].speaker).toBe("A")
+  end)
+
+  it("drops stale chatter and replaces messages with the same key", function()
+    local ch = R.newChannel()
+    R.say(ch, 0, { text = "old update", priority = R.PRIORITY.low, key = "pos" })
+    R.say(ch, 1, { text = "new update", priority = R.PRIORITY.low, key = "pos" })
+    expect(#ch.queue).toBe(1)
+    expect(#R.update(ch, 1 + R.MAX_WAIT_S[1] + 0.1)).toBe(0)
+    expect(ch.dropped).toBe(1)
+  end)
+
+  it("caps the queue", function()
+    local ch = R.newChannel()
+    for i = 1, R.MAX_QUEUE + 3 do R.say(ch, 0, { text = "m" .. i, priority = (i == 1) and 4 or 1 }) end
+    expect(#ch.queue).toBe(R.MAX_QUEUE)
+    expect(ch.queue[1].text).toBe("m1") -- the urgent one survived
+  end)
+end)

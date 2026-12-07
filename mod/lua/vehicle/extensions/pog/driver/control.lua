@@ -38,6 +38,8 @@
 --   matchSpeed  match the target's speed; steer by holding the heading relative to the
 --               target (vanilla lane keeping is not available while our inputs drive)
 --   aiTraffic   hand the car to vanilla AI traffic mode (the glue calls ai.setMode)
+--   aiGoto      vanilla AI drives to a road-graph node (`node`), at `speedCap` or the limit
+--   aiFollow    vanilla AI follows the vehicle `targetId` (pursuit at a distance)
 --
 -- Smooth transitions: position setpoints are slewed and routed around the target
 -- (never through it), the relative speed demand is slewed, and both outputs (steering
@@ -616,6 +618,9 @@ end
 M.MODES = {
   idle = { drives = false, ai = "disabled", target = false },
   aiTraffic = { drives = false, ai = "traffic", target = false },
+  -- Vanilla AI navigation (M2): drive to a road-graph node, or follow a vehicle by id.
+  aiGoto = { drives = false, ai = "manual", target = false },
+  aiFollow = { drives = false, ai = "follow", target = false },
   stop = { drives = true, ai = "disabled", target = false },
   follow = {
     drives = true, ai = "disabled", target = true,
@@ -660,6 +665,18 @@ function M.normalizeCommand(cmd)
   end
   if out.speedCap and out.speedCap <= 0 then
     return nil, "speedCap must be > 0"
+  end
+  if cmd.mode == "aiGoto" then
+    if type(cmd.node) ~= "string" or #cmd.node == 0 or #cmd.node > 128 then
+      return nil, "aiGoto needs a road node name"
+    end
+    out.node = cmd.node
+  end
+  if cmd.mode == "aiFollow" then
+    if type(cmd.targetId) ~= "number" then
+      return nil, "aiFollow needs a targetId"
+    end
+    out.targetId = cmd.targetId
   end
   local side = cmd.side
   if side == "left" or side == 1 then

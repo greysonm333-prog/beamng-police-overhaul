@@ -40,6 +40,7 @@ local attached = false            -- configured and not yet released to quiet
 local unitId = nil                -- GE-side unit id, echoed in telemetry
 local cfgSeq, cmdSeq = 0, 0       -- last configure / command sequence numbers, echoed as acks
 local aiMode = nil                -- vanilla AI mode we last set
+local lights = 0                  -- light bar state we last set
 local knownSteerSign = nil        -- probe result, kept for later configures in this VM
 local inputsSent = false          -- the idle hand-off write has been made
 
@@ -88,12 +89,33 @@ local function sendInputs(steer, throttle, brake, parkingbrake)
   return ok
 end
 
-local function setAi(mode, speedCap)
+-- [verified M0] ai.setMode, ai.setSpeedMode, ai.setSpeed, ai.driveInLane, ai.setTarget(node) with
+-- ai.setMode("manual") (target set first), ai.setTargetObjectID. [unverified] ai.setMode("follow")
+-- as a pursuit driver at speed.
+local function setAi(mode, cmd)
+  local speedCap = cmd and cmd.speedCap
   local ok = pcall(function()
-    ai.setMode(mode)
-    if mode == "traffic" and speedCap then
-      ai.setSpeedMode("limit")
-      ai.setSpeed(speedCap)
+    if mode == "manual" then
+      if speedCap then
+        ai.setSpeedMode("set")
+        ai.setSpeed(speedCap)
+      else
+        ai.setSpeedMode("limit")
+      end
+      ai.driveInLane("on")
+      ai.setTarget(cmd.node)
+      ai.setMode("manual")
+    elseif mode == "follow" then
+      ai.setSpeedMode(speedCap and "limit" or "off")
+      if speedCap then ai.setSpeed(speedCap) end
+      ai.setTargetObjectID(cmd.targetId)
+      ai.setMode("follow")
+    else
+      ai.setMode(mode)
+      if mode == "traffic" and speedCap then
+        ai.setSpeedMode("limit")
+        ai.setSpeed(speedCap)
+      end
     end
   end)
   if ok then
@@ -120,8 +142,10 @@ local function enterMode(mode, cmd)
     sendInputs(0, 0, 0, (ctl and ctl.parked) and 1 or 0)
   end
   inputsSent = not spec.drives
-  if spec.ai ~= aiMode or (mode == "aiTraffic" and cmd and cmd.speedCap) then
-    setAi(spec.ai, cmd and cmd.speedCap)
+  -- AI modes with parameters are re-applied on every command (GE only sends on change).
+  local parametric = mode == "aiGoto" or mode == "aiFollow" or (mode == "aiTraffic" and cmd and cmd.speedCap)
+  if spec.ai ~= aiMode or parametric then
+    setAi(spec.ai, cmd)
   end
 end
 
@@ -228,6 +252,22 @@ function M.setTarget(t)
   return true
 end
 
+--- Light bar: 0 off, 1 lights, 2 lights and siren. [verified M0: electrics.setLightbarSignal]
+function M.setLights(n)
+  n = tonumber(n)
+  if n ~= 0 and n ~= 1 and n ~= 2 then
+    lastError = "badLights"
+    return false
+  end
+  local ok = pcall(function() electrics.setLightbarSignal(n) end)
+  if ok then
+    lights = n
+  else
+    fail("lightbar")
+  end
+  return ok
+end
+
 --- Hand the car back: brake to a standstill, set the parking brake, go idle and stop
 -- reporting (the final telemetry says attached = false).
 function M.release()
@@ -236,6 +276,9 @@ function M.release()
   end
   C().release(ctl)
   enterMode(ctl.mode)
+  if lights ~= 0 then
+    M.setLights(0)
+  end
   if not C().MODES[ctl.mode].drives then
     attached = false
   end
@@ -291,6 +334,7 @@ local function sendTelemetry()
     loopHz = loopTime > 0 and loopCount / loopTime or 0, computeMs = computeMs,
     targetAge = targetAge < math.huge and targetAge or -1, badTargets = badTargets,
     invalidSamples = invalidSamples, engineErrors = engineErrors, lastError = lastError, aiMode = aiMode,
+    lights = lights,
   }
   if ctl then
     t.mode, t.probe, t.steerSign = ctl.mode, ctl.probe.state, ctl.inputForLeft
@@ -404,8 +448,11 @@ end
 --- Engine hook: release the controls if the extension is unloaded while driving.
 function M.onExtensionUnloaded()
   if attached then
-    if aiMode == "traffic" then
+    if aiMode ~= nil and aiMode ~= "disabled" then
       setAi("disabled")
+    end
+    if lights ~= 0 then
+      M.setLights(0)
     end
     sendInputs(0, 0, 0, 1)
   end
