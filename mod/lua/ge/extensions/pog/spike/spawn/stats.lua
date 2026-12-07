@@ -1,5 +1,8 @@
--- Pure statistics for the `spawn` spike: frame-time summaries and speed traces.
+-- pog_spike_spawn_stats: pure statistics for the `spawn` spike: frame-time summaries and speed traces.
 -- No BeamNG dependencies; unit-tested in tests/spec/spawn_stats_spec.lua.
+
+-- Loaded in game as a GE extension (a dependency of pog_spike_spawn) and
+-- reached through its global.
 
 local M = {}
 

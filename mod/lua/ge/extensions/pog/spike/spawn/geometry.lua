@@ -1,9 +1,12 @@
--- Pure geometry for the `spawn` spike: view cone tests and spawn candidate scoring.
+-- pog_spike_spawn_geometry: pure geometry for the `spawn` spike: view cone tests and spawn candidate scoring.
 --
 -- No BeamNG dependencies. Points and vectors are any tables with numeric x, y, z
 -- fields (BeamNG's vec3 qualifies), and every function returns plain tables, so
 -- the module is unit-tested outside the game (tests/spec/spawn_geometry_spec.lua).
 -- World convention assumed: z is up (true for BeamNG).
+
+-- Loaded in game as a GE extension (a dependency of pog_spike_spawn) and
+-- reached through its global.
 
 local M = {}
 
@@ -182,6 +185,46 @@ function M.chooseHeading(nodePos, neighbors, targetPos)
     end
   end
   return bestDir, bestIndex
+end
+
+--- Record a node's two-way, drivable road links in an undirected adjacency set.
+-- The BeamNG road graph may store each edge on one of its two nodes only, so the
+-- whole graph is fed through this before neighbours are read with neighborNames.
+--   adj            : table name -> set of neighbour names (filled in place)
+--   name           : this node's name
+--   links          : the node's `links` table, otherName -> edge { drivability, oneWay }
+--   minDrivability : edges below this drivability are ignored (missing value counts as 1)
+-- One-way edges are skipped: a spawned car must be able to drive either way on them.
+-- Returns the number of links added.
+function M.addTwoWayLinks(adj, name, links, minDrivability)
+  if type(links) ~= "table" then
+    return 0
+  end
+  local added = 0
+  for otherName, edge in pairs(links) do
+    local drivability = type(edge) == "table" and tonumber(edge.drivability) or 1
+    local oneWay = type(edge) == "table" and edge.oneWay
+    if not oneWay and drivability >= (minDrivability or 0) and otherName ~= name then
+      adj[name] = adj[name] or {}
+      adj[otherName] = adj[otherName] or {}
+      adj[name][otherName] = true
+      adj[otherName][name] = true
+      added = added + 1
+    end
+  end
+  return added
+end
+
+--- Sorted neighbour names of a node in an adjacency set built by addTwoWayLinks.
+function M.neighborNames(adj, name)
+  local out = {}
+  for other in pairs(adj[name] or {}) do
+    out[#out + 1] = other
+  end
+  table.sort(out, function(a, b)
+    return tostring(a) < tostring(b)
+  end)
+  return out
 end
 
 --- Right-hand vector of a flat heading (z up): rotate the heading -90 degrees about z.

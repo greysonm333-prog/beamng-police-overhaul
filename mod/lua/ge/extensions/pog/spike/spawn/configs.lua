@@ -1,13 +1,17 @@
--- Pure helpers for the `spawn` spike: find police vehicle configurations in the
+-- pog_spike_spawn_configs: pure helpers for the `spawn` spike: find police vehicle configurations in the
 -- data returned by core_vehicles.getConfigList(), and small table utilities.
 --
--- The exact shape of getConfigList()'s result in v0.40 is not documented. Public
--- mods (RLS Career Overhaul, built for v0.40) read it as `list.configs`, a table of
--- entries with `model_key`, `key`, `aggregates` and info fields such as
--- `["Config Type"]`; stock police configs are tagged `"Config Type": "Police"`.
+-- getConfigList(array) returns {configs, filters, displayInfo} (beamng-lua-atlas,
+-- 0.40.5); `configs` is an array when `array` is true, otherwise a keyed table.
+-- Public mods (RLS Career Overhaul, built for v0.40) read entries with `model_key`,
+-- `key`, `aggregates` and info fields such as `["Config Type"]`; stock police
+-- configs are tagged `"Config Type": "Police"`. The entry fields are unverified.
 -- The helpers accept both `{configs = {...}}` and a bare table, and record what
 -- they found, so a different shape shows up in the results instead of crashing.
 -- Unit-tested in tests/spec/spawn_configs_spec.lua.
+
+-- Loaded in game as a GE extension (a dependency of pog_spike_spawn) and
+-- reached through its global.
 
 local M = {}
 
@@ -162,6 +166,31 @@ function M.functionNames(t)
   end
   table.sort(names)
   return names
+end
+
+--- Deep copy of plain data (tables, numbers, strings, booleans), keeping key types,
+-- so it can be handed back to the engine later (for example to restore police
+-- vars that getPoliceVars() returns by reference). Functions and userdata are
+-- skipped; cycles are copied once. Non-tables are returned as they are.
+function M.deepCopy(value, seen)
+  if type(value) ~= "table" then
+    return value
+  end
+  seen = seen or {}
+  if seen[value] then
+    return seen[value]
+  end
+  local out = {}
+  seen[value] = out
+  for k, v in pairs(value) do
+    local tv = type(v)
+    if tv == "table" then
+      out[k] = M.deepCopy(v, seen)
+    elseif tv == "number" or tv == "string" or tv == "boolean" then
+      out[k] = v
+    end
+  end
+  return out
 end
 
 --- JSON-safe copy of a table's scalar fields (numbers, strings, booleans), one

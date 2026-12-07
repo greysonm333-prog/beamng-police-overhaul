@@ -6,29 +6,34 @@
 -- Instructions and how to read the result: docs/spikes/spawn.md.
 --
 -- Steps, in order (each degrades to failed checks if an API is missing):
---   1. probe     : record which engine APIs exist and the function lists of the
+--   1. snapshot  : record vanilla traffic and police state, to restore and compare later
+--   2. probe     : record which engine APIs exist and the function lists of the
 --                  vanilla traffic/police/pursuit modules
---   2. snapshot  : record vanilla traffic and police state, to restore and compare later
 --   3. configs   : discover police vehicle configs (core_vehicles.getConfigList)
---   4. vanilla   : try ways to stop vanilla police pursuing the player; keep the
---                  working ones applied for the rest of the run, restore in onFinish
+--   4. vanilla   : try ways to stop vanilla police pursuing the player (ignorePursuit
+--                  flag, strictness 0, gameplay_police.enabled = false); keep them
+--                  applied for the rest of the run, restore in onFinish
 --   5. points    : scan the road graph for spawn points 150-400 m away, outside the
 --                  camera view cone and hidden by a static raycast
 --   6. cold      : spawn N police cars there, measuring frame times before/after,
 --                  giving each a different initial-motion method, then lights/siren
---   7. pool      : measure cheaper paths: activate + teleport a hidden car, teleport
---                  an active car, and check core_vehicleActivePooling
+--   7. pool      : measure cheaper paths on one pre-spawned car: setActive(0) ->
+--                  teleport + setActive(1); setHidden(true) -> teleport +
+--                  setHidden(false); teleport an active car (setPosRot); then check
+--                  that core_vehicleActivePooling tracks setActive
 -- onFinish deletes every vehicle and restores every vanilla setting it changed.
 --
 -- Engine APIs are resolved through pog_core_probe or pcall. Calls whose v0.40
 -- behaviour is unverified are marked "unverified" below; see the API table in
 -- docs/spikes/spawn.md for sources and confidence.
 
-local geometry = require("pog/spike/spawn/geometry")
-local stats = require("pog/spike/spawn/stats")
-local configs = require("pog/spike/spawn/configs")
-
 local M = {}
+
+-- Helper modules are GE extensions so the game loads them before this one.
+M.dependencies = { "pog_core_probe", "pog_spike_spawn_geometry", "pog_spike_spawn_stats", "pog_spike_spawn_configs" }
+
+-- Bound in runSpike from the extension globals.
+local geometry, stats, configs
 
 M.spikeInfo = {
   description = "Spawn police out of view, already moving, without hitches; switch off vanilla police",
@@ -46,7 +51,8 @@ local DEFAULTS = {
   roadSpeed = 20,      -- target initial speed, m/s (72 km/h)
   motionSeconds = 10,  -- how long to track each cold-spawned car's speed
   poolTrials = 3,      -- trials per cheaper-path variant
-  loadPursuit = true,  -- load the v0.40 pursuit helper extension (if present) to list its API
+  loadPursuit = true,  -- load the v0.40 pursuit helper extension (if present) to list its API.
+                       -- Loading it resets gameplay_police vars; the spike saves and restores them.
 }
 
 local VIEW_MARGIN_DEG = 10        -- extra angle outside the frustum cone
@@ -73,8 +79,15 @@ local FLIP_THRESHOLD = -0.5       -- heading agreement below this means "rotatio
 local ALIGNED_THRESHOLD = 0.7     -- heading agreement above this means "facing along the road"
 local POOL_NAME = "pogSpikeSpawn"
 local PURSUIT_POLL_S = 1.0
-local MOTION_VARIANTS = { "geVelocity", "aiOnly", "veVelocity" }
+-- Initial-motion method per cold spawn (cycled): set velocity from GE, or let the AI accelerate.
+local MOTION_VARIANTS = { "geVelocity", "aiOnly", "geVelocity" }
 local VEHICLE_EXT = "pog_spike_spawnProbe"
+local TELEPORT_METHODS = { "setPosRot", "setPositionRotation" }
+-- Cheaper ways to bring a pre-spawned car in, measured on one spare car:
+--   activate : parked with setActive(0) (no physics, not drawn) -> teleport, setActive(1)
+--   unhide   : parked with setHidden(true) (physics still running) -> teleport, setHidden(false)
+--   teleport : already active and visible, just moved
+local CHEAP_PATHS = { "activate", "unhide", "teleport" }
 local PURSUIT_FILES = {
   "lua/ge/extensions/gameplay/pursuit/pursuit.lua",
   "lua/ge/extensions/gameplay/pursuit.lua",
@@ -87,12 +100,13 @@ local API_PATHS = {
   "core_vehicles.getModel", "core_vehicleActivePooling.createPool", "core_vehiclePoolingManager",
   "map.getMap", "map.findClosestRoad", "map.objects", "core_camera.getPosition", "core_camera.getForward",
   "core_camera.getFovDeg", "castRayStatic", "quatFromDir", "vec3", "getObjectByID", "be.getPlayerVehicle",
-  "be.getObjectActive", "spawn.safeTeleport", "extensions.hookUpdate", "extensions.load", "extensions.unload",
+  "be.getObjectActive", "spawn.safeTeleport", "extensions.load", "extensions.unload",
   "gameplay_traffic.getState", "gameplay_traffic.getTrafficVars", "gameplay_traffic.getTrafficData",
   "gameplay_traffic.insertTraffic", "gameplay_traffic.removeTraffic", "gameplay_traffic.getNumOfTraffic",
   "gameplay_traffic_trafficUtils.createPoliceGroup", "gameplay_police.setPursuitMode",
   "gameplay_police.getPursuitData", "gameplay_police.getPoliceVars", "gameplay_police.setPursuitVars",
-  "gameplay_police.getPoliceVehicles", "gameplay_police.getPolice", "gameplay_police.onUpdate",
+  "gameplay_police.getPoliceVehicles", "gameplay_police.getPolice", "gameplay_police.isVehicleInPursuit",
+  "gameplay_police.enabled",
 }
 
 -- Run state. Module-level so vehicle-Lua reports (onVehicleReport) can reach it.
@@ -267,12 +281,21 @@ local function snapshotVanilla()
   snap.trafficVars = r.ok and configs.copyScalars(r.value, 0) or nil
   r = probeLib().callPath("gameplay_police.getPoliceVars")
   snap.policeVars = r.ok and configs.copyScalars(r.value, 1) or nil
-  local police = policeVehicles()
+  local police = resolve("gameplay_police")
+  if type(police) == "table" then
+    local ok, enabled = pcall(function()
+      return police.enabled
+    end)
+    if ok then
+      snap.policeEnabled = enabled
+    end
+  end
+  local policeList = policeVehicles()
   local n = 0
-  for _ in pairs(police or {}) do
+  for _ in pairs(policeList or {}) do
     n = n + 1
   end
-  snap.policeCount = police and n or nil
+  snap.policeCount = policeList and n or nil
   local pid = S and S.playerId
   local data = trafficData()
   local entry = pid and data and data[pid]
@@ -362,11 +385,23 @@ local function stepProbe(ctx, nextStep)
     end
   end
   if not pursuitName and S.loadPursuit and files[PURSUIT_FILES[1]] then
+    -- The pursuit manager calls reset() when it loads, which resets gameplay_police
+    -- vars to defaults (beamng-lua-atlas 0.40.5). Keep a copy to put back in onFinish.
+    local vars = probe.callPath("gameplay_police.getPoliceVars")
+    S.policeVarsBeforePursuitLoad = vars.ok and configs.deepCopy(vars.value) or nil
     local r = probe.callPath("extensions.load", PURSUIT_EXTENSIONS[1])
     if r.ok and rawget(_G, PURSUIT_EXTENSIONS[1]) then
       pursuitName = PURSUIT_EXTENSIONS[1]
       S.loadedPursuit = pursuitName
       ctx.log("loaded " .. pursuitName .. " to list its API; it is unloaded in onFinish")
+      local after = probe.callPath("gameplay_police.getPoliceVars")
+      ctx.record("policeVarsAroundPursuitLoad", {
+        before = configs.copyScalars(S.policeVarsBeforePursuitLoad, 1),
+        after = after.ok and configs.copyScalars(after.value, 1) or nil,
+      })
+      local manager = probe.callPath(pursuitName .. ".getManager")
+      ctx.record("pursuitManagerState", manager.ok and type(manager.value) == "table"
+        and tostring(manager.value.state) or tostring(manager.error))
     else
       ctx.warn("could not load " .. PURSUIT_EXTENSIONS[1] .. ": " .. tostring(r.error))
     end
@@ -503,23 +538,29 @@ local function stepVanilla(ctx, nextStep)
     out.strictnessSkipped = vars.error or "getPoliceVars/setPursuitVars missing"
   end
 
-  -- D. Replace gameplay_police.onUpdate with a no-op (RLS does this in v0.40), then restore at once.
+  -- D. gameplay_police.enabled = false: the module's onUpdate does nothing while it is
+  -- false (beamng-lua-atlas 0.40.5, gameplay/police.md). Kept for the run.
   local police = resolve("gameplay_police")
-  if type(police) == "table" and type(police.onUpdate) == "function" then
-    local original = police.onUpdate
-    S.savedOnUpdate = original
-    police.onUpdate = function() end
-    local hook = probe.callPath("extensions.hookUpdate", "onUpdate")
-    out.onUpdatePatched = police.onUpdate ~= original
-    out.hookUpdateOk = hook.ok
-    police.onUpdate = original
-    probe.callPath("extensions.hookUpdate", "onUpdate")
-    S.savedOnUpdate = nil
-    out.onUpdateRestored = police.onUpdate == original
-    ctx.check("gameplay_police.onUpdate can be patched and restored", out.onUpdatePatched and out.onUpdateRestored,
-      "hookUpdate " .. (hook.ok and "ok" or tostring(hook.error)))
+  if type(police) == "table" then
+    local okRead, enabled = pcall(function()
+      return police.enabled
+    end)
+    if okRead then
+      out.policeEnabledBefore = enabled
+    end
+    if okRead and enabled ~= nil then
+      S.savedPoliceEnabled = { value = enabled }
+      local okSet = pcall(function()
+        police.enabled = false
+      end)
+      out.policeEnabledAfterSet = police.enabled
+      ctx.check("gameplay_police.enabled can be switched off", okSet and police.enabled == false,
+        "before " .. tostring(enabled) .. ", after " .. tostring(police.enabled))
+    else
+      ctx.check("gameplay_police.enabled can be switched off", false, "field missing (nil)")
+    end
   else
-    out.onUpdatePatchSkipped = "gameplay_police.onUpdate missing"
+    out.policeEnabledSkipped = "gameplay_police not loaded"
   end
 
   ctx.record("vanillaInterference", out)
@@ -571,8 +612,16 @@ local function stepPoints(ctx, nextStep)
   }
   local counts = { scanned = 0, inRange = 0, inView = 0, noTwoWayLink = 0 }
   local candidates = {}
+  -- Pass over every node (chunked): build the undirected two-way adjacency and keep the
+  -- nodes that are in range and outside the view cone. Headings are resolved after the
+  -- pass, because an edge may be stored on the other node only.
+  local adjacency, pending = {}, {}
   local function consider(name, node)
-    local pos = type(node) == "table" and xyz(node.pos)
+    if type(node) ~= "table" then
+      return
+    end
+    geometry.addTwoWayLinks(adjacency, name, node.links, MIN_DRIVABILITY)
+    local pos = xyz(node.pos)
     if not pos then
       return
     end
@@ -586,25 +635,30 @@ local function stepPoints(ctx, nextStep)
       counts.inView = counts.inView + 1
       return
     end
-    local neighbors = {}
-    for otherName, edge in pairs(type(node.links) == "table" and node.links or {}) do
-      local other = nodes[otherName]
-      local drivability = type(edge) == "table" and tonumber(edge.drivability) or 1
-      local oneWay = type(edge) == "table" and edge.oneWay
-      local otherPos = type(other) == "table" and xyz(other.pos)
-      if otherPos and not oneWay and drivability >= MIN_DRIVABILITY then
-        neighbors[#neighbors + 1] = otherPos
+    pending[#pending + 1] = { name = name, pos = pos, radius = tonumber(node.radius) or 0, distance = d,
+      angleDeg = angle }
+  end
+
+  local function resolveHeadings()
+    for _, p in ipairs(pending) do
+      local neighbors = {}
+      for _, otherName in ipairs(geometry.neighborNames(adjacency, p.name)) do
+        local other = nodes[otherName]
+        local otherPos = type(other) == "table" and xyz(other.pos)
+        if otherPos then
+          neighbors[#neighbors + 1] = otherPos
+        end
+      end
+      local dir = geometry.chooseHeading(p.pos, neighbors, S.playerPos)
+      if dir then
+        candidates[#candidates + 1] = {
+          name = tostring(p.name), pos = p.pos, radius = p.radius, distance = p.distance, angleDeg = p.angleDeg,
+          dir = dir,
+        }
+      else
+        counts.noTwoWayLink = counts.noTwoWayLink + 1
       end
     end
-    local dir = geometry.chooseHeading(pos, neighbors, S.playerPos)
-    if not dir then
-      counts.noTwoWayLink = counts.noTwoWayLink + 1
-      return
-    end
-    candidates[#candidates + 1] = {
-      name = tostring(name), pos = pos, radius = tonumber(node.radius) or 0,
-      distance = d, angleDeg = angle, dir = dir,
-    }
   end
 
   local key = nil
@@ -633,6 +687,12 @@ local function stepPoints(ctx, nextStep)
       return
     end
 
+    local tHeadings = os.clock()
+    local okHeadings, headingErr = pcall(resolveHeadings)
+    if not okHeadings then
+      ctx.check("road graph headings", false, tostring(headingErr))
+    end
+    info.headingCpuMs = round((os.clock() - tHeadings) * 1000, 2)
     info.counts = counts
     info.candidates = #candidates
     info.scanCpuMs = round(scanCpu * 1000, 1)
@@ -724,7 +784,6 @@ local function spawnAt(point)
     pos = makeVec3(pos),
     rot = rot,
     autoEnterVehicle = false,
-    cling = true, -- unverified option name: snap to ground (used by RLS for parked spawns)
   }
   local r = probeLib().callPath("core_vehicles.spawnNewVehicle", S.config.model, options)
   if not r.ok or not r.value then
@@ -735,27 +794,43 @@ local function spawnAt(point)
     return { ok = false, error = "spawned object has no id" }
   end
   table.insert(S.spawned, id)
-  -- Ask vanilla traffic to ignore this vehicle (dyn field read as obj.ignoreTraffic).
+  -- Ask vanilla traffic AI to ignore this vehicle. Unverified: the field name comes from
+  -- mod code reading obj.ignoreTraffic; the spike records whether the call works, and the
+  -- claim checks below show whether vanilla adopted the car anyway.
   local tag = objCall(r.value, "setDynDataFieldbyName", "ignoreTraffic", 0, "true")
   return { ok = true, id = id, pos = pos, dir = dir, ignoreTrafficTagged = tag.ok }
 end
 
--- Teleport an existing vehicle to a point. Returns { ok, method, error }.
+-- Teleport an existing vehicle to a point. Returns { ok, method, error, pos, dir }.
+-- Tries, in order: veh:setPosRot and veh:setPositionRotation (raw object pose; BeamNG
+-- vehicles point along -y, so the raw rotation is the heading turned 180 degrees, which
+-- S.teleportFlip = true gives), then spawn.safeTeleport (takes the visual rotation and
+-- turns it itself; statics only and no traffic removal, so it never moves other cars).
+-- The first method that does not raise is used and recorded; the heading check after
+-- the move flips S.teleportFlip if the convention turns out to be the other way.
 local function teleportTo(id, point)
   local pos, dir = placement(point)
-  local rot = headingQuat(dir, S.teleportFlip)
   local veh = vehicleById(id)
-  if rot then
-    local r = objCall(veh, "setPositionRotation", pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, rot.w)
-    if r.ok then
-      return { ok = true, method = "setPositionRotation", pos = pos, dir = dir }
+  local rawRot = headingQuat(dir, S.teleportFlip)
+  local errors = {}
+  if rawRot then
+    for _, method in ipairs(TELEPORT_METHODS) do
+      local r = objCall(veh, method, pos.x, pos.y, pos.z, rawRot.x, rawRot.y, rawRot.z, rawRot.w)
+      if r.ok then
+        return { ok = true, method = method, pos = pos, dir = dir }
+      end
+      errors[#errors + 1] = method .. ": " .. tostring(r.error)
     end
+  else
+    errors[#errors + 1] = "quatFromDir unavailable"
   end
-  local r = probeLib().callPath("spawn.safeTeleport", veh, makeVec3(pos), rot)
+  local visualRot = headingQuat(dir, false)
+  local r = probeLib().callPath("spawn.safeTeleport", veh, makeVec3(pos), visualRot, true, nil, false)
   if r.ok then
     return { ok = true, method = "spawn.safeTeleport", pos = pos, dir = dir }
   end
-  return { ok = false, error = r.error }
+  errors[#errors + 1] = "spawn.safeTeleport: " .. tostring(r.error)
+  return { ok = false, error = table.concat(errors, "; ") }
 end
 
 -- Compare the intended heading with the vehicle's actual facing. Returns agreement
@@ -855,6 +930,7 @@ local function lightsTest(ctx, id, done)
         out.electricsMode2 = reports.electrics_mode2
         out.electricsMode1 = reports.electrics_mode1
         out.damage = reports.damage
+        callVehicleExt(id, "setLightbar(0)")
         done(out)
       end)
     end)
@@ -899,14 +975,10 @@ local function stepCold(ctx, nextStep)
       if agreement and math.abs(agreement) >= ALIGNED_THRESHOLD then
         S.spawnFlipDecided = true
       end
-      callVehicleExt(res.id, "hello()")
       queueVehicleLua(res.id, string.format("extensions.load(%q); if %s then %s.hello() end",
         VEHICLE_EXT, VEHICLE_EXT, VEHICLE_EXT))
       if variant == "geVelocity" then
         record.velocity = geSetVelocity(res.id, pushDir, S.roadSpeed)
-      elseif variant == "veVelocity" then
-        callVehicleExt(res.id, string.format("trySetVelocity(%.4f, %.4f, 0)", pushDir.x * S.roadSpeed,
-          pushDir.y * S.roadSpeed))
       end
       callVehicleExt(res.id, string.format("aiDrive(%.3f)", S.roadSpeed))
       trackSpeed(ctx, res.id, S.motionSeconds, function(m)
@@ -950,7 +1022,7 @@ local function stepCold(ctx, nextStep)
           variant), m.timeToRoadSpeed ~= nil,
           string.format("after %s s; max %.1f m/s", tostring(m.timeToRoadSpeed), m.maxSpeed or -1))
         local reports = S.reports[res.id] or {}
-        record.vehicleReports = { hello = reports.hello, aiDrive = reports.aiDrive, velocitySet = reports.velocitySet }
+        record.vehicleReports = { hello = reports.hello, aiDrive = reports.aiDrive }
         lightsTest(ctx, res.id, function(lights)
           record.lights = lights
           local e2 = lights.electricsMode2 or {}
@@ -985,35 +1057,75 @@ local function measuredDelete(ctx, id, done)
   end)
 end
 
-local function poolApiCheck(ctx, id)
+-- Method names of a VehPool instance: its own fields plus its class (metatable __index).
+local function poolMethodNames(pool)
+  local names, seen = {}, {}
+  local function add(list)
+    for _, n in ipairs(list) do
+      if not seen[n] then
+        seen[n] = true
+        names[#names + 1] = n
+      end
+    end
+  end
+  add(configs.functionNames(pool))
+  local okMeta, meta = pcall(getmetatable, pool)
+  if okMeta and type(meta) == "table" and type(meta.__index) == "table" then
+    add(configs.functionNames(meta.__index))
+  end
+  table.sort(names)
+  return names
+end
+
+-- core_vehicleActivePooling: does a pool track a car we deactivate and reactivate with
+-- veh:setActive? (The pool's own lists update through the onVehicleActiveChanged hook;
+-- VehPool:_setVeh is internal and is not called.) done() runs when finished.
+local function poolApiCheck(ctx, id, done)
   local probe = probeLib()
   local out = {}
+  if not probe.has("core_vehicleActivePooling") then
+    local r = probe.callPath("extensions.load", "core_vehicleActivePooling")
+    S.loadedPooling = r.ok and probe.has("core_vehicleActivePooling")
+    out.loadedBySpike = S.loadedPooling
+  end
   local created = probe.callPath("core_vehicleActivePooling.createPool", { name = POOL_NAME, maxActiveAmount = 1 })
-  out.createPool = created.ok and type(created.value) == "table" or (created.error or false)
   if not (created.ok and type(created.value) == "table") then
+    out.createPool = created.error or "returned no pool"
     ctx.record("vehicleActivePooling", out)
+    ctx.check("core_vehicleActivePooling tracks setActive", false, "createPool: " .. tostring(out.createPool))
+    done()
     return
   end
   local pool = created.value
   S.pool = pool
-  out.methods = configs.functionNames(pool)
-  local function m(name, ...)
-    local fn = pool[name]
-    if type(fn) ~= "function" then
-      return { ok = false, error = "missing" }
-    end
-    return probe.call(fn, pool, ...)
+  out.createPool = true
+  out.methods = poolMethodNames(pool)
+  local function poolState()
+    local okRead, state = pcall(function()
+      return pool.allVehs[id]
+    end)
+    return okRead and state or nil
   end
-  out.insertVeh = m("insertVeh", id).ok
-  out.setVehFalse = m("setVeh", id, false).ok
-  out.activeAfterSetFalse = isActive(id)
-  out.setVehTrue = m("setVeh", id, true).ok
-  out.activeAfterSetTrue = isActive(id)
-  ctx.record("vehicleActivePooling", out)
-  ctx.check("core_vehicleActivePooling setVeh deactivates and reactivates",
-    out.activeAfterSetFalse == false and out.activeAfterSetTrue == true,
-    string.format("active after setVeh(false)=%s, after setVeh(true)=%s", tostring(out.activeAfterSetFalse),
-      tostring(out.activeAfterSetTrue)))
+  local insert = objCall(pool, "insertVeh", id)
+  out.insertVeh = insert.ok or insert.error
+  out.poolStateAfterInsert = poolState()
+  objCall(vehicleById(id), "setActive", 0)
+  ctx.after(SETTLE_S, function()
+    out.activeAfterSetActive0 = isActive(id)
+    out.poolStateAfterSetActive0 = poolState()
+    objCall(vehicleById(id), "setActive", 1)
+    ctx.after(SETTLE_S, function()
+      out.activeAfterSetActive1 = isActive(id)
+      out.poolStateAfterSetActive1 = poolState()
+      ctx.record("vehicleActivePooling", out)
+      ctx.check("core_vehicleActivePooling tracks setActive",
+        out.poolStateAfterSetActive0 == 0 and out.poolStateAfterSetActive1 == 1,
+        string.format("pool allVehs[id]: after insert %s, setActive(0) %s, setActive(1) %s",
+          tostring(out.poolStateAfterInsert), tostring(out.poolStateAfterSetActive0),
+          tostring(out.poolStateAfterSetActive1)))
+      done()
+    end)
+  end)
 end
 
 local function stepPool(ctx, nextStep)
@@ -1061,35 +1173,36 @@ local function stepPool(ctx, nextStep)
         return
       end
       local id = res.id
-      local results = { activate = {}, teleport = {} }
+      local results = {}
       local variants = {}
-      for t = 1, S.poolTrials do
-        variants[#variants + 1] = { kind = "activate", n = t }
-      end
-      for t = 1, S.poolTrials do
-        variants[#variants + 1] = { kind = "teleport", n = t }
+      for _, kind in ipairs(CHEAP_PATHS) do
+        results[kind] = {}
+        for t = 1, S.poolTrials do
+          variants[#variants + 1] = { kind = kind, n = t }
+        end
       end
       local v = 0
       local function nextVariant()
         v = v + 1
         local item = variants[v]
         if not item then
-          local a = stats.aggregateSpikes(results.activate)
-          local t = stats.aggregateSpikes(results.teleport)
-          ctx.record("poolActivate", results.activate)
-          ctx.record("poolTeleport", results.teleport)
-          ctx.record("cheaperPathSummary", { activateTeleport = a, teleportActive = t })
           local cold = stats.aggregateSpikes(S.coldTrials)
-          ctx.check("activating a hidden pooled car is cheaper than a cold spawn",
-            a.worstSpikeMs ~= nil and cold.worstSpikeMs ~= nil and a.worstSpikeMs < cold.worstSpikeMs,
-            string.format("worst spike: activate %s ms vs cold %s ms", tostring(a.worstSpikeMs),
-              tostring(cold.worstSpikeMs)))
-          ctx.check("teleporting an active car is cheaper than a cold spawn",
-            t.worstSpikeMs ~= nil and cold.worstSpikeMs ~= nil and t.worstSpikeMs < cold.worstSpikeMs,
-            string.format("worst spike: teleport %s ms vs cold %s ms", tostring(t.worstSpikeMs),
-              tostring(cold.worstSpikeMs)))
-          poolApiCheck(ctx, id)
-          nextStep()
+          local summary = {}
+          for _, kind in ipairs(CHEAP_PATHS) do
+            local agg = stats.aggregateSpikes(results[kind])
+            summary[kind] = agg
+            ctx.check(string.format("cheaper path '%s' hitch within %d ms", kind, HITCH_BUDGET_MS),
+              agg.worstSpikeMs ~= nil and agg.worstSpikeMs <= HITCH_BUDGET_MS,
+              string.format("worst %s ms, mean %s ms over %d trials", tostring(agg.worstSpikeMs),
+                tostring(agg.meanSpikeMs), agg.trials))
+            ctx.check(string.format("cheaper path '%s' no worse than a cold spawn", kind),
+              agg.worstSpikeMs ~= nil and cold.worstSpikeMs ~= nil and agg.worstSpikeMs <= cold.worstSpikeMs,
+              string.format("worst spike: %s %s ms vs cold %s ms", kind, tostring(agg.worstSpikeMs),
+                tostring(cold.worstSpikeMs)))
+          end
+          ctx.record("cheaperPaths", results)
+          ctx.record("cheaperPathSummary", summary)
+          poolApiCheck(ctx, id, nextStep)
           return
         end
         local point = S.points[(item.n - 1) % #S.points + 1]
@@ -1099,7 +1212,9 @@ local function stepPool(ctx, nextStep)
           measureAction(ctx, function()
             local tp = teleportTo(id, point)
             if item.kind == "activate" then
-              tp.activate = objCall(vehicleById(id), "setActive", 1).ok
+              tp.reveal = objCall(vehicleById(id), "setActive", 1)
+            elseif item.kind == "unhide" then
+              tp.reveal = objCall(vehicleById(id), "setHidden", false)
             end
             return tp
           end, function(res2)
@@ -1117,16 +1232,19 @@ local function stepPool(ctx, nextStep)
             end
             rec.velocity = geSetVelocity(id, pushDir, S.roadSpeed)
             callVehicleExt(id, string.format("aiDrive(%.3f)", S.roadSpeed))
-          end, function(cmp, res2)
+          end, function(cmp2, res2)
             rec.ok = res2.ok
             rec.method = res2.method
             rec.error = res2.error
-            rec.activateOk = res2.activate
+            rec.revealOk = res2.reveal and res2.reveal.ok
+            rec.revealError = res2.reveal and res2.reveal.error
             rec.callMs = res2.callMs
-            rec.frames = cmp
-            rec.spikeMs = cmp.spikeMs
-            rec.spikeFrames = cmp.spikeFrames
+            rec.frames = cmp2
+            rec.spikeMs = cmp2.spikeMs
+            rec.spikeFrames = cmp2.spikeFrames
             rec.activeAfter = isActive(id)
+            local hidden = objCall(vehicleById(id), "isHidden")
+            rec.hiddenAfter = hidden.ok and hidden.value or nil
             local pos = vehiclePos(id)
             rec.teleportErrorM = (pos and res2.pos) and round(geometry.horizontalDistance(pos, res2.pos), 2) or nil
             trackSpeed(ctx, id, POOL_MOTION_S, function(m)
@@ -1136,13 +1254,18 @@ local function stepPool(ctx, nextStep)
             end)
           end)
         end
+        -- Put the car in the "parked" state for this path, wait, then measure the reveal.
+        local veh = vehicleById(id)
         if item.kind == "activate" then
-          objCall(vehicleById(id), "setActive", 0)
-          ctx.after(SETTLE_S, run)
+          rec.prepare = objCall(veh, "setActive", 0).ok
+        elseif item.kind == "unhide" then
+          objCall(veh, "setActive", 1)
+          rec.prepare = objCall(veh, "setHidden", true).ok
         else
-          objCall(vehicleById(id), "setActive", 1)
-          ctx.after(SETTLE_S, run)
+          objCall(veh, "setHidden", false)
+          rec.prepare = objCall(veh, "setActive", 1).ok
         end
+        ctx.after(SETTLE_S, run)
       end
       ctx.after(SETTLE_S, nextVariant)
     end)
@@ -1166,9 +1289,10 @@ local function cleanup(ctx)
   local probe = probeLib()
   local pid = S.playerId
   local police = resolve("gameplay_police")
-  if S.savedOnUpdate and type(police) == "table" then
-    police.onUpdate = S.savedOnUpdate
-    probe.callPath("extensions.hookUpdate", "onUpdate")
+  if S.savedPoliceEnabled and type(police) == "table" then
+    pcall(function()
+      police.enabled = S.savedPoliceEnabled.value
+    end)
   end
   local data = trafficData()
   local entry = pid and data and data[pid]
@@ -1182,11 +1306,19 @@ local function cleanup(ctx)
     probe.callPath("gameplay_police.setPursuitMode", 0, pid)
   end
   if S.pool then
+    -- VehPool:deletePool(keepVehicles) emits onVehiclePoolRemoved; the module-level
+    -- deletePool(id) removes the pool from the registry. Our vehicles are deleted below.
     local fn = S.pool.deletePool
     if type(fn) == "function" then
-      probe.call(fn, S.pool)
+      probe.call(fn, S.pool, true)
+    end
+    if S.pool.id ~= nil then
+      probe.callPath("core_vehicleActivePooling.deletePool", S.pool.id)
     end
     S.pool = nil
+  end
+  if S.loadedPooling then
+    probe.callPath("extensions.unload", "core_vehicleActivePooling")
   end
   local leftovers = 0
   for _, id in ipairs(S.spawned) do
@@ -1201,6 +1333,11 @@ local function cleanup(ctx)
   if S.loadedPursuit then
     probe.callPath("extensions.unload", S.loadedPursuit)
   end
+  -- Put back the police vars the pursuit manager reset when it loaded. This runs after
+  -- the strictness restore, so it wins; both restore the user's original values.
+  if S.policeVarsBeforePursuitLoad then
+    probe.callPath("gameplay_police.setPursuitVars", S.policeVarsBeforePursuitLoad)
+  end
 
   local after = snapshotVanilla()
   ctx.record("vanillaAfter", after)
@@ -1211,10 +1348,12 @@ local function cleanup(ctx)
   local restored = after.trafficState == before.trafficState
     and afterStrict == beforeStrict
     and after.playerIgnorePursuit == before.playerIgnorePursuit
+    and after.policeEnabled == before.policeEnabled
   ctx.check("vanilla traffic/police settings restored", restored, string.format(
-    "traffic %s->%s, strictness %s->%s, player ignorePursuit %s->%s, pursuit mode %s->%s",
+    "traffic %s->%s, strictness %s->%s, player ignorePursuit %s->%s, police enabled %s->%s, pursuit mode %s->%s",
     tostring(before.trafficState), tostring(after.trafficState), tostring(beforeStrict), tostring(afterStrict),
     tostring(before.playerIgnorePursuit), tostring(after.playerIgnorePursuit),
+    tostring(before.policeEnabled), tostring(after.policeEnabled),
     tostring(before.playerPursuitMode), tostring(after.playerPursuitMode)))
   ctx.check("all spawned vehicles deleted", leftovers == 0, leftovers .. " still present")
   S = nil
@@ -1238,13 +1377,19 @@ end
 -- spawns, frames, minDist, maxDist, targetDist, roadSpeed, motionSeconds, poolTrials,
 -- config ("model/config" override), skipPool (bool), loadPursuit (bool).
 function M.runSpike(ctx)
-  if not probeLib() then
-    ctx.check("pog_core_probe loaded", false, "pog_core_probe global missing")
+  geometry = rawget(_G, "pog_spike_spawn_geometry")
+  stats = rawget(_G, "pog_spike_spawn_stats")
+  configs = rawget(_G, "pog_spike_spawn_configs")
+  if not ctx.check("helper modules loaded", probeLib() and geometry and stats and configs and true or false,
+    string.format("pog_core_probe=%s geometry=%s stats=%s configs=%s", tostring(probeLib() ~= nil),
+      tostring(geometry ~= nil), tostring(stats ~= nil), tostring(configs ~= nil))) then
     ctx.finish("error")
     return
   end
   local params = ctx.params or {}
-  S = { params = params, spawned = {}, reports = {}, points = {}, spawnFlip = false, teleportFlip = false }
+  S = { params = params, spawned = {}, reports = {}, points = {}, spawnFlip = false,
+    -- Raw setPosRot rotation starts flipped: vehicles point along -y (spawn.lua notes).
+    teleportFlip = true }
   for k, v in pairs(DEFAULTS) do
     if params[k] ~= nil and type(params[k]) == type(v) then
       S[k] = params[k]
@@ -1257,7 +1402,8 @@ function M.runSpike(ctx)
   end)
 
   local steps = {
-    { "probe", stepProbe }, { "snapshot", stepSnapshot }, { "configs", stepConfigs },
+    -- Snapshot first: loading the pursuit helper in the probe step resets police vars.
+    { "snapshot", stepSnapshot }, { "probe", stepProbe }, { "configs", stepConfigs },
     { "vanilla", stepVanilla }, { "points", stepPoints }, { "cold", stepCold }, { "pool", stepPool },
   }
   local index = 0

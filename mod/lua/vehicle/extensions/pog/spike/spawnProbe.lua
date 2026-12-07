@@ -6,12 +6,13 @@
 -- Reports carry only numbers, booleans and short strings built here, never
 -- untrusted text, and strings are quoted with %q.
 --
--- Unverified in v0.40 (that is what the spike checks):
---   electrics.set_lightbar_signal(mode)  -- 0 off, 1 lights, 2 lights + siren (from
---                                           vanilla traffic police role, as forked by RLS)
---   obj:applyClusterVelocityScaleAdd(node, scale, x, y, z)  -- known on the GE object;
---                                           whether the vehicle-side obj has it is unknown
---   ai.setMode / ai.setSpeedMode / ai.setSpeed / ai.driveInLane  -- vehicle ai module
+-- Calls (documented for 0.40.5 by beamng-lua-atlas; confirmed in game by this spike):
+--   electrics.set_lightbar_signal(state)  -- 0 off, 1 lights, 2 lights + siren (taken
+--                                            modulo 2 when the car has no siren sound)
+--   electrics.values.lightbar             -- current light bar state
+--   ai.setMode / ai.setSpeedMode / ai.setSpeed / ai.driveInLane
+-- hello() also reports whether the vehicle-side obj has velocity setters; the atlas
+-- lists them only on the GE BeamNGVehicle object, so false is the expected answer.
 
 -- luacheck: read globals obj electrics ai beamstate
 
@@ -116,34 +117,6 @@ function M.reportElectrics(tag)
   end
   payload.keyCount = count
   report(tag or "electrics", payload)
-end
-
---- Try to set the vehicle's velocity from the vehicle side (world-space m/s).
--- Tries obj:applyClusterVelocityScaleAdd(refNode, 0, x, y, z) first (scale 0 =
--- replace the current velocity, as GE callers use it), then obj:setVelocity(x, y, z).
-function M.trySetVelocity(x, y, z)
-  local payload = {}
-  local done = false
-  if objHas("applyClusterVelocityScaleAdd") then
-    done = attempt(payload, "applyClusterVelocityScaleAdd", function()
-      obj:applyClusterVelocityScaleAdd(obj:getRefNodeId(), 0, x, y, z)
-    end)
-  else
-    payload.applyClusterVelocityScaleAddOk = false
-    payload.applyClusterVelocityScaleAddError = "missing"
-  end
-  if not done then
-    if objHas("setVelocity") then
-      done = attempt(payload, "setVelocity", function()
-        obj:setVelocity(x, y, z)
-      end)
-    else
-      payload.setVelocityOk = false
-      payload.setVelocityError = "missing"
-    end
-  end
-  payload.anyOk = done
-  report("velocitySet", payload)
 end
 
 --- Put the AI in traffic mode driving at `speed` m/s (as a speed limit), in lane.
