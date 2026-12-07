@@ -174,6 +174,24 @@ describe("math helpers", function()
     expect(C.slew(9.9, 10, 2, 0.5)).toBe(10)
   end)
 
+  it("slows a profiled slew down before the target", function()
+    expect(C.slewProfiled(0, 10, 2, 1, 0.5)).toBeNear(1, 1e-12)           -- far: full rate
+    expect(C.slewProfiled(0, 0.5, 2, 1, 0.5)).toBeNear(0.5, 1e-12)        -- sqrt(2*1*0.5) = 1 m/s
+    expect(C.slewProfiled(0, 2, 4, 1, 0.1)).toBeNear(0.2, 1e-12)          -- capped at sqrt(4) = 2 m/s
+    expect(C.slewProfiled(0, -2, 4, 1, 0.1)).toBeNear(-0.2, 1e-12)
+    expect(C.slewProfiled(3, 3, 4, 1, 0.1)).toBe(3)
+  end)
+
+  it("computes the curve heading feed-forward", function()
+    -- 15 m behind the target's axle, turning left at 0.08 rad/s at 13.41 m/s: point right.
+    local h = C.curveHeading(0.08, -10, 3.8, 1.2, 13.41, 3)
+    expect(h).toBeNear(math.asin(0.08 * -15 / 13.41), 1e-12)
+    expect(h < 0).toBe(true)
+    expect(C.curveHeading(0, -10, 3.8, 1.2, 13.41, 3)).toBe(0)
+    expect(C.curveHeading(nil, -10, 3.8, 1.2, 13.41, 3)).toBe(0)
+    expect(C.curveHeading(5, -100, 0, 0, 0, 3)).toBeNear(-math.pi / 2, 1e-12) -- clamped, no NaN
+  end)
+
   it("round-trips frames and puts left at +y", function()
     local fx, fy = C.unit(1, 2)
     local s, y = C.toFrame(7, -3, 1, 1, fx, fy)
@@ -293,9 +311,10 @@ describe("setpoint routing", function()
 
   it("drops back before moving in line", function()
     local s, y = C.pathSetpoints(cfg, 1.0, besideY, -10, 0, view(1.0, besideY), own, 0.5)
-    expect(s).toBeNear(-0.5, 1e-9)
+    -- 3 m to the edge: the setpoint already slows to stop there (sqrt(2 * decel * 3) m/s).
+    expect(s).toBeNear(1.0 - math.sqrt(2 * cfg.setpointDecel * 3) * 0.5, 1e-9)
     local clear = (1.9 + 2.0) / 2 + cfg.lateralGap / 2
-    expect(y).toBeNear(clear, 1e-9)     -- only in to the clearance line
+    expect(y).toBeNear(clear + cfg.pathTolerance, 1e-9) -- only in to the pass line
     s, y = C.pathSetpoints(cfg, -2, clear, -10, 0, view(-2, clear), own, 0.5)
     expect(y).toBeNear(clear - 0.5, 1e-9) -- clear lengthways: now it may come in
     expect(s).toBeNear(-3.5, 1e-9)
@@ -315,7 +334,10 @@ describe("setpoint routing", function()
 
   it("switches sides behind the target", function()
     local s, y = C.pathSetpoints(cfg, 1.0, besideY, 1.0, -besideY, view(1.0, besideY), own, 1)
-    expect(s).toBeNear(-2, 1e-9)
+    expect(s < 1.0).toBe(true)          -- backing out lengthways first ...
+    expect(y > 0).toBe(true)            -- ... still on the left
+    for _ = 1, 20 do s, y = C.pathSetpoints(cfg, s, y, 1.0, -besideY, view(s, y), own, 0.1) end
+    expect(s).toBeNear(-2, 1e-9)        -- reaches the edge behind the target and stops there
     expect(y > 0).toBe(true)
   end)
 end)
@@ -493,15 +515,44 @@ describe("modes (closed loop)", function()
     expect(rms(steady, "gapError") < 0.3).toBe(true)
   end)
 
+  it("holdBeside holds its slot on a curve, on the inside and the outside", function()
+    for _, side in ipairs({ "left", "right" }) do
+      local ctl, log = simulate({ known = -1,
+        targetScript = function(t) return MPH30, t > 10 and 0.08 or 0 end,
+        plan = { { { mode = "holdBeside", side = side }, 30 } } })
+      local steady = rows(log, "holdBeside", 0.75)
+      expect(rms(steady, "lateralError") < 0.15).toBe(true)
+      expect(rms(steady, "gapError") < 0.3).toBe(true)
+      expect(ctl.aborted).toBe(false)
+      expect(minGap(log) > 0.2).toBe(true)
+    end
+  end)
+
   it("follow is stable at the default speed cap", function()
+    -- Stability at speed, not closing speed: only 1 m/s of headroom is left under the cap,
+    -- so the car starts near its slot (2 m short of the gap, 0.5 m off the centre line).
     local v = C.DEFAULTS.maxSpeed - 1
     local target = carWithFront(TARGET, 0, 0, 0, v)
-    local police = carWithFront(POLICE, -40, 0.5, 0, v)
+    local police = carWithFront(POLICE, -TARGET.length - 15 - 2, 0.5, 0, v)
     local _, log = simulate({ known = -1, target = target, police = police,
       targetScript = function() return v, 0 end, plan = { { { mode = "follow", gap = 15 }, 20 } } })
     local steady = rows(log, "follow", 0.6)
     expect(rms(steady, "lateralError") < 0.05).toBe(true)
     expect(rms(steady, "gapError") < 0.3).toBe(true)
+    for _, r in ipairs(log) do
+      expect(r.out.speedCmd <= C.DEFAULTS.maxSpeed).toBe(true)
+    end
+  end)
+
+  it("closes a large gap no faster than the speed cap allows", function()
+    local v = C.DEFAULTS.maxSpeed - 1
+    local target = carWithFront(TARGET, 0, 0, 0, v)
+    local police = carWithFront(POLICE, -TARGET.length - 35, 0, 0, v)
+    local _, log, p = simulate({ known = -1, target = target, police = police,
+      targetScript = function() return v, 0 end, plan = { { { mode = "follow", gap = 15 }, 10 } } })
+    expect(p.v < C.DEFAULTS.maxSpeed + 0.2).toBe(true)
+    expect(log[#log].out.gapError > 5).toBe(true) -- 20 m at <= 1 m/s: still closing
+    expect(log[#log].out.gapError < 20).toBe(true)
   end)
 
   it("never asks for more than the speed cap", function()

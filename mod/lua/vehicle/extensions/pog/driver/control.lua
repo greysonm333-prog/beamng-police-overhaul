@@ -58,6 +58,10 @@ M.DEFAULTS = {
   -- setpoint and output rate limits (no steps on mode changes)
   lateralSlewRate = 1.0,        -- m/s, lateral setpoint speed (M0)
   longitudinalSlewRate = 3.0,   -- m/s, longitudinal setpoint speed (M0)
+  setpointDecel = 1.0,          -- m/s^2, the longitudinal setpoint slows down at this rate before it stops at a
+                                -- waypoint (the passing edge or the goal), so the car, which lags it, can stop
+                                -- there too instead of overshooting into the target's length (about 1/4 of the
+                                -- braking the position modes may use, so the car keeps up)
   relSpeedSlewRate = 3.0,       -- m/s^2, change rate of the relative speed demand
   steerSlewRate = 3.0,          -- leftCmd units per s (full lock in 0.33 s)
   pedalSlewRate = 3.0,          -- pedal units per s (throttle 0.2 to brake 0.6 in 0.27 s)
@@ -161,6 +165,14 @@ function M.slew(current, target, rate, dt)
     return current - step
   end
   return target
+end
+
+--- Like slew, but the speed also falls to zero as `current` nears `target`, as if it
+-- decelerated at `decel` (units/s^2): rate = min(rate, sqrt(2 * decel * distance)).
+-- A setpoint moved this way stops smoothly instead of abruptly. Returns the new value.
+function M.slewProfiled(current, target, rate, decel, dt)
+  local limit = math.min(rate, math.sqrt(2 * decel * math.abs(target - current)))
+  return M.slew(current, target, limit, dt)
 end
 
 --- Express world point (px, py) in a frame with origin (ox, oy) and unit heading
@@ -285,14 +297,30 @@ end
 --- Cascaded lateral law for a kinematic bicycle.
 --   eY: lateral error (m, + = move left); relHeading: police heading minus target heading
 --   (rad, + = police points more left); speed: police speed (m/s); targetYawRate: rad/s,
---   feed-forward for curves. Returns the road-wheel angle (rad, + = left).
--- With eY = 0 it reduces to holding the target's heading (used by matchSpeed).
-function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate)
+--   feed-forward for curves; headingFF: rad, relative heading the car needs to stay put in
+--   the (turning) target frame (see curveHeading; default 0). Returns the road-wheel angle
+--   (rad, + = left). With eY = 0 and no headingFF it reduces to holding the target's
+--   heading (used by matchSpeed).
+function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingFF)
   local v = math.max(speed, cfg.minSteerSpeed)
   local vLat = M.clamp(cfg.lateralKp * eY, -cfg.maxLateralSpeed, cfg.maxLateralSpeed)
   local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -cfg.maxRelHeading, cfg.maxRelHeading)
+    + M.clamp(headingFF or 0, -cfg.maxRelHeading, cfg.maxRelHeading)
   local yawRateDes = cfg.headingKpLat * M.wrapAngle(headingDes - relHeading) + (targetYawRate or 0)
   return math.atan(cfg.wheelbase * yawRateDes / v)
+end
+
+--- Relative heading (rad, + = left of the target's heading) at which a car keeps a fixed
+-- place in the target frame while the target turns at `targetYawRate` (rad/s).
+-- The target frame rotates about the target's rear axle (sAxle, m from its rear bumper);
+-- a point `ds` metres along the target's heading from that axle moves sideways at
+-- yawRate * ds. Our car's velocity points along its heading at its own rear axle, `lf`
+-- metres behind its front bumper at `s`, so it must point asin(yawRate * (s - lf - sAxle) / v)
+-- off the target's heading. Following 15 m behind on a 170 m radius that is about 5 degrees;
+-- without it the lateral loop settled more than a metre to the inside of the curve.
+function M.curveHeading(targetYawRate, s, lf, sAxle, speed, minSpeed)
+  local v = math.max(speed, minSpeed)
+  return math.asin(M.clamp((targetYawRate or 0) * (s - lf - sAxle) / v, -1, 1))
 end
 
 --- Wheel angle (rad, + = left) that turns the car back to a fixed world heading.
@@ -340,22 +368,27 @@ end
 --   * lateral zones: left (y >= clear), in line (|y| < clear), right (y <= -clear), where
 --     clear = half of both widths + lateralGap / 2 (cars side by side with room).
 -- In line AND inside R is a collision, so the setpoint never goes there:
+--   * on a side the setpoint runs along the pass line, pathTolerance outside `clear`, and
+--     the car counts as out of line only once it is actually beyond `clear`; the
+--     tolerance must not eat into the side clearance (a car still converging on the
+--     line used to be let into R with 0.1 m between the bodies);
 --   * changing lateral zone (in line <-> side, or left <-> right) only happens outside R;
 --   * moving through R only happens while on a side (passing on DEFAULT_SIDE when in line).
--- A zone counts as reached only when the actual position has followed the setpoint
--- (within pathTolerance). Returns the new sDes, yDes.
+-- A lengthways edge counts as reached only when the actual position has followed the
+-- setpoint (within pathTolerance). Returns the new sDes, yDes.
 function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
   local clear = (fr.width + own.width) / 2 + cfg.lateralGap / 2
   local sLo = -cfg.longClearance
   local sHi = fr.length + own.length + cfg.longClearance
   local tol = cfg.pathTolerance
+  local pass = clear + tol
   local function zone(y)
     if y >= clear then return 1 elseif y <= -clear then return -1 end
     return 0
   end
   -- Current lateral zone: the setpoint's, unless the car itself is still in line.
   local cur = zone(yDes)
-  if cur ~= 0 and math.abs(fr.y) < clear - tol then
+  if cur ~= 0 and math.abs(fr.y) < clear then
     cur = 0
   end
   local goalZone = zone(yGoal)
@@ -374,22 +407,23 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
   local sT, yT = sGoal, yGoal
   if cur == goalZone then
     if cur == 0 and crosses then
-      sT, yT = edge, DEFAULT_SIDE * clear -- in line and the target is in the way: pass on a side
+      sT, yT = edge, DEFAULT_SIDE * pass -- in line and the target is in the way: pass on a side
     end
   elseif sInR then
     if cur == 0 then
       sT = sDes -- already overlapping (should not happen): only move out sideways
     else
-      sT, yT = edge, cur * clear -- alongside: leave R lengthways before changing zone
+      sT, yT = edge, cur * pass -- alongside: leave R lengthways before changing zone
     end
   elseif crosses then
     if goalZone == 0 then
-      yT = cur * clear -- goal in line beyond the target: pass it on our side first
+      yT = cur * pass -- goal in line beyond the target: pass it on our side first
     else
       sT = edge -- goal alongside: change lateral zone before entering R
     end
   end
-  return M.slew(sDes, sT, cfg.longitudinalSlewRate, dt), M.slew(yDes, yT, cfg.lateralSlewRate, dt)
+  return M.slewProfiled(sDes, sT, cfg.longitudinalSlewRate, cfg.setpointDecel, dt),
+    M.slew(yDes, yT, cfg.lateralSlewRate, dt)
 end
 
 ---------------------------------------------------------------------------
@@ -868,7 +902,10 @@ function M.update(ctl, inp, dt)
         ctl.latI = M.clamp(ctl.latI, -maxI, maxI)
       end
     end
-    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate) + cfg.lateralKi * ctl.latI
+    -- Our rear axle sits at the same fraction of our length as the target's (estimate).
+    local lf = (1 - cfg.rearAxleFraction) * ctl.own.length
+    local ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
+    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff) + cfg.lateralKi * ctl.latI
     -- Safety: lost the lateral position against the slewed setpoint.
     if math.abs(eY) > cfg.lateralAbort then
       ctl.lateralTime = ctl.lateralTime + dt
