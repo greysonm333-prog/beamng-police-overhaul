@@ -304,3 +304,49 @@ describe("safety", function()
     expect(out.eLat).toBeNear(-1, 1e-9)
   end)
 end)
+
+describe("standstill pedals", function()
+  local cfg = C.newController().cfg
+
+  it("turns a brake demand at standstill into the parking brake", function()
+    expect({ C.standstillPedals(cfg, 0.2, 0, 0.6) }).toEqual({ 0, 0, 1 })
+  end)
+
+  it("passes pedals through while moving or when accelerating", function()
+    expect({ C.standstillPedals(cfg, 10, 0, 0.4) }).toEqual({ 0, 0.4, 0 })
+    expect({ C.standstillPedals(cfg, 0.2, 0.5, 0) }).toEqual({ 0.5, 0, 0 })
+  end)
+end)
+
+describe("nudge", function()
+  it("applies a fixed open-loop input towards the target on either side", function()
+    local function nudgeCmd(side)
+      local ctl = C.newController({ side = side })
+      ctl.probe.state = "done"
+      C.setPhase(ctl, "nudge")
+      local out = C.update(ctl, {
+        police = { frontX = 1, frontY = 2.2 * side, fx = 1, fy = 0, vx = 13.4, vy = 0 },
+        target = { frontX = 4.8, frontY = 0, fx = 1, fy = 0, vx = 13.4, vy = 0, length = 4.8 },
+      }, 0.02)
+      return out.leftCmd
+    end
+    expect(nudgeCmd(1)).toBeNear(-C.defaults.nudgeSteer, 1e-9)
+    expect(nudgeCmd(-1)).toBeNear(C.defaults.nudgeSteer, 1e-9)
+  end)
+end)
+
+describe("pid anti-windup", function()
+  it("stops integrating while saturated in the direction of the error", function()
+    local pid = C.newPid({ kp = 1, ki = 1, iLimit = 10, outMin = -0.6, outMax = 0.7 })
+    for _ = 1, 100 do C.pidStep(pid, -5, 0.1) end -- long hard-braking stretch
+    expect(pid.integral).toBeNear(0, 1e-9)
+    -- Once the error reverses, the output responds at once instead of unwinding.
+    expect(C.pidStep(pid, 0.2, 0.1) > 0).toBe(true)
+  end)
+
+  it("still integrates when the output is not saturated", function()
+    local pid = C.newPid({ kp = 0.1, ki = 1, outMin = -1, outMax = 1 })
+    C.pidStep(pid, 0.5, 0.1)
+    expect(pid.integral).toBeNear(0.05, 1e-12)
+  end)
+end)

@@ -281,6 +281,20 @@ function M.step(search, budget)
   return true
 end
 
+-- Lateral offset (m, negative = right of the centre line) of the centre of
+-- the rightmost lane in the driving direction, for a road whose half width is
+-- `halfWidth`. Lane width is capped so very narrow roads stay on the road.
+function M.rightLaneOffset(halfWidth, laneWidth)
+  laneWidth = math.min(laneWidth or M.defaults.laneWidth, halfWidth)
+  return -halfWidth + laneWidth / 2
+end
+
+-- Distance still needed (m) for a run: target accelerates over `accelDistance`,
+-- then drives `seconds` at `speed`, plus `margin` at both ends.
+function M.requiredLength(speed, seconds, accelDistance, margin)
+  return accelDistance + speed * seconds + 2 * margin
+end
+
 ---------------------------------------------------------------------------
 -- polyline helpers
 ---------------------------------------------------------------------------

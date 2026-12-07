@@ -54,17 +54,20 @@ M.defaults = {
   speedKp = 0.40,               -- pedal per (m/s)
   speedKi = 0.30,               -- pedal per (m/s * s)
   speedKd = 0.0,
-  speedILimit = 0.6,            -- pedal
+  speedILimit = 0.3,            -- pedal (enough for drag and gentle grades)
   throttleMax = 0.7,
   brakeMax = 0.6,
   brakeDeadband = 0.03,         -- pedal demand below which neither pedal is pressed
   softSpeedCap = 18.0,          -- m/s, the speed loop never asks for more than this (~40 mph)
 
-  -- PIT nudge and release
-  nudgeSteer = 0.25,            -- extra |leftCmd| towards the target during the nudge
+  -- PIT nudge and release. 0.08 of full lock is ~2.5 deg of road wheel with the
+  -- estimate above: at 30 mph that is ~0.2 rad/s of yaw and ~1.3 m of inward
+  -- travel in 1 s, enough to close the ~0.2 m gap at a 2.2 m offset.
+  nudgeSteer = 0.08,            -- |leftCmd| towards the target during the nudge (open loop)
   nudgeThrottleBias = 0.1,      -- extra pedal during the nudge to keep pressing
   releaseBrake = 0.4,
   stopBrake = 0.6,
+  standstillSpeed = 1.0,        -- m/s, below this a brake demand becomes the parking brake
 
   -- steering-sign probe (runs once in warmup)
   probeMinSpeed = 5.0,          -- m/s before the probe starts
@@ -147,6 +150,38 @@ function M.rearFromFront(frontX, frontY, fx, fy, length)
   return frontX - fx * length, frontY - fy * length
 end
 
+-- Serialise a flat table of numbers, booleans and strings into a Lua table
+-- literal, for messages between the vehicle and GE VMs. Keys that are not
+-- plain identifiers, non-finite numbers and nested tables are dropped, so the
+-- result is always safe to embed in a command string. Keys are sorted.
+function M.luaLiteral(t)
+  local keys = {}
+  for k in pairs(t or {}) do
+    if type(k) == "string" and string.find(k, "^[%a_][%w_]*$") then
+      keys[#keys + 1] = k
+    end
+  end
+  table.sort(keys)
+  local parts = {}
+  for _, k in ipairs(keys) do
+    local v = t[k]
+    local text
+    if type(v) == "number" then
+      if v == v and v ~= math.huge and v ~= -math.huge then
+        text = string.format("%.9g", v)
+      end
+    elseif type(v) == "boolean" then
+      text = tostring(v)
+    elseif type(v) == "string" then
+      text = string.format("%q", v)
+    end
+    if text then
+      parts[#parts + 1] = k .. "=" .. text
+    end
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
 ---------------------------------------------------------------------------
 -- PID
 ---------------------------------------------------------------------------
@@ -163,22 +198,31 @@ function M.newPid(opts)
 end
 
 -- Advance a PID by one step. Returns the clamped output.
--- The integral contribution (ki * integral) is clamped to +/- iLimit, which
--- is a simple, predictable anti-windup.
+-- Anti-windup, two layers: the integral contribution (ki * integral) is
+-- clamped to +/- iLimit, and the integral does not grow while the output is
+-- saturated in the direction the error pushes (conditional integration), so a
+-- long saturated stretch (e.g. braking hard to open a gap) does not leave a
+-- large integral to unwind afterwards.
 function M.pidStep(pid, err, dt)
   if dt <= 0 then
     return M.clamp(pid.kp * err + pid.ki * pid.integral, pid.outMin, pid.outMax)
-  end
-  pid.integral = pid.integral + err * dt
-  if pid.ki ~= 0 then
-    local maxIntegral = pid.iLimit / math.abs(pid.ki)
-    pid.integral = M.clamp(pid.integral, -maxIntegral, maxIntegral)
   end
   local derivative = 0
   if pid.prevErr ~= nil then
     derivative = (err - pid.prevErr) / dt
   end
   pid.prevErr = err
+  local integral = pid.integral + err * dt
+  if pid.ki ~= 0 then
+    local maxIntegral = pid.iLimit / math.abs(pid.ki)
+    integral = M.clamp(integral, -maxIntegral, maxIntegral)
+  end
+  local raw = pid.kp * err + pid.ki * integral + pid.kd * derivative
+  local pushingHigh = raw > pid.outMax and err * pid.ki > 0
+  local pushingLow = raw < pid.outMin and err * pid.ki < 0
+  if not (pushingHigh or pushingLow) then
+    pid.integral = integral
+  end
   return M.clamp(pid.kp * err + pid.ki * pid.integral + pid.kd * derivative, pid.outMin, pid.outMax)
 end
 
@@ -229,6 +273,17 @@ function M.yawRate(prevHeading, heading, dt)
   return M.wrapAngle(heading - prevHeading) / dt
 end
 
+-- Turn a pedal demand into BeamNG pedal inputs that are safe at standstill.
+-- With arcade-style automatic gearboxes, holding the brake while stopped can
+-- select reverse, so below `standstillSpeed` a brake demand is converted into
+-- the parking brake instead. Returns throttle, brake, parkingbrake.
+function M.standstillPedals(cfg, speed, throttle, brake)
+  if speed < cfg.standstillSpeed and brake > 0 and throttle <= 0 then
+    return 0, 0, 1
+  end
+  return throttle, brake, 0
+end
+
 ---------------------------------------------------------------------------
 -- the controller
 ---------------------------------------------------------------------------
@@ -263,7 +318,7 @@ function M.newController(overrides, observeOnly)
     latI = 0,                   -- lateral integral (m*s)
     speedPid = M.newPid({
       kp = cfg.speedKp, ki = cfg.speedKi, kd = cfg.speedKd,
-      iLimit = cfg.speedILimit, outMin = -1, outMax = 1,
+      iLimit = cfg.speedILimit, outMin = -cfg.brakeMax, outMax = cfg.throttleMax,
     }),
     inputForLeft = -1,          -- raw steering sign that turns left; replaced by the probe
     probe = { state = "pending", t = 0, sumPlus = 0, nPlus = 0, sumMinus = 0, nMinus = 0 },
@@ -436,13 +491,17 @@ function M.update(ctl, inp, dt)
       ctl.latI = M.clamp(ctl.latI, -maxI, maxI)
     end
   end
-  local angle = M.lateralWheelAngle(cfg, eY, relHeading, policeSpeed, inp.targetYawRate)
-    + cfg.lateralKi * ctl.latI
-
-  local leftCmd = M.clamp(angle / cfg.maxWheelAngle, -cfg.steerLimit, cfg.steerLimit)
+  local leftCmd
   if ctl.phase == "nudge" then
-    -- Steer towards the target: police on the left (side +1) steers right.
-    leftCmd = M.clamp(leftCmd - cfg.side * cfg.nudgeSteer, -1, 1)
+    -- Open-loop nudge: the lateral loop would fight the inward motion, so it
+    -- is suspended. Keep the target's yaw rate as feed-forward and add a fixed
+    -- input towards the target (police on the left, side +1, steers right).
+    local ff = math.atan(cfg.wheelbase * (inp.targetYawRate or 0) / math.max(policeSpeed, cfg.minSteerSpeed))
+    leftCmd = M.clamp(ff / cfg.maxWheelAngle - cfg.side * cfg.nudgeSteer, -1, 1)
+  else
+    local angle = M.lateralWheelAngle(cfg, eY, relHeading, policeSpeed, inp.targetYawRate)
+      + cfg.lateralKi * ctl.latI
+    leftCmd = M.clamp(angle / cfg.maxWheelAngle, -cfg.steerLimit, cfg.steerLimit)
   end
   out.leftCmd = leftCmd
   out.steer = leftCmd * ctl.inputForLeft
