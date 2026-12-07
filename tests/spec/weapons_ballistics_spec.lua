@@ -1,6 +1,6 @@
 local load = require("modfile")
-local B = load("lua/common/pog/ballistics.lua")
-local D = load("lua/common/pog/ballistics_data.lua")
+local B = load("lua/common/pog_lib/ballistics.lua")
+local D = load("lua/common/pog_lib/ballistics_data.lua")
 
 local function v(x, y, z) return { x = x, y = y, z = z } end
 

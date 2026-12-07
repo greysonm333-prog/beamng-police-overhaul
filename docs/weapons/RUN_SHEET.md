@@ -21,7 +21,8 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 
 | # | What | How | Look for |
 |---|---|---|---|
-| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Concrete holes on the wall, dust puffs; shots skipping off the road at a shallow angle |
+| 0 | Decal test | Fire tab: point the mouse at a wall (or look at it) and press **Decal test (1 m, 15 s)** | A 1 m bullet hole on the wall with a green ball in front of it. If you only see the ball, decals do not draw: say so |
+| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack (placeholder sound), concrete holes on the wall, dust puffs; shots skipping off the road at a shallow angle |
 | 2 | Debug view | Fire tab: **Debug view** on. Fire a few shots | Coloured trajectories (colour = speed), labels at hits |
 | 3 | Door | Pistol, 3 shots into the target car's front door | Metal holes that stay on the door when you push the car; Hits tab shows `steel:penetrate` crossings |
 | 4 | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter, round exits the far side (debug trail continues) |
@@ -44,7 +45,8 @@ All in the **Tune** tab, saved automatically:
 - `weapons.tireLeak`: `instant` flattens tyres at once; `weapons.tireLeakScale` > 1 makes the slow leak slower.
 - `weapons.windshieldHits`: how many hits the windshield takes before breaking.
 - `weapons.penetrationScale`: above 1 makes panels thicker (fewer rounds get through).
-- `weapons.tracers`: visible tracer streaks for every round.
+- `weapons.tracers`: tracer streaks for every round (on by default); off shows only real tracer rounds.
+- `weapons.shotVolume`: gunshot volume (the sound is a placeholder until we add a real gunshot).
 
 ## If something goes wrong
 

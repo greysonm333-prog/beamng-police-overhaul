@@ -1,14 +1,14 @@
--- pog/ballistics_data: rounds, weapons and surface materials for the bullet system.
+-- pog_lib/ballistics_data: rounds, weapons and surface materials for the bullet system.
 --
 -- Shared by the GE VM (flight, world impacts) and the vehicle VMs (car impacts), loaded
--- with require("pog/ballistics_data"). Pure data plus small lookup helpers.
+-- with require("pog_lib/ballistics_data"). Pure data plus small lookup helpers.
 --
 -- Rounds use published nominal figures (mass, muzzle velocity, diameter) for common US
 -- police and civilian loads; cd is a rough form-drag coefficient chosen so the drop and
 -- velocity loss over 100 m are in the right range. They are a starting point to tune in
 -- game, not a ballistics table.
 --
--- Materials: k = joules per mm of thickness per mm of caliber (see pog/ballistics.impact),
+-- Materials: k = joules per mm of thickness per mm of caliber (see pog_lib/ballistics.impact),
 -- thickness in mm, ricochetDeg = grazing angle below which the round glances off,
 -- ricochetKeep = share of speed kept on a ricochet, deflectDeg = max path change after
 -- going through. Car steel is calibrated so 0.8 mm costs a 9 mm round ~120 J.
@@ -77,7 +77,14 @@ M.SOUNDS = {
   metal = "event:>Destruction>Vehicle>vehicle_part_impact",
   plastic = "event:>Destruction>Vehicle>vehicle_part_impact_plastic",
   break_ = "event:>Destruction>Vehicle>vehicle_part_break",
+  -- Placeholder gunshot: vanilla has no gun sounds, this is an exhaust backfire crack (a vanilla FMOD event
+  -- used by combustion engines), pitched per weapon below. Replace with a real gunshot bank later.
+  shot = "event:>Vehicle>Afterfire>01_Single_EQ1",
 }
+
+--- Gunshot pitch per weapon (placeholder sound above); unknown weapons use 1.
+M.SHOT_PITCH = { pistol = 1.6, pistol40 = 1.45, rifle = 1.8, shotgun = 0.95, slug = 0.9, marksman = 1.25,
+  heavy = 0.7 }
 
 --- Weapon definition merged with its round, or nil for an unknown id.
 function M.weapon(id)

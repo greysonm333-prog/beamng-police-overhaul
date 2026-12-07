@@ -13,7 +13,8 @@ end
 local function requestsTo(id)
   local reqs = {}
   local saved = rawget(_G, "pog_ballistics")
-  _G.pog_ballistics = { hit = function(r) reqs[#reqs + 1] = r end, describe = function() end }
+  _G.pog_ballistics = { hit = function(r) reqs[#reqs + 1] = r end, describe = function() end,
+    shot = function() end }
   for _, chunk in ipairs(engine.lua[id] or {}) do
     assert(loadstring(chunk))()
   end
@@ -193,6 +194,25 @@ describe("weapons main: cars", function()
     expect(#requestsTo(car)).toBe(1)
   end)
 
+  it("plays the gunshot at the shooter's car and nowhere else", function()
+    local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    core.scheduler.update(0.6)
+    main.fireFromVehicle(shooter, car)
+    local shots = {}
+    local savedExt = rawget(_G, "pog_ballistics")
+    _G.pog_ballistics = { hit = function() end,
+      shot = function(ev, vol, pitch) shots[#shots + 1] = { ev, vol, pitch } end }
+    for _, chunk in ipairs(engine.lua[shooter] or {}) do assert(loadstring(chunk))() end
+    _G.pog_ballistics = savedExt
+    expect(#shots).toBe(1)
+    expect(shots[1][1]).toContain("event:>")
+    expect(shots[1][3]).toBe(1.6) -- pistol pitch
+    core.config.set("weapons.shotSound", false)
+    engine.lua[shooter] = {}
+    main.fireFromVehicle(shooter, car)
+    expect(#(engine.lua[shooter] or {})).toBe(0)
+  end)
+
   it("drops a car's holes when the car resets", function()
     main.fireFromCamera()
     frames(3)
@@ -275,6 +295,65 @@ describe("weapons main: ui and lifecycle", function()
   it("writes no report on level end when nothing was fired", function()
     main.pogLevelEnd()
     expect(engine.files[main.REPORT_FILE]).toBeNil()
+  end)
+
+  it("draws a tracer for every round in flight by default", function()
+    main.fireFromCamera()
+    frames(1)
+    local lines = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "line" then lines = lines + 1 end end
+    expect(lines >= 1).toBeTruthy()
+  end)
+
+  it("keeps drawing holes when a debug label fails, and logs the failure once", function()
+    core.config.set("weapons.debug", true)
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(10)
+    local a = rawget(_G, "pog_adapter")
+    local savedText = a.drawText
+    a.drawText = function() error("broken text") end
+    local before = #engine.decals
+    frames(10)
+    a.drawText = savedText
+    expect(#engine.decals > before).toBeTruthy()
+    expect(main.pogStatus().stats.lastDrawError).toContain("broken text")
+  end)
+
+  it("draws a debug label with a valid background colour", function()
+    core.config.set("weapons.debug", true)
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(10)
+    local texts = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "text" then texts = texts + 1 end end
+    expect(texts >= 1).toBeTruthy()
+    expect(main.pogStatus().stats.lastDrawError).toBeNil()
+  end)
+
+  it("starts a fresh draw task after the scheduler stopped the old one", function()
+    main.fireFromCamera()
+    frames(1)
+    core.scheduler.cancelOwner("weapons") -- same state as a task stopped after repeated errors
+    main.fireFromCamera()
+    frames(1)
+    local names = {}
+    for _, t in ipairs(core.scheduler.stats()) do names[t.name] = true end
+    expect(names["weapons.draw"]).toBe(true)
+    expect(names["weapons.step"]).toBe(true)
+  end)
+
+  it("draws a 1 m test decal where the camera points, then stops", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    expect(main.uiAction("decalTest")).toBe(true)
+    frames(2)
+    local d = engine.decals[#engine.decals]
+    expect(d.position.y).toBeNear(20, 0.01)
+    expect(d.scale.x).toBeNear(1, 1e-6)
+    frames(60 * 16)
+    local n = #engine.decals
+    frames(5)
+    expect(#engine.decals).toBe(n)
   end)
 
   it("undoes everything on stop", function()

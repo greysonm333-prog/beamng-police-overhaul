@@ -1,9 +1,9 @@
 -- pog_weapons_main: GE side of the bullet system (R&D module, not wired to the police yet).
 --
 -- Rounds are real projectiles: each frame they move with gravity and air drag
--- (pog/ballistics), and the path they swept is tested against
+-- (pog_lib/ballistics), and the path they swept is tested against
 --   * the static world: castRayStatic (cheap), refined with castRay for the surface normal;
---     the round ricochets or stops (pog/ballistics.impact with a world material);
+--     the round ricochets or stops (pog_lib/ballistics.impact with a world material);
 --   * cars: oriented bounding boxes (broad phase). A round that enters a box is handed to
 --     that car's VM (pog_ballistics.hit), which traces it through the collision triangles,
 --     applies the damage, and replies through onVehicleResult with the crossings, the holes
@@ -26,8 +26,8 @@
 -- first shot: the step task runs only while rounds are in flight, the draw task only while
 -- there are holes or the debug view is on.
 
-local B = require("pog/ballistics")
-local D = require("pog/ballistics_data")
+local B = require("pog_lib/ballistics")
+local D = require("pog_lib/ballistics_data")
 
 local M = {}
 
@@ -65,8 +65,12 @@ M.SETTINGS = {
     description = "Holes further than this from the camera are not drawn, m." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
-  ["weapons.tracers"] = { type = "boolean", default = false,
-    description = "Draw a short glowing streak behind tracer rounds (5.56, .50)." },
+  ["weapons.tracers"] = { type = "boolean", default = true,
+    description = "Draw a short glowing streak behind every round (test bench; off = only real tracer rounds)." },
+  ["weapons.shotSound"] = { type = "boolean", default = true,
+    description = "Gunshot sound at the shooter's car (placeholder: a vanilla backfire crack)." },
+  ["weapons.shotVolume"] = { type = "number", default = 1, min = 0, max = 3,
+    description = "Gunshot sound volume." },
   ["weapons.debug"] = { type = "boolean", default = false,
     description = "3D debug view: trajectories, hit markers with numbers, tested car boxes." },
   ["weapons.debugTrails"] = { type = "integer", default = 24, min = 1, max = 200,
@@ -93,6 +97,10 @@ local TRACER_LENGTH = 6           -- m
 local FX_SECONDS = 0.35
 local FX_MAX = 6
 local FX_EMITTERS = { dust = "BNGP_4", sparks = "BNGP_1" }
+local DECAL_TEST_SECONDS = 15
+local CAR_DECAL_DEPTH = 0.3       -- m; projection depth (render mesh can sit a few cm off collision tris)
+local WORLD_DECAL_DEPTH = 0.5     -- m
+local VEHICLE_ERRORS_LOGGED = 5
 
 local state = {
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
@@ -128,9 +136,15 @@ end
 -- Tasks ----------------------------------------------------------------------------------------------
 
 local ensureDrawTask
+local drawDecalTest
+
+-- A task the scheduler stopped after repeated errors is no longer scheduled: start a fresh one then.
+local function alive(handle)
+  return handle ~= nil and state.ctx.scheduler.isScheduled(handle)
+end
 
 local function ensureStepTask()
-  if not state.stepTask and state.ctx then
+  if state.ctx and not alive(state.stepTask) then
     state.stepTask = state.ctx.scheduler.every("weapons.step", STEP_HZ, M.step,
       { owner = OWNER, budgetMs = STEP_BUDGET_MS })
   end
@@ -218,7 +232,15 @@ function M.fire(spec)
   end
   state.stats.shots = state.stats.shots + 1
   emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets })
+  if spec.shooterId and cfg("weapons.shotSound") then
+    local vol = cfg("weapons.shotVolume")
+    if vol > 0 then
+      adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
+        D.SHOT_PITCH[w.id] or 1)
+    end
+  end
   ensureStepTask()
+  ensureDrawTask() -- tracers
   return state.nextShot
 end
 
@@ -442,6 +464,9 @@ function M.onVehicleResult(r)
   if not r.ok then
     s.vehicleErrors = s.vehicleErrors + 1
     s.lastVehicleError = tostring(r.error)
+    if s.vehicleErrors <= VEHICLE_ERRORS_LOGGED then
+      state.ctx.log.warn(OWNER, "car %s could not trace a round: %s", tostring(r.vehId), tostring(r.error))
+    end
     resume(b, B.add(p.entry, B.scale(p.dir, p.length)), p.dir, p.speed, p.vehId)
     return
   end
@@ -620,8 +645,8 @@ local function drawHoles(camPos)
           local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
           if pos then
             local tex, size = H.look(h.kind, h.diameter)
-            local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size, depth = 0.08,
-              rgba = { 1, 1, 1, 1 } })
+            local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size,
+              depth = CAR_DECAL_DEPTH, rgba = { 1, 1, 1, 1 } })
             if ok then drawn = drawn + 1 else state.stats.decalFailures = state.stats.decalFailures + 1 end
           end
         end
@@ -632,7 +657,7 @@ local function drawHoles(camPos)
     if not camPos or H.distance2(h.pos, camPos) < maxD2 then
       local tex, size = H.look(h.kind, h.diameter)
       local ok = a.drawDecal({ texture = tex, pos = h.pos, normal = h.normal, forward = H.forward(h.normal, h.roll),
-        size = size, depth = 0.2, rgba = { 1, 1, 1, 1 } })
+        size = size, depth = WORLD_DECAL_DEPTH, rgba = { 1, 1, 1, 1 } })
       if ok then drawn = drawn + 1 else state.stats.decalFailures = state.stats.decalFailures + 1 end
     end
   end
@@ -661,7 +686,7 @@ local function drawDebug()
         label = string.format("%s %s %s %d>%d m/s %d deg", h.weapon, h.material, h.result,
           math.floor(h.speedIn or 0), math.floor(h.speedOut or 0), math.floor(h.grazing or 0))
       end
-      a.drawText({ x = h.pos.x, y = h.pos.y, z = h.pos.z + 0.25 }, label, { 1, 1, 1, 1 }, true)
+      a.drawText({ x = h.pos.x, y = h.pos.y, z = h.pos.z + 0.25 }, label, { 1, 1, 1, 1 })
     end
   end
   for _, b in pairs(state.pending) do
@@ -670,36 +695,86 @@ local function drawDebug()
   end
 end
 
-local function drawTracers()
+local function drawTracers(all)
   local a = adapter()
   for _, b in ipairs(state.bullets) do
-    if b.tracer and not b.pending then
+    if (all or b.tracer) and not b.pending then
       local d = B.norm(b.vel)
       if d then a.drawLine(B.sub(b.pos, B.scale(d, TRACER_LENGTH)), b.pos, { 1, 0.55, 0.15, 0.9 }) end
     end
   end
 end
 
+local function guardDraw(what, fn, ...)
+  local ok, err = pcall(fn, ...)
+  if not ok then
+    local s = state.stats
+    s.drawErrors = (s.drawErrors or 0) + 1
+    if s.lastDrawError == nil then
+      state.ctx.log.warn(OWNER, "draw %s failed: %s", what, tostring(err))
+    end
+    s.lastDrawError = what .. ": " .. tostring(err)
+  end
+end
+
+--- Decal visibility test: a 1 m bullet-hole decal for DECAL_TEST_SECONDS where the mouse (or camera)
+-- points, with a debug marker next to it. Tells apart "decals do not draw" from "holes are too small".
+function M.decalTest()
+  local a = adapter()
+  local cam = a.camera()
+  if not cam then return false, "no camera" end
+  local hit = a.mouseHit()
+  local pos, normal = hit and hit.pos, hit and hit.normal
+  if not pos then
+    local surf = a.castRaySurface(cam.pos, B.add(cam.pos, B.scale(cam.fwd, 200)), true)
+    pos, normal = surf and surf.pos, surf and surf.normal
+  end
+  if not pos then return false, "nothing under the mouse or camera" end
+  normal = B.norm(normal or B.scale(cam.fwd, -1))
+  state.decalTest = { pos = pos, normal = normal, untilT = state.ctx.scheduler.time() + DECAL_TEST_SECONDS, ok = nil }
+  ensureDrawTask()
+  state.ctx.log.info(OWNER, "decal test at %.2f %.2f %.2f", pos.x, pos.y, pos.z)
+  return true
+end
+
+drawDecalTest = function()
+  local t = state.decalTest
+  if state.ctx.scheduler.time() > t.untilT then
+    state.ctx.log.info(OWNER, "decal test ended: addDecal %s", tostring(t.ok))
+    state.decalTest = nil
+    return
+  end
+  local a, H = adapter(), holesMod()
+  local ok, err = a.drawDecal({ texture = H.LOOKS.steel.texture, pos = t.pos, normal = t.normal,
+    forward = H.forward(t.normal, 0), size = 1.0, depth = 1.0, rgba = { 1, 1, 1, 1 } })
+  if t.ok == nil then t.ok = ok and true or tostring(err) end
+  a.drawSphere(B.add(t.pos, B.scale(t.normal, 0.6)), 0.08, { 0.1, 1, 0.2, 1 })
+end
+
 function M.draw()
   if not state.ctx then return end
   local t0 = os.clock()
   local cam = adapter().camera()
-  if cfg("weapons.holes") then drawHoles(cam and cam.pos) end
-  if cfg("weapons.debug") then drawDebug() end
-  if cfg("weapons.tracers") then drawTracers() end
+  -- each part is isolated: a failing debug label must not take the holes and tracers down with it
+  -- (first in-game run: one bad colour argument stopped the whole draw task)
+  if cfg("weapons.holes") then guardDraw("holes", drawHoles, cam and cam.pos) end
+  if cfg("weapons.debug") then guardDraw("debug", drawDebug) end
+  guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
+  if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   local s = state.stats
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
-  if c.carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and not cfg("weapons.tracers") then
+  if c.carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
+      and not state.decalTest then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
 end
 
 ensureDrawTask = function()
-  if not state.drawTask and state.ctx then
+  if state.ctx and not alive(state.drawTask) then
     state.drawTask = state.ctx.scheduler.every("weapons.draw", STEP_HZ, M.draw,
       { owner = OWNER, budgetMs = DRAW_BUDGET_MS })
   end
@@ -812,6 +887,7 @@ function M.uiAction(action, arg)
   elseif action == "clearHoles" then M.clearHoles()
   elseif action == "clearStats" then M.clearStats()
   elseif action == "saveReport" then M.dumpReport()
+  elseif action == "decalTest" then M.decalTest()
   elseif action == "describe" then M.describeVehicle(arg)
   elseif action == "set" and type(arg) == "table" then
     local ok, err = state.ctx.config.set(arg.key, arg.value)
@@ -856,7 +932,7 @@ function M.pogStart(ctx)
   state.vehicleTask = ctx.scheduler.every("weapons.vehicles", VEHICLE_LIST_HZ, refreshVehicles, { owner = OWNER })
   state.uiTask = ctx.scheduler.every("weapons.ui", UI_HZ, M.pushUi, { owner = OWNER })
   refreshVehicles()
-  if cfg("weapons.debug") or cfg("weapons.tracers") then ensureDrawTask() end
+  if cfg("weapons.debug") then ensureDrawTask() end
 end
 
 function M.pogLevelReady()

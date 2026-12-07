@@ -163,6 +163,42 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(reset.reset).toBe(42)
   end)
 
+  it("works when the extension's own module path is taken, as the game's extension loader does", function()
+    -- in game package.loaded["pog/ballistics"] is this extension; the shared modules must not live there
+    local savedLoaded = package.loaded["pog/ballistics"]
+    package.loaded["pog/ballistics"] = ext
+    ext = load("lua/vehicle/extensions/pog/ballistics.lua")
+    ext.onExtensionLoaded()
+    ext.hit(req(v3(100.1, -2, 0.3)))
+    local r = lastReply()
+    package.loaded["pog/ballistics"] = savedLoaded
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(#r.crossings).toBe(1)
+  end)
+
+  it("answers a hit that raises with a failed reply instead of going silent", function()
+    ext.hit(req(nil)) -- no origin: the trace raises
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(false)
+    expect(r.id).toBe(9)
+    expect(r.vehId).toBe(42)
+    expect(type(r.error)).toBe("string")
+  end)
+
+  it("plays the gunshot sound at the reference node", function()
+    local played
+    _G.sounds.playSoundOnceAtNode = function(event, node, vol, pitch) played = { event, node, vol, pitch } end
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    ext.shot("event:>Test", 0.8, 1.5)
+    uninstall()
+    expect(played[1]).toBe("event:>Test")
+    expect(played[2]).toBe(5)
+    expect(played[3]).toBe(0.8)
+    expect(played[4]).toBe(1.5)
+  end)
+
   it("survives a broken engine call and reports it", function()
     _G.obj.applyForceVectorTime = function() error("nope") end
     ext.hit(req(v3(100, -2, 0.5)))

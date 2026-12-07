@@ -25,7 +25,7 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_debug_overlay             3D markers + stats panel, only when switched on
 vehicle VM: pog_driver            steering / throttle / brake controller in each police car
 vehicle VM: pog_ballistics        traces rounds through a car and applies damage (loaded on first hit)
-lua/common/pog/                   pure modules shared by both VMs: require("pog/ballistics") etc.
+lua/common/pog_lib/                   pure modules shared by both VMs: require("pog_lib/ballistics") etc.
 UI apps (Vue): PogDragy, PogControl, PogDebug, PogWeapons
 ```
 

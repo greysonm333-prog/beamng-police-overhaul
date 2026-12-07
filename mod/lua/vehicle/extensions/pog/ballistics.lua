@@ -8,6 +8,7 @@
 --   pog_ballistics.hit(req)       trace one round through this car, apply damage, reply
 --   pog_ballistics.repair()       forget leaks and windshield hit counts (after a reset)
 --   pog_ballistics.describe()     send the hit model summary to GE (debug panel)
+--   pog_ballistics.shot(event, volume, pitch)   gunshot sound at this car (shooter)
 -- Reply: pog_weapons_main.onVehicleResult(result) through obj:queueGameEngineLua.
 --
 -- The geometry and damage choices are pure (pog/vehicle_hits, unit-tested). This file reads
@@ -59,12 +60,17 @@ local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, ef
 local function requireAll()
   if H then return true end
   local ok, err = pcall(function()
-    B = require("pog/ballistics")
-    D = require("pog/ballistics_data")
-    H = require("pog/vehicle_hits")
+    B = require("pog_lib/ballistics")
+    D = require("pog_lib/ballistics_data")
+    H = require("pog_lib/vehicle_hits")
+    -- a shadowed module path returns some other table: fail loudly instead of crashing later
+    assert(type(B) == "table" and B.rng and B.impact, "pog_lib/ballistics is not the ballistics module")
+    assert(type(D) == "table" and D.weapon, "pog_lib/ballistics_data is not the data module")
+    assert(type(H) == "table" and H.build and H.trace, "pog_lib/vehicle_hits is not the hit model")
   end)
   if not ok then
     loadError = tostring(err)
+    B, D, H = nil, nil, nil
     return false
   end
   return true
@@ -235,11 +241,41 @@ end
 
 -- GE calls --------------------------------------------------------------------------------------------
 
---- Trace one round through this car.
+-- Hit request (pog_ballistics.hit, below):
 -- req = { id, origin, dir, length, mass, diameter, speed, vehPos (GE-time car position, for
 --         latency compensation), seed, settings = { dentScale, thicknessScale, tireLeak,
 --         tireLeakTauScale, windshieldHitsToBreak, maxCrossings, applyDamage } }
+local function replyError(req, err)
+  local msg = tostring(err)
+  local chunk = string.format("{id=%d,vehId=%d,ok=false,error=%q}", tonumber(req and req.id) or 0,
+    tonumber(obj:getID()) or 0, msg)
+  sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleResult(%s) end", chunk))
+end
+
+local hitImpl
+
+--- Trace one round through this car (see hitImpl). Never raises: any error goes back to GE as a failed
+-- reply, so GE counts it (Perf tab, report) instead of waiting for a timeout.
 function M.hit(req)
+  local ok, err = pcall(hitImpl, req)
+  if not ok then
+    fail("hit", err)
+    replyError(req, err)
+  end
+end
+
+--- Gunshot sound at this car (the shooter). Vanilla has no gun sounds; the default event is an exhaust
+-- backfire crack as a placeholder (docs/weapons.md). Played at the camera node when the player is in
+-- the car, else at the reference node.
+function M.shot(event, volume, pitch)
+  if not (sounds and sounds.playSoundOnceAtNode) then return end
+  local node = 0
+  local refs = v and v.data and v.data.refNodes and v.data.refNodes[0]
+  if refs then node = refs.ref or refs.leftCorner or 0 end
+  guard("shotSound", sounds.playSoundOnceAtNode, event, node, volume or 1, pitch or 1)
+end
+
+hitImpl = function(req)
   local t0 = clock()
   local reply = { id = req.id, vehId = obj:getID(), ok = false }
   if not ensureModel() then
