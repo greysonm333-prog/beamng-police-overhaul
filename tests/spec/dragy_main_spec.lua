@@ -116,6 +116,21 @@ describe("dragy main", function()
     expect(#bests[#bests].rows > 0).toBe(true)
   end)
 
+  it("writes the history on the frame after a run, and flushes a pending write on stop", function()
+    main.pogStart(ctx)
+    stand(car, 1.5)
+    local guard = 0
+    while #events("PogDragyTimeslip") == 0 and guard < 5000 do
+      local v = engine.vehicle(car).vel.y
+      frame(car, v < 40 and ACCEL or -BRAKE)
+      guard = guard + 1
+    end
+    expect(#events("PogDragyTimeslip")).toBe(1)
+    expect(engine.files["settings/pog/dragy/history.json"]).toBe(nil)
+    main.pogStop(ctx)
+    expect(engine.files["settings/pog/dragy/history.json"] ~= nil).toBe(true)
+  end)
+
   it("resets when the player switches car", function()
     main.pogStart(ctx)
     stand(car, 1.5)

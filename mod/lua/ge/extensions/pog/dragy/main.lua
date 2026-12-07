@@ -34,7 +34,10 @@ M.BESTS_EVENT = "PogDragyBests"
 M.RUN_FINISHED_EVENT = "dragy.runFinished"
 
 local SAMPLE_HZ = 240             -- scheduler runs it at most once per frame, i.e. every frame
-local SAMPLE_BUDGET_MS = 0.3
+-- Measured in game (first M1 run): 0.04 ms average per frame. Frames that also push to the UI
+-- (15 Hz) took up to ~1-2 ms, so 1 ms is the warning line. The history file write (one 22 ms
+-- frame) no longer happens inside sampling: it runs as its own task on the next frame.
+local SAMPLE_BUDGET_MS = 1.0
 local LIVE_PUSH_HZ = 15
 local OWNER = "dragy"
 
@@ -116,7 +119,10 @@ local function pushLive(live)
   push(M.LIVE_EVENT, payload)
 end
 
+local SAVE_OWNER = "dragy.save"   -- not OWNER: turning Dragy off must not drop a pending save
+
 local function persist()
+  state.savePending = false
   local ok, err = storeMod().save(state.history, adapter().writeJson)
   state.saveError = (not ok) and err or nil
   if not ok then
@@ -129,7 +135,8 @@ local function finishRun(slip)
   local store, meter, u = storeMod(), meterMod(), unit()
   refreshIdentity()
   local rec = store.record(state.history, state.identity, slip, os.time())
-  persist()
+  state.savePending = true
+  state.ctx.scheduler.nextFrame(persist, { name = "dragy.save", owner = SAVE_OWNER })
   local rows = {}
   for _, r in ipairs(slip.results or {}) do
     local best = store.bestFor(state.history, state.identity.key, r, slip.rollout)
@@ -296,7 +303,11 @@ function M.pogStop(ctx)
   ctx = ctx or state.ctx
   if ctx then
     ctx.scheduler.cancelOwner(OWNER)
+    ctx.scheduler.cancelOwner(SAVE_OWNER)
     ctx.events.offOwner(OWNER)
+  end
+  if state.savePending and state.ctx then
+    persist()
   end
   if state.ctx then
     push(M.LIVE_EVENT, { off = true })

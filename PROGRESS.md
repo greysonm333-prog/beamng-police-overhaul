@@ -14,6 +14,15 @@
   PogDragy/PogControl apps, debug overlay + PogDebug app, perf spike (`pog_spike_runner.run("perf")`),
   `pog_core_main.dumpStatus()` -> `settings/pog/status.json`, M0 spike bugs fixed.
 
+- **First in-game M1 run (2026-12-07, PR 3 merged):** mod boots, vanilla police off, pool built 6/6 then 8/8,
+  4 Dragy runs recorded, vanilla-police/traffic/OOBB capabilities present. The perf spike ended in a GPU hang
+  (D3D12 "GPU stopped responding", DXGI device hung, then 0xC0000374) about 27 s after the pool was ready. No Lua
+  error before it; earlier sessions with more spawns did not hang. Treated as a driver/renderer hang; rerun asked
+  with a clean NVIDIA driver, `-gfx d3d12 breadcrumbs`, BeamMP off.
+- **Fixes from that run (branch `m1/fixes-crash`):** pool waits up to 20 s for the road graph (it is not loaded at
+  level ready, so the pool parked next to the player); spike log lines mirror live to beamng.log (a crash lost
+  them); Dragy history write moved out of the sample task (22 ms frame), sample budget 1 ms.
+
 ## Next
 - Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
 - M2: police brains (state machine), chases, simulated radio.
@@ -26,6 +35,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Every vehicle spawn logs `Camera switched to "orbit"`; check in game that the player's camera/vehicle focus is
+  not moved by pool spawns. Renderer logs "bindless material cbv array exhausted (8192 slots)" with many cars
+  (also seen in sessions without the mod's pool; watch it if hangs repeat).
 - Unverified in game: `getAllVehicles`, `removeTraffic`, `unregisterSpecialVehicleProvider`, debugDrawer
   signatures, `core_vehicle_manager.getVehicleData`, `be:getObjectOOBBHalfExtentsXYZ` axis order,
   `ai.setMode("traffic")`, siren audio. Driver validated only up to 18 m/s in M0 (cap 25 m/s).
