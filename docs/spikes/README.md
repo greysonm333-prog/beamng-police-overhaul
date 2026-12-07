@@ -6,6 +6,8 @@ writes a JSON result file. Those files decide how the rest of the design is buil
 
 ## Running spikes
 
+For a full session, follow the [run sheet](RUN_SHEET.md). The steps below explain the basics.
+
 1. Install the mod zip (see the main README).
 2. Start BeamNG, choose **Freeroam**, load **West Coast USA**, and pick any car.
 3. Open the Lua console with the `~` key. In the console's drop-down, make sure the

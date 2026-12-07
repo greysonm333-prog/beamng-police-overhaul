@@ -10,7 +10,8 @@
 --
 -- Each spike is a GE extension named pog_spike_<name> that returns a table
 -- with spikeInfo and runSpike(ctx); see session.lua for the ctx API.
--- Results go to <user folder>/settings/pog/spike_results/<name>.json, and a
+-- Results go to <user folder>/settings/pog/spike_results/<name>.json (latest
+-- run) plus a timestamped copy <name>_<YYYYMMDD-HHMMSS>.json, and a
 -- one-line summary is printed to the console and the log.
 
 local M = {}
@@ -72,6 +73,9 @@ M.engine = {
   now = function()
     return os.date("!%Y-%m-%dT%H:%M:%SZ")
   end,
+  fileStamp = function()
+    return os.date("!%Y%m%d-%H%M%S")
+  end,
 }
 
 local function sessionClass()
@@ -82,13 +86,22 @@ local function say(level, message)
   M.engine.log(level, message)
 end
 
-local function saveResult(session)
-  local path = M.resultsDir .. session.spikeName .. ".json"
-  local ok = M.engine.writeJson(path, session.result)
-  if ok == false then
+local function writeResult(session, path)
+  local called, ok = pcall(M.engine.writeJson, path, session:serializableResult())
+  if not called then
+    say("E", "could not write " .. path .. ": " .. tostring(ok))
+  elseif ok == false then
     say("W", "could not write " .. path .. " (jsonWriteFile unavailable or failed)")
   end
   return path
+end
+
+-- Write the result twice: <name>.json (always the latest run) and
+-- <name>_<UTC time>.json (kept), so repeated runs never lose earlier results.
+local function saveResult(session)
+  local stamped = M.resultsDir .. session.spikeName .. "_" .. M.engine.fileStamp() .. ".json"
+  writeResult(session, stamped)
+  return writeResult(session, M.resultsDir .. session.spikeName .. ".json")
 end
 
 local function finishCurrent()

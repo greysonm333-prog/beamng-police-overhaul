@@ -217,6 +217,65 @@ function Session:finish(status)
   self:_log("I", "finish: " .. status)
 end
 
+local MAX_SANITIZE_DEPTH = 12
+
+-- Return a JSON-safe deep copy of `value`.
+-- Engine values (vec3/quat userdata, functions, cdata) and non-finite numbers
+-- would make the JSON writer fail and lose the whole result, so they are
+-- converted: vector-like objects to {x, y, z[, w]}, NaN and infinities to
+-- strings, anything else unknown to its tostring() text. Cycles and very deep
+-- nesting become the string "<cycle>" or "<too deep>".
+function Session.sanitize(value, seen, depth)
+  local kind = type(value)
+  if kind == "nil" or kind == "boolean" or kind == "string" then
+    return value
+  end
+  if kind == "number" then
+    if value ~= value then
+      return "NaN"
+    elseif value == math.huge then
+      return "Infinity"
+    elseif value == -math.huge then
+      return "-Infinity"
+    end
+    return value
+  end
+  depth = depth or 0
+  if depth > MAX_SANITIZE_DEPTH then
+    return "<too deep>"
+  end
+  if kind == "table" then
+    seen = seen or {}
+    if seen[value] then
+      return "<cycle>"
+    end
+    seen[value] = true
+    local out = {}
+    for k, v in pairs(value) do
+      local key = (type(k) == "number" or type(k) == "string") and k or tostring(k)
+      out[key] = Session.sanitize(v, seen, depth + 1)
+    end
+    seen[value] = nil
+    return out
+  end
+  if kind == "userdata" or kind == "cdata" then
+    local ok, vector = pcall(function()
+      if type(value.x) == "number" and type(value.y) == "number" then
+        return { x = value.x, y = value.y, z = value.z, w = value.w }
+      end
+    end)
+    if ok and vector then
+      return Session.sanitize(vector, seen, depth + 1)
+    end
+  end
+  return "<" .. tostring(value) .. ">"
+end
+
+-- The result as a JSON-safe table (see Session.sanitize).
+function Session:serializableResult()
+  return Session.sanitize(self.result)
+end
+
 -- Summary counts for logs and the HUD: passed, failed, total.
 function Session:summary()
   local passed, failed = 0, 0

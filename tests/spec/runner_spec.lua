@@ -12,6 +12,7 @@ local function fakeEngine()
     gameVersion = function() return "0.40.test" end,
     levelName = function() return "west_coast_usa" end,
     now = function() return "2026-12-06T00:00:00Z" end,
+    fileStamp = function() return "20261206-000000" end,
   }
 end
 
@@ -69,5 +70,40 @@ describe("runner", function()
     runner.abort()
     expect(written[runner.resultsDir .. "world.json"].status).toBe("aborted")
     expect(runner.status()).toBeNil()
+  end)
+end)
+
+describe("runner result writing", function()
+  before_each(function()
+    written, logs, spikes = {}, {}, {}
+    runner.engine = fakeEngine()
+    runner.abort()
+  end)
+
+  it("survives a writer that throws", function()
+    runner.engine.writeJson = function() error("disk full") end
+    spikes.pog_spike_world = { runSpike = function(ctx) ctx.finish() end }
+    runner.run("world")
+    local found = false
+    for _, line in ipairs(logs) do
+      if line:find("disk full", 1, true) then found = true end
+    end
+    expect(found).toBe(true)
+    expect(runner.status()).toBeNil()
+  end)
+end)
+
+describe("runner keeps every run", function()
+  before_each(function()
+    written, logs, spikes = {}, {}, {}
+    runner.engine = fakeEngine()
+    runner.abort()
+  end)
+
+  it("writes a timestamped copy next to the latest result", function()
+    spikes.pog_spike_world = { runSpike = function(ctx) ctx.finish() end }
+    runner.run("world")
+    expect(written[runner.resultsDir .. "world.json"].status).toBe("done")
+    expect(written[runner.resultsDir .. "world_20261206-000000.json"].status).toBe("done")
   end)
 end)

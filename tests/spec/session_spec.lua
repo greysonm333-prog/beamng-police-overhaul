@@ -131,3 +131,33 @@ describe("cleanup", function()
     expect(s.result.status).toBe("done")
   end)
 end)
+
+describe("sanitize", function()
+  it("keeps plain values and nested tables", function()
+    expect(Session.sanitize({ a = 1, b = { "x", true } })).toEqual({ a = 1, b = { "x", true } })
+  end)
+
+  it("turns non-finite numbers into strings", function()
+    expect(Session.sanitize({ 0 / 0, math.huge, -math.huge })).toEqual({ "NaN", "Infinity", "-Infinity" })
+  end)
+
+  it("turns functions into placeholder text and breaks cycles", function()
+    local t = { f = function() end }
+    t.self = t
+    local out = Session.sanitize(t)
+    expect(out.f).toContain("<function")
+    expect(out.self).toBe("<cycle>")
+  end)
+
+  it("converts vector-like userdata", function()
+    local ud = newproxy(true)
+    getmetatable(ud).__index = { x = 1, y = 2, z = 3 }
+    expect(Session.sanitize(ud)).toEqual({ x = 1, y = 2, z = 3 })
+  end)
+
+  it("serializableResult is a copy", function()
+    local s = Session.new("t", spikeWith(function(ctx) ctx.record("bad", 0 / 0) ctx.finish() end))
+    s:start()
+    expect(s:serializableResult().records.bad).toBe("NaN")
+  end)
+end)
