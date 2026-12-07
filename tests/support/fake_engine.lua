@@ -153,6 +153,18 @@ function M.install(opts)
     getPlayerVehicle = function() local v = engine.vehicles[engine.playerId]; return v and v.obj end,
     getObjectActive = function(_, id) local v = engine.vehicles[id]; return v and v.active end,
     getObjectCount = function() return engine.count() end,
+    -- Box centre: the reference point moved back by (length/2 - front) along the heading.
+    getObjectOOBBCenterXYZ = function(_, id)
+      local v = engine.vehicles[id]
+      if not v then return nil end
+      local back = v.front - v.length / 2
+      return v.pos.x + v.dir.x * back, v.pos.y + v.dir.y * back, v.pos.z + v.height / 2
+    end,
+    getObjectOOBBHalfExtentsXYZ = function(_, id)
+      local v = engine.vehicles[id]
+      if not v then return nil end
+      return v.width / 2, v.length / 2, v.height / 2
+    end,
   }
   _G.getPlayerVehicle = function() local v = engine.vehicles[engine.playerId]; return v and v.obj end
   _G.getAllVehicles = function()

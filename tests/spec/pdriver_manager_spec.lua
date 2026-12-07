@@ -1,0 +1,149 @@
+local Fake = require("fake_engine")
+local load = require("modfile")
+
+local engine, core, drivers, ctx, cop, player
+
+local function lua(id) return engine.lua[id] or {} end
+local function last(id) local l = lua(id); return l[#l] or "" end
+local function count(id, pattern)
+  local n = 0
+  for _, c in ipairs(lua(id)) do if c:find(pattern, 1, true) then n = n + 1 end end
+  return n
+end
+
+before_each(function()
+  Fake.uninstall()
+  engine = Fake.install()
+  core = Fake.loadCore()
+  drivers = load("lua/ge/extensions/pog/police/drivers.lua")
+  _G.pog_police_drivers = drivers
+  drivers.onExtensionLoaded()
+  ctx = Fake.context(core)
+  cop = engine.addVehicle({ pos = { x = 0, y = -30, z = 0 } })
+  player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 } })
+  engine.playerId = player
+  drivers.pogStart(ctx)
+end)
+
+describe("attach and command", function()
+  it("loads pog_driver in the car and configures it with its size and settings", function()
+    expect(drivers.attach(cop)).toBe(true)
+    expect(lua(cop)[1]).toBe('extensions.load("pog_driver")')
+    expect(lua(cop)[2]).toContain("pog_driver.configure(")
+    expect(lua(cop)[2]).toContain("lateralGap=0.5")
+    expect(lua(cop)[2]).toContain("width=2")
+  end)
+
+  it("validates commands", function()
+    expect(drivers.command(cop, { mode = "fly" })).toBe(false)
+    expect(select(2, drivers.command(cop, { mode = "follow" }))).toContain("targetId")
+    expect(drivers.command(cop, { mode = "holdBeside", targetId = player, side = "up" })).toBe(false)
+    expect(drivers.command(cop, { mode = "follow", targetId = player, gap = 0 / 0 })).toBe(false)
+    expect(drivers.command(cop, { mode = "aiTraffic" })).toBe(true)
+    expect(last(cop)).toContain('mode="aiTraffic"')
+  end)
+
+  it("attaches on demand, forwards the command and sends the target pose at once", function()
+    local changes = {}
+    core.events.on("drivers.modeChanged", function(p) changes[#changes + 1] = p.mode end)
+    expect(drivers.command(cop, { mode = "follow", targetId = player, gap = 12 })).toBe(true)
+    expect(count(cop, 'mode="follow"')).toBe(1)
+    expect(last(cop)).toContain("pog_driver.setTarget(")
+    expect(changes).toEqual({ "follow" })
+  end)
+end)
+
+describe("pose feed", function()
+  it("feeds the target about poseHz times a second, with rear and front from the live box", function()
+    drivers.command(cop, { mode = "follow", targetId = player })
+    local before = count(cop, "setTarget")
+    for _ = 1, 60 do core.scheduler.update(1 / 60) end
+    local fed = count(cop, "setTarget") - before
+    expect(fed >= 28 and fed <= 31).toBe(true)
+    local chunk = last(cop)
+    expect(chunk).toContain("rearY=-2.5")
+    expect(chunk).toContain("frontY=2.5")
+  end)
+
+  it("skips implausible target readings (M0 bug 5)", function()
+    drivers.command(cop, { mode = "follow", targetId = player })
+    engine.garbageVelocityOnce = true
+    core.adapter.teleport(player, { x = 0, y = 5, z = 0 }, { x = 0, y = 1, z = 0 })
+    local before = count(cop, "setTarget")
+    core.scheduler.update(0.04)
+    expect(count(cop, "setTarget")).toBe(before)
+    expect(drivers.pogStatus().units[cop].skippedPoses).toBe(1)
+  end)
+
+  it("estimates the target yaw rate", function()
+    drivers.command(cop, { mode = "follow", targetId = player })
+    local unit = drivers._state().units[cop]
+    for i = 1, 30 do
+      local h = math.pi / 2 + 0.2 * i / 30
+      engine.vehicle(player).dir = { x = math.cos(h), y = math.sin(h), z = 0 }
+      core.scheduler.update(1 / 30)
+    end
+    expect(unit.yawRate).toBeNear(0.2, 0.03)
+  end)
+
+  it("sends nothing for modes without a target", function()
+    drivers.command(cop, { mode = "stop" })
+    local before = count(cop, "setTarget")
+    for _ = 1, 30 do core.scheduler.update(1 / 60) end
+    expect(count(cop, "setTarget")).toBe(before)
+  end)
+end)
+
+describe("safety and telemetry", function()
+  it("stops a car whose target disappears", function()
+    local aborts = {}
+    core.events.on("drivers.aborted", function(p) aborts[#aborts + 1] = p.reason end)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    engine.vehicles[player] = nil
+    core.scheduler.update(0.6)
+    expect(last(cop)).toContain('mode="stop"')
+    expect(aborts).toEqual({ "targetGone" })
+    expect(drivers.pogStatus().units[cop].aborted).toBe(true)
+  end)
+
+  it("stores telemetry for the overlay and reports a vehicle-side abort once", function()
+    local aborts = 0
+    core.events.on("drivers.aborted", function() aborts = aborts + 1 end)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    drivers.onTelemetry(cop, { mode = "follow", gapError = 0.1, lateralError = -0.02, speed = 12 })
+    local u = drivers.pogStatus().units[cop]
+    expect(u.gapError).toBe(0.1)
+    expect(u.telemetryAge).toBe(0)
+    drivers.onTelemetry(cop, { aborted = true, abortReason = "lateralError" })
+    drivers.onTelemetry(cop, { aborted = true, abortReason = "lateralError" })
+    expect(aborts).toBe(1)
+    expect(drivers.pogStatus().units[cop].abortReason).toBe("lateralError")
+    drivers.onTelemetry(424242, { mode = "x" }) -- unknown car: ignored
+  end)
+end)
+
+describe("pool events and cleanup", function()
+  it("attaches on pool.materialized and releases on pool.dematerialized", function()
+    core.events.emit("pool.materialized", { slot = 1, vehId = cop })
+    expect(drivers.isAttached(cop)).toBe(true)
+    core.events.emit("pool.dematerialized", { slot = 1, vehId = cop })
+    expect(drivers.isAttached(cop)).toBe(false)
+    expect(last(cop)).toContain("pog_driver.release(")
+  end)
+
+  it("reconfigures cars when a driver setting changes", function()
+    drivers.command(cop, { mode = "follow", targetId = player })
+    core.config.set("drivers.lateralGap", 1.0)
+    expect(count(cop, "lateralGap=1")).toBe(1)
+    expect(last(cop)).toContain('mode="follow"')
+  end)
+
+  it("releases every car and unsubscribes on stop", function()
+    drivers.command(cop, { mode = "follow", targetId = player })
+    drivers.pogStop(ctx)
+    expect(last(cop)).toContain("release")
+    expect(core.scheduler.count()).toBe(0)
+    expect(core.events.count("pool.materialized")).toBe(0)
+    expect(drivers.attach(cop)).toBe(false)
+  end)
+end)

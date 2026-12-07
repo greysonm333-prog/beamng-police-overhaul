@@ -1,0 +1,115 @@
+# Police driver (M1)
+
+The production version of the M0 driver spike. Each police car in the world runs our own controller in its
+vehicle VM. It steers, accelerates and brakes the car through `input.event`. Vanilla AI is used only as a
+hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothing here has run in game yet
+(the M0 spike controller it is ported from has).
+
+## Parts
+
+| File | VM | Role |
+|---|---|---|
+| `mod/lua/vehicle/extensions/pog/driver/control.lua` (`pog_driver_control`) | vehicle | Pure control law, no engine calls |
+| `mod/lua/vehicle/extensions/pog/driver.lua` (`pog_driver`) | vehicle | Glue: own pose, inputs, AI hand-off, telemetry, safety |
+| `mod/lua/ge/extensions/pog/police/drivers.lua` (`pog_police_drivers`) | GE | Attach/detach, commands, target pose feed, GE safety, status |
+
+## Modes
+
+| Mode | Target | What the car does |
+|---|---|---|
+| `idle` | no | Released: no inputs from us, vanilla AI off |
+| `stop` | no | Brakes in a straight line to a standstill, then sets the parking brake |
+| `follow` | yes | Holds `gap` m (default `drivers.followGap`, 10 m) from its front bumper to the target's rear bumper, centred |
+| `holdBeside` | yes | Holds a slot beside the target: `side` = `"left"`/`"right"`, `along` = m from the target's rear bumper (default: its rear axle) |
+| `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
+| `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
+
+PIT and boxing come in M3. They will be new entries in `M.MODES` in control.lua, with a goal function like
+`holdBeside`'s.
+
+**M0 bug fix:** the side offset in `holdBeside` is `targetWidth/2 + ownWidth/2 + drivers.lateralGap` (0.5 m),
+never the fixed 2.2 m that was narrower than the cars. Own width comes from `pog_adapter.dimensions` (the spawn
+box, read right after the pool spawns the car). Target width comes from `pog_adapter.liveBox`.
+
+## Frames and signs
+
+- World: x and y are horizontal, z is up. A heading `(fx, fy)` is a unit vector; its left is `(-fy, fx)`. Yaw
+  grows counter-clockwise.
+- Target frame: origin at the centre of the target's rear bumper, `s` forward and `y` to its left.
+- `leftCmd`: +1 is full left. The raw input is `leftCmd * inputForLeft`. Vanilla `input.lua` sends
+  steering = right - left, so `inputForLeft = -1`. M0 measured the sign but did not record it, so a one-time
+  steering probe per car confirms it (`steerProbe`; the result is remembered in the VM).
+
+## Control loops (ported from M0, unchanged gains)
+
+- **Lateral:** lateral error → desired lateral speed (`lateralKp`, capped `maxLateralSpeed`) → heading relative
+  to the target (capped `maxRelHeading`) → wheel angle (`headingKpLat`, bicycle model), plus a small integral
+  trim inside `lateralIBand`. Curve heading feed-forward comes from the target yaw rate (GE estimates it from
+  successive headings, smoothed).
+- **Longitudinal:** gap error → relative speed (`gapKp`, capped `maxClosingSpeed`, slewed) → speed PID →
+  throttle/brake with a deadband. The setpoint decelerates before it stops, so it never steps.
+- **Transitions:** setpoints are slewed and routed around the target, never through it. Steering and pedal
+  outputs are rate limited, so a mode change produces no step.
+- Every constant (units and reason) is in `M.DEFAULTS` at the top of control.lua. Each can be overridden with
+  `pog_driver.configure{tuning = {...}}`. Settings exposed in GE: `drivers.poseHz` (30), `drivers.maxSpeed`
+  (25 m/s; M0 validated up to 18 m/s, raised after the run sheet), `drivers.followGap` (10 m),
+  `drivers.lateralGap` (0.5 m).
+
+## Safety layers
+
+1. **Vehicle:** no target pose for `targetTimeout` (0.5 s) → brake. Stale for `targetLostAbort` (2 s), overspeed
+   for 2 s, lateral error over 4 m for 1 s, or body contact → abort to stop.
+2. **Vehicle:** garbage speed readings (> 150 m/s, M0 bug 5) are skipped; teleports and resets re-latch the
+   controller.
+3. **Vehicle:** a Lua error in the control step releases the pedals and sets the parking brake.
+4. **GE:** the target car disappears → `stop` and `drivers.aborted {reason = "targetGone"}`. Implausible target
+   readings (`pose.valid == false`) are never sent.
+
+## GE ↔ vehicle protocol
+
+- GE → car: `pog_adapter.callVehicleExtension(id, "pog_driver", fn, arg)` with literal tables:
+  - `configure {unitId, cfgSeq, length, width, front, maxSpeed, followGap, lateralGap}`
+  - `command {mode, gap, side, along, speedCap, cmdSeq}`
+  - `setTarget {seq, t, rearX, rearY, frontX, frontY, fx, fy, vx, vy, length, width, yawRate}`, at `drivers.poseHz`
+  - `release()`
+- Car → GE at 5 Hz: `pog_police_drivers.onTelemetry(vehId, {...})` with mode, acknowledged sequence numbers,
+  gap and lateral errors, speed, pedals, loop rate, compute time, probe state, abort state and error counters.
+  It is built only from numbers, booleans and identifier strings.
+- Events: `drivers.modeChanged {vehId, mode}` and `drivers.aborted {vehId, reason}`. The driver attaches
+  automatically on `pool.materialized` and detaches on `pool.dematerialized`.
+- `pogStatus().units[vehId]` = `{mode, reportedMode, targetId, gapError, lateralError, speed, loopHz, steerSign,
+  telemetryAge, aborted, abortReason, skippedPoses, lastError}` (the debug overlay reads these).
+
+## API assumptions
+
+| Call | Expectation | Source | Status |
+|---|---|---|---|
+| `extensions.load` in the vehicle VM, `updateGFX` hook | loads, ~130 Hz | M0 driver spike | verified |
+| `obj:getPosition/getDirectionVector/getVelocity/getID` | own pose | M0 | verified |
+| `input.event(name, v, FILTER_PAD)` | steering/throttle/brake/parkingbrake | M0 | verified |
+| `obj:queueGameEngineLua` | telemetry to GE | M0 | verified |
+| `ai.setMode("disabled")` | AI off | M0 | verified |
+| `ai.setMode("traffic")`, `ai.setSpeedMode("limit")`, `ai.setSpeed` | vanilla traffic driving | atlas 0.40.5 vehicle/ai | unverified |
+| `onReset` vehicle hook | called on reset | atlas 0.40.5 hooks | unverified |
+| `be:getObjectOOBBCenterXYZ`, `be:getObjectOOBBHalfExtentsXYZ` (adapter `liveBox`) | live box of the target; axis order assumed | atlas 0.40.5 cpp.md (centre present in M0) | unverified |
+| `electrics.values.steering_input` | steering echo (diagnostic only) | atlas | unverified |
+
+## How to test in game (for the run sheet)
+
+Mod on, in a level, traffic off, standing on a long straight road. In the GE console:
+
+```lua
+local p = pog_adapter.playerVehicleId(); local pos = pog_adapter.position(p); local d = pog_adapter.direction(p)
+pog_police_pool.materialize({x = pos.x - d.x * 25, y = pos.y - d.y * 25, z = pos.z}, d, 0)
+-- a moment later:
+cop = pog_police_pool.pogStatus().slots[1].vehId
+pog_police_drivers.command(cop, {mode = "follow", targetId = p, gap = 12})
+-- drive at 30-50 mph; then try:
+pog_police_drivers.command(cop, {mode = "holdBeside", targetId = p, side = "left"})
+pog_police_drivers.command(cop, {mode = "matchSpeed", targetId = p})
+pog_police_drivers.command(cop, {mode = "stop"})
+pog_police_drivers.command(cop, {mode = "aiTraffic"})
+pog_core_main.dumpStatus()  -- writes settings/pog/status.json, including driver telemetry
+```
+
+Turn on the debug overlay to see each car's mode and its gap and lateral errors live.
