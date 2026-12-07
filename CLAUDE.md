@@ -1,0 +1,30 @@
+# CLAUDE.md — permanent instructions for this repo
+
+Police overhaul + street-racing mod for BeamNG.drive 0.40.6 (single player, keep BeamMP possible).
+BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expects polished, tested code).
+
+## Read first
+- `PROGRESS.md` — what is done, in progress, known bugs, next steps. Update it when a feature lands.
+- `docs/architecture.md` — layers, rules, subsystem contract, events.
+- `docs/spikes/RESULTS.md` — what M0 measured in game (the source of truth for engine behaviour).
+
+## Rules
+- Only `mod/lua/ge/extensions/pog/adapter.lua` calls the engine. Mark each call `[verified]` (measured in game)
+  or `[unverified]`. Never invent API functions: check the beamng-lua-atlas (0.40.5 docs) or game Lua first.
+- Periodic work via `pog_core_scheduler`, never a module's own `onUpdate`. Settings via `pog_core_config.define`.
+- Subsystems implement `pogStart/pogLevelReady/pogLevelEnd/pogStop/pogStatus`; `pogStop` undoes everything.
+- Pure logic in separate modules with unit tests; engine glue tested with `tests/support/fake_engine.lua`.
+- Lua 5.1/LuaJIT, 2 spaces, <=120 cols, luacheck clean, named constants with units, doc comments.
+- Never claim something works in game without an in-game run; say "unit-tested" vs "tested in game".
+
+## Commands
+- `./tools/test.sh` — luacheck + all unit tests (own runner `tests/run.lua`; busted is unavailable).
+- `luajit tests/run.lua tests/spec/<file>_spec.lua` — one spec.
+- `python3 tools/package.py` — build `dist/pog_<VERSION>.zip`; `--check` validates layout.
+
+## Workflow
+- Branch per milestone (`m<N>/integration`), PR to main, Greyson merges. Commit stable work before new features.
+- Greyson tests in game with a run sheet (`docs/.../RUN_SHEET.md`); results land in his user folder
+  `settings/pog/` and `beamng.log`, which this project may read directly.
+- Usage-efficient: at most 2-3 parallel subagents, cheaper models for routine pieces, search before reading
+  whole files. Decide routine technical matters; ask Greyson about gameplay choices.

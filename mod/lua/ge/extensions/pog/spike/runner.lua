@@ -20,7 +20,7 @@ M.dependencies = { "pog_core_probe", "pog_spike_session" }
 
 -- Spikes in the order runAll() uses. Each entry is the suffix after pog_spike_.
 -- The order runs cheap, read-only probes first and spawning probes last.
-M.knownSpikes = { "world", "ui", "props", "spawn", "driver" }
+M.knownSpikes = { "world", "ui", "props", "spawn", "driver", "perf" }
 
 M.resultsDir = "settings/pog/spike_results/"
 

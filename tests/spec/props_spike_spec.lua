@@ -174,6 +174,27 @@ describe("props spike (fake engine)", function()
     expect(left).toBe(1)
   end)
 
+  it("adopts and cleans up a strip that spawned although the call reported failure (M0 bug 2)", function()
+    local realSpawn = spike.engine.spawn
+    spike.engine.spawn = function(model, opts)
+      local obj = realSpawn(model, opts)
+      if model == "spikestrip" then
+        return nil, "no controller"
+      end
+      return obj
+    end
+    spike.engine.vehicleIds = function()
+      local ids = {}
+      for id in pairs(world.objects) do ids[id] = true end
+      return ids
+    end
+    local result = runSpike({ only = "flex" })
+    expect(result.records.strips[1].spawnError).toBeNil()
+    local left = 0
+    for _ in pairs(world.objects) do left = left + 1 end
+    expect(left).toBe(1)
+  end)
+
   it("retries a strip rotated 90 degrees when it spawns lying along the road", function()
     local result = runSpike({ only = "edge" })
     local edge = result.records.strips[1]

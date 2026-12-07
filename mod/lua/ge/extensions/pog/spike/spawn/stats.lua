@@ -84,11 +84,18 @@ end
 -- Returns { before = frameStats, after = frameStats, spikeMs, spikeFrames } where
 --   spikeMs     = worst frame after the action minus the median frame before it,
 --   spikeFrames = frames after the action that took >= HITCH_FACTOR x the before-median.
-function M.compareWindows(before, after)
+-- callMs (optional): how long the action call itself blocked, in ms. The frame that made
+-- the call is not in `after` (M0 bug), so the spike is at least the call's own cost.
+function M.compareWindows(before, after, callMs)
   local b, a = M.frameStats(before), M.frameStats(after)
   local result = { before = b, after = a }
   if b.count > 0 and a.count > 0 then
-    result.spikeMs = math.floor((a.max - b.median) * 100 + 0.5) / 100
+    local worst = a.max - b.median
+    if type(callMs) == "number" and callMs > worst then
+      worst = callMs
+      result.spikeFromCall = true
+    end
+    result.spikeMs = math.floor(worst * 100 + 0.5) / 100
     local threshold = M.median(before) * M.HITCH_FACTOR
     local count = 0
     for _, v in ipairs(after) do
