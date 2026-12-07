@@ -347,6 +347,8 @@ end
 
 local function applyLights(n)
   if n ~= state.lastLights and drivers().setLights(state.unit.vehId, n) then
+    -- Logged: the first M2 run showed no lights on the car although stops and pursuits happened.
+    log().info("chase", "%s light bar %d", state.brain.callsign, n)
     state.lastLights = n
   end
 end

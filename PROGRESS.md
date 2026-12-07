@@ -58,6 +58,14 @@
 - M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,
   chase scorecard popup, near-miss/wrong-way risk, night and lights-off perception.
 
+## Greyson's notes from the first M2 run (2026-12-07, to finalize in the next planning thread)
+- Bug: the police car never showed lights during stop/pursuit (setLights was sent; light changes are now logged
+  and the car reports its light state in telemetry, to be checked next run).
+- At an arrest the car should pull over to the side of the road / position itself, not just stop.
+- Honking gets no reaction. Later: sound-based detection (noise makes nearby officers glance your way, then spot).
+- Stop triggers: not signalling should NOT trigger a stop. Speeding, running red lights, driving off the road
+  (and similar serious offenses) should lead to a stop/chase.
+
 ## Decisions
 - Teleport pool cars only while active: M0 showed `setPosRot` on an inactive car does not stick (58-126 m off);
   the 10-15 m "errors" on other paths were the car driving away before measurement.
