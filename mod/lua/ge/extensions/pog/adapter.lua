@@ -420,6 +420,34 @@ function M.configList()
   return list
 end
 
+-- The vehicle's build: { model, configFile, parts = {slot = part}, vars = {name = value} },
+-- copied to plain tables. Used to tell car setups apart (Dragy bests per setup).
+-- [unverified: core_vehicle_manager.getVehicleData(id).config, atlas 0.40.5]
+function M.vehicleSetup(id)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" then
+    return nil, "getVehicleData: " .. tostring(data)
+  end
+  local config = type(data.config) == "table" and data.config or {}
+  local function copyFlat(t)
+    local out = {}
+    if type(t) == "table" then
+      for k, v in pairs(t) do
+        local tv = type(v)
+        if tv == "string" or tv == "number" or tv == "boolean" then
+          out[tostring(k)] = v
+        end
+      end
+    end
+    return out
+  end
+  return {
+    model = data.model or config.model or data.mainPartName,
+    configFile = type(config.partConfigFilename) == "string" and config.partConfigFilename or nil,
+    parts = copyFlat(config.parts), vars = copyFlat(config.vars),
+  }
+end
+
 -- Serialise a plain Lua value (numbers, strings, booleans, nil, nested tables
 -- with string or number keys) as a Lua literal for queueLua chunks.
 function M.literal(value, depth)
@@ -705,7 +733,7 @@ M.CAPABILITIES = {
   "gameplay_police.getPursuitVars", "gameplay_police.setPursuitVars", "gameplay_traffic.getTrafficData",
   "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
-  "extensions.hookUpdate", "os.clockhp",
+  "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
 }
 
 function M.capabilities()

@@ -19,7 +19,7 @@ local GLOBALS = {
   "vec3", "quatFromDir", "getObjectByID", "be", "getPlayerVehicle", "getAllVehicles", "core_vehicles",
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
-  "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log",
+  "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
 }
 
 local saved
@@ -172,6 +172,16 @@ function M.install(opts)
       return makeVehicle(engine.nextId, model, options.config, options.pos, dir).obj
     end,
     getConfigList = function() return { configs = engine.configs } end,
+  }
+  _G.core_vehicle_manager = {
+    getVehicleData = function(id)
+      local veh = engine.vehicles[id]
+      if not veh then return nil end
+      return { model = veh.model, config = {
+        partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",
+        parts = veh.parts or { engine = "stock_engine" }, vars = veh.vars or { ["$boost"] = 1 },
+      } }
+    end,
   }
   _G.map = {
     getMap = function() return { nodes = engine.roadNodes } end,

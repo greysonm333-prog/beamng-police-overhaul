@@ -171,3 +171,17 @@ describe("ui, files, drawing, capabilities", function()
     expect(caps["os.clockhp"]).toBe(false)
   end)
 end)
+
+describe("vehicle setup", function()
+  it("returns plain copies of the model, parts and tuning vars", function()
+    local id, veh = engine.addVehicle({ model = "sunburst2", config = "sport" })
+    veh.parts = { engine = "turbo", wheels = "drag" }
+    veh.vars = { ["$boost"] = 1.4 }
+    local s = adapter.vehicleSetup(id)
+    expect(s.model).toBe("sunburst2")
+    expect(s.configFile).toBe("vehicles/sunburst2/sport.pc")
+    expect(s.parts).toEqual({ engine = "turbo", wheels = "drag" })
+    expect(s.vars["$boost"]).toBe(1.4)
+    expect(adapter.vehicleSetup(424242)).toBeNil()
+  end)
+end)
