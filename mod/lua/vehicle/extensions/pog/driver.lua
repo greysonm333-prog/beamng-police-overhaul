@@ -253,14 +253,14 @@ function M.setTarget(t)
   return true
 end
 
---- Light bar: 0 off, 1 lights, 2 lights and siren. [verified M0: electrics.setLightbarSignal]
+--- Light bar: 0 off, 1 lights, 2 lights and siren. [verified M0: electrics.set_lightbar_signal (snake case)]
 function M.setLights(n)
   n = tonumber(n)
   if n ~= 0 and n ~= 1 and n ~= 2 then
     lastError = "badLights"
     return false
   end
-  local ok = pcall(function() electrics.setLightbarSignal(n) end)
+  local ok = pcall(function() electrics.set_lightbar_signal(n) end)
   if ok then
     lights = n
   else

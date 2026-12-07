@@ -33,7 +33,7 @@ local function install(opts)
     setTarget = function(n) aiCalls[#aiCalls + 1] = "target:" .. tostring(n) end,
     setTargetObjectID = function(id) aiCalls[#aiCalls + 1] = "targetId:" .. tostring(id) end,
   }
-  _G.electrics = { values = {}, setLightbarSignal = function(n) car.lightbar = n end }
+  _G.electrics = { values = {}, set_lightbar_signal = function(n) car.lightbar = n end }
   _G.FILTER_PAD = 1
   _G.log = function() end
   _G.pog_driver_control = modfile("lua/vehicle/extensions/pog/driver/control.lua")
