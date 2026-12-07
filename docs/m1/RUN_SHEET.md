@@ -27,11 +27,11 @@ straight from your BeamNG user folder (`settings/pog/` and `beamng.log`).
 
 ### Run 5: police driver
 
-Paste these lines into the GE console one at a time:
+Stop on a straight road first (the car appears 25 m straight behind you). Paste these lines into the GE console
+one at a time; the first line reads where you are now, so paste all of it again every time you want a new car:
 
 ```lua
-p = pog_adapter.playerVehicleId(); pos = pog_adapter.position(p); d = pog_adapter.direction(p)
-pog_police_pool.materialize({x = pos.x - d.x * 25, y = pos.y - d.y * 25, z = pos.z}, d, 0)
+p = pog_adapter.playerVehicleId(); pos = pog_adapter.position(p); d = pog_adapter.direction(p); pog_police_pool.materialize({x = pos.x - d.x * 25, y = pos.y - d.y * 25, z = pos.z}, d, 0)
 cop = pog_police_pool.pogStatus().slots[1].vehId
 pog_police_drivers.command(cop, {mode = "follow", targetId = p, gap = 12})
 ```
@@ -47,8 +47,9 @@ pog_police_drivers.command(cop, {mode = "aiTraffic"})
 pog_core_main.dumpStatus()
 ```
 
-If a police car ever drives badly, run `pog_police_drivers.command(cop, {mode = "stop"})` and then
-`pog_core_main.dumpStatus()` straight away.
+If a police car ever drives badly or gets stuck, run `pog_police_drivers.command(cop, {mode = "stop"})` and then
+`pog_core_main.dumpStatus()` straight away. To put it back in the hidden pool, run
+`pog_police_pool.dematerialize(cop)`; the `materialize` and `follow` lines above bring it back.
 
 ### Run 6: Dragy
 

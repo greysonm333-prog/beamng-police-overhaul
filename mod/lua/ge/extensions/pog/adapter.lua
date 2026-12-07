@@ -277,6 +277,12 @@ function M.dimensions(id)
     minL, maxL = math.min(minL, side), math.max(maxL, side)
     minZ, maxZ = math.min(minZ, pt.z), math.max(maxZ, pt.z)
   end
+  -- The box is the SPAWN-time box (in game: still where the car spawned after it was moved),
+  -- so it only describes the car while it has not moved since spawning. Refuse a box that
+  -- does not contain the car's position (front and rear must both be positive).
+  if maxF <= 0 or minF >= 0 or maxL <= 0 or minL >= 0 then
+    return nil, "spawn box no longer matches the car (moved since spawning)"
+  end
   return { length = maxF - minF, width = maxL - minL, height = maxZ - minZ, front = maxF, rear = -minF }
 end
 

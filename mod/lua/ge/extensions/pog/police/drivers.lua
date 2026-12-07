@@ -152,9 +152,17 @@ function M.attach(vehId)
   if not a.exists(vehId) then
     return false, "no vehicle " .. tostring(vehId)
   end
-  local dims = a.dimensions(vehId)
+  -- The spawn box only fits a car that has not moved since it spawned (the first in-game run
+  -- sent garbage sizes for parked pool cars: "badDims"), so pool cars use the size the pool
+  -- measured at spawn.
+  local pool = rawget(_G, "pog_police_pool")
+  local dims = pool and pool.dimsOf and pool.dimsOf(vehId)
+  local why
   if not dims then
-    log().warn("drivers", "car %d: size unreadable; assuming 5.0 x 2.0 m", vehId)
+    dims, why = a.dimensions(vehId)
+  end
+  if not dims then
+    log().warn("drivers", "car %d: size unreadable (%s); assuming 5.0 x 2.0 m", vehId, tostring(why))
   end
   local unit = { vehId = vehId, dims = dims or DEFAULT_OWN_DIMS, cmd = { mode = "idle" }, attachedAt = now() }
   state.units[vehId] = unit
@@ -228,7 +236,13 @@ function M.onTelemetry(vehId, t)
   local wasAborted = unit.telemetry and unit.telemetry.aborted
   unit.telemetry, unit.telemetryAt = t, now()
   if t.aborted and not wasAborted then
-    abort(unit, tostring(t.abortReason or "vehicle"))
+    local reason = tostring(t.abortReason or "vehicle")
+    if type(t.abortErr) == "number" then
+      reason = string.format("%s (error %.1f m at s %.1f y %.1f, heading %.0f deg, %.1f m/s, %s)", reason,
+        t.abortErr, t.abortS or 0, t.abortY or 0, t.abortHeadingDeg or 0, t.abortSpeed or 0,
+        t.abortTrail and "trail" or "target frame")
+    end
+    abort(unit, reason)
   end
 end
 

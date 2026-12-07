@@ -61,6 +61,8 @@ function M.install(opts)
       vel = v3(), active = true, hidden = false, dyn = {}, deleted = false, length = 5.0, width = 2.0,
       height = 1.5, front = 2.5,
     }
+    -- In game getSpawnWorldOOBB stays where the car spawned (first M1 run), so remember that pose.
+    veh.spawnPos, veh.spawnDir = v3(pos.x, pos.y, pos.z), v3(dir.x, dir.y, 0)
     local obj = {}
     function obj.getID() return veh.id end
     function obj.getId() return veh.id end
@@ -104,14 +106,14 @@ function M.install(opts)
       engine.vehicles[veh.id] = nil
     end
     function obj.getSpawnWorldOOBB()
-      local f = veh.dir
+      local f, sp = veh.spawnDir, veh.spawnPos
       local l = { x = -f.y, y = f.x }
       local box = { points = {} }
       local i = 0
       for _, a in ipairs({ veh.front, veh.front - veh.length }) do
         for _, s in ipairs({ -veh.width / 2, veh.width / 2 }) do
           for _, z in ipairs({ 0, veh.height }) do
-            box.points[i] = v3(veh.pos.x + f.x * a + l.x * s, veh.pos.y + f.y * a + l.y * s, veh.pos.z + z)
+            box.points[i] = v3(sp.x + f.x * a + l.x * s, sp.y + f.y * a + l.y * s, sp.z + z)
             i = i + 1
           end
         end

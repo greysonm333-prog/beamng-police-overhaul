@@ -34,6 +34,17 @@ describe("attach and command", function()
     expect(lua(cop)[2]).toContain("width=2")
   end)
 
+  it("uses the size the pool measured at spawn for pool cars", function()
+    _G.pog_police_pool = { dimsOf = function(id)
+      return id == cop and { length = 5.25, width = 2.25, height = 1.5, front = 3.5, rear = 1.7 } or nil
+    end }
+    engine.vehicle(cop).pos = { x = 300, y = 300, z = 0 } -- parked far from where it spawned
+    expect(drivers.attach(cop)).toBe(true)
+    expect(lua(cop)[2]).toContain("front=3.5")
+    expect(lua(cop)[2]).toContain("width=2.25")
+    _G.pog_police_pool = nil
+  end)
+
   it("validates commands", function()
     expect(drivers.command(cop, { mode = "fly" })).toBe(false)
     expect(select(2, drivers.command(cop, { mode = "follow" }))).toContain("targetId")
@@ -145,5 +156,20 @@ describe("pool events and cleanup", function()
     expect(core.scheduler.count()).toBe(0)
     expect(core.events.count("pool.materialized")).toBe(0)
     expect(drivers.attach(cop)).toBe(false)
+  end)
+end)
+
+describe("abort detail", function()
+  it("logs the vehicle's error numbers with a lateral abort", function()
+    local lines = {}
+    core.log.setSink(function(_, _, msg) lines[#lines + 1] = msg end)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    drivers.onTelemetry(cop, { mode = "stop", aborted = true, abortReason = "lateral", abortErr = 4.3,
+      abortS = -14.2, abortY = 3.1, abortHeadingDeg = -12, abortSpeed = 9.5, abortTrail = true })
+    local found
+    for _, m in ipairs(lines) do
+      if m:find("stopped: lateral", 1, true) then found = m end
+    end
+    expect(found).toContain("error 4.3 m at s -14.2 y 3.1, heading -12 deg, 9.5 m/s, trail")
   end)
 end)

@@ -19,7 +19,7 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 |---|---|---|
 | `idle` | no | Released: no inputs from us, vanilla AI off |
 | `stop` | no | Brakes in a straight line to a standstill, then sets the parking brake |
-| `follow` | yes | Holds `gap` m (default `drivers.followGap`, 10 m) from its front bumper to the target's rear bumper, centred |
+| `follow` | yes | Drives the target's own path (a breadcrumb trail of its rear bumper, 1 m spacing, 250 m kept) and holds `gap` m of trail (default `drivers.followGap`, 10 m) behind it, centred on that path, so it takes curves and lane changes where the target did |
 | `holdBeside` | yes | Holds a slot beside the target: `side` = `"left"`/`"right"`, `along` = m from the target's rear bumper (default: its rear axle) |
 | `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
 | `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
