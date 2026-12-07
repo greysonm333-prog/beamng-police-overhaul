@@ -18,6 +18,7 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_police_vanilla            vanilla police off while the mod is on, restored after
     pog_police_pool               hidden pre-spawned police cars; materialize / dematerialize
     pog_police_drivers            GE side of the police driver (pose feed + commands)
+    pog_chase_main                patrol unit, perception, pursuit brain, radio (M2)
     pog_dragy_main                Dragy-style performance meter
     pog_weapons_main              bullet system test bench (R&D, idle until something fires)
     pog_ui_panel                  control panel state and actions for the UI apps
@@ -75,8 +76,13 @@ it is not started.
 | `drivers.modeChanged` | `{vehId, mode}` |
 | `drivers.aborted` | `{vehId, reason}` |
 | `dragy.runFinished` | the timeslip (see `pog_dragy_meter`) |
+| `chase.stateChanged` | `{from, to, why, callsign}` |
+| `chase.radio` | `{speaker, text, priority, t, duration}` |
+| `chase.outcome` | scorecard `{kind, reason, callsign, durationS, topSpeedMph, offenses, points, level, at}` |
 | `weapons.shot` | `{shotId, weapon, shooterId, pellets}` |
 | `weapons.hit` | `{kind = world\|vehicle, vehId, weapon, material, result, crossings, effects, ms}` |
+
+UI events from the chase (M2): `PogChase` (2 Hz state), `PogRadio` (each transmission), `PogChaseOutcome`.
 
 ## UI
 

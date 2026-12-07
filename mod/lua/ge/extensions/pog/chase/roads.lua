@@ -1,0 +1,157 @@
+-- pog_chase_roads: a compact copy of the road graph for spawn spots and speed limits. Pure logic.
+--
+-- map.getMap() returns { nodes = { [name] = { pos, radius, links = { [name2] = edge } } } }.
+-- West Coast USA has ~8,500 nodes (M0: walking them all cost 18 ms), so the index is built
+-- in steps of STEP_NODES from a scheduler task, never in one frame.
+--
+--   local R = pog_chase_roads
+--   local index = R.newIndex()
+--   while not R.indexStep(index, graph.nodes) do end      -- one step per frame in the game
+--   local spot = R.sampleSpawn(index, center, 150, 300, rng, accept)
+--   local limit = R.speedLimit(index, n1, n2)
+--
+-- Edge fields read: speedLimit (m/s), drivability (0..1), oneWay, inNode (the node a one-way
+-- edge starts from). [unverified: field names
+-- from the vanilla map.lua; missing values fall back to defaults]
+
+local M = {}
+
+M.STEP_NODES = 1500             -- nodes copied per indexStep call
+M.DEFAULT_LIMIT = 15.6          -- m/s (35 mph) when an edge has no usable speed limit
+M.MIN_LIMIT, M.MAX_LIMIT = 5.0, 45.0 -- m/s: plausible range; outside it the default is used
+M.MIN_DRIVABILITY = 0.6         -- spawn only on paved roads (dirt tracks are ~0.25 in vanilla maps)
+M.SAMPLE_TRIES = 400            -- candidate nodes tried per sampleSpawn
+
+local function num(v)
+  return type(v) == "number" and v == v and math.abs(v) ~= math.huge and v or nil
+end
+
+--- A new, empty index.
+function M.newIndex()
+  return { list = {}, byName = {}, cursor = nil, done = false, edges = 0 }
+end
+
+local function copyNode(index, name, node)
+  local pos = type(node) == "table" and node.pos
+  local x, y, z = pos and num(pos.x), pos and num(pos.y), pos and num(pos.z)
+  if not (x and y and z) then
+    return
+  end
+  local links = {}
+  if type(node.links) == "table" then
+    for other, edge in pairs(node.links) do
+      edge = type(edge) == "table" and edge or {}
+      links[#links + 1] = { to = other, speedLimit = num(edge.speedLimit), drivability = num(edge.drivability),
+        oneWay = edge.oneWay == true, inNode = edge.inNode }
+      index.edges = index.edges + 1
+    end
+  end
+  local entry = { name = name, x = x, y = y, z = z, radius = num(node.radius) or 4, links = links }
+  index.list[#index.list + 1] = entry
+  index.byName[name] = entry
+end
+
+--- Copy up to `max` (default STEP_NODES) more nodes. Returns true when the index is complete.
+-- `nodes` must be the same table on every call (resumes with next()).
+function M.indexStep(index, nodes, max)
+  if index.done then
+    return true
+  end
+  if type(nodes) ~= "table" then
+    index.done = true
+    return true
+  end
+  max = max or M.STEP_NODES
+  local k, v = next(nodes, index.cursor)
+  local n = 0
+  while k ~= nil and n < max do
+    copyNode(index, k, v)
+    index.cursor = k
+    n = n + 1
+    k, v = next(nodes, k)
+  end
+  if k == nil then
+    index.done, index.cursor = true, nil
+  end
+  return index.done
+end
+
+local function link(index, a, b)
+  local na = index.byName[a]
+  if not na then return nil end
+  for _, l in ipairs(na.links) do
+    if l.to == b then return l end
+  end
+  return nil
+end
+
+--- Speed limit (m/s) of the road between nodes n1 and n2 (either direction), or `default`
+-- (DEFAULT_LIMIT) when unknown or implausible.
+function M.speedLimit(index, n1, n2, default)
+  default = default or M.DEFAULT_LIMIT
+  local l = link(index, n1, n2) or link(index, n2, n1)
+  local v = l and l.speedLimit
+  if v and v >= M.MIN_LIMIT and v <= M.MAX_LIMIT then
+    return v
+  end
+  return default
+end
+
+local function paved(l)
+  return (l.drivability or 1) >= M.MIN_DRIVABILITY
+end
+
+-- May a car drive from `from` along link l? One-way edges only from their inNode.
+local function allowed(l, from)
+  return not l.oneWay or l.inNode == nil or l.inNode == from
+end
+
+--- A spawn spot on a paved road between minR and maxR metres (2D) from `center`.
+-- rng: pog_core_rng instance (int, range). accept(spot) -> true to take a spot (out of view,
+-- free, ...). Returns { pos = {x,y,z}, dir = {x,y,z}, node, toward, speedLimit } or nil, reason.
+-- The direction follows an outgoing link (one-way roads only in their direction).
+function M.sampleSpawn(index, center, minR, maxR, rng, accept, tries)
+  local n = #index.list
+  if n == 0 then
+    return nil, "no road graph"
+  end
+  local minR2, maxR2 = minR * minR, maxR * maxR
+  local inRing = 0
+  for _ = 1, tries or M.SAMPLE_TRIES do
+    local node = index.list[rng:int(1, n)]
+    local dx, dy = node.x - center.x, node.y - center.y
+    local d2 = dx * dx + dy * dy
+    if d2 >= minR2 and d2 <= maxR2 and #node.links > 0 then
+      inRing = inRing + 1
+      local l = node.links[rng:int(1, #node.links)]
+      local other = index.byName[l.to]
+      if other and paved(l) and allowed(l, node.name) then
+        local ex, ey = other.x - node.x, other.y - node.y
+        local len = math.sqrt(ex * ex + ey * ey)
+        if len > 1 then
+          local spot = { pos = { x = node.x, y = node.y, z = node.z }, dir = { x = ex / len, y = ey / len, z = 0 },
+            node = node.name, toward = other.name, speedLimit = M.speedLimit(index, node.name, other.name) }
+          if not accept or accept(spot) then
+            return spot
+          end
+        end
+      end
+    end
+  end
+  return nil, inRing == 0 and "no road in range" or "no acceptable spot"
+end
+
+--- Nearest indexed node to `pos` (2D), linear scan. For tests and one-off lookups only;
+-- the game uses map.findClosestRoad through the adapter.
+function M.nearest(index, pos)
+  local best, bestD
+  for _, node in ipairs(index.list) do
+    local d = (node.x - pos.x) ^ 2 + (node.y - pos.y) ^ 2
+    if not bestD or d < bestD then
+      best, bestD = node, d
+    end
+  end
+  return best, bestD and math.sqrt(bestD)
+end
+
+return M

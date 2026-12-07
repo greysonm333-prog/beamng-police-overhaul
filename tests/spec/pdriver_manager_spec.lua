@@ -64,6 +64,33 @@ describe("attach and command", function()
   end)
 end)
 
+describe("vanilla AI modes and the light bar", function()
+  it("sends aiGoto with its road node and refuses one without", function()
+    expect(drivers.command(cop, { mode = "aiGoto" })).toBe(false)
+    expect(drivers.command(cop, { mode = "aiGoto", node = "" })).toBe(false)
+    expect(drivers.command(cop, { mode = "aiGoto", node = "wcusa_1234", speedCap = 20 })).toBe(true)
+    expect(last(cop)).toContain('node="wcusa_1234"')
+    expect(last(cop)).toContain("speedCap=20")
+  end)
+
+  it("sends aiFollow with the target id and needs an existing target", function()
+    expect(drivers.command(cop, { mode = "aiFollow" })).toBe(false)
+    expect(drivers.command(cop, { mode = "aiFollow", targetId = 99999 })).toBe(false)
+    expect(drivers.command(cop, { mode = "aiFollow", targetId = player })).toBe(true)
+    expect(last(cop)).toContain('mode="aiFollow"')
+    expect(last(cop)).toContain("targetId=" .. player)
+    expect(count(cop, "setTarget(")).toBe(0) -- vanilla AI reads the target itself
+  end)
+
+  it("switches the light bar of attached cars only, with valid levels", function()
+    expect(drivers.setLights(cop, 2)).toBe(false) -- not attached yet
+    drivers.attach(cop)
+    expect(drivers.setLights(cop, 3)).toBe(false)
+    expect(drivers.setLights(cop, 2)).toBe(true)
+    expect(last(cop)).toContain("pog_driver.setLights(2)")
+  end)
+end)
+
 describe("pose feed", function()
   it("feeds the target about poseHz times a second, with rear and front from the live box", function()
     drivers.command(cop, { mode = "follow", targetId = player })
@@ -171,5 +198,20 @@ describe("abort detail", function()
       if m:find("stopped: lateral", 1, true) then found = m end
     end
     expect(found).toContain("error 4.3 m at s -14.2 y 3.1, heading -12 deg, 9.5 m/s, trail")
+  end)
+end)
+
+describe("stuck report", function()
+  it("logs where a stuck car is", function()
+    local lines = {}
+    core.log.setSink(function(_, _, msg) lines[#lines + 1] = msg end)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    drivers.onTelemetry(cop, { mode = "stop", aborted = true, abortReason = "stuck", abortErr = 0,
+      abortS = -30, abortY = 0.2, abortSpeed = 0.1 })
+    local found
+    for _, m in ipairs(lines) do
+      if m:find("stopped: stuck", 1, true) then found = m end
+    end
+    expect(found).toContain("stuck (at s -30.0 y 0.2, 0.1 m/s)")
   end)
 end)

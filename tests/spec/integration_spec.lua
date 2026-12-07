@@ -24,7 +24,9 @@ end
 local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_events", "pog_core_config",
   "pog_core_scheduler", "pog_core_rng", "pog_adapter", "pog_police_configs", "pog_police_vanilla",
   "pog_police_pool", "pog_police_drivers", "pog_dragy_main", "pog_dragy_meter", "pog_dragy_store",
-  "pog_ui_panel", "pog_debug_overlay", "pog_weapons_main", "pog_weapons_holes" }
+  "pog_ui_panel", "pog_debug_overlay", "pog_chase_main", "pog_chase_knowledge", "pog_chase_heat",
+  "pog_chase_perception", "pog_chase_radio", "pog_chase_brain", "pog_chase_roads",
+  "pog_weapons_main", "pog_weapons_holes" }
 local function boot()
   Fake.uninstall()
   for _, n in ipairs(NAMES) do _G[n] = nil end -- other specs leave stubs behind
@@ -53,6 +55,7 @@ describe("whole mod (fake engine)", function()
       expect(s.loaded and true or name).toBe(true)
       expect(s.failure).toBeNil()
     end
+    expect(status.subsystems.pog_chase_main.loaded).toBe(true)
     -- Vanilla police off, traffic police removed.
     expect(engine.police.enabled).toBe(false)
     expect(engine.vehicle(trafficCop)).toBeNil()

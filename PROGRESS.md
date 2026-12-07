@@ -37,9 +37,21 @@
   bullet-hole decals, POG Weapons app (Fire/Tune/Hits/Perf), key bindings, report file. Design:
   `docs/weapons.md`; run sheet: `docs/weapons/RUN_SHEET.md`.
 
+- **Run 5 retest fixes (branch `m1/run5-fixes`, unit-tested only):** follow ran 54 s in game before a 13.7 m
+  "lateral" abort (likely the trail projection jumping) and a second start began 20 m off the trail. Now:
+  windowed trail projection, smooth Hermite start leg from the police car, curve speed cap on true speed, more
+  steering lock at low speed, stuck detection. debugDrawer works (ColorF/ColorI are callable objects in game).
+
+- **M2 first chase slice (branch `m2/chase`, unit-tested only):** one patrol unit placed out of view near the
+  player; eyes + moving radar; police picture (knowledge); heat/offenses/supervisor; unit brain (patrol, stop,
+  pursuit, lost, search, clear, disabled; ticket/arrest/surrender/escape/terminated); simulated radio as
+  toasts + PogRadio; vanilla AI goto/follow driver modes and light bar; stuck watchdog and replacement;
+  scorecards in `settings/pog/chase/history.json`. See `docs/chase.md`; run sheet `docs/m2/RUN_SHEET.md`.
+
 ## Next
-- Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
-- M2: police brains (state machine), chases, simulated radio.
+- Greyson runs `docs/m2/RUN_SHEET.md` (after PR 6 and the M2 PR merge); tune from the log.
+- M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,
+  chase scorecard popup, near-miss/wrong-way risk, night and lights-off perception.
 
 ## Decisions
 - Teleport pool cars only while active: M0 showed `setPosRot` on an inactive car does not stick (58-126 m off);
@@ -51,8 +63,8 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
-- Driver has no stuck detection: in the first run a follow-mode car got stuck behind a barrier and kept pushing.
-  Needed (M2): no progress for a few seconds while commanded to move -> reverse/re-route, else abort and report.
+- Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
+  game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.
 - Every vehicle spawn logs `Camera switched to "orbit"`; check in game that the player's camera/vehicle focus is
   not moved by pool spawns. Renderer logs "bindless material cbv array exhausted (8192 slots)" with many cars

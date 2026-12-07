@@ -227,7 +227,9 @@ function M.install(opts)
       return best, second, bestD
     end,
   }
-  -- Flat ground at engine.groundZ; optional walls: engine.planes = { { p = {x,y,z}, n = {x,y,z} } }.
+  -- Flat ground at engine.groundZ; optional walls of two kinds:
+  --   engine.planes = { { p = {x,y,z}, n = {x,y,z} } }   infinite planes (bullet tests)
+  --   engine.walls  = { {x1,y1,x2,y2} }                  2D segments of unlimited height (chase sight tests)
   local function staticHit(origin, dir, maxDist)
     local best, normal = maxDist, nil
     if dir.z < -1e-6 then
@@ -239,6 +241,21 @@ function M.install(opts)
       if math.abs(denom) > 1e-9 then
         local t = ((pl.p.x - origin.x) * pl.n.x + (pl.p.y - origin.y) * pl.n.y + (pl.p.z - origin.z) * pl.n.z) / denom
         if t >= 0 and t < best then best, normal = t, v3(pl.n.x, pl.n.y, pl.n.z) end
+      end
+    end
+    for _, w in ipairs(engine.walls or {}) do
+      local ex, ey = w[3] - w[1], w[4] - w[2]
+      local den = dir.x * ey - dir.y * ex
+      if math.abs(den) > 1e-9 then
+        local ox, oy = w[1] - origin.x, w[2] - origin.y
+        local t = (ox * ey - oy * ex) / den
+        local u = (ox * dir.y - oy * dir.x) / den
+        if t >= 0 and t < best and u >= 0 and u <= 1 then
+          local l = math.sqrt(ex * ex + ey * ey)
+          local nx, ny = -ey / l, ex / l
+          if nx * dir.x + ny * dir.y > 0 then nx, ny = -nx, -ny end
+          best, normal = t, v3(nx, ny, 0)
+        end
       end
     end
     return best, normal
