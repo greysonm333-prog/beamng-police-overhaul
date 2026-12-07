@@ -1,0 +1,176 @@
+-- pog_ballistics (vehicle VM glue) against a fake vehicle VM: obj, v.data, beamstate, ...
+package.path = "./mod/lua/common/?.lua;" .. package.path
+local load = require("modfile")
+
+local NAMES = { "obj", "v", "beamstate", "powertrain", "energyStorage", "sounds", "wheels", "vec3",
+  "onBeamDeformed" }
+local saved = {}
+
+local function v3(x, y, z) return { x = x, y = y, z = z } end
+
+local vm, ext
+
+-- A car at world (100, 0, 0): door skin quad at local y = -0.9, tire quad at y = -0.95.
+local function install()
+  for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
+  vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
+    deformed = {}, deflated = {}, damage = 0, sounds = 0, particles = 0, engineDamage = {} }
+  local nodes, tris, rel = {}, {}, {}
+  local function node(p)
+    local key = #nodes + 1
+    nodes[key] = { cid = key - 1, nodeMaterial = 2 }
+    rel[key - 1] = p
+    return key
+  end
+  local function quad(y, x0, x1, z0, z1, extra)
+    local a, b, c, d = node(v3(x0, y, z0)), node(v3(x1, y, z0)), node(v3(x1, y, z1)), node(v3(x0, y, z1))
+    for _, t in ipairs({ { a, b, c }, { a, c, d } }) do
+      local tri = { cid = #tris, id1 = t[1], id2 = t[2], id3 = t[3] }
+      for k, val in pairs(extra or {}) do tri[k] = val end
+      tris[#tris + 1] = tri
+    end
+  end
+  quad(-0.9, -0.5, 0.5, 0, 1)
+  quad(-0.95, 1.0, 1.6, 0, 0.6, { pressureGroup = "tireFL" })
+  quad(-0.85, -0.5, 0.5, 1.05, 1.5, { breakGroup = "door_glass" })
+  _G.vec3 = v3
+  _G.v = { data = { nodes = nodes, beams = {}, triangles = tris, wheels = { [0] = { pressureGroup = "tireFL",
+    name = "FL" } }, pressureGroups = { tireFL = 7 } } }
+  _G.obj = {
+    getID = function() return 42 end,
+    getPosition = function() return v3(100, 0, 0) end,
+    getNodePosition = function(_, cid) return rel[cid] end,
+    queueGameEngineLua = function(_, chunk) vm.toGE[#vm.toGE + 1] = chunk end,
+    breakBeam = function(_, cid) vm.broken[#vm.broken + 1] = cid end,
+    applyForceVectorTime = function(_, cid, f, dt) vm.forces[#vm.forces + 1] = { cid = cid, f = f, dt = dt } end,
+    getGroupPressure = function(_, pg) return vm.pressures[pg] end,
+    setGroupPressure = function(_, pg, p) vm.pressures[pg] = p end,
+    addParticleByNodesRelative = function() vm.particles = vm.particles + 1 end,
+  }
+  _G.beamstate = {
+    breakBreakGroup = function(g) vm.groups[#vm.groups + 1] = g end,
+    deflateTire = function(w) vm.deflated[#vm.deflated + 1] = w end,
+    isTriangleBroken = function() return false end,
+    addDamage = function(d) vm.damage = vm.damage + d end,
+  }
+  _G.onBeamDeformed = function(cid, ratio) vm.deformed[#vm.deformed + 1] = { cid, ratio } end
+  _G.powertrain = { getDevicesByType = function() return {} end, getDevice = function() return nil end }
+  _G.energyStorage = { getStorages = function() return {} end }
+  _G.sounds = { playSoundOnceAtNode = function() vm.sounds = vm.sounds + 1 end }
+  _G.wheels = { wheels = { [0] = {} } }
+  ext = load("lua/vehicle/extensions/pog/ballistics.lua")
+  ext.onExtensionLoaded()
+end
+
+local function uninstall()
+  for _, n in ipairs(NAMES) do _G[n] = saved[n] end
+end
+
+-- Decode the last reply sent to GE.
+local function lastReply()
+  local captured
+  local savedMain = rawget(_G, "pog_weapons_main")
+  _G.pog_weapons_main = {
+    onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
+    onVehicleReset = function(id) captured = { reset = id } end,
+  }
+  assert(loadstring(vm.toGE[#vm.toGE]))()
+  _G.pog_weapons_main = savedMain
+  return captured
+end
+
+local function req(origin, extra)
+  local r = { id = 9, origin = origin, dir = v3(0, 1, 0), length = 2, mass = 0.008, diameter = 0.009, speed = 360,
+    vehPos = v3(100, 0, 0), seed = 3, settings = { dentScale = 1, thicknessScale = 1, tireLeak = "slow",
+      windshieldHitsToBreak = 6 } }
+  for k, val in pairs(extra or {}) do r[k] = val end
+  return r
+end
+
+describe("pog_ballistics (vehicle glue)", function()
+  before_each(install)
+
+  it("traces a door hit, dents the panel, and replies with the hole", function()
+    ext.hit(req(v3(100.1, -2, 0.3)))
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(r.id).toBe(9)
+    expect(r.vehId).toBe(42)
+    expect(#r.crossings).toBe(1)
+    expect(r.crossings[1].kind).toBe("steel")
+    expect(#r.holes).toBe(1)
+    expect(#r.holes[1].nodes).toBe(3)
+    expect(r.exit.speed < 360).toBeTruthy()
+    expect(#vm.forces).toBe(3)
+    expect(vm.forces[1].f.y > 0).toBeTruthy()
+    expect(vm.damage > 0).toBeTruthy()
+    expect(vm.sounds).toBe(1)
+  end)
+
+  it("shifts the ray by how far the car moved since GE tested it", function()
+    ext.hit(req(v3(98, -2, 0.5), { vehPos = v3(98, 0, 0) }))
+    local r = lastReply()
+    uninstall()
+    expect(r.shift.x).toBeNear(2, 1e-9)
+    expect(#r.crossings).toBe(1)
+  end)
+
+  it("leaks a punctured tyre down over time, then marks it flat", function()
+    ext.hit(req(v3(101.3, -2, 0.3)))
+    local r = lastReply()
+    expect(r.effects[1].type).toBe("puncture")
+    local start = vm.pressures[7] - 101325
+    ext.updateGFX(5)
+    local after5 = vm.pressures[7] - 101325
+    expect(after5 < start and after5 > start * 0.5).toBeTruthy()
+    for _ = 1, 40 do ext.updateGFX(5) end
+    local flat = vm.pressures[7] - 101325
+    local deflated = _G.wheels.wheels[0].isTireDeflated
+    uninstall()
+    expect(flat).toBeNear(0.1 * 6894.757, 1)
+    expect(deflated).toBe(true)
+  end)
+
+  it("deflates at once in instant mode", function()
+    ext.hit(req(v3(101.3, -2, 0.3), { settings = { tireLeak = "instant" } }))
+    uninstall()
+    expect(vm.deflated[1]).toBe(0)
+  end)
+
+  it("shatters side glass through beamstate", function()
+    ext.hit(req(v3(100, -2, 1.3)))
+    uninstall()
+    expect(vm.groups[1]).toBe("door_glass")
+  end)
+
+  it("reports the trace but applies nothing when damage is off", function()
+    ext.hit(req(v3(100, -2, 1.3), { settings = { applyDamage = false } }))
+    local r = lastReply()
+    uninstall()
+    expect(#r.crossings).toBe(1)
+    expect(#vm.groups).toBe(0)
+    expect(vm.damage).toBe(0)
+  end)
+
+  it("describes its hit model and tells GE about a reset", function()
+    ext.describe()
+    local info = lastReply()
+    expect(info.tris).toBe(6)
+    expect(info.counts.tire).toBe(2)
+    ext.onReset()
+    local reset = lastReply()
+    uninstall()
+    expect(reset.reset).toBe(42)
+  end)
+
+  it("survives a broken engine call and reports it", function()
+    _G.obj.applyForceVectorTime = function() error("nope") end
+    ext.hit(req(v3(100, -2, 0.5)))
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(r.errors >= 1).toBeTruthy()
+    expect(r.lastError).toContain("applyForceVectorTime")
+  end)
+end)

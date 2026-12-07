@@ -1,0 +1,271 @@
+package.path = "./mod/lua/common/?.lua;" .. package.path
+local Fake = require("fake_engine")
+local load = require("modfile")
+
+local engine, core, main, ctx
+
+local DT = 1 / 60
+
+local function frames(n)
+  for _ = 1, n do core.scheduler.update(DT) end
+end
+
+-- Run a car's queued chunks against a stand-in pog_ballistics and return the hit requests.
+local function requestsTo(id)
+  local reqs = {}
+  local saved = rawget(_G, "pog_ballistics")
+  _G.pog_ballistics = { hit = function(r) reqs[#reqs + 1] = r end, describe = function() end }
+  for _, chunk in ipairs(engine.lua[id] or {}) do
+    assert(loadstring(chunk))()
+  end
+  engine.lua[id] = {}
+  _G.pog_ballistics = saved
+  return reqs
+end
+
+before_each(function()
+  Fake.uninstall()
+  engine = Fake.install()
+  core = Fake.loadCore()
+  _G.pog_weapons_holes = load("lua/ge/extensions/pog/weapons/holes.lua")
+  main = load("lua/ge/extensions/pog/weapons/main.lua")
+  core.config.defineAll(main.SETTINGS)
+  ctx = Fake.context(core, 5)
+  engine.camera = { pos = { x = 0, y = -10, z = 1 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65 }
+  main.pogStart(ctx)
+end)
+
+describe("weapons main: world", function()
+  it("flies a camera shot until it drops into the ground, skips and is spent", function()
+    expect(main.fireFromCamera()).toBe(1)
+    expect(main.pogStatus().inFlight).toBe(1)
+    frames(400)
+    local st = main.pogStatus()
+    expect(st.inFlight).toBe(0)
+    expect(st.stats.worldHits >= 1).toBeTruthy()
+    expect(st.holes.worldHoles >= 1).toBeTruthy()
+  end)
+
+  it("stops in a wall it hits head-on and draws the hole as a decal", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(10)
+    local st = main.pogStatus()
+    expect(st.stats.worldHits).toBe(1)
+    expect(st.stats.stops).toBe(1)
+    expect(#engine.decals > 0).toBeTruthy()
+    local d = engine.decals[#engine.decals]
+    expect(d.position.y).toBeNear(20, 0.01)
+    expect(d.normal.y).toBeNear(-1, 1e-6)
+    expect(d.texture).toContain("hole_concrete")
+  end)
+
+  it("ricochets off the road at a shallow angle and keeps flying", function()
+    local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    main.fire({ origin = { x = 0, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
+    frames(3)
+    local st = main.pogStatus()
+    expect(st.stats.ricochets).toBe(1)
+    expect(st.inFlight).toBe(1)
+  end)
+
+  it("spawns a short-lived particle emitter on a world hit and gives up after repeated failures", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(8)
+    expect(main.pogStatus().stats.fxSpawned).toBe(1)
+    expect(engine.objects[1].fields.emitter).toBeTruthy()
+    frames(40)
+    expect(engine.objects[1].deleted).toBe(true)
+    engine.failCreateObject = true
+    for _ = 1, 4 do
+      main.fireFromCamera()
+      frames(8)
+    end
+    expect(main.pogStatus().fxDisabled).toBe(true)
+  end)
+
+  it("does not move rounds while physics is paused", function()
+    engine.physicsRunning = false
+    main.fireFromCamera()
+    frames(30)
+    expect(main.pogStatus().inFlight).toBe(1)
+    expect(main.pogStatus().stats.worldHits).toBe(0)
+  end)
+
+  it("fires nine pellets for buckshot", function()
+    main.fire({ origin = { x = 0, y = 0, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "shotgun" })
+    expect(main.pogStatus().inFlight).toBe(9)
+    expect(main.pogStatus().stats.shots).toBe(1)
+  end)
+
+  it("drops the oldest rounds beyond the cap", function()
+    core.config.set("weapons.maxBullets", 3)
+    for _ = 1, 5 do main.fireFromCamera() end
+    expect(main.pogStatus().inFlight).toBe(3)
+    expect(main.pogStatus().stats.dropped).toBe(2)
+  end)
+end)
+
+describe("weapons main: cars", function()
+  local car
+
+  before_each(function()
+    car = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    local veh = engine.vehicle(car)
+    veh.nodes = { [101] = { x = 0, y = 8, z = 0.5 },
+      [102] = { x = 1, y = 8, z = 0.5 }, [103] = { x = 0, y = 8, z = 1.5 } }
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  it("hands a round that enters a car's box to that car's VM", function()
+    main.fireFromCamera()
+    frames(3)
+    local reqs = requestsTo(car)
+    expect(#reqs).toBe(1)
+    local r = reqs[1]
+    expect(r.id).toBe(1)
+    expect(r.dir.y).toBeNear(1, 0.01)
+    expect(r.length > 4).toBeTruthy()
+    expect(r.mass > 0 and r.diameter > 0 and r.speed > 300).toBeTruthy()
+    expect(r.settings.dentScale).toBe(1)
+    expect(r.vehPos.y).toBe(10)
+    expect(main.pogStatus().pending).toBe(1)
+  end)
+
+  it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 },
+        kind = "steel", result = "stop", speedIn = 350, speedOut = 0 } },
+      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 } },
+      effects = { { type = "dent" } } })
+    local st = main.pogStatus()
+    expect(st.inFlight).toBe(0)
+    expect(st.stats.vehicleHits).toBe(1)
+    expect(st.holes.carHoles).toBe(1)
+    engine.decals = {}
+    frames(1)
+    expect(#engine.decals).toBe(1)
+    local d = engine.decals[1]
+    expect(d.position.x).toBeNear(0.25, 1e-9)
+    expect(d.position.z).toBeNear(0.75, 1e-9)
+    expect(d.texture).toContain("hole_metal")
+    -- the hole follows the car
+    local veh = engine.vehicle(car)
+    for _, p in pairs(veh.nodes) do p.x = p.x + 2 end
+    engine.decals = {}
+    frames(1)
+    expect(engine.decals[1].position.x).toBeNear(2.25, 1e-9)
+  end)
+
+  it("flies on from the exit point and ignores the car it just left", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = false,
+      crossings = { { pos = { x = 0, y = 8, z = 1 },
+        kind = "steel", result = "penetrate", speedIn = 350, speedOut = 300 } },
+      holes = {}, exit = { pos = { x = 0, y = 12.6, z = 1 }, dir = { x = 0, y = 1, z = 0 }, speed = 300 } })
+    expect(main.pogStatus().inFlight).toBe(1)
+    expect(main.pogStatus().pending).toBe(0)
+    frames(2)
+    expect(#requestsTo(car)).toBe(0)
+  end)
+
+  it("counts a car that never answers as a miss and flies on", function()
+    main.fireFromCamera()
+    frames(3)
+    requestsTo(car)
+    frames(40)
+    local st = main.pogStatus()
+    expect(st.stats.timeouts).toBe(1)
+    expect(st.pending).toBe(0)
+  end)
+
+  it("ignores the shooter's own car and fires from vehicle to vehicle", function()
+    local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    core.scheduler.update(0.6)
+    expect(main.fireFromVehicle(shooter, car)).toBe(1)
+    frames(5)
+    expect(#requestsTo(shooter)).toBe(0)
+    expect(#requestsTo(car)).toBe(1)
+  end)
+
+  it("drops a car's holes when the car resets", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true,
+      crossings = { { pos = { x = 0, y = 8, z = 1 }, kind = "steel", result = "stop", speedIn = 350, speedOut = 0 } },
+      holes = { { nodes = { 101, 102, 103 }, bary = { 0.4, 0.3, 0.3 }, kind = "steel" } } })
+    main.onVehicleReset(car)
+    expect(main.pogStatus().holes.carHoles).toBe(0)
+  end)
+
+  it("treats an error reply as a miss", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = false, error = "boom" })
+    local st = main.pogStatus()
+    expect(st.stats.vehicleErrors).toBe(1)
+    expect(st.stats.lastVehicleError).toBe("boom")
+    expect(st.inFlight).toBe(1)
+  end)
+
+  it("runs a turret for a few seconds at the weapon's rate", function()
+    local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    core.config.set("weapons.weapon", "rifle")
+    main.startTurret(shooter, car, 1)
+    frames(90)
+    local shots = main.pogStatus().stats.shots
+    expect(shots >= 10 and shots <= 14).toBeTruthy() -- 750 rpm for 1 s (one shot per frame at 60 fps)
+  end)
+end)
+
+describe("weapons main: ui and lifecycle", function()
+  it("changes settings and cycles weapons from the app", function()
+    expect(main.uiAction("set", { key = "weapons.dentScale", value = 5 })).toBe(true)
+    expect(core.config.get("weapons.dentScale")).toBe(5)
+    main.uiAction("cycleWeapon")
+    expect(core.config.get("weapons.weapon")).toBe("pistol40")
+    expect(main.uiAction("nope")).toBe(false)
+    local ui = main.uiState()
+    expect(ui.running).toBe(true)
+    expect(#ui.weapons).toBe(7)
+    expect(#ui.settings > 10).toBeTruthy()
+  end)
+
+  it("holds fire for automatic weapons and stops on release", function()
+    core.config.set("weapons.weapon", "rifle")
+    main.triggerDown("camera")
+    frames(30)
+    main.triggerUp()
+    local n = main.pogStatus().stats.shots
+    expect(n > 5).toBeTruthy()
+    frames(30)
+    expect(main.pogStatus().stats.shots).toBe(n)
+  end)
+
+  it("fires once per press for semi-automatic weapons", function()
+    main.triggerDown("camera")
+    frames(30)
+    main.triggerUp()
+    expect(main.pogStatus().stats.shots).toBe(1)
+  end)
+
+  it("undoes everything on stop", function()
+    main.fireFromCamera()
+    main.pogStop(ctx)
+    expect(main.pogStatus().running).toBe(false)
+    expect(main.fireFromCamera()).toBeNil()
+    local active = 0
+    for _, t in ipairs(core.scheduler.stats and core.scheduler.stats() or {}) do
+      if t.owner == "weapons" then active = active + 1 end
+    end
+    expect(active).toBe(0)
+  end)
+end)
