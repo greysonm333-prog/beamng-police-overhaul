@@ -1,4 +1,3 @@
-package.path = "./mod/lua/common/?.lua;" .. package.path
 local Fake = require("fake_engine")
 local load = require("modfile")
 
@@ -255,6 +254,27 @@ describe("weapons main: ui and lifecycle", function()
     frames(30)
     main.triggerUp()
     expect(main.pogStatus().stats.shots).toBe(1)
+  end)
+
+  it("writes a report with counters and hit details, and again automatically when the level ends", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(10)
+    expect(main.uiAction("saveReport")).toBe(true)
+    local r = engine.files[main.REPORT_FILE]
+    expect(r).toBeTruthy()
+    expect(r.stats.shots).toBe(1)
+    expect(#r.hits).toBe(1)
+    expect(r.hits[1].kind).toBe("world")
+    expect(#r.settings > 10).toBeTruthy()
+    engine.files[main.REPORT_FILE] = nil
+    main.pogLevelEnd()
+    expect(engine.files[main.REPORT_FILE].stats.shots).toBe(1)
+  end)
+
+  it("writes no report on level end when nothing was fired", function()
+    main.pogLevelEnd()
+    expect(engine.files[main.REPORT_FILE]).toBeNil()
   end)
 
   it("undoes everything on stop", function()

@@ -1,5 +1,4 @@
 -- pog_ballistics (vehicle VM glue) against a fake vehicle VM: obj, v.data, beamstate, ...
-package.path = "./mod/lua/common/?.lua;" .. package.path
 local load = require("modfile")
 
 local NAMES = { "obj", "v", "beamstate", "powertrain", "energyStorage", "sounds", "wheels", "vec3",

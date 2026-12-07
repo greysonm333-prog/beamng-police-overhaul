@@ -1,4 +1,3 @@
-package.path = "./mod/lua/common/?.lua;" .. package.path
 local H = require("pog/vehicle_hits")
 local D = require("pog/ballistics_data")
 

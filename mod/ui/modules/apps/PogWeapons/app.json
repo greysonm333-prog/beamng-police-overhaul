@@ -1,0 +1,13 @@
+{
+  "name": "POG Weapons",
+  "description": "Bullet system test bench: fire test weapons, tune damage and penetration, see hits and costs",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogWeapons",
+  "domElement": "<pog-weapons></pog-weapons>",
+  "vue": true,
+  "types": ["ui.apps.categories.utility"],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": { "top": "120px", "left": "20px", "width": "420px", "height": "520px", "min-width": "300px", "min-height": "240px" }
+}

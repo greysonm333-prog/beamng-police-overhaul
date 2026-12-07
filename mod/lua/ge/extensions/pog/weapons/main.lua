@@ -763,6 +763,22 @@ function M.uiState()
   }
 end
 
+M.REPORT_FILE = "settings/pog/weapons/report.json"
+
+--- Write the counters, recent hits (full detail), car models and settings to a JSON file in the user folder,
+-- so in-game test results can be read without screenshots. Console: pog_weapons_main.dumpReport()
+-- Also written automatically when the level ends or the mod stops, if anything was fired.
+function M.dumpReport(path)
+  if not state.ctx then return false, "weapons not running" end
+  local ui = M.uiState()
+  local report = { version = state.ctx.version, level = state.ctx.levelName, realTime = state.realTime,
+    stats = state.stats, hits = state.hits, cars = ui.cars, holes = ui.holes, settings = ui.settings,
+    fxDisabled = state.fxFailed }
+  local ok, err = adapter().writeJson(path or M.REPORT_FILE, report)
+  if ok then state.ctx.log.info(OWNER, "report written to %s", path or M.REPORT_FILE) end
+  return ok, err
+end
+
 function M.pushUi()
   adapter().uiTrigger(M.UI_EVENT, M.uiState())
 end
@@ -795,6 +811,7 @@ function M.uiAction(action, arg)
     for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
   elseif action == "clearHoles" then M.clearHoles()
   elseif action == "clearStats" then M.clearStats()
+  elseif action == "saveReport" then M.dumpReport()
   elseif action == "describe" then M.describeVehicle(arg)
   elseif action == "set" and type(arg) == "table" then
     local ok, err = state.ctx.config.set(arg.key, arg.value)
@@ -848,6 +865,7 @@ end
 
 function M.pogLevelEnd()
   if not state.ctx then return end
+  if state.stats.shots > 0 then M.dumpReport() end
   state.bullets, state.pending = {}, {}
   M.triggerUp()
   for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end

@@ -35,6 +35,7 @@ M.SUBSYSTEMS = {
   "pog_police_pool",      -- hidden, pre-spawned police cars
   "pog_police_drivers",   -- GE side of the police driver controller
   "pog_dragy_main",       -- performance meter
+  "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)
 }

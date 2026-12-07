@@ -30,6 +30,12 @@
   target's trail (it aborted on "lateral" ~5 s in, the target frame swings sideways by gap x turn angle in curves);
   pool cars send the size measured at spawn (the spawn box stays where the car spawned, so parked cars sent
   "badDims"); a lateral abort logs its error numbers in beamng.log.
+- **Bullet system R&D (branch `claude/project-thread-sfam8a`, unit-tested only, standalone):** GE projectile
+  flight (drag + gravity), world hits by raycast, car hits traced in the car's VM against collision triangles with
+  a penetration/ricochet model, realistic damage through vanilla paths (slow tyre leaks, glass/light break groups,
+  windshield after N hits, fuel tank, radiator/oil pan, engine, tiny dents with a scale slider), node-anchored
+  bullet-hole decals, POG Weapons app (Fire/Tune/Hits/Perf), key bindings, report file. Design:
+  `docs/weapons.md`; run sheet: `docs/weapons/RUN_SHEET.md`.
 
 ## Next
 - Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
@@ -40,6 +46,8 @@
   the 10-15 m "errors" on other paths were the car driving away before measurement.
 - Vanilla traffic police: our hook `onTrafficSpecialVehiclesProviders` runs after `gameplay_police` (hooks run
   in name order) and unregisters the "police" provider; plus a sweep removing any traffic car with role police.
+- Bullets: hitscan-style GE projectiles + per-car triangle tracing instead of physical jbeam bullet nodes (gun mods
+  that use nodes lag at a few hundred rounds); default damage "Realistic" (Greyson), `weapons.dentScale` to exaggerate.
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
@@ -52,3 +60,5 @@
 - Unverified in game: `getAllVehicles`, `removeTraffic`, `unregisterSpecialVehicleProvider`, debugDrawer
   signatures, `core_vehicle_manager.getVehicleData`, `be:getObjectOOBBHalfExtentsXYZ` axis order,
   `ai.setMode("traffic")`, siren audio. Driver validated only up to 18 m/s in M0 (cap 25 m/s).
+- Bullet system: no engine call ran in game yet; most uncertain are decals on car meshes, GE `require("pog/...")`,
+  `getNodeAbsPosition`, particle emitter datablocks (`docs/weapons.md`, Known limits).

@@ -24,7 +24,7 @@ end
 local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_events", "pog_core_config",
   "pog_core_scheduler", "pog_core_rng", "pog_adapter", "pog_police_configs", "pog_police_vanilla",
   "pog_police_pool", "pog_police_drivers", "pog_dragy_main", "pog_dragy_meter", "pog_dragy_store",
-  "pog_ui_panel", "pog_debug_overlay" }
+  "pog_ui_panel", "pog_debug_overlay", "pog_weapons_main", "pog_weapons_holes" }
 local function boot()
   Fake.uninstall()
   for _, n in ipairs(NAMES) do _G[n] = nil end -- other specs leave stubs behind
@@ -89,5 +89,25 @@ describe("whole mod (fake engine)", function()
     frames(10)
     expect(engine.police.enabled).toBe(false)
     expect(pool.counts().parked).toBe(6)
+  end)
+
+  it("fires the bullet system at a car and hands the round to that car's VM", function()
+    boot()
+    frames(30)
+    engine.camera = { pos = { x = 0, y = -30, z = 0.8 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65 }
+    _G.pog_core_config.set("weapons.debug", true)
+    local target = engine.playerId
+    engine.lua[target] = {}
+    engine.playerId = nil -- shooting from the camera, not from the player's own car
+    frames(60) -- vehicle list refresh
+    expect(_G.pog_weapons_main.fireFromCamera()).toBeTruthy()
+    frames(10)
+    local queued = table.concat(engine.lua[target] or {}, "\n")
+    expect(queued).toContain("pog_ballistics.hit(")
+    local st = _G.pog_core_main.status().subsystems.pog_weapons_main
+    expect(st.failure).toBeNil()
+    _G.pog_core_main.setEnabled(false)
+    frames(5)
+    expect(_G.pog_weapons_main.pogStatus().running).toBe(false)
   end)
 end)

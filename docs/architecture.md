@@ -19,10 +19,13 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_police_pool               hidden pre-spawned police cars; materialize / dematerialize
     pog_police_drivers            GE side of the police driver (pose feed + commands)
     pog_dragy_main                Dragy-style performance meter
+    pog_weapons_main              bullet system test bench (R&D, idle until something fires)
     pog_ui_panel                  control panel state and actions for the UI apps
     pog_debug_overlay             3D markers + stats panel, only when switched on
 vehicle VM: pog_driver            steering / throttle / brake controller in each police car
-UI apps (Vue): PogDragy, PogControl, PogDebug
+vehicle VM: pog_ballistics        traces rounds through a car and applies damage (loaded on first hit)
+lua/common/pog/                   pure modules shared by both VMs: require("pog/ballistics") etc.
+UI apps (Vue): PogDragy, PogControl, PogDebug, PogWeapons
 ```
 
 ## Rules
@@ -72,6 +75,8 @@ it is not started.
 | `drivers.modeChanged` | `{vehId, mode}` |
 | `drivers.aborted` | `{vehId, reason}` |
 | `dragy.runFinished` | the timeslip (see `pog_dragy_meter`) |
+| `weapons.shot` | `{shotId, weapon, shooterId, pellets}` |
+| `weapons.hit` | `{kind = world\|vehicle, vehId, weapon, material, result, crossings, effects, ms}` |
 
 ## UI
 
