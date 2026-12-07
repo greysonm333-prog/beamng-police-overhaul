@@ -10,7 +10,7 @@ Raw result files are kept outside the repo; numbers below are copied from them.
 | --- | --- | --- | --- |
 | `ui` | Works | 10 / 10 | Both Vue and Angular HUD apps receive Lua data and call back; round trip 31 ms mean, 47 ms p95; 99.8 % of packets answered |
 | `world` | Works | 21 / 22 | Road graph 8,482 nodes / 9,227 edges, readable in 18 ms; line-of-sight rays cost about 7 µs each |
-| `spawn` (traffic off / on) | Works, with one big caveat | 35 / 35, 36 / 36 | Vanilla police can be kept out; light bar works; **a cold spawn freezes the game for 0.4 to 0.9 s** |
+| `spawn` (traffic off / on) | Works, with one big caveat | 35 / 35, 36 / 36 | Vanilla police can be kept out; light bar switches; **a cold spawn freezes the game for 0.4 to 0.9 s** |
 | `driver`, our controller | Works very well | 37 / 38 | Holds 10 m behind at 30 mph within 3 cm sideways and 1 cm in gap |
 | `driver`, vanilla AI | Not usable for tactics | 34 / 37 | Gap error 7.4 m RMS, overshot to 45 mph and was aborted |
 | `driver`, PIT nudge | Partly | 38 / 39 | Setup position held within 3 cm, but cars touched before the nudge and the nudge did not spin the target |
@@ -41,7 +41,8 @@ Raw result files are kept outside the repo; numbers below are copied from them.
 - Our spawned cars were never claimed by vanilla traffic or police, and vanilla pursuit can be suppressed per
   vehicle with `ignorePursuit` (a forced pursuit test went to mode 1 without it and stayed at 0 with it).
   `gameplay_police` strictness and enable switches can be set and restored.
-- Light bar on and siren mode both switch through `electrics.setLightbarSignal` (modes 1 and 2).
+- Light bar modes 1 and 2 (vanilla: lights, then lights plus siren) switch through `electrics.setLightbarSignal`, and
+  the game's own vehicle state reports the new mode. The siren sound itself was not measured.
 - Setting velocity from GE right after spawning works: the car starts at road speed (20 m/s) and AI keeps it there.
   One of six trial cars took heavy damage on arrival and stopped, so the spawn pose needs a ground and clearance check.
 - **Cold spawn call blocks for 400 to 880 ms.** That is a visible freeze every time a unit arrives.
