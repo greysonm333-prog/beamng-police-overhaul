@@ -723,6 +723,29 @@ function M.drawFailures()
   return drawFailures
 end
 
+-- Live bounding box (added for the police driver) --------------------------------------------
+
+-- The vehicle's current box: { center = {x,y,z}, length, width, height }. Unlike
+-- dimensions() (spawn box), this follows the car as it moves, so it works for the player.
+-- The half extents are box-local with an unknown axis order; length and width are taken
+-- as the largest and middle extent (cars are longer than wide and wider than tall;
+-- confirmed in game by the M1 run sheet). [unverified: be:getObjectOOBBCenterXYZ (present in M0),
+-- be:getObjectOOBBHalfExtentsXYZ, atlas 0.40.5 cpp.md]
+function M.liveBox(id)
+  local be = global("be")
+  local okC, cx, cy, cz = method(be, "getObjectOOBBCenterXYZ", id)
+  if not okC or type(cx) ~= "number" or type(cy) ~= "number" or type(cz) ~= "number" then
+    return nil, "getObjectOOBBCenterXYZ: " .. tostring(cx)
+  end
+  local okE, ex, ey, ez = method(be, "getObjectOOBBHalfExtentsXYZ", id)
+  if not okE or type(ex) ~= "number" or type(ey) ~= "number" or type(ez) ~= "number" then
+    return nil, "getObjectOOBBHalfExtentsXYZ: " .. tostring(ex)
+  end
+  local e = { math.abs(ex), math.abs(ey), math.abs(ez) }
+  table.sort(e)
+  return { center = { x = cx, y = cy, z = cz }, length = 2 * e[3], width = 2 * e[2], height = 2 * e[1] }
+end
+
 -- Capability report ------------------------------------------------------------------------------
 
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
@@ -734,6 +757,7 @@ M.CAPABILITIES = {
   "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
   "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
+  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
 }
 
 function M.capabilities()

@@ -1,0 +1,417 @@
+-- pog_driver: vehicle-side glue of the police driver (vehicle VM, one per police car).
+--
+-- Loaded into a police car by the GE subsystem pog_police_drivers with
+--   pog_adapter.queueLua(id, 'extensions.load("pog_driver")')
+-- and then driven only through these calls (pog_adapter.callVehicleExtension):
+--   pog_driver.configure(t)   own dims, settings, tuning overrides, known steering sign
+--   pog_driver.command(t)     { mode, gap, side, along, speedCap, cmdSeq }
+--   pog_driver.setTarget(t)   target pose, ~30 Hz while a target mode is active
+--   pog_driver.release()      brake to a stop, park, go quiet
+-- The control law lives in pog_driver_control (driver/control.lua, pure). This file
+-- reads the car's own pose, runs the controller every graphics frame (updateGFX; M0
+-- measured ~130 Hz and 0.2 ms per step), applies the inputs, and reports telemetry to
+-- GE at 5 Hz: pog_police_drivers.onTelemetry(vehId, {...}), built only from numbers,
+-- booleans and identifier strings (pog_driver_control.encode).
+--
+-- Engine calls (see docs/driver.md, API assumptions):
+--   [verified in M0]  extensions.load in the vehicle VM, updateGFX hook, obj:getID,
+--                     obj:getPosition, obj:getDirectionVector, obj:getVelocity,
+--                     obj:queueGameEngineLua, input.event(name, value, FILTER_PAD),
+--                     ai.setMode("disabled")
+--   [unverified]      ai.setMode("traffic"), ai.setSpeedMode("limit") / ai.setSpeed in
+--                     traffic mode (M0 used them in "follow" mode only), the onReset hook,
+--                     electrics.values.steering_input (diagnostic only)
+-- Every engine call is guarded; a failure is counted and reported, never raised.
+
+-- luacheck: read globals FILTER_PAD
+
+local M = {}
+
+local CONTROL_EXT = "pog_driver_control"
+local TELEMETRY_INTERVAL = 0.2    -- s between telemetry messages to GE (5 Hz)
+local PAD_FILTER_FALLBACK = 1     -- FILTER_PAD's value (atlas 0.40.5 inputFilters.lua) if the global is missing
+local MAX_PLAUSIBLE_SPEED = 150   -- m/s; faster readings are garbage (M0 bug 5), same limit as pog_adapter
+local TELEPORT_MARGIN = 10        -- m; a frame-to-frame jump this much beyond speed * dt is a teleport
+local MAX_TARGET_EXTRAPOLATION = 0.5 -- s; never extrapolate a target pose further than this
+local DEFAULT_DIMS = { length = 5.0, width = 2.0 } -- m, if configure sends none (GE warns about it)
+
+local ctl = nil                   -- controller state (nil until configure)
+local attached = false            -- configured and not yet released to quiet
+local unitId = nil                -- GE-side unit id, echoed in telemetry
+local cfgSeq, cmdSeq = 0, 0       -- last configure / command sequence numbers, echoed as acks
+local aiMode = nil                -- vanilla AI mode we last set
+local knownSteerSign = nil        -- probe result, kept for later configures in this VM
+local inputsSent = false          -- the idle hand-off write has been made
+
+local target = nil                -- latest target pose from GE
+local targetAge = math.huge       -- s since it arrived
+local targetSeq = -1              -- its sequence number
+local badTargets = 0              -- rejected setTarget calls
+
+local prevPos, prevHeading = nil, nil
+local yawRate = 0
+local invalidSamples, engineErrors = 0, 0
+local lastError = nil             -- identifier of the last problem, for telemetry
+local loopCount, loopTime, computeMs = 0, 0, 0
+local telemetryTimer = 0
+local lastOut = nil
+
+local function C()
+  return rawget(_G, CONTROL_EXT)
+end
+
+local function filterValue()
+  return rawget(_G, "FILTER_PAD") or PAD_FILTER_FALLBACK
+end
+
+local function myId()
+  local ok, id = pcall(function() return obj:getID() end)
+  return ok and tonumber(id) or -1
+end
+
+local function fail(reason)
+  engineErrors = engineErrors + 1
+  lastError = reason
+end
+
+local function sendInputs(steer, throttle, brake, parkingbrake)
+  local ok = pcall(function()
+    local f = filterValue()
+    input.event("steering", steer, f)
+    input.event("throttle", throttle, f)
+    input.event("brake", brake, f)
+    input.event("parkingbrake", parkingbrake, f)
+  end)
+  if not ok then
+    fail("inputEvent")
+  end
+  return ok
+end
+
+local function setAi(mode, speedCap)
+  local ok = pcall(function()
+    ai.setMode(mode)
+    if mode == "traffic" and speedCap then
+      ai.setSpeedMode("limit")
+      ai.setSpeed(speedCap)
+    end
+  end)
+  if ok then
+    aiMode = mode
+  else
+    fail("aiSetMode")
+  end
+  return ok
+end
+
+local function toGE(chunk)
+  local ok = pcall(function() obj:queueGameEngineLua(chunk) end)
+  if not ok then
+    fail("queueGameEngineLua")
+  end
+end
+
+-- Apply the vanilla AI mode and the one-off input write a mode needs on entry.
+local function enterMode(mode, cmd)
+  local spec = C().MODES[mode]
+  if not spec.drives then
+    -- Hand-off: zero our inputs once, before vanilla AI takes over, so neither the
+    -- driverless car nor the AI inherits a pedal; a parked car keeps its parking brake.
+    sendInputs(0, 0, 0, (ctl and ctl.parked) and 1 or 0)
+  end
+  inputsSent = not spec.drives
+  if spec.ai ~= aiMode or (mode == "aiTraffic" and cmd and cmd.speedCap) then
+    setAi(spec.ai, cmd and cmd.speedCap)
+  end
+end
+
+local function resetStream()
+  target, targetAge, targetSeq = nil, math.huge, -1
+  prevPos, prevHeading, yawRate = nil, nil, 0
+  lastOut = nil
+end
+
+-- Engine hook: extension loaded. Make sure the pure controller is available.
+function M.onExtensionLoaded()
+  if not C() then
+    pcall(function() extensions.load(CONTROL_EXT) end)
+  end
+  if not C() then
+    lastError = "controlMissing"
+  end
+end
+
+--- Configure (or re-configure) this car. t = { cfgSeq, unitId, length, width, front,
+-- maxSpeed, followGap, lateralGap, steerProbe, steerSign (+1/-1 if known),
+-- tuning = { <pog_driver_control.DEFAULTS key> = value } }. Resets the controller to idle.
+function M.configure(t)
+  local Ctl = C()
+  if not Ctl or type(t) ~= "table" then
+    lastError = Ctl and "badConfigure" or "controlMissing"
+    return false
+  end
+  local overrides = {}
+  if type(t.tuning) == "table" then
+    for k, v in pairs(t.tuning) do
+      overrides[k] = v
+    end
+  end
+  for _, key in ipairs({ "maxSpeed", "followGap", "lateralGap", "steerProbe" }) do
+    if t[key] ~= nil then
+      overrides[key] = t[key]
+    end
+  end
+  ctl = Ctl.new(overrides)
+  if not Ctl.setOwnDims(ctl, { length = t.length or DEFAULT_DIMS.length, width = t.width or DEFAULT_DIMS.width,
+    front = t.front }) then
+    lastError = "badDims"
+  end
+  Ctl.setSteerSign(ctl, t.steerSign or knownSteerSign)
+  unitId = tonumber(t.unitId)
+  cfgSeq = tonumber(t.cfgSeq) or 0
+  cmdSeq = 0
+  attached = true
+  resetStream()
+  telemetryTimer = TELEMETRY_INTERVAL -- report (and ack) on the next frame
+  enterMode("idle")
+  return true
+end
+
+--- Change mode. t = { mode, gap, side, along, speedCap, cmdSeq }. Unknown or invalid
+-- commands are refused (telemetry: lastError = "badCommand"); the car keeps its mode.
+function M.command(t)
+  local Ctl = C()
+  if not ctl or not Ctl or type(t) ~= "table" then
+    lastError = "notConfigured"
+    return false
+  end
+  local ok = Ctl.setMode(ctl, t)
+  if not ok then
+    lastError = "badCommand"
+    return false
+  end
+  cmdSeq = tonumber(t.cmdSeq) or cmdSeq
+  attached = true
+  enterMode(ctl.mode, ctl.cmd)
+  return true
+end
+
+local function finite(v)
+  return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local TARGET_FIELDS = { "rearX", "rearY", "fx", "fy", "vx", "vy", "length", "width" }
+
+--- Latest target pose. t = { seq, rearX, rearY, frontX, frontY, fx, fy, vx, vy, length,
+-- width, yawRate, t }. Rejected if a field is not a finite number or seq is old.
+function M.setTarget(t)
+  if type(t) ~= "table" then
+    badTargets = badTargets + 1
+    return false
+  end
+  for _, key in ipairs(TARGET_FIELDS) do
+    if not finite(t[key]) then
+      badTargets = badTargets + 1
+      return false
+    end
+  end
+  local seq = tonumber(t.seq) or 0
+  if seq <= targetSeq then
+    return false -- duplicate or out of order
+  end
+  target = {
+    rearX = t.rearX, rearY = t.rearY, fx = t.fx, fy = t.fy, vx = t.vx, vy = t.vy,
+    length = t.length, width = t.width, yawRate = finite(t.yawRate) and t.yawRate or 0,
+  }
+  targetSeq = seq
+  targetAge = 0
+  return true
+end
+
+--- Hand the car back: brake to a standstill, set the parking brake, go idle and stop
+-- reporting (the final telemetry says attached = false).
+function M.release()
+  if not ctl or not C() then
+    return false
+  end
+  C().release(ctl)
+  enterMode(ctl.mode)
+  if not C().MODES[ctl.mode].drives then
+    attached = false
+  end
+  telemetryTimer = TELEMETRY_INTERVAL
+  return true
+end
+
+local function vec(v)
+  return v.x, v.y
+end
+
+-- Own pose: front-bumper centre, unit heading, velocity, speed. nil if unreadable.
+local function ownPose()
+  local ok, pose = pcall(function()
+    local px, py = vec(obj:getPosition())
+    local dx, dy = vec(obj:getDirectionVector())
+    local vx, vy = vec(obj:getVelocity())
+    return { px = px, py = py, dx = dx, dy = dy, vx = vx, vy = vy }
+  end)
+  if not ok or not finite(pose.px) or not finite(pose.py) or not finite(pose.dx) or not finite(pose.dy) then
+    return nil
+  end
+  local Ctl = C()
+  local fx, fy, len = Ctl.unit(pose.dx, pose.dy)
+  if len == 0 then
+    return nil
+  end
+  local vx, vy = finite(pose.vx) and pose.vx or 0, finite(pose.vy) and pose.vy or 0
+  local front = ctl.own.front
+  return {
+    x = pose.px + fx * front, y = pose.py + fy * front, fx = fx, fy = fy, vx = vx, vy = vy,
+    speed = math.sqrt(vx * vx + vy * vy), refX = pose.px, refY = pose.py,
+  }
+end
+
+-- Target pose extrapolated by its age (a 30 Hz stream feeding a ~130 Hz loop).
+local function extrapolatedTarget()
+  if not target then
+    return nil
+  end
+  local age = math.min(targetAge, MAX_TARGET_EXTRAPOLATION)
+  local h = C().heading(target.fx, target.fy) + target.yawRate * age
+  return {
+    rearX = target.rearX + target.vx * age, rearY = target.rearY + target.vy * age,
+    fx = math.cos(h), fy = math.sin(h), vx = target.vx, vy = target.vy,
+    length = target.length, width = target.width, yawRate = target.yawRate,
+  }
+end
+
+local function sendTelemetry()
+  local t = {
+    unitId = unitId, cfgSeq = cfgSeq, cmdSeq = cmdSeq, targetSeq = targetSeq, attached = attached,
+    loopHz = loopTime > 0 and loopCount / loopTime or 0, computeMs = computeMs,
+    targetAge = targetAge < math.huge and targetAge or -1, badTargets = badTargets,
+    invalidSamples = invalidSamples, engineErrors = engineErrors, lastError = lastError, aiMode = aiMode,
+  }
+  if ctl then
+    t.mode, t.probe, t.steerSign = ctl.mode, ctl.probe.state, ctl.inputForLeft
+    t.aborted, t.abortReason, t.parked = ctl.aborted, ctl.abortReason, ctl.parked
+  end
+  if lastOut then
+    t.gapError, t.lateralError, t.stale = lastOut.gapError, lastOut.lateralError, lastOut.stale
+    t.steer, t.throttle, t.brake, t.parkingbrake = lastOut.steer, lastOut.throttle, lastOut.brake, lastOut.parkingbrake
+    t.speed, t.speedCmd = lastOut.speed, lastOut.speedCmd
+  end
+  local okE, echo = pcall(function() return electrics.values.steering_input end)
+  if okE and finite(echo) then
+    t.steerEcho = echo
+  end
+  toGE(string.format("if pog_police_drivers then pog_police_drivers.onTelemetry(%d,%s) end", myId(), C().encode(t)))
+  loopCount, loopTime, computeMs = 0, 0, 0
+end
+
+-- Remember the probe result for this car (survives re-configures in this VM).
+local function rememberSign()
+  if ctl.probe.state == C().PROBE.done then
+    knownSteerSign = ctl.inputForLeft
+  end
+end
+
+local function controlStep(dt)
+  local Ctl = C()
+  local pose = ownPose()
+  if not pose then
+    fail("ownPose")
+    return
+  end
+  -- Reject garbage samples (M0 bug 5: the first velocity after a teleport can read
+  -- ~98,000 m/s) and detect teleports, which invalidate everything position-based.
+  if pose.speed > MAX_PLAUSIBLE_SPEED then
+    invalidSamples = invalidSamples + 1
+    return
+  end
+  if prevPos then
+    local jump = math.sqrt((pose.refX - prevPos.x) ^ 2 + (pose.refY - prevPos.y) ^ 2)
+    if jump > pose.speed * dt + TELEPORT_MARGIN then
+      Ctl.onTeleport(ctl)
+      prevHeading = nil
+    end
+  end
+  prevPos = { x = pose.refX, y = pose.refY }
+  local heading = Ctl.heading(pose.fx, pose.fy)
+  yawRate = prevHeading and Ctl.yawRate(prevHeading, heading, dt) or 0
+  prevHeading = heading
+  pose.yawRate = yawRate
+
+  local t0 = os.clock()
+  local out = Ctl.update(ctl, { police = pose, target = extrapolatedTarget(), targetAge = targetAge }, dt)
+  computeMs = math.max(computeMs, (os.clock() - t0) * 1000)
+  out.speed = pose.speed
+  lastOut = out
+  rememberSign()
+  if out.drive then
+    sendInputs(out.steer, out.throttle, out.brake, out.parkingbrake)
+  elseif not inputsSent then
+    enterMode(ctl.mode, ctl.cmd)
+  end
+  if out.released then
+    enterMode("idle")
+    attached = false
+    telemetryTimer = TELEMETRY_INTERVAL
+  end
+end
+
+--- Engine hook: every graphics frame in the vehicle VM.
+function M.updateGFX(dt)
+  if not ctl or type(dt) ~= "number" or dt <= 0 then
+    return
+  end
+  local wasAttached = attached
+  targetAge = targetAge + dt
+  if attached then
+    loopCount, loopTime = loopCount + 1, loopTime + dt
+    local ok, err = pcall(controlStep, dt)
+    if not ok then
+      -- A bug in the controller must not leave a pedal pressed.
+      lastError = "controlStep"
+      engineErrors = engineErrors + 1
+      sendInputs(0, 0, 0, 1)
+      pcall(function() log("E", "pog.driver", "control step failed: " .. tostring(err)) end)
+      C().release(ctl)
+    end
+  end
+  if wasAttached then
+    telemetryTimer = telemetryTimer + dt
+    if telemetryTimer >= TELEMETRY_INTERVAL then
+      telemetryTimer = 0
+      sendTelemetry()
+    end
+  end
+end
+
+--- Engine hook: vehicle reset (I key, recovery). The car jumped: re-latch everything.
+function M.onReset()
+  if ctl and C() then
+    C().onTeleport(ctl)
+  end
+  prevPos, prevHeading = nil, nil
+end
+
+--- Engine hook: release the controls if the extension is unloaded while driving.
+function M.onExtensionUnloaded()
+  if attached then
+    if aiMode == "traffic" then
+      setAi("disabled")
+    end
+    sendInputs(0, 0, 0, 1)
+  end
+  attached = false
+end
+
+--- Test and debug view of the glue state.
+function M.state()
+  return { attached = attached, mode = ctl and ctl.mode, cfgSeq = cfgSeq, cmdSeq = cmdSeq, aiMode = aiMode,
+    targetSeq = targetSeq, targetAge = targetAge, lastError = lastError, knownSteerSign = knownSteerSign,
+    ctl = ctl }
+end
+
+return M
