@@ -1,0 +1,22 @@
+{
+  "name": "POG Dragy Probe (Vue)",
+  "description": "POG milestone 0 probe: live speed from GE Lua and a Lua round-trip counter (Vue app)",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogDragyProbe",
+  "domElement": "<pog-dragy-probe></pog-dragy-probe>",
+  "vue": true,
+  "types": [
+    "ui.apps.categories.utility"
+  ],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": {
+    "top": "120px",
+    "left": "20px",
+    "width": "260px",
+    "height": "250px",
+    "min-width": "200px",
+    "min-height": "180px"
+  }
+}
