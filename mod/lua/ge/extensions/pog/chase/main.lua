@@ -1,0 +1,722 @@
+-- pog_chase_main: the chase director. Senses for the police, runs their brains, drives the cars.
+--
+-- M2 first slice: one patrol unit at a time.
+--   * When the pool is ready and the road index is built, one pool car is brought onto a
+--     paved road chase.spawnMinM..chase.spawnMaxM from the player, out of the player's view,
+--     and patrols in vanilla traffic mode.
+--   * 10 Hz: the unit looks (pog_chase_perception, line-of-sight rays) and runs its moving
+--     radar; sightings go into the police picture (pog_chase_knowledge). The brain
+--     (pog_chase_brain) only gets the true position while the unit sees the player.
+--   * The brain's decisions become driver commands (pog_police_drivers), light bar changes,
+--     offenses and risk (pog_chase_heat), radio calls (pog_chase_radio) and outcomes.
+--   * Lost: vanilla AI drives hot to the road node nearest the believed position.
+--     Search: the unit roams road nodes around the last sighting until it times out.
+--   * A unit that is stuck (driver abort, or not moving for STUCK_S while it should) is put
+--     back on a road near the action, out of view; a patrol unit left far behind is moved up.
+--
+-- Events emitted: "chase.stateChanged" { from, to, why, callsign }, "chase.radio" { speaker,
+-- text, priority, t, duration }, "chase.outcome" (scorecard).
+-- UI events: PogChase (2 Hz state), PogRadio (each transmission), PogChaseOutcome (scorecard).
+--
+-- Console:
+--   pog_chase_main.spawn()            -- (re)place the unit near the player now
+--   pog_chase_main.force("pursuit")   -- force a brain state
+--   pog_chase_main.offense("stolen")  -- book an offense (makes the player wanted at level >= 2)
+--   pog_chase_main.reset()            -- forget the chase, back to patrol
+--   pog_chase_main.pogStatus()
+
+local M = {}
+
+M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
+  "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
+  "pog_chase_roads" }
+
+M.SETTINGS = {
+  ["chase.enabled"] = { type = "boolean", default = true,
+    description = "Police patrol and chase you (M2). Off removes the patrol unit." },
+  ["chase.pursuitDriver"] = { type = "enum", values = { "aiFollow", "trail" }, default = "aiFollow",
+    description = "Who drives a pursuit: vanilla AI follow mode, or our trail-following controller." },
+  ["chase.spawnMinM"] = { type = "number", default = 150, min = 50, max = 1000,
+    description = "Closest a unit is placed to the player, m." },
+  ["chase.spawnMaxM"] = { type = "number", default = 300, min = 80, max = 1500,
+    description = "Farthest a unit is placed from the player, m." },
+  ["chase.relocateM"] = { type = "number", default = 700, min = 200, max = 3000,
+    description = "A patrol unit farther than this from the player for a while is moved closer, m." },
+  ["chase.responseSpeed"] = { type = "number", default = 30, min = 10, max = 70,
+    description = "Speed cap when driving hot to the last known position, m/s." },
+  ["chase.searchSpeed"] = { type = "number", default = 16, min = 5, max = 40,
+    description = "Speed cap while searching the area, m/s." },
+  ["chase.pursuitSpeedCap"] = { type = "number", default = 0, min = 0, max = 90,
+    description = "Speed cap for vanilla AI in a pursuit, m/s (0 = AI decides)." },
+  ["chase.radioToasts"] = { type = "boolean", default = true,
+    description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
+}
+
+M.STATE_EVENT = "PogChase"
+M.RADIO_EVENT = "PogRadio"
+M.OUTCOME_EVENT = "PogChaseOutcome"
+M.HISTORY_FILE = "settings/pog/chase/history.json"
+
+local TICK_HZ = 10
+local TICK_BUDGET_MS = 1.0
+local INDEX_HZ = 30                -- road index steps (1,500 nodes each) until done
+local UI_HZ = 2
+local MAX_DT = 0.5                 -- s: a longer gap (pause, hitch) counts as this much
+local SPAWN_RETRY_S = 2.0
+local PENDING_TIMEOUT_S = 3.0      -- s for a materialize to report back
+local RESPAWN_MIN_M, RESPAWN_MAX_M = 120, 250 -- m from the last known position after a stuck unit
+local LIMIT_LOOKUP_S = 0.5         -- s between speed-limit lookups at the player
+local GOTO_MIN_INTERVAL_S = 3.0    -- s between route changes (M0: routing must be rate-limited)
+local GOTO_REACHED_M = 20          -- m: a search waypoint this close is reached
+local SEARCH_WAYPOINT_MIN_M, SEARCH_WAYPOINT_MAX_M = 60, 250
+local SEARCH_WAYPOINT_MAX_S = 40   -- s: pick a new waypoint after this long anyway
+local GAP_RESEND_M = 2.0           -- m: trail follow gap change worth a new command
+local GAP_RESEND_S = 1.0
+local STUCK_SPEED = 1.0            -- m/s
+local STUCK_S = 8.0                -- s below STUCK_SPEED while it should be driving
+local STUCK_MIN_DIST_M = 25        -- m: not stuck if the goal is this close
+local RELOCATE_AFTER_S = 15        -- s beyond chase.relocateM before a patrol unit is moved
+local VIEW_MARGIN_DEG = 15         -- extra angle outside the camera's field of view
+local SPOT_EYE_HEIGHT_M = 1.5
+local HISTORY_KEEP = 20
+local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
+local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
+local DISPATCH = "Dispatch"
+local OWNER = "chase"
+
+local state = {
+  ctx = nil, levelReady = false,
+  index = nil, graphNodes = nil,
+  unit = nil,          -- { vehId, slot, eye, applied, spawnedAt, slowFor, farFor }
+  pending = nil,       -- { slot, t, purpose }
+  brain = nil, track = nil, heat = nil, channel = nil,
+  playerId = nil, limit = nil, limitAt = -math.huge, lastSpawnTry = -math.huge,
+  pendingAbort = nil, lastAbortReason = nil, searchWp = nil,
+  episode = nil, scorecards = {}, spawns = 0, respawns = 0, relocations = 0, lastSpawnError = nil,
+  lastUi = nil, seen = false, lastLights = nil,
+}
+
+local function g(name) return rawget(_G, name) end
+local function adapter() return g("pog_adapter") end
+local function log() return g("pog_core_log") end
+local function events() return g("pog_core_events") end
+local function K() return g("pog_chase_knowledge") end
+local function H() return g("pog_chase_heat") end
+local function P() return g("pog_chase_perception") end
+local function R() return g("pog_chase_radio") end
+local function B() return g("pog_chase_brain") end
+local function Roads() return g("pog_chase_roads") end
+local function pool() return g("pog_police_pool") end
+local function drivers() return g("pog_police_drivers") end
+
+local function cfg(key) return state.ctx.config.get(key) end
+local function now() return state.ctx.scheduler.time() end
+
+local function dist2d(a, b)
+  local dx, dy = a.x - b.x, a.y - b.y
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+local function ray(from, to)
+  return adapter().castRay(from, to)
+end
+
+-- Police state ---------------------------------------------------------------------------------
+
+local function newCallsign()
+  local rng = state.ctx.rng
+  return string.format("%s-%d", rng:pick(CALLSIGN_NAMES), rng:int(10, 39))
+end
+
+local function resetChase()
+  state.brain = B().new({ callsign = newCallsign() })
+  state.track = K().new()
+  state.heat = H().new()
+  state.channel = R().newChannel()
+  state.episode, state.searchWp, state.pendingAbort = nil, nil, nil
+end
+
+local function vehicleLabel(id)
+  local setup = id and adapter().vehicleSetup(id)
+  local model = setup and type(setup.model) == "string" and setup.model or nil
+  if not model or model == "" then
+    return "the vehicle"
+  end
+  return "the " .. model:sub(1, 1):upper() .. model:sub(2)
+end
+
+-- Radio ----------------------------------------------------------------------------------------
+
+local function say(speaker, key, fields, priority)
+  local text = R().phrase(key, fields)
+  R().say(state.channel, now(), { speaker = speaker, text = text, priority = priority, key = speaker .. ":" .. key })
+end
+
+local function broadcast(msg)
+  log().info("radio", "[%s] %s", msg.speaker, msg.text)
+  events().emit("chase.radio", msg)
+  adapter().uiTrigger(M.RADIO_EVENT, msg)
+  if cfg("chase.radioToasts") then
+    adapter().uiMessage(string.format("%s: %s", msg.speaker, msg.text), msg.duration + 1.5, "pogRadio")
+  end
+end
+
+local function pumpRadio()
+  for _, msg in ipairs(R().update(state.channel, now())) do
+    broadcast(msg)
+  end
+end
+
+-- Spawning -------------------------------------------------------------------------------------
+
+-- Is `pos` out of the player's sight? Outside the camera's field of view (plus a margin),
+-- or behind something static.
+local function hiddenFromPlayer(pos)
+  local cam = adapter().camera()
+  if not cam then
+    return true
+  end
+  local dx, dy, dz = pos.x - cam.pos.x, pos.y - cam.pos.y, (pos.z + SPOT_EYE_HEIGHT_M) - cam.pos.z
+  local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+  local fl = math.sqrt(cam.fwd.x ^ 2 + cam.fwd.y ^ 2 + cam.fwd.z ^ 2)
+  if len < 1e-3 or fl < 1e-6 then
+    return false
+  end
+  local cosA = (dx * cam.fwd.x + dy * cam.fwd.y + dz * cam.fwd.z) / (len * fl)
+  local angle = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
+  if angle > (cam.fovDeg or 60) / 2 + VIEW_MARGIN_DEG then
+    return true
+  end
+  return ray(cam.pos, { x = pos.x, y = pos.y, z = pos.z + SPOT_EYE_HEIGHT_M }) ~= nil
+end
+
+-- Bring a parked pool car onto a road near `center`. Returns true if a car is on its way.
+local function spawnNear(center, minR, maxR, purpose)
+  local p = pool()
+  if not p then
+    state.lastSpawnError = "no pool"
+    return false
+  end
+  if (p.counts().parked or 0) == 0 then
+    state.lastSpawnError = "no parked pool car"
+    return false
+  end
+  local why
+  local spot = Roads().sampleSpawn(state.index, center, minR, maxR, state.ctx.rng, function(s)
+    if not hiddenFromPlayer(s.pos) then
+      why = "in view"
+      return false
+    end
+    local slot, err = p.materialize(s.pos, s.dir, 0)
+    if not slot then
+      why = err
+      return false
+    end
+    state.pending = { slot = slot, t = now(), purpose = purpose, spot = s }
+    return true
+  end)
+  if not spot then
+    state.lastSpawnError = why or "no road in range"
+    return false
+  end
+  state.lastSpawnError = nil
+  log().info("chase", "%s: unit placed %.0f m from %s (%s)", purpose, dist2d(spot.pos, center),
+    purpose == "respawn" and "the last known position" or "the player", spot.node)
+  return true
+end
+
+local function releaseUnit()
+  local u = state.unit
+  state.unit, state.lastLights = nil, nil
+  if u and pool() then
+    pool().dematerialize(u.vehId)
+  end
+end
+
+local function onMaterialized(p)
+  local pend = state.pending
+  if not pend or p.slot ~= pend.slot then
+    return
+  end
+  state.pending = nil
+  state.unit = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(),
+    slowFor = 0, farFor = 0 }
+  state.lastLights, state.searchWp, state.pendingAbort = nil, nil, nil
+  if pend.purpose == "respawn" then
+    state.respawns = state.respawns + 1
+  elseif pend.purpose == "relocate" then
+    state.relocations = state.relocations + 1
+  else
+    state.spawns = state.spawns + 1
+  end
+end
+
+local function onDematerialized(p)
+  if state.unit and p.vehId == state.unit.vehId then
+    state.unit, state.lastLights = nil, nil
+  end
+end
+
+-- Driving --------------------------------------------------------------------------------------
+
+local function command(cmd)
+  local u = state.unit
+  local ok, err = drivers().command(u.vehId, cmd)
+  if not ok then
+    log().warn("chase", "driver command %s refused: %s", cmd.mode, tostring(err))
+    return false
+  end
+  u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, t = now() }
+  return true
+end
+
+-- Road node nearest to `pos` (the closer end of the closest road), or nil.
+local function nodeNear(pos)
+  local n1, n2 = adapter().closestRoad(pos)
+  if not n1 then
+    return nil
+  end
+  local a, b = state.index.byName[n1], state.index.byName[n2]
+  if a and b and (b.x - pos.x) ^ 2 + (b.y - pos.y) ^ 2 < (a.x - pos.x) ^ 2 + (a.y - pos.y) ^ 2 then
+    return n2, b
+  end
+  return n1, a
+end
+
+-- Search: roam waypoints around the last sighting.
+local function searchGoal(center, unitPos)
+  local wp = state.searchWp
+  local t = now()
+  if wp and dist2d(unitPos, wp.pos) > GOTO_REACHED_M and t - wp.t < SEARCH_WAYPOINT_MAX_S then
+    return wp.pos
+  end
+  local spot = Roads().sampleSpawn(state.index, center, SEARCH_WAYPOINT_MIN_M, SEARCH_WAYPOINT_MAX_M,
+    state.ctx.rng)
+  state.searchWp = spot and { pos = spot.pos, t = t } or { pos = center, t = t }
+  return state.searchWp.pos
+end
+
+local function driveGoto(pos, speedCap)
+  local u = state.unit
+  if not pos then
+    if u.applied.mode ~= "stop" then command({ mode = "stop" }) end
+    return
+  end
+  local t = now()
+  if u.applied.mode == "aiGoto" and t - u.applied.t < GOTO_MIN_INTERVAL_S then
+    return
+  end
+  local node = nodeNear(pos)
+  if not node then
+    return
+  end
+  if u.applied.mode ~= "aiGoto" or node ~= u.applied.node then
+    command({ mode = "aiGoto", node = node, speedCap = speedCap })
+  end
+end
+
+local function applyDriver(d, unitPose)
+  local u = state.unit
+  local mode = d and d.mode or "hold"
+  if mode == "patrol" then
+    if u.applied.mode ~= "aiTraffic" then command({ mode = "aiTraffic" }) end
+  elseif mode == "pursue" then
+    if cfg("chase.pursuitDriver") == "trail" then
+      local gap = d.gap
+      local stale = u.applied.mode ~= "follow" or (gap and math.abs(gap - (u.applied.gap or 0)) > GAP_RESEND_M
+        and now() - u.applied.t >= GAP_RESEND_S)
+      if stale then command({ mode = "follow", targetId = state.playerId, gap = gap }) end
+    elseif u.applied.mode ~= "aiFollow" then
+      local cap = cfg("chase.pursuitSpeedCap")
+      command({ mode = "aiFollow", targetId = state.playerId, speedCap = cap > 0 and cap or nil })
+    end
+  elseif mode == "goto" then
+    if state.brain.state == "search" and d.pos then
+      driveGoto(searchGoal(d.pos, unitPose.pos), cfg("chase.searchSpeed"))
+    else
+      driveGoto(d.pos, cfg("chase.responseSpeed"))
+    end
+  elseif u.applied.mode ~= "stop" then
+    command({ mode = "stop" })
+  end
+end
+
+local function applyLights(n)
+  if n ~= state.lastLights and drivers().setLights(state.unit.vehId, n) then
+    state.lastLights = n
+  end
+end
+
+-- GE-side stuck watchdog: vanilla AI modes have no abort of their own.
+local function watchStuck(dt, unitPose, d, est)
+  local u = state.unit
+  local driving = d and (d.mode == "pursue" or d.mode == "goto") and state.brain.state ~= "stop"
+  local goal = d and (d.mode == "goto" and (state.searchWp and state.brain.state == "search"
+    and state.searchWp.pos or d.pos) or (est and est.pos))
+  local far = goal and dist2d(unitPose.pos, goal) > STUCK_MIN_DIST_M
+  if driving and far and unitPose.speed < STUCK_SPEED then
+    u.slowFor = u.slowFor + dt
+  else
+    u.slowFor = 0
+  end
+  if u.slowFor >= STUCK_S then
+    u.slowFor = 0
+    return "stuck"
+  end
+  return nil
+end
+
+-- Outcomes -------------------------------------------------------------------------------------
+
+local function saveHistory()
+  local ok, err = adapter().writeJson(M.HISTORY_FILE, { version = 1, scorecards = state.scorecards })
+  if not ok then
+    log().warn("chase", "could not save %s: %s", M.HISTORY_FILE, tostring(err))
+  end
+end
+
+local function finishEpisode(outcome)
+  local ep = state.episode or { start = now(), maxSpeed = 0 }
+  local card = {
+    kind = outcome.kind, reason = outcome.reason, callsign = state.brain.callsign,
+    durationS = math.floor((now() - ep.start) * 10 + 0.5) / 10,
+    topSpeedMph = math.floor(ep.maxSpeed / 0.44704 + 0.5),
+    offenses = H().offenseLabels(state.heat), points = state.heat.points, level = H().level(state.heat),
+    at = os.date("%Y-%m-%d %H:%M:%S"),
+  }
+  state.scorecards[#state.scorecards + 1] = card
+  while #state.scorecards > HISTORY_KEEP do table.remove(state.scorecards, 1) end
+  log().info("chase", "outcome %s after %.1f s (%s); level %d", card.kind, card.durationS, tostring(card.reason),
+    card.level)
+  events().emit("chase.outcome", card)
+  adapter().uiTrigger(M.OUTCOME_EVENT, card)
+  if cfg("chase.radioToasts") then
+    adapter().uiMessage(string.format("Chase over: %s (%s)", card.kind, card.reason or ""), 8, "pogChase")
+  end
+  state.ctx.scheduler.nextFrame(saveHistory, { owner = OWNER, name = "chase.save" })
+  K().clear(state.track)
+  if outcome.kind == "arrest" then
+    state.heat = H().new() -- booked: the record is dealt with
+  end
+  state.episode, state.searchWp = nil, nil
+end
+
+-- Tick -----------------------------------------------------------------------------------------
+
+local function speedLimitAt(pos)
+  local t = now()
+  if t - state.limitAt >= LIMIT_LOOKUP_S or not state.limit then
+    state.limitAt = t
+    local n1, n2 = adapter().closestRoad(pos)
+    state.limit = n1 and Roads().speedLimit(state.index, n1, n2) or Roads().DEFAULT_LIMIT
+  end
+  return state.limit
+end
+
+local function canSpawn()
+  local p = pool()
+  return state.index and state.index.done and p and not state.pending
+end
+
+local function maintainUnit(playerPose)
+  local t = now()
+  if state.pending and t - state.pending.t > PENDING_TIMEOUT_S then
+    log().warn("chase", "materialize of slot %s never reported back", tostring(state.pending.slot))
+    state.pending = nil
+  end
+  if state.unit and not adapter().exists(state.unit.vehId) then
+    state.unit, state.lastLights = nil, nil
+  end
+  if not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
+    state.lastSpawnTry = t
+    local respawn = state.brain.state ~= "patrol" and state.brain.state ~= "clear"
+    local est = K().estimate(state.track, t)
+    local center = respawn and (est.lastPos or est.pos) or playerPose.pos
+    if respawn then
+      spawnNear(center, RESPAWN_MIN_M, RESPAWN_MAX_M, "respawn")
+    else
+      spawnNear(center, cfg("chase.spawnMinM"), math.max(cfg("chase.spawnMaxM"), cfg("chase.spawnMinM") + 30),
+        state.relocating and "relocate" or "spawn")
+    end
+    state.relocating = nil
+  end
+end
+
+local function tick(dt)
+  if not state.levelReady or not cfg("chase.enabled") then
+    return
+  end
+  dt = math.min(dt or 0, MAX_DT)
+  local a = adapter()
+  local playerId = a.playerVehicleId()
+  if not playerId or (pool() and pool().isPoolVehicle(playerId)) then
+    return
+  end
+  if playerId ~= state.playerId then
+    if state.playerId then K().clear(state.track) end
+    state.playerId = playerId
+  end
+  local pp = a.pose(playerId)
+  if not pp or not pp.valid then
+    return
+  end
+  maintainUnit(pp)
+  pumpRadio()
+  local u = state.unit
+  if not u then
+    return
+  end
+  local up = a.pose(u.vehId)
+  if not up or not up.valid then
+    return
+  end
+  local t = now()
+  local seen, _, dist = P().look(u.eye, dt, up, pp, { ray = ray })
+  state.seen = seen
+  local limit = speedLimitAt(pp.pos)
+  local speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
+  if seen then
+    K().report(state.track, { t = t, pos = pp.pos, vel = pp.vel, source = state.brain.callsign, speed = speed })
+  end
+  local est = K().estimate(state.track, t)
+  local bstate = state.brain.state
+  local active = bstate == "pursuit" or bstate == "lost"
+  local verdict
+  if active then
+    if seen then H().observeRisk(state.heat, t, { speed = speed, limit = limit }) end
+    verdict = H().supervisor(state.heat, t)
+  end
+  if state.episode and seen then
+    state.episode.maxSpeed = math.max(state.episode.maxSpeed, speed)
+  end
+  local abort = state.pendingAbort
+  state.pendingAbort = nil
+  local inp = {
+    t = t, dt = dt, seen = seen, dist = seen and dist or nil, suspectSpeed = seen and speed or nil,
+    suspectDir = R().compass(seen and pp.vel.x or (est.vel and est.vel.x) or 0,
+      seen and pp.vel.y or (est.vel and est.vel.y) or 0),
+    est = est, radar = bstate == "patrol" and P().radar(up, pp, { ray = ray }) or nil, limit = limit,
+    heatLevel = H().level(state.heat), verdict = verdict, driverAbort = abort,
+    vehicle = state.vehicleLabel,
+  }
+  if seen and not state.vehicleLabel then
+    state.vehicleLabel = vehicleLabel(playerId)
+    inp.vehicle = state.vehicleLabel
+  end
+  local from = bstate
+  local out = B().tick(state.brain, inp)
+  for _, name in ipairs(out.offenses) do
+    H().offense(state.heat, name, t)
+  end
+  for _, r in ipairs(out.radio) do
+    local speaker = r.key == "terminated" and DISPATCH or state.brain.callsign
+    say(speaker, r.key, r.fields, r.priority)
+    if ACK_KEYS[r.key] then
+      say(DISPATCH, "ack", { unit = state.brain.callsign }, math.max(1, r.priority - 1))
+    end
+  end
+  if out.changed then
+    log().info("chase", "%s: %s -> %s", state.brain.callsign, from, out.state)
+    events().emit("chase.stateChanged", { from = from, to = out.state, callsign = state.brain.callsign,
+      why = state.brain.history[#state.brain.history] and state.brain.history[#state.brain.history].why })
+    if (from == "patrol" or from == "clear") and (out.state == "stop" or out.state == "pursuit") then
+      state.episode = { start = t, maxSpeed = speed }
+    end
+    if out.state == "pursuit" and from ~= "lost" then
+      H().newEpisode(state.heat)
+    end
+    if out.state ~= "search" then
+      state.searchWp = nil
+    end
+  end
+  if out.outcome then
+    finishEpisode(out.outcome)
+  end
+  if out.respawn then
+    state.respawns = state.respawns -- counted when the new car arrives
+    releaseUnit()
+    return
+  end
+  applyDriver(out.driver, up)
+  applyLights(out.lights)
+  local stuck = watchStuck(dt, up, out.driver, est)
+  if stuck then
+    log().warn("chase", "%s not moving for %.0f s; treating it as stuck", state.brain.callsign, STUCK_S)
+    state.pendingAbort = stuck
+  end
+  -- A patrol unit left far behind is moved up (out of view) so the world stays alive.
+  local farAway = dist2d(up.pos, pp.pos) > cfg("chase.relocateM")
+  if (out.state == "patrol" or out.state == "clear") and farAway then
+    u.farFor = u.farFor + dt
+    if u.farFor >= RELOCATE_AFTER_S and hiddenFromPlayer(up.pos) then
+      log().info("chase", "patrol unit %.0f m away; moving it closer", dist2d(up.pos, pp.pos))
+      releaseUnit()
+      state.relocating = true
+      state.lastSpawnTry = -math.huge
+    end
+  else
+    u.farFor = 0
+  end
+end
+
+local function indexStep()
+  if state.index.done then
+    state.ctx.scheduler.cancelOwner("chase.index")
+    return
+  end
+  if not state.graphNodes then
+    local graph = adapter().roadGraph()
+    if not graph or type(graph.nodes) ~= "table" or next(graph.nodes) == nil then
+      return -- road graph not loaded yet (pool waits for it the same way)
+    end
+    state.graphNodes = graph.nodes
+  end
+  if Roads().indexStep(state.index, state.graphNodes) then
+    log().info("chase", "road index ready: %d nodes, %d edges", #state.index.list, state.index.edges)
+    state.ctx.scheduler.cancelOwner("chase.index")
+  end
+end
+
+local function uiState()
+  local b = state.brain
+  local est = state.track and K().estimate(state.track, now()) or { status = "none" }
+  return {
+    enabled = cfg("chase.enabled"), state = b and b.state or "off", callsign = b and b.callsign,
+    level = state.heat and H().level(state.heat) or 0, points = state.heat and state.heat.points or 0,
+    risk = state.heat and math.floor(state.heat.risk * 100 + 0.5) / 100 or 0, seen = state.seen,
+    picture = est.status, unit = state.unit ~= nil,
+  }
+end
+
+local function pushUi()
+  local s = uiState()
+  adapter().uiTrigger(M.STATE_EVENT, s)
+end
+
+-- Console helpers ------------------------------------------------------------------------------
+
+--- Put the unit on a road near the player now (replaces the current one).
+function M.spawn()
+  if not state.ctx then return false, "chase not started" end
+  releaseUnit()
+  state.pending, state.lastSpawnTry = nil, -math.huge
+  return true
+end
+
+--- Force the unit's brain into a state (debug).
+function M.force(name)
+  if not state.brain then return false end
+  return B().force(state.brain, name, now())
+end
+
+--- Book an offense on the player's record (debug, or future triggers such as a stolen car).
+function M.offense(name)
+  if not state.heat then return false end
+  return H().offense(state.heat, name, now())
+end
+
+--- Forget the chase and the record; the unit goes back to patrol.
+function M.reset()
+  if not state.ctx then return false end
+  resetChase()
+  if state.unit then state.unit.applied = {} end
+  state.lastLights = nil
+  return true
+end
+
+-- Subsystem ------------------------------------------------------------------------------------
+
+function M.onExtensionLoaded()
+  local config = g("pog_core_config")
+  if config then
+    config.defineAll(M.SETTINGS)
+  end
+end
+
+local function startLevel(ctx)
+  state.levelReady = true
+  state.index, state.graphNodes = Roads().newIndex(), nil
+  ctx.scheduler.cancelOwner("chase.index")
+  ctx.scheduler.every("chase.index", INDEX_HZ, indexStep, { owner = "chase.index", immediate = true })
+end
+
+function M.pogStart(ctx)
+  state.ctx = ctx
+  if not ctx.config.isDefined("chase.enabled") then
+    ctx.config.defineAll(M.SETTINGS)
+  end
+  resetChase()
+  ctx.scheduler.every("chase.tick", TICK_HZ, tick, { owner = OWNER, budgetMs = TICK_BUDGET_MS })
+  ctx.scheduler.every("chase.ui", UI_HZ, pushUi, { owner = OWNER })
+  ctx.events.on("pool.materialized", onMaterialized, OWNER)
+  ctx.events.on("pool.dematerialized", onDematerialized, OWNER)
+  ctx.events.on("drivers.aborted", function(p)
+    if state.unit and p.vehId == state.unit.vehId then
+      state.lastAbortReason = p.reason
+      state.pendingAbort = "stuck" -- any driver abort takes the unit out until it is replaced
+    end
+  end, OWNER)
+  ctx.events.on("config.changed", function(change)
+    if change.key == "chase.enabled" and not change.value then
+      releaseUnit()
+      resetChase()
+    end
+  end, OWNER)
+  local hist = ctx.adapter.readJson(M.HISTORY_FILE)
+  state.scorecards = type(hist) == "table" and type(hist.scorecards) == "table" and hist.scorecards or {}
+  if ctx.levelName then
+    startLevel(ctx)
+  end
+end
+
+function M.pogLevelReady(ctx)
+  startLevel(ctx)
+end
+
+function M.pogLevelEnd(ctx)
+  state.levelReady = false
+  ctx.scheduler.cancelOwner("chase.index")
+  state.unit, state.pending, state.lastLights, state.playerId, state.vehicleLabel = nil, nil, nil, nil, nil
+  state.index, state.graphNodes = nil, nil
+  resetChase()
+end
+
+function M.pogStop(ctx)
+  releaseUnit()
+  M.pogLevelEnd(ctx)
+  ctx.scheduler.cancelOwner(OWNER)
+  ctx.events.offOwner(OWNER)
+  state.ctx = nil
+end
+
+function M.pogStatus()
+  if not state.ctx then
+    return { running = false }
+  end
+  local b = state.brain
+  local hist = {}
+  for i = math.max(1, #b.history - 9), #b.history do hist[#hist + 1] = b.history[i] end
+  local radioLog = {}
+  local chLog = state.channel.log
+  for i = math.max(1, #chLog - 9), #chLog do radioLog[#radioLog + 1] = chLog[i] end
+  local s = uiState()
+  s.running = true
+  s.unitVehId = state.unit and state.unit.vehId or nil
+  s.driverMode = state.unit and state.unit.applied.mode or nil
+  s.pending = state.pending ~= nil
+  s.indexNodes = state.index and #state.index.list or 0
+  s.indexReady = state.index and state.index.done or false
+  s.spawns, s.respawns, s.relocations = state.spawns, state.respawns, state.relocations
+  s.lastSpawnError, s.lastAbortReason = state.lastSpawnError, state.lastAbortReason
+  s.speedLimit = state.limit
+  s.offenses = state.heat and H().offenseLabels(state.heat) or {}
+  s.history, s.radio = hist, radioLog
+  s.radioDropped = state.channel.dropped
+  s.scorecards = state.scorecards
+  return s
+end
+
+-- Test hook.
+function M._state() return state end
+
+return M

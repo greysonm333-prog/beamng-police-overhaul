@@ -34,6 +34,7 @@ M.SUBSYSTEMS = {
   "pog_police_vanilla",   -- vanilla police off while the mod is on
   "pog_police_pool",      -- hidden, pre-spawned police cars
   "pog_police_drivers",   -- GE side of the police driver controller
+  "pog_chase_main",       -- patrol unit, perception, pursuit brain, radio (M2)
   "pog_dragy_main",       -- performance meter
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)

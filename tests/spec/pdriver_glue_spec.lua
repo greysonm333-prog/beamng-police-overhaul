@@ -29,9 +29,11 @@ local function install(opts)
   _G.input = { event = function(name, value) inputs[name] = value end }
   _G.ai = {
     setMode = function(m) aiCalls[#aiCalls + 1] = m end,
-    setSpeedMode = function() end, setSpeed = function() end,
+    setSpeedMode = function() end, setSpeed = function() end, driveInLane = function() end,
+    setTarget = function(n) aiCalls[#aiCalls + 1] = "target:" .. tostring(n) end,
+    setTargetObjectID = function(id) aiCalls[#aiCalls + 1] = "targetId:" .. tostring(id) end,
   }
-  _G.electrics = { values = {} }
+  _G.electrics = { values = {}, setLightbarSignal = function(n) car.lightbar = n end }
   _G.FILTER_PAD = 1
   _G.log = function() end
   _G.pog_driver_control = modfile("lua/vehicle/extensions/pog/driver/control.lua")
@@ -119,6 +121,30 @@ describe("pog_driver glue", function()
     for _ = 1, 60 * 3 do step() end
     expect(glue.state().attached).toBe(false)
     expect(car.v).toBe(0)
+    uninstall()
+  end)
+
+  it("drives vanilla AI to a road node (aiGoto) and after a vehicle (aiFollow)", function()
+    install({ v = 5 })
+    glue.configure({ unitId = 1, steerSign = -1 })
+    glue.command({ mode = "aiGoto", node = "n42" })
+    expect(aiCalls[#aiCalls - 1]).toBe("target:n42")
+    expect(aiCalls[#aiCalls]).toBe("manual")
+    glue.command({ mode = "aiGoto", node = "n43" }) -- same mode, new node: re-applied
+    expect(aiCalls[#aiCalls - 1]).toBe("target:n43")
+    glue.command({ mode = "aiFollow", targetId = 2002 })
+    expect(aiCalls[#aiCalls - 1]).toBe("targetId:2002")
+    expect(aiCalls[#aiCalls]).toBe("follow")
+    uninstall()
+  end)
+
+  it("switches the light bar and turns it off on release", function()
+    install({ v = 0 })
+    glue.configure({ unitId = 1, steerSign = -1 })
+    glue.setLights(2)
+    expect(car.lightbar).toBe(2)
+    glue.release()
+    expect(car.lightbar).toBe(0)
     uninstall()
   end)
 

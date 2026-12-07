@@ -96,11 +96,12 @@ local function setAi(mode, cmd)
   local speedCap = cmd and cmd.speedCap
   local ok = pcall(function()
     if mode == "manual" then
+      -- [unverified] speed modes: "limit" = drive normally up to setSpeed, "legal" = road limits.
       if speedCap then
-        ai.setSpeedMode("set")
+        ai.setSpeedMode("limit")
         ai.setSpeed(speedCap)
       else
-        ai.setSpeedMode("limit")
+        ai.setSpeedMode("legal")
       end
       ai.driveInLane("on")
       ai.setTarget(cmd.node)

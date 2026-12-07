@@ -36,9 +36,16 @@
   windowed trail projection, smooth Hermite start leg from the police car, curve speed cap on true speed, more
   steering lock at low speed, stuck detection. debugDrawer works (ColorF/ColorI are callable objects in game).
 
+- **M2 first chase slice (branch `m2/chase`, unit-tested only):** one patrol unit placed out of view near the
+  player; eyes + moving radar; police picture (knowledge); heat/offenses/supervisor; unit brain (patrol, stop,
+  pursuit, lost, search, clear, disabled; ticket/arrest/surrender/escape/terminated); simulated radio as
+  toasts + PogRadio; vanilla AI goto/follow driver modes and light bar; stuck watchdog and replacement;
+  scorecards in `settings/pog/chase/history.json`. See `docs/chase.md`; run sheet `docs/m2/RUN_SHEET.md`.
+
 ## Next
-- Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
-- M2: police brains (state machine), chases, simulated radio.
+- Greyson runs `docs/m2/RUN_SHEET.md` (after PR 6 and the M2 PR merge); tune from the log.
+- M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,
+  chase scorecard popup, near-miss/wrong-way risk, night and lights-off perception.
 
 ## Decisions
 - Teleport pool cars only while active: M0 showed `setPosRot` on an inactive car does not stick (58-126 m off);
@@ -48,8 +55,8 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
-- Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre yet (reversing is
-  unverified in game), the GE side / M2 unit brain has to decide (e.g. return to pool, re-materialize).
+- Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
+  game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.
 - Every vehicle spawn logs `Camera switched to "orbit"`; check in game that the player's camera/vehicle focus is
   not moved by pool spawns. Renderer logs "bindless material cbv array exhausted (8192 slots)" with many cars
