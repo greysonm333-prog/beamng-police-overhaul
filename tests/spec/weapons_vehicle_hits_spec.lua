@@ -1,5 +1,5 @@
-local H = require("pog/vehicle_hits")
-local D = require("pog/ballistics_data")
+local H = require("pog_lib/vehicle_hits")
+local D = require("pog_lib/ballistics_data")
 
 local function v(x, y, z) return { x = x, y = y, z = z } end
 

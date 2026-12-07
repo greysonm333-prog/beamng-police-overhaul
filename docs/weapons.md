@@ -1,6 +1,27 @@
 # Bullet system (R&D, standalone)
 
-Status: **unit-tested only, not run in game yet.** Run sheet: `docs/weapons/RUN_SHEET.md`.
+Status: **first in-game run 2026-12-07 found three bugs, fixed and unit-tested; not re-run in game yet.**
+Run sheet: `docs/weapons/RUN_SHEET.md`.
+
+## First in-game run (2026-12-07)
+
+Tested in game: firing, GE flight, world hits by raycast (526 hits: concrete/asphalt, ricochets), world dust/spark
+emitters, the report file, the POG Weapons app. Bugs found (all fixed, unit-tested):
+
+1. **No car damage at all:** every car hit crashed in the vehicle VM (`attempt to call field 'rng'`). The shared
+   modules lived at `lua/common/pog/`, and the extension loader requires extension `pog_ballistics` as
+   `"pog/ballistics"`, so `require("pog/ballistics")` returned the extension itself. Moved to
+   `lua/common/pog_lib/`; `tests/spec/module_paths_spec.lua` now fails on any such clash. GE never noticed
+   (221 replies timed out silently): the car side now answers every failed hit with an error, logged in beamng.log.
+2. **Draw task died:** a debug label passed `true` as its background colour, the colour helper raised, and the
+   scheduler stopped the whole draw task (holes and tracers with it) after 5 errors, never restarting it. Fixed the
+   call, the helper ignores bad colours, each draw part is isolated, and a stopped task is restarted.
+3. **No bullets visible, no gunshot:** tracers were off by default and only drawn for real tracer rounds; there was
+   no gunshot sound at all. Tracers now draw for every round by default; a placeholder gunshot plays at the
+   shooter's car.
+
+Still unknown: whether the bullet-hole decals show (the call returned no error, but nothing was confirmed). The
+**Decal test** button draws a 1 m hole to settle it.
 
 A test bench for realistic gunfire against cars and the world. It is decoupled from the police systems: nothing
 fires unless you press a key, use the POG Weapons app, or call the Lua API. Police integration comes later
@@ -48,17 +69,18 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 
 | File | VM | What |
 |---|---|---|
-| `mod/lua/common/pog/ballistics.lua` | both | pure maths: vectors, drag + RK2 flight, ray/box, ray/triangle, penetration and ricochet model, spread, encode |
-| `mod/lua/common/pog/ballistics_data.lua` | both | rounds, weapons, materials (tuning tables) |
-| `mod/lua/common/pog/vehicle_hits.lua` | both | pure car hit model: build from jbeam data, trace a ray, decide effects |
+| `mod/lua/common/pog_lib/ballistics.lua` | both | pure maths: vectors, drag + RK2 flight, ray/box, ray/triangle, penetration and ricochet model, spread, encode |
+| `mod/lua/common/pog_lib/ballistics_data.lua` | both | rounds, weapons, materials (tuning tables) |
+| `mod/lua/common/pog_lib/vehicle_hits.lua` | both | pure car hit model: build from jbeam data, trace a ray, decide effects |
 | `mod/lua/vehicle/extensions/pog/ballistics.lua` | vehicle | glue: reads nodes, applies effects, tyre leaks, replies to GE |
 | `mod/lua/ge/extensions/pog/weapons/main.lua` | GE | subsystem `pog_weapons_main`: firing, flight, world hits, car hand-off, drawing, UI, report |
 | `mod/lua/ge/extensions/pog/weapons/holes.lua` | GE | bullet-hole store (caps per car / world) and placement maths |
 | `mod/ui/modules/apps/PogWeapons/` | UI | POG Weapons app: Fire / Tune / Hits / Perf tabs |
 | `mod/lua/ge/extensions/core/input/actions/pog_weapons.json` | GE | bindable actions (Options > Controls > Gameplay, "POG:") |
 
-Shared modules in `lua/common` load with `require("pog/ballistics")` in both VMs (vehicle `main.lua` adds
-`lua/common` to `package.path`, verified in the game files; GE inferred, the run sheet checks it).
+Shared modules in `lua/common/pog_lib/` load with `require("pog_lib/ballistics")` in both VMs (vehicle `main.lua`
+adds `lua/common` to `package.path`; GE loaded them fine in the first in-game run). Never `lua/common/pog/`: that is
+the namespace extension names map to (see bug 1 above).
 
 ## Lua API (GE console)
 
@@ -81,7 +103,8 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 
 `weapons.weapon`, `applyDamage`, `dentScale` (1), `penetrationScale` (1, higher = thicker panels), `tireLeak`
 (slow/instant), `tireLeakScale`, `windshieldHits` (6), `maxBullets` (64), `maxRange` (1500 m), `holes`,
-`maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers`, `debug`,
+`maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
+`shotSound`, `shotVolume`, `debug`,
 `debugTrails`, `vehicleMargin` (0.25 m).
 
 ## Performance design
@@ -98,9 +121,13 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 
 - Every engine call is checked against the 0.40.6 game Lua or the 0.40.5 atlas, but **none ran in game yet**.
   Most uncertain: whether `DynamicDecalMgr` decals project onto car meshes (if not: fall back to small debug
-  quads or a mesh decal), the GE `require("pog/...")` path, `veh:getNodeAbsPosition` for hole anchoring, the
+  quads or a mesh decal), the GE `require("pog_lib/...")` path, `veh:getNodeAbsPosition` for hole anchoring, the
   particle emitter datablock names, `applyForceVectorTime`'s third argument (assumed: seconds).
 - Engine blocks have no collision triangles, so they are modelled as a sphere around the block nodes.
 - Rounds hand off to a car and fly on after its reply (usually the next frame); at very high closing speeds the
   car's movement since the request is compensated by shifting the ray (`vehPos`).
 - Interior parts (seats, occupants) have no triangles in most cars; rounds cross the cabin freely.
+- Sounds: the gunshot is a placeholder (vanilla `event:>Vehicle>Afterfire>01_Single_EQ1`, pitched per weapon,
+  played at the shooter's car through `sounds.playSoundOnceAtNode`). Vanilla has no gun sounds; a real one needs our
+  own audio. World impacts have no sound yet (no verified GE call to play a one-shot sound at a position); car hits
+  play the vanilla part-impact sound at the hit node.

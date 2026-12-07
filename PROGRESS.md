@@ -85,5 +85,7 @@
 - Unverified in game: `getAllVehicles`, `removeTraffic`, `unregisterSpecialVehicleProvider`, debugDrawer
   signatures, `core_vehicle_manager.getVehicleData`, `be:getObjectOOBBHalfExtentsXYZ` axis order,
   `ai.setMode("traffic")`, siren audio. Driver validated only up to 18 m/s in M0 (cap 25 m/s).
-- Bullet system: no engine call ran in game yet; most uncertain are decals on car meshes, GE `require("pog/...")`,
-  `getNodeAbsPosition`, particle emitter datablocks (`docs/weapons.md`, Known limits).
+- Bullet system, first in-game run (2026-12-07): flight, world hits, world FX and the report work in game. Car hits
+  crashed in the vehicle VM (module path clash, fixed: `lua/common/pog_lib/`), the draw task died on a bad colour
+  argument (fixed), tracers were off and there was no gunshot (fixed, placeholder sound). Not re-tested yet; decal
+  visibility unconfirmed (Decal test button). See `docs/weapons.md`.

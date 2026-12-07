@@ -13,6 +13,8 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
   or `[unverified]`. Never invent API functions: check the beamng-lua-atlas (0.40.5 docs) or game Lua first.
 - Periodic work via `pog_core_scheduler`, never a module's own `onUpdate`. Settings via `pog_core_config.define`.
 - Subsystems implement `pogStart/pogLevelReady/pogLevelEnd/pogStop/pogStatus`; `pogStop` undoes everything.
+- Shared pure modules live in `mod/lua/common/pog_lib/` (`require("pog_lib/x")`). Never put a module where its
+  require path equals an extension's (`pog_x_y` is loaded as `require("pog/x/y")`); a spec checks this.
 - Pure logic in separate modules with unit tests; engine glue tested with `tests/support/fake_engine.lua`.
 - Lua 5.1/LuaJIT, 2 spaces, <=120 cols, luacheck clean, named constants with units, doc comments.
 - Never claim something works in game without an in-game run; say "unit-tested" vs "tested in game".

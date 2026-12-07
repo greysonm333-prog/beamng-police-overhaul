@@ -1,9 +1,14 @@
--- pog/ballistics: pure ballistics maths shared by the GE VM and every vehicle VM.
+-- pog_lib/ballistics: pure ballistics maths shared by the GE VM and every vehicle VM.
 --
--- Loaded with require("pog/ballistics"). Both VMs put lua/common on package.path
+-- Loaded with require("pog_lib/ballistics"). Both VMs put lua/common on package.path
 -- (vehicle main.lua line 11 sets "lua/common/?.lua"; GE main.lua requires mathlib and
 -- utils from lua/common). No engine calls: vectors are plain {x, y, z} tables and
 -- randomness comes from a caller-supplied function returning [0, 1).
+--
+-- Why pog_lib/ and not pog/: the extension loader maps an extension name to a module path
+-- (pog_ballistics -> "pog/ballistics", extNameToLuaPath in lua/common/extensions.lua), so in the
+-- vehicle VM require("pog/ballistics") returned the pog_ballistics extension itself (first
+-- in-game run). No extension name maps to a directory with an underscore in it.
 --
 -- Units: metres, seconds, kilograms, joules, degrees for user-facing angles.
 --

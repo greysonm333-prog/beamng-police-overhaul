@@ -687,6 +687,9 @@ local drawFailures = {}
 local function color(c, ctorName)
   -- In game ColorF/ColorI are not plain functions: the type check made every colour nil, so
   -- each debugDrawer call failed with "expect userdata, got nil" (first in-game M1 run).
+  if type(c) ~= "table" then
+    c = { 1, 1, 1, 1 } -- a wrong argument (a boolean once) must not raise inside a draw task
+  end
   local ctor = global(ctorName or "ColorF")
   if ctor == nil then
     return nil

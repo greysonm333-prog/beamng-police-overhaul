@@ -142,6 +142,7 @@ export default defineComponent({
         button("Debug view " + (setting(d, "weapons.debug") ? "on" : "off"), () => action("toggleDebug"),
           setting(d, "weapons.debug") ? S.on : ""),
         button("Inspect my car", () => action("describe")),
+        button("Decal test (1 m, 15 s)", () => action("decalTest")),
       ]))
       out.push(h("div", { style: S.small }, "Key bindings: Options > Controls > Gameplay > \"POG: fire test weapon\"."))
       list(d.cars).forEach((c) => {

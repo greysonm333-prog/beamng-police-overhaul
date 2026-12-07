@@ -1,6 +1,6 @@
--- pog/vehicle_hits: pure hit model of one car for the bullet system (runs in the vehicle VM).
+-- pog_lib/vehicle_hits: pure hit model of one car for the bullet system (runs in the vehicle VM).
 --
--- Loaded with require("pog/vehicle_hits") by the vehicle extension pog_ballistics. No engine
+-- Loaded with require("pog_lib/vehicle_hits") by the vehicle extension pog_ballistics. No engine
 -- calls: the glue passes plain copies of the jbeam data and a node-position getter.
 --
 -- build(src) turns jbeam data into a hit model, once per car (and after a reset):
@@ -12,7 +12,7 @@
 --     reads), fuel tank (energy storage breakTriggerBeam), lights and mirrors (breakGroups).
 --
 -- trace(model, posOf, ray, round, speed, opts) follows one round through the car:
---   nearest triangle or component along the ray -> pog/ballistics.impact -> penetrate
+--   nearest triangle or component along the ray -> pog_lib/ballistics.impact -> penetrate
 --   (slower, slightly deflected), ricochet (reflected) or stop; repeat. Each crossing yields
 --   effects for the glue to apply (puncture, breakGroup, breakBeam, deformBeam, engineDamage,
 --   dent) and a hole record for the decals on the GE side.
@@ -22,8 +22,8 @@
 -- pressureGroup; wheels: pressureGroup) are the ones beamstate.lua uses. The string matches
 -- on group names are heuristics (see docs/weapons.md) and every miss falls back to steel.
 
-local B = require("pog/ballistics")
-local D = require("pog/ballistics_data")
+local B = require("pog_lib/ballistics")
+local D = require("pog_lib/ballistics_data")
 
 local M = {}
 
