@@ -1,0 +1,891 @@
+-- pog_driver_control: the police driver's control law (vehicle VM, pure Lua).
+--
+-- Loaded in each police car's vehicle Lua VM by pog_driver (the glue), and in unit
+-- tests through tests/support/modfile.lua. No BeamNG calls: every input arrives as
+-- plain numbers, every output is plain numbers. Ported from the Milestone 0 driver
+-- spike (pog_spike_driverControl), which held 2.7 cm lateral / 1.1 cm gap RMS in game.
+--
+-- Frames and sign conventions (BeamNG world: x, y horizontal, z up, right-handed):
+--   * Everything here is 2D in the horizontal plane.
+--   * A heading is a unit vector (fx, fy). Its left is (-fy, fx). Heading angles
+--     (atan2(fy, fx)) grow counter-clockwise, so a positive yaw rate is a left turn.
+--   * TARGET FRAME: origin at the centre of the target car's REAR bumper, `s` along the
+--     target's heading (+ forward), `y` to its left (+ left). All position goals and
+--     errors are expressed in it.
+--   * The police reference point is the centre of its own FRONT bumper.
+--       follow      goal (s, y) = (-gap, 0): front bumper `gap` metres behind the rear bumper
+--       holdBeside  goal (s, y) = (along, side * offset), offset = tw/2 + ow/2 + lateralGap
+--   * gapError = sGoal - s (+ = police must move forward); lateralError = yGoal - y
+--     (+ = police must move left).
+--   * leftCmd is a normalised steering demand, +1 = full left. The raw input BeamNG takes
+--     (input.event("steering", raw)) is leftCmd * inputForLeft. Vanilla input.lua sends
+--     steering = right - left (kbdSteer, atlas 0.40.5), i.e. inputForLeft = -1; the M0
+--     probe measured the sign in game but its value was not recorded in RESULTS.md, so
+--     a one-time steering probe still confirms it per car (see "steering probe").
+--   * Pedals: one signed "pedal" value, + = throttle, - = brake, both 0..1.
+--
+-- Modes (M.MODES; PIT and boxing will be added as new entries in M3+):
+--   idle        released: no inputs from us, vanilla AI off
+--   stop        brake in a straight line to a standstill, then parking brake
+--   follow      hold `gap` behind the target, centred on it
+--   holdBeside  hold a slot beside the target (`side`, `along`)
+--   matchSpeed  match the target's speed; steer by holding the heading relative to the
+--               target (vanilla lane keeping is not available while our inputs drive)
+--   aiTraffic   hand the car to vanilla AI traffic mode (the glue calls ai.setMode)
+--
+-- Smooth transitions: position setpoints are slewed and routed around the target
+-- (never through it), the relative speed demand is slewed, and both outputs (steering
+-- and pedal) are rate limited, so no mode change produces a step.
+
+local M = {}
+
+---------------------------------------------------------------------------
+-- tuning (every value can be overridden through pog_driver.configure{tuning = {...}})
+---------------------------------------------------------------------------
+
+M.DEFAULTS = {
+  -- geometry
+  wheelbase = 2.9,              -- m, police wheelbase estimate (full-size sedan), used by the bicycle model
+  maxWheelAngle = 0.55,         -- rad, road-wheel angle at full steering input (estimate, M0 value)
+  rearAxleFraction = 0.22,      -- target rear axle, as a fraction of its length from the rear bumper (M0)
+
+  -- commanded positions
+  followGap = 10.0,             -- m, front bumper to target rear bumper (GE setting drivers.followGap)
+  lateralGap = 0.5,             -- m, side-to-side clearance in holdBeside (GE setting drivers.lateralGap)
+  longClearance = 2.0,          -- m, bumper clearance kept while a setpoint passes the target's lane
+  pathTolerance = 0.15,         -- m, how far the car may lag its setpoint before a path step proceeds
+
+  -- setpoint and output rate limits (no steps on mode changes)
+  lateralSlewRate = 1.0,        -- m/s, lateral setpoint speed (M0)
+  longitudinalSlewRate = 3.0,   -- m/s, longitudinal setpoint speed (M0)
+  relSpeedSlewRate = 3.0,       -- m/s^2, change rate of the relative speed demand
+  steerSlewRate = 3.0,          -- leftCmd units per s (full lock in 0.33 s)
+  pedalSlewRate = 3.0,          -- pedal units per s (throttle 0.2 to brake 0.6 in 0.27 s)
+
+  -- steering: cascaded lateral law (lateral error -> lateral speed -> heading -> yaw rate -> wheel)
+  lateralKp = 1.0,              -- (m/s of lateral speed) per m of lateral error (M0)
+  maxLateralSpeed = 1.2,        -- m/s (M0)
+  headingKpLat = 2.5,           -- (rad/s of yaw rate) per rad of heading error (M0)
+  maxRelHeading = 0.25,         -- rad, cap on the commanded heading relative to the target (M0)
+  minSteerSpeed = 3.0,          -- m/s, floor used when dividing by speed (M0)
+  lateralKi = 0.01,             -- rad of wheel per (m * s) of lateral error (M0)
+  lateralILimit = 0.05,         -- rad, cap on the integral wheel trim (M0)
+  lateralIBand = 0.2,           -- m, the integral only runs inside this lateral error (M0)
+  steerLimit = 0.5,             -- max |leftCmd| while driving (M0)
+
+  -- longitudinal: gap -> relative speed -> pedal PID on speed
+  gapKp = 0.8,                  -- (m/s) per m of gap error (M0)
+  maxClosingSpeed = 4.0,        -- m/s, |relative speed| the gap loop may ask for (M0)
+  speedKp = 0.40,               -- pedal per (m/s) (M0)
+  speedKi = 0.30,               -- pedal per (m/s * s) (M0)
+  speedKd = 0.0,                -- pedal per (m/s^2) (M0: unused)
+  speedILimit = 0.3,            -- pedal, cap on the integral share (drag and gentle grades) (M0)
+  throttleMax = 0.7,            -- pedal (M0)
+  brakeMax = 0.6,               -- pedal, position modes (M0)
+  brakeDeadband = 0.03,         -- pedal demand below which neither pedal is pressed (M0)
+  maxSpeed = 25.0,              -- m/s, hard cap on the speed demand (GE setting drivers.maxSpeed)
+
+  -- stopping
+  stopBrake = 0.6,              -- pedal while braking to a stop (stop mode, stale target, aborts) (M0)
+  standstillSpeed = 1.0,        -- m/s, below this a brake demand becomes the parking brake (M0)
+
+  -- steering probe (once per car, only if the sign is not already known)
+  steerProbe = true,            -- false: trust inputForLeft = -1 without probing (GE setting drivers.steeringProbe)
+  probeMinSpeed = 5.0,          -- m/s before the probe starts (M0)
+  probeSteer = 0.06,            -- raw input for each half of the probe (M0)
+  probeHalfDuration = 0.6,      -- s per half (M0)
+  probeMinYawDiff = 0.02,       -- rad/s between the halves needed to call the probe conclusive (M0)
+  probeMaxAttempts = 3,         -- inconclusive probes before giving up (keeps inputForLeft = -1)
+
+  -- safety (the GE side has its own, independent checks)
+  targetTimeout = 0.5,          -- s without a target pose before braking
+  targetLostAbort = 2.0,        -- s of stale target before the command is aborted
+  overspeedMargin = 6.0,        -- m/s above maxSpeed that counts as overspeed
+  overspeedHold = 2.0,          -- s of continuous overspeed before aborting
+  lateralAbort = 4.0,           -- m of error against the slewed lateral setpoint
+  lateralAbortHold = 1.0,       -- s of continuous lateral error before aborting
+  contactOverlap = 0.3,         -- m both bodies must overlap (in the target frame) to count as contact
+}
+
+-- Not tunable: conventions and fallbacks.
+local DEFAULT_INPUT_FOR_LEFT = -1      -- vanilla kbdSteer sends right - left (atlas 0.40.5 input.lua)
+local DEFAULT_SIDE = 1                 -- +1 = left of the target (also the side used to pass it)
+local DEFAULT_OWN = { length = 5.0, width = 2.0, front = 2.5 } -- m, used until configure sends dims
+local MAX_STEP_DT = 0.25               -- s, a longer frame (hitch, pause) is integrated as this long
+
+-- Probe states reported in telemetry.
+M.PROBE = { pending = "pending", plus = "plus", minus = "minus", done = "done",
+  inconclusive = "inconclusive", skipped = "skipped", known = "known" }
+
+---------------------------------------------------------------------------
+-- small math helpers
+---------------------------------------------------------------------------
+
+--- Clamp x into [lo, hi].
+function M.clamp(x, lo, hi)
+  if x < lo then return lo end
+  if x > hi then return hi end
+  return x
+end
+
+--- Wrap an angle (rad) into (-pi, pi].
+function M.wrapAngle(a)
+  local twoPi = 2 * math.pi
+  a = a % twoPi
+  if a > math.pi then
+    a = a - twoPi
+  end
+  return a
+end
+
+--- Normalise a 2D vector. Returns ux, uy, length; (0, 0, 0) for a zero vector.
+function M.unit(x, y)
+  local len = math.sqrt(x * x + y * y)
+  if len < 1e-9 then
+    return 0, 0, 0
+  end
+  return x / len, y / len, len
+end
+
+--- Heading angle (rad, counter-clockwise from +x) of a direction vector.
+function M.heading(fx, fy)
+  return math.atan2(fy, fx)
+end
+
+--- Move `current` towards `target` by at most rate * dt. Returns the new value.
+function M.slew(current, target, rate, dt)
+  local step = rate * dt
+  if target > current + step then
+    return current + step
+  elseif target < current - step then
+    return current - step
+  end
+  return target
+end
+
+--- Express world point (px, py) in a frame with origin (ox, oy) and unit heading
+-- (fx, fy). Returns s (along the heading) and y (to its left).
+function M.toFrame(px, py, ox, oy, fx, fy)
+  local dx, dy = px - ox, py - oy
+  return dx * fx + dy * fy, -dx * fy + dy * fx
+end
+
+--- Inverse of toFrame: frame coordinates (s, y) back to world x, y.
+function M.fromFrame(s, y, ox, oy, fx, fy)
+  return ox + s * fx - y * fy, oy + s * fy + y * fx
+end
+
+--- Yaw rate (rad/s, + = left) from two consecutive headings (rad) over dt (s).
+function M.yawRate(prevHeading, heading, dt)
+  if not dt or dt <= 0 then
+    return 0
+  end
+  return M.wrapAngle(heading - prevHeading) / dt
+end
+
+--- True if v is a finite number.
+function M.isFinite(v)
+  return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+--- Serialise a flat table into a Lua table literal for the vehicle -> GE message.
+-- Only identifier keys survive; values must be finite numbers, booleans, or strings
+-- that are themselves plain identifiers (mode names, reasons). Everything else is
+-- dropped, so the result is always safe to embed in a command string.
+function M.encode(t)
+  local keys = {}
+  for k in pairs(t or {}) do
+    if type(k) == "string" and string.find(k, "^[%a_][%w_]*$") then
+      keys[#keys + 1] = k
+    end
+  end
+  table.sort(keys)
+  local parts = {}
+  for _, k in ipairs(keys) do
+    local v, text = t[k], nil
+    if type(v) == "number" then
+      if M.isFinite(v) then
+        text = string.format("%.6g", v)
+      end
+    elseif type(v) == "boolean" then
+      text = tostring(v)
+    elseif type(v) == "string" and string.find(v, "^[%a_][%w_]*$") then
+      text = '"' .. v .. '"'
+    end
+    if text then
+      parts[#parts + 1] = k .. "=" .. text
+    end
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+---------------------------------------------------------------------------
+-- PID
+---------------------------------------------------------------------------
+
+--- Create a PID state. opts: kp, ki, kd, iLimit (clamp on the integral share ki * I),
+-- outMin, outMax.
+function M.newPid(opts)
+  return {
+    kp = opts.kp or 0, ki = opts.ki or 0, kd = opts.kd or 0,
+    iLimit = opts.iLimit or math.huge,
+    outMin = opts.outMin or -math.huge, outMax = opts.outMax or math.huge,
+    integral = 0, prevErr = nil,
+  }
+end
+
+--- Advance a PID by one step and return the clamped output. Anti-windup: the integral
+-- share is clamped to +/- iLimit, and the integral does not grow while the output is
+-- saturated in the direction the error pushes (conditional integration).
+function M.pidStep(pid, err, dt)
+  if dt <= 0 then
+    return M.clamp(pid.kp * err + pid.ki * pid.integral, pid.outMin, pid.outMax)
+  end
+  local derivative = 0
+  if pid.prevErr ~= nil then
+    derivative = (err - pid.prevErr) / dt
+  end
+  pid.prevErr = err
+  local integral = pid.integral + err * dt
+  if pid.ki ~= 0 then
+    local maxIntegral = pid.iLimit / math.abs(pid.ki)
+    integral = M.clamp(integral, -maxIntegral, maxIntegral)
+  end
+  local raw = pid.kp * err + pid.ki * integral + pid.kd * derivative
+  local pushingHigh = raw > pid.outMax and err * pid.ki > 0
+  local pushingLow = raw < pid.outMin and err * pid.ki < 0
+  if not (pushingHigh or pushingLow) then
+    pid.integral = integral
+  end
+  return M.clamp(pid.kp * err + pid.ki * pid.integral + pid.kd * derivative, pid.outMin, pid.outMax)
+end
+
+--- Reset a PID's memory.
+function M.pidReset(pid)
+  pid.integral = 0
+  pid.prevErr = nil
+end
+
+--- Bumpless start: set the integral so that the next step with error `err` outputs
+-- `output` (as far as the integral limit allows).
+function M.pidPreload(pid, output, err)
+  pid.prevErr = nil
+  if pid.ki == 0 then
+    pid.integral = 0
+    return
+  end
+  local maxIntegral = pid.iLimit / math.abs(pid.ki)
+  pid.integral = M.clamp((output - pid.kp * err) / pid.ki, -maxIntegral, maxIntegral)
+end
+
+---------------------------------------------------------------------------
+-- steering laws and geometry
+---------------------------------------------------------------------------
+
+--- Cascaded lateral law for a kinematic bicycle.
+--   eY: lateral error (m, + = move left); relHeading: police heading minus target heading
+--   (rad, + = police points more left); speed: police speed (m/s); targetYawRate: rad/s,
+--   feed-forward for curves. Returns the road-wheel angle (rad, + = left).
+-- With eY = 0 it reduces to holding the target's heading (used by matchSpeed).
+function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate)
+  local v = math.max(speed, cfg.minSteerSpeed)
+  local vLat = M.clamp(cfg.lateralKp * eY, -cfg.maxLateralSpeed, cfg.maxLateralSpeed)
+  local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -cfg.maxRelHeading, cfg.maxRelHeading)
+  local yawRateDes = cfg.headingKpLat * M.wrapAngle(headingDes - relHeading) + (targetYawRate or 0)
+  return math.atan(cfg.wheelbase * yawRateDes / v)
+end
+
+--- Wheel angle (rad, + = left) that turns the car back to a fixed world heading.
+function M.headingHoldWheelAngle(cfg, headingErr, speed)
+  local v = math.max(speed, cfg.minSteerSpeed)
+  return math.atan(cfg.wheelbase * cfg.headingKpLat * M.wrapAngle(headingErr) / v)
+end
+
+--- Lateral distance between the two centre lines when holding beside the target:
+-- half of each car's width plus the clearance between them (fixes M0 bug 3, where a
+-- fixed 2.2 m offset was narrower than two 2.2 m wide cars).
+function M.besideOffset(targetWidth, ownWidth, lateralGap)
+  return targetWidth / 2 + ownWidth / 2 + lateralGap
+end
+
+--- Decide which raw steering sign turns the car left from the probe's mean yaw rates
+-- (rad/s, + = left) under +probe and -probe input. Returns inputForLeft (+1/-1) and
+-- whether the probe was conclusive; inconclusive keeps `fallback`.
+function M.decideSteerSign(yawPlus, yawMinus, minDiff, fallback)
+  if type(yawPlus) ~= "number" or type(yawMinus) ~= "number" then
+    return fallback, false
+  end
+  local diff = yawPlus - yawMinus
+  if math.abs(diff) < minDiff then
+    return fallback, false
+  end
+  return diff > 0 and 1 or -1, true
+end
+
+--- Pedals that are safe at standstill: with arcade gearboxes holding the brake while
+-- stopped can select reverse, so below standstillSpeed a brake demand becomes the
+-- parking brake. Returns throttle, brake, parkingbrake.
+function M.standstillPedals(cfg, speed, throttle, brake)
+  if speed < cfg.standstillSpeed and brake > 0 and throttle <= 0 then
+    return 0, 0, 1
+  end
+  return throttle, brake, 0
+end
+
+--- Route the slewed setpoint (sDes, yDes) towards the goal without passing through the
+-- target. `fr` is the target frame view (s, y, length, width), `own` the police dims.
+-- Zones, in the target frame:
+--   * lengthways range R = (sLo, sHi): front-bumper positions where the police body
+--     overlaps the target's length, plus longClearance at both ends;
+--   * lateral zones: left (y >= clear), in line (|y| < clear), right (y <= -clear), where
+--     clear = half of both widths + lateralGap / 2 (cars side by side with room).
+-- In line AND inside R is a collision, so the setpoint never goes there:
+--   * changing lateral zone (in line <-> side, or left <-> right) only happens outside R;
+--   * moving through R only happens while on a side (passing on DEFAULT_SIDE when in line).
+-- A zone counts as reached only when the actual position has followed the setpoint
+-- (within pathTolerance). Returns the new sDes, yDes.
+function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
+  local clear = (fr.width + own.width) / 2 + cfg.lateralGap / 2
+  local sLo = -cfg.longClearance
+  local sHi = fr.length + own.length + cfg.longClearance
+  local tol = cfg.pathTolerance
+  local function zone(y)
+    if y >= clear then return 1 elseif y <= -clear then return -1 end
+    return 0
+  end
+  -- Current lateral zone: the setpoint's, unless the car itself is still in line.
+  local cur = zone(yDes)
+  if cur ~= 0 and math.abs(fr.y) < clear - tol then
+    cur = 0
+  end
+  local goalZone = zone(yGoal)
+  local sInR = (sDes > sLo and sDes < sHi) or (fr.s > sLo + tol and fr.s < sHi - tol)
+  local crosses = math.max(sDes, sGoal) > sLo and math.min(sDes, sGoal) < sHi
+  -- Edge of R to wait at: the one on our side, or (inside R) behind unless the goal is ahead.
+  local edge
+  if sDes <= sLo then
+    edge = sLo
+  elseif sDes >= sHi then
+    edge = sHi
+  else
+    edge = sGoal >= sHi and sHi or sLo
+  end
+
+  local sT, yT = sGoal, yGoal
+  if cur == goalZone then
+    if cur == 0 and crosses then
+      sT, yT = edge, DEFAULT_SIDE * clear -- in line and the target is in the way: pass on a side
+    end
+  elseif sInR then
+    if cur == 0 then
+      sT = sDes -- already overlapping (should not happen): only move out sideways
+    else
+      sT, yT = edge, cur * clear -- alongside: leave R lengthways before changing zone
+    end
+  elseif crosses then
+    if goalZone == 0 then
+      yT = cur * clear -- goal in line beyond the target: pass it on our side first
+    else
+      sT = edge -- goal alongside: change lateral zone before entering R
+    end
+  end
+  return M.slew(sDes, sT, cfg.longitudinalSlewRate, dt), M.slew(yDes, yT, cfg.lateralSlewRate, dt)
+end
+
+---------------------------------------------------------------------------
+-- modes
+---------------------------------------------------------------------------
+
+-- Mode table. Fields:
+--   drives  our controller sends inputs in this mode
+--   ai      vanilla AI mode the glue sets on entry ("disabled" whenever we drive)
+--   target  needs a fresh target pose
+--   goal    function(ctl, fr) -> sGoal, yGoal for position modes (nil: no position hold)
+-- New tactics (PIT, boxing, rolling block) are new entries here: a goal function, and
+-- if needed a steering/pedal override, without touching the shared loops.
+M.MODES = {
+  idle = { drives = false, ai = "disabled", target = false },
+  aiTraffic = { drives = false, ai = "traffic", target = false },
+  stop = { drives = true, ai = "disabled", target = false },
+  follow = {
+    drives = true, ai = "disabled", target = true,
+    goal = function(ctl, _)
+      -- A gap shorter than longClearance would put the goal inside the passing range.
+      return -math.max(ctl.cmd.gap or ctl.cfg.followGap, ctl.cfg.longClearance), 0
+    end,
+  },
+  holdBeside = {
+    drives = true, ai = "disabled", target = true,
+    goal = function(ctl, fr)
+      local along = ctl.cmd.along or ctl.cfg.rearAxleFraction * fr.length
+      local side = ctl.cmd.side or DEFAULT_SIDE
+      return along, side * M.besideOffset(fr.width, ctl.own.width, ctl.cfg.lateralGap)
+    end,
+  },
+  matchSpeed = { drives = true, ai = "disabled", target = true },
+}
+
+--- Normalise a command table {mode, gap, side, along, speedCap}. side accepts "left",
+-- "right", 1 or -1. Returns the normalised command, or nil and a reason.
+function M.normalizeCommand(cmd)
+  if type(cmd) ~= "table" then
+    return nil, "command must be a table"
+  end
+  local spec = M.MODES[cmd.mode]
+  if type(cmd.mode) ~= "string" or not spec then
+    return nil, "unknown mode " .. tostring(cmd.mode)
+  end
+  local out = { mode = cmd.mode }
+  for _, key in ipairs({ "gap", "along", "speedCap" }) do
+    local v = cmd[key]
+    if v ~= nil then
+      if not M.isFinite(v) then
+        return nil, key .. " must be a finite number"
+      end
+      out[key] = v
+    end
+  end
+  if out.gap and out.gap <= 0 then
+    return nil, "gap must be > 0"
+  end
+  if out.speedCap and out.speedCap <= 0 then
+    return nil, "speedCap must be > 0"
+  end
+  local side = cmd.side
+  if side == "left" or side == 1 then
+    out.side = 1
+  elseif side == "right" or side == -1 then
+    out.side = -1
+  elseif side ~= nil then
+    return nil, "side must be left or right"
+  end
+  return out
+end
+
+---------------------------------------------------------------------------
+-- controller
+---------------------------------------------------------------------------
+
+--- Create a controller. `overrides` replaces any key of M.DEFAULTS (unknown keys and
+-- values of the wrong type are ignored and listed in ctl.ignoredOverrides).
+function M.new(overrides)
+  local cfg, ignored = {}, {}
+  for k, v in pairs(M.DEFAULTS) do
+    cfg[k] = v
+  end
+  for k, v in pairs(overrides or {}) do
+    local default = M.DEFAULTS[k]
+    if default ~= nil and type(v) == type(default) and (type(v) ~= "number" or M.isFinite(v)) then
+      cfg[k] = v
+    else
+      ignored[#ignored + 1] = tostring(k)
+    end
+  end
+  table.sort(ignored)
+  local ctl = {
+    cfg = cfg,
+    ignoredOverrides = ignored,
+    own = { length = DEFAULT_OWN.length, width = DEFAULT_OWN.width, front = DEFAULT_OWN.front },
+    mode = "idle",
+    cmd = { mode = "idle" },
+    modeTime = 0,
+    sDes = nil, yDes = nil,       -- slewed setpoints in the target frame (nil = latch on next step)
+    relCmd = 0,                   -- slewed relative speed demand (m/s)
+    leftCmd = 0,                  -- rate-limited steering demand (+1 = full left)
+    pedal = 0,                    -- rate-limited pedal (+ throttle, - brake)
+    latI = 0,                     -- lateral integral (m*s)
+    preload = true,               -- next PID step starts bumpless from `pedal`
+    speedPid = M.newPid({
+      kp = cfg.speedKp, ki = cfg.speedKi, kd = cfg.speedKd,
+      iLimit = cfg.speedILimit, outMin = -cfg.brakeMax, outMax = cfg.throttleMax,
+    }),
+    inputForLeft = DEFAULT_INPUT_FOR_LEFT,
+    probe = { state = cfg.steerProbe and M.PROBE.pending or M.PROBE.skipped, t = 0, attempts = 0,
+      sumPlus = 0, nPlus = 0, sumMinus = 0, nMinus = 0 },
+    stopHeading = nil,            -- world heading held while braking (latched on entry)
+    staleTime = 0, overspeedTime = 0, lateralTime = 0,
+    aborted = false, abortReason = nil,
+    releasing = false,            -- release(): stop, then go idle with the parking brake on
+    parked = false,               -- stopped and holding the parking brake
+  }
+  return ctl
+end
+
+--- Set the police car's own size: { length, width, front } in metres, where `front` is
+-- the distance from the vehicle reference point (obj:getPosition()) to the front bumper.
+-- Implausible values keep the previous ones. Returns true if all three were accepted.
+function M.setOwnDims(ctl, dims)
+  local ok = true
+  dims = type(dims) == "table" and dims or {}
+  if M.isFinite(dims.length) and dims.length > 1 and dims.length < 30 then
+    ctl.own.length = dims.length
+  else
+    ok = false
+  end
+  if M.isFinite(dims.width) and dims.width > 0.5 and dims.width < 5 then
+    ctl.own.width = dims.width
+  else
+    ok = false
+  end
+  if M.isFinite(dims.front) and dims.front > -1 and dims.front < ctl.own.length + 1 then
+    ctl.own.front = dims.front
+  else
+    ctl.own.front = ctl.own.length / 2
+    ok = false
+  end
+  return ok
+end
+
+--- Use a known steering sign (+1/-1 = the raw input that turns left) and skip the probe.
+function M.setSteerSign(ctl, inputForLeft)
+  if inputForLeft == 1 or inputForLeft == -1 then
+    ctl.inputForLeft = inputForLeft
+    ctl.probe.state = M.PROBE.known
+    return true
+  end
+  return false
+end
+
+--- True when the steering sign is settled (probe done, known, skipped or given up).
+function M.steerSignSettled(ctl)
+  local s = ctl.probe.state
+  return s == M.PROBE.done or s == M.PROBE.known or s == M.PROBE.skipped
+    or (s == M.PROBE.inconclusive and ctl.probe.attempts >= ctl.cfg.probeMaxAttempts)
+end
+
+local function resetLoops(ctl)
+  M.pidReset(ctl.speedPid)
+  ctl.preload = true
+  ctl.latI = 0
+end
+
+--- Switch mode. `cmd` is a command table (see normalizeCommand). Clears an abort.
+-- Transitions keep the slewed setpoints and outputs, so nothing steps; entering from a
+-- mode where we did not drive restarts the loops from rest. Returns true, or false and
+-- a reason (the current mode is kept).
+function M.setMode(ctl, cmd)
+  local norm, err = M.normalizeCommand(cmd)
+  if not norm then
+    return false, err
+  end
+  local prevSpec = M.MODES[ctl.mode]
+  local spec = M.MODES[norm.mode]
+  ctl.cmd = norm
+  ctl.mode = norm.mode
+  ctl.modeTime = 0
+  ctl.aborted, ctl.abortReason = false, nil
+  ctl.staleTime, ctl.overspeedTime, ctl.lateralTime = 0, 0, 0
+  ctl.releasing, ctl.parked = false, false
+  ctl.stopHeading = nil
+  if not spec.drives then
+    ctl.sDes, ctl.yDes = nil, nil
+    ctl.relCmd, ctl.leftCmd, ctl.pedal = 0, 0, 0
+    resetLoops(ctl)
+  else
+    if not prevSpec.drives then
+      ctl.relCmd, ctl.leftCmd, ctl.pedal = 0, 0, 0
+      resetLoops(ctl)
+    end
+    if not spec.goal then
+      ctl.sDes, ctl.yDes = nil, nil -- re-latched at the actual position when a goal mode starts
+    end
+    ctl.preload = true
+  end
+  return true
+end
+
+--- Hand-off: brake to a standstill in "stop" (also out of aiTraffic, which may be
+-- moving), then go idle with the parking brake on; update() reports `released` when that
+-- happens. Already idle: nothing to undo. Returns the mode the controller is now in.
+function M.release(ctl)
+  if ctl.mode == "idle" then
+    return ctl.mode
+  end
+  M.setMode(ctl, { mode = "stop" })
+  ctl.releasing = true
+  return ctl.mode
+end
+
+--- The car jumped (teleport, vehicle reset): forget everything tied to its old position.
+function M.onTeleport(ctl)
+  ctl.sDes, ctl.yDes = nil, nil
+  ctl.stopHeading = nil
+  ctl.relCmd = 0
+  ctl.lateralTime, ctl.overspeedTime = 0, 0
+  resetLoops(ctl)
+end
+
+local function abort(ctl, reason)
+  ctl.aborted, ctl.abortReason = true, reason
+  ctl.mode = "stop"
+  ctl.cmd = { mode = "stop" }
+  ctl.sDes, ctl.yDes = nil, nil
+  ctl.stopHeading = nil
+  ctl.preload = true
+end
+
+-- Target as seen from the police: target frame coordinates of the police front bumper,
+-- relative heading, speeds along the target heading.
+local function targetView(t, p)
+  local tfx, tfy = M.unit(t.fx, t.fy)
+  local s, y = M.toFrame(p.x, p.y, t.rearX, t.rearY, tfx, tfy)
+  return {
+    s = s, y = y, length = t.length, width = t.width, yawRate = t.yawRate or 0,
+    relHeading = M.wrapAngle(M.heading(p.fx, p.fy) - M.heading(tfx, tfy)),
+    targetAlong = t.vx * tfx + t.vy * tfy,
+    policeAlong = p.vx * tfx + p.vy * tfy,
+  }
+end
+
+-- Bodies overlap in the target frame (police assumed aligned with the target).
+local function bodiesOverlap(cfg, fr, own)
+  local longOverlap = math.min(fr.s, fr.length) - math.max(fr.s - own.length, 0)
+  local latOverlap = (fr.width + own.width) / 2 - math.abs(fr.y)
+  return longOverlap > cfg.contactOverlap and latOverlap > cfg.contactOverlap
+end
+
+local function probeUpdate(ctl, speed, yawRateNow, dt)
+  local p, cfg = ctl.probe, ctl.cfg
+  if p.state == M.PROBE.pending or p.state == M.PROBE.inconclusive then
+    if speed < cfg.probeMinSpeed then
+      return nil
+    end
+    p.state, p.t = M.PROBE.plus, 0
+    p.sumPlus, p.nPlus, p.sumMinus, p.nMinus = 0, 0, 0, 0
+    p.attempts = p.attempts + 1
+  end
+  p.t = p.t + dt
+  -- Skip the first third of each half: steering is rate limited and yaw takes a moment.
+  local settle = cfg.probeHalfDuration / 3
+  if p.state == M.PROBE.plus then
+    if p.t > settle then
+      p.sumPlus, p.nPlus = p.sumPlus + yawRateNow, p.nPlus + 1
+    end
+    if p.t >= cfg.probeHalfDuration then
+      p.state, p.t = M.PROBE.minus, 0
+    end
+    return cfg.probeSteer
+  end
+  if p.t > settle then
+    p.sumMinus, p.nMinus = p.sumMinus + yawRateNow, p.nMinus + 1
+  end
+  if p.t < cfg.probeHalfDuration then
+    return -cfg.probeSteer
+  end
+  local plus = p.nPlus > 0 and p.sumPlus / p.nPlus or nil
+  local minus = p.nMinus > 0 and p.sumMinus / p.nMinus or nil
+  local sign, conclusive = M.decideSteerSign(plus, minus, cfg.probeMinYawDiff, ctl.inputForLeft)
+  if sign ~= ctl.inputForLeft then
+    ctl.leftCmd = -ctl.leftCmd -- keep the physical wheel where it is across the flip
+  end
+  ctl.inputForLeft = sign
+  p.state = conclusive and M.PROBE.done or M.PROBE.inconclusive
+  p.yawPlus, p.yawMinus = plus, minus
+  return 0
+end
+
+-- Turn the rate-limited pedal into BeamNG pedals.
+local function pedalsOut(ctl, out, speed)
+  local cfg = ctl.cfg
+  local throttle, brake = 0, 0
+  if ctl.pedal > cfg.brakeDeadband then
+    throttle = math.min(ctl.pedal, cfg.throttleMax)
+  elseif ctl.pedal < -cfg.brakeDeadband then
+    brake = math.min(-ctl.pedal, 1)
+  end
+  out.throttle, out.brake, out.parkingbrake = M.standstillPedals(cfg, speed, throttle, brake)
+end
+
+local function steerOut(ctl, out, leftGoal, dt)
+  local cfg = ctl.cfg
+  leftGoal = M.clamp(leftGoal, -cfg.steerLimit, cfg.steerLimit)
+  ctl.leftCmd = M.slew(ctl.leftCmd, leftGoal, cfg.steerSlewRate, dt)
+  out.leftCmd = ctl.leftCmd
+  out.steer = ctl.leftCmd * ctl.inputForLeft
+end
+
+-- Brake in a straight line (stop mode, stale target, aborts, release).
+local function brakeStep(ctl, out, speed, heading, dt)
+  local cfg = ctl.cfg
+  if ctl.stopHeading == nil then
+    ctl.stopHeading = heading
+  end
+  local wheel = M.headingHoldWheelAngle(cfg, ctl.stopHeading - heading, speed)
+  steerOut(ctl, out, speed < cfg.standstillSpeed and 0 or wheel / cfg.maxWheelAngle, dt)
+  ctl.pedal = M.slew(ctl.pedal, -cfg.stopBrake, cfg.pedalSlewRate, dt)
+  pedalsOut(ctl, out, speed)
+  if speed < cfg.standstillSpeed and ctl.mode == "stop" then
+    ctl.parked = true
+    if ctl.releasing then
+      ctl.mode, ctl.cmd, ctl.releasing = "idle", { mode = "idle" }, false
+      out.released = true
+    end
+  end
+  return out
+end
+
+local function newOut(ctl)
+  return {
+    drive = false, mode = ctl.mode, steer = 0, leftCmd = ctl.leftCmd, throttle = 0, brake = 0, parkingbrake = 0,
+    aborted = ctl.aborted, abortReason = ctl.abortReason, stale = false, probe = ctl.probe.state,
+    steerSign = ctl.inputForLeft, parked = ctl.parked,
+  }
+end
+
+local function finish(ctl, out)
+  out.mode = ctl.mode
+  out.aborted, out.abortReason = ctl.aborted, ctl.abortReason
+  out.probe, out.steerSign, out.parked = ctl.probe.state, ctl.inputForLeft, ctl.parked
+  return out
+end
+
+--- One control step.
+-- inp = {
+--   police = { x, y (front bumper), fx, fy (unit heading), vx, vy, speed, yawRate },
+--   target = { rearX, rearY (rear bumper), fx, fy, vx, vy, length, width, yawRate } or nil,
+--   targetAge = s since the target pose was measured (stale above cfg.targetTimeout),
+-- }
+-- Returns out = { drive, mode, steer (raw input sign), leftCmd, throttle, brake,
+--   parkingbrake, gapError, lateralError, s, y, sDes, yDes, stale, aborted, abortReason,
+--   probe, steerSign, parked, released }. When drive is false the glue sends no inputs.
+function M.update(ctl, inp, dt)
+  local cfg = ctl.cfg
+  local out = newOut(ctl)
+  if type(dt) ~= "number" or dt ~= dt or dt <= 0 then
+    return out
+  end
+  dt = math.min(dt, MAX_STEP_DT)
+  ctl.modeTime = ctl.modeTime + dt
+  local spec = M.MODES[ctl.mode]
+  if not spec.drives then
+    return out
+  end
+  out.drive = true
+  local p = inp.police
+  local speed = p.speed or math.sqrt(p.vx * p.vx + p.vy * p.vy)
+  local heading = M.heading(p.fx, p.fy)
+
+  -- Safety: sustained overspeed (any driving mode).
+  if speed > cfg.maxSpeed + cfg.overspeedMargin then
+    ctl.overspeedTime = ctl.overspeedTime + dt
+    if ctl.overspeedTime > cfg.overspeedHold and not ctl.aborted then
+      abort(ctl, "overspeed")
+    end
+  else
+    ctl.overspeedTime = 0
+  end
+
+  -- Target freshness.
+  local fr
+  if M.MODES[ctl.mode].target then
+    local age = inp.targetAge
+    if inp.target == nil or type(age) ~= "number" or age > cfg.targetTimeout then
+      ctl.staleTime = ctl.staleTime + dt
+      out.stale = true
+      if ctl.staleTime > cfg.targetLostAbort then
+        abort(ctl, "targetLost")
+      end
+    else
+      if ctl.staleTime > 0 then
+        -- Fresh again: resume from where the car is now, without steps.
+        ctl.staleTime = 0
+        ctl.sDes, ctl.yDes, ctl.stopHeading = nil, nil, nil
+        ctl.preload = true
+      end
+      fr = targetView(inp.target, p)
+      if bodiesOverlap(cfg, fr, ctl.own) then
+        abort(ctl, "contact")
+      end
+    end
+  end
+
+  if ctl.mode == "stop" or out.stale or fr == nil then
+    return finish(ctl, brakeStep(ctl, out, speed, heading, dt))
+  end
+  ctl.stopHeading = nil
+  spec = M.MODES[ctl.mode]
+
+  -- Position goal and slewed, routed setpoints.
+  local sGoal, yGoal
+  local sDesRate = 0
+  if spec.goal then
+    sGoal, yGoal = spec.goal(ctl, fr)
+    if ctl.sDes == nil then
+      ctl.sDes, ctl.yDes = fr.s, fr.y
+    end
+    local sPrev = ctl.sDes
+    ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
+    sDesRate = (ctl.sDes - sPrev) / dt
+    out.gapError, out.lateralError = sGoal - fr.s, yGoal - fr.y
+    out.sDes, out.yDes = ctl.sDes, ctl.yDes
+  end
+  out.s, out.y = fr.s, fr.y
+
+  -- Longitudinal: gap -> relative speed (slewed) -> speed demand -> pedal.
+  local relGoal = 0
+  if spec.goal then
+    relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+  end
+  ctl.relCmd = M.slew(ctl.relCmd, relGoal, cfg.relSpeedSlewRate, dt)
+  local cap = math.min(ctl.cmd.speedCap or cfg.maxSpeed, cfg.maxSpeed)
+  local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
+  local speedErr = vCmd - fr.policeAlong
+  if ctl.preload then
+    M.pidPreload(ctl.speedPid, ctl.pedal, speedErr)
+    ctl.preload = false
+  end
+  local pedalGoal = M.pidStep(ctl.speedPid, speedErr, dt)
+  ctl.pedal = M.slew(ctl.pedal, pedalGoal, cfg.pedalSlewRate, dt)
+  pedalsOut(ctl, out, speed)
+  out.speedCmd = vCmd
+
+  -- Steering sign probe: until it has run the wheel is held straight, then it wiggles
+  -- once (+probe, -probe). The lateral setpoint follows the car meanwhile, so no error
+  -- builds up and control resumes smoothly.
+  if not M.steerSignSettled(ctl) then
+    local raw = probeUpdate(ctl, speed, p.yawRate or 0, dt)
+    if ctl.yDes ~= nil then
+      ctl.yDes = fr.y
+    end
+    if raw ~= nil then
+      steerOut(ctl, out, raw * ctl.inputForLeft, dt)
+      return finish(ctl, out)
+    end
+    if not M.steerSignSettled(ctl) then
+      steerOut(ctl, out, 0, dt)
+      return finish(ctl, out)
+    end
+  end
+
+  -- Lateral.
+  local wheel
+  if spec.goal then
+    local eY = ctl.yDes - fr.y
+    if math.abs(eY) < cfg.lateralIBand then
+      ctl.latI = ctl.latI + eY * dt
+      if cfg.lateralKi > 0 then
+        local maxI = cfg.lateralILimit / cfg.lateralKi
+        ctl.latI = M.clamp(ctl.latI, -maxI, maxI)
+      end
+    end
+    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate) + cfg.lateralKi * ctl.latI
+    -- Safety: lost the lateral position against the slewed setpoint.
+    if math.abs(eY) > cfg.lateralAbort then
+      ctl.lateralTime = ctl.lateralTime + dt
+      if ctl.lateralTime > cfg.lateralAbortHold then
+        abort(ctl, "lateral")
+        return finish(ctl, brakeStep(ctl, out, speed, heading, dt))
+      end
+    else
+      ctl.lateralTime = 0
+    end
+  else
+    -- matchSpeed: hold the target's heading (plus its yaw rate), keeping our lane as
+    -- long as the target keeps its own.
+    wheel = M.lateralWheelAngle(cfg, 0, fr.relHeading, speed, fr.yawRate)
+  end
+  steerOut(ctl, out, wheel / cfg.maxWheelAngle, dt)
+  return finish(ctl, out)
+end
+
+return M
