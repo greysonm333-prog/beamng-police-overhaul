@@ -1,0 +1,273 @@
+-- A small fake BeamNG engine for unit tests of GE systems.
+--
+--   local Fake = require("fake_engine")
+--   local engine = Fake.install()      -- sets the engine globals in _G
+--   local id = engine.addVehicle({ pos = {x=0,y=0,z=0} })
+--   ...
+--   Fake.uninstall()
+--
+-- It models only what the pog systems rely on, plus the behaviours M0 measured:
+--   * spawnNewVehicle takes a visual heading quaternion; setPosRot takes the raw
+--     object rotation (heading turned 180 degrees);
+--   * moving an INACTIVE car with setPosRot does not stick (engine.inactiveTeleportSticks);
+--   * the first velocity read after a teleport can be garbage (engine.garbageVelocityOnce).
+-- It checks plumbing only and says nothing about how the real engine behaves.
+
+local M = {}
+
+local GLOBALS = {
+  "vec3", "quatFromDir", "getObjectByID", "be", "getPlayerVehicle", "getAllVehicles", "core_vehicles",
+  "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
+  "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
+  "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log",
+}
+
+local saved
+
+local function v3(x, y, z)
+  return { x = x or 0, y = y or 0, z = z or 0 }
+end
+
+function M.install(opts)
+  opts = opts or {}
+  saved = {}
+  for _, name in ipairs(GLOBALS) do
+    saved[name] = rawget(_G, name)
+  end
+
+  local engine = {
+    vehicles = {}, nextId = 1000, playerId = nil, level = opts.level or "west_coast_usa",
+    groundZ = opts.groundZ or 0, files = {}, uiEvents = {}, messages = {}, spawnCalls = 0,
+    inactiveTeleportSticks = false, garbageVelocityOnce = false, failSpawn = false,
+    policeVars = { strictness = 0.5, arrestTime = 5 }, policeEnabled = true,
+    traffic = {}, trafficProviders = { police = { name = "police" } }, trafficState = "off",
+    configs = opts.configs or {
+      { model_key = "fullsize", key = "police", ["Config Type"] = "Police", Name = "Police" },
+      { model_key = "sunburst2", key = "police", aggregates = { ["Config Type"] = { Police = true } } },
+      { model_key = "pickup", key = "base", ["Config Type"] = "Factory" },
+    },
+    roadNodes = opts.roadNodes or {
+      a = { pos = v3(0, 0, 0), radius = 4, links = { b = {} } },
+      b = { pos = v3(100, 0, 0), radius = 4, links = { a = {} } },
+    },
+    lua = {},  -- id -> list of queued chunks
+    draws = {},
+    camera = { pos = v3(0, -10, 2), fwd = v3(0, 1, 0), fov = 65 },
+  }
+
+  local function makeVehicle(id, model, config, pos, dir)
+    local veh = {
+      id = id, model = model, config = config, pos = v3(pos.x, pos.y, pos.z), dir = v3(dir.x, dir.y, 0),
+      vel = v3(), active = true, hidden = false, dyn = {}, deleted = false, length = 5.0, width = 2.0,
+      height = 1.5, front = 2.5,
+    }
+    local obj = {}
+    function obj.getID() return veh.id end
+    function obj.getId() return veh.id end
+    function obj.getPosition() return v3(veh.pos.x, veh.pos.y, veh.pos.z) end
+    function obj.getDirectionVector() return v3(veh.dir.x, veh.dir.y, veh.dir.z) end
+    function obj.getVelocity()
+      if veh.garbageNext then
+        veh.garbageNext = false
+        return v3(98633, 0, 0)
+      end
+      return v3(veh.vel.x, veh.vel.y, veh.vel.z)
+    end
+    function obj.setActive(_, a) veh.active = (a == 1 or a == true) end
+    function obj.getActive() return veh.active end
+    function obj.setHidden(_, h) veh.hidden = h end
+    function obj.isHidden() return veh.hidden end
+    function obj.setPosRot(_, x, y, z, qx, qy)
+      if not veh.active and not engine.inactiveTeleportSticks then
+        return -- M0: a move made while inactive does not stick
+      end
+      veh.pos = v3(x, y, z)
+      local len = math.sqrt(qx * qx + qy * qy)
+      if len > 1e-9 then
+        veh.dir = v3(-qx / len, -qy / len, 0) -- raw rotation is the heading turned 180 degrees
+      end
+      veh.vel = v3()
+      veh.garbageNext = engine.garbageVelocityOnce
+    end
+    function obj.getRefNodeId() return 0 end
+    function obj.applyClusterVelocityScaleAdd(_, _, scale, vx, vy, vz)
+      veh.vel = v3(veh.vel.x * scale + vx, veh.vel.y * scale + vy, veh.vel.z * scale + vz)
+    end
+    function obj.queueLuaCommand(_, chunk)
+      engine.lua[veh.id] = engine.lua[veh.id] or {}
+      table.insert(engine.lua[veh.id], chunk)
+    end
+    function obj.setDynDataFieldbyName(_, name, _, value) veh.dyn[name] = value end
+    function obj.getDynDataFieldbyName(_, name) return veh.dyn[name] end
+    function obj.delete()
+      veh.deleted = true
+      engine.vehicles[veh.id] = nil
+    end
+    function obj.getSpawnWorldOOBB()
+      local f = veh.dir
+      local l = { x = -f.y, y = f.x }
+      local box = { points = {} }
+      local i = 0
+      for _, a in ipairs({ veh.front, veh.front - veh.length }) do
+        for _, s in ipairs({ -veh.width / 2, veh.width / 2 }) do
+          for _, z in ipairs({ 0, veh.height }) do
+            box.points[i] = v3(veh.pos.x + f.x * a + l.x * s, veh.pos.y + f.y * a + l.y * s, veh.pos.z + z)
+            i = i + 1
+          end
+        end
+      end
+      function box.getPoint(_, k) return box.points[k] end
+      return box
+    end
+    veh.obj = obj
+    engine.vehicles[id] = veh
+    return veh
+  end
+
+  function engine.addVehicle(spec)
+    spec = spec or {}
+    engine.nextId = engine.nextId + 1
+    local veh = makeVehicle(engine.nextId, spec.model or "car", spec.config, spec.pos or v3(), spec.dir or v3(0, 1, 0))
+    return veh.id, veh
+  end
+
+  function engine.vehicle(id)
+    return engine.vehicles[id]
+  end
+
+  function engine.count()
+    local n = 0
+    for _ in pairs(engine.vehicles) do n = n + 1 end
+    return n
+  end
+
+  _G.vec3 = v3
+  _G.quatFromDir = function(d)
+    return { x = d.x, y = d.y, z = d.z, w = 0 }
+  end
+  _G.getObjectByID = function(id)
+    local veh = engine.vehicles[id]
+    return veh and veh.obj or nil
+  end
+  _G.be = {
+    getPlayerVehicle = function() local v = engine.vehicles[engine.playerId]; return v and v.obj end,
+    getObjectActive = function(_, id) local v = engine.vehicles[id]; return v and v.active end,
+    getObjectCount = function() return engine.count() end,
+  }
+  _G.getPlayerVehicle = function() local v = engine.vehicles[engine.playerId]; return v and v.obj end
+  _G.getAllVehicles = function()
+    local list = {}
+    for _, veh in pairs(engine.vehicles) do list[#list + 1] = veh.obj end
+    table.sort(list, function(a, b) return a.getID() < b.getID() end)
+    return list
+  end
+  _G.core_vehicles = {
+    spawnNewVehicle = function(model, options)
+      engine.spawnCalls = engine.spawnCalls + 1
+      if engine.failSpawn then
+        error("spawn failed (fake)")
+      end
+      engine.nextId = engine.nextId + 1
+      local dir = v3(options.rot.x, options.rot.y, 0)
+      return makeVehicle(engine.nextId, model, options.config, options.pos, dir).obj
+    end,
+    getConfigList = function() return { configs = engine.configs } end,
+  }
+  _G.map = {
+    getMap = function() return { nodes = engine.roadNodes } end,
+    findClosestRoad = function(pos)
+      assert(type(pos) == "table" and pos.x, "findClosestRoad needs a vec3")
+      local best, bestD, second = nil, math.huge, nil
+      for name, n in pairs(engine.roadNodes) do
+        local d = math.sqrt((n.pos.x - pos.x) ^ 2 + (n.pos.y - pos.y) ^ 2)
+        if d < bestD then best, bestD = name, d end
+      end
+      for name in pairs(engine.roadNodes[best] and engine.roadNodes[best].links or {}) do second = name end
+      return best, second, bestD
+    end,
+  }
+  -- Flat ground at engine.groundZ; optional walls: engine.walls = { {x1,y1,x2,y2} } block horizontal rays.
+  _G.castRayStatic = function(origin, dir, maxDist)
+    if dir.z < -1e-6 then
+      local t = (origin.z - engine.groundZ) / -dir.z
+      if t >= 0 and t <= maxDist then return t end
+    end
+    return maxDist
+  end
+  _G.core_camera = {
+    getPosition = function() return engine.camera.pos end,
+    getForward = function() return engine.camera.fwd end,
+    getFovDeg = function() return engine.camera.fov end,
+  }
+  _G.gameplay_police = {
+    enabled = true,
+    getPursuitVars = function() return engine.policeVars end,
+    setPursuitVars = function(vars)
+      for k, v in pairs(vars) do engine.policeVars[k] = v end
+    end,
+  }
+  engine.police = _G.gameplay_police
+  _G.gameplay_traffic = {
+    getTrafficData = function() return engine.traffic end,
+    removeTraffic = function(id) engine.traffic[id] = nil end,
+    unregisterSpecialVehicleProvider = function(name) engine.trafficProviders[name] = nil end,
+    registerSpecialVehicleProvider = function(p) engine.trafficProviders[p.name] = p end,
+    getState = function() return engine.trafficState end,
+  }
+  _G.guihooks = { trigger = function(name, data) table.insert(engine.uiEvents, { name = name, data = data }) end }
+  _G.ui_message = function(text) table.insert(engine.messages, text) end
+  _G.jsonReadFile = function(path) return engine.files[path] end
+  _G.jsonWriteFile = function(path, data) engine.files[path] = data; return true end
+  _G.getCurrentLevelIdentifier = function() return engine.level end
+  _G.extensions = { load = function() end, hookUpdate = function() end }
+  _G.setExtensionUnloadMode = function() end
+  _G.beamng_versiond = "0.40.6.0"
+  _G.log = function() end
+  _G.debugDrawer = {
+    drawSphere = function(_, pos, r) table.insert(engine.draws, { "sphere", pos, r }) end,
+    drawLine = function(_, a, b) table.insert(engine.draws, { "line", a, b }) end,
+    drawTextAdvanced = function(_, pos, text) table.insert(engine.draws, { "text", pos, text }) end,
+  }
+  _G.ColorF = function(r, g, b, a) return { r, g, b, a } end
+  _G.ColorI = function(r, g, b, a) return { r, g, b, a } end
+  _G.String = function(s) return s end
+
+  M.engine = engine
+  return engine
+end
+
+function M.uninstall()
+  if not saved then return end
+  for _, name in ipairs(GLOBALS) do
+    _G[name] = saved[name]
+  end
+  saved = nil
+end
+
+-- Load the core pog modules (and the adapter) into _G the way the game would.
+function M.loadCore()
+  local load = require("modfile")
+  _G.pog_core_probe = load("lua/ge/extensions/pog/core/probe.lua")
+  _G.pog_core_log = load("lua/ge/extensions/pog/core/log.lua")
+  _G.pog_core_log.setSink(function() end)
+  _G.pog_core_log.clear()
+  _G.pog_core_events = load("lua/ge/extensions/pog/core/events.lua")
+  _G.pog_core_config = load("lua/ge/extensions/pog/core/config.lua")
+  _G.pog_core_scheduler = load("lua/ge/extensions/pog/core/scheduler.lua")
+  _G.pog_core_rng = load("lua/ge/extensions/pog/core/rng.lua")
+  _G.pog_adapter = load("lua/ge/extensions/pog/adapter.lua")
+  return {
+    log = _G.pog_core_log, events = _G.pog_core_events, config = _G.pog_core_config,
+    scheduler = _G.pog_core_scheduler, rng = _G.pog_core_rng, adapter = _G.pog_adapter,
+  }
+end
+
+-- A context like the one pog_core_main passes to subsystems.
+function M.context(core, seed)
+  return {
+    log = core.log, events = core.events, config = core.config, scheduler = core.scheduler,
+    adapter = core.adapter, rng = core.rng.new(seed or 1), seed = seed or 1, levelName = "west_coast_usa",
+  }
+end
+
+return M
