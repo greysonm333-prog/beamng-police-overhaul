@@ -69,6 +69,8 @@ it is not started.
 | `pool.ready` | `{size, built, failed}` |
 | `pool.materialized` | `{slot, vehId, pos, dir, speed}` |
 | `pool.dematerialized` | `{slot, vehId}` |
+| `drivers.modeChanged` | `{vehId, mode}` |
+| `drivers.aborted` | `{vehId, reason}` |
 | `dragy.runFinished` | the timeslip (see `pog_dragy_meter`) |
 
 ## UI
