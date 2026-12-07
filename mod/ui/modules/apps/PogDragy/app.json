@@ -1,0 +1,13 @@
+{
+  "name": "POG Dragy",
+  "description": "Dragy-style performance meter: live speed, 0-60 / 0-100 km/h / 1/4 mile timeslip, bests per car setup",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogDragy",
+  "domElement": "<pog-dragy></pog-dragy>",
+  "vue": true,
+  "types": ["ui.apps.categories.utility"],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": { "top": "120px", "left": "20px", "width": "300px", "height": "340px", "min-width": "240px", "min-height": "150px" }
+}

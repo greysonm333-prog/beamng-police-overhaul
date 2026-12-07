@@ -60,3 +60,14 @@ describe("spawn stats", function()
     expect(none.meanSpikeMs).toBeNil()
   end)
 end)
+
+describe("compareWindows call cost (M0 bug 4)", function()
+  it("counts the blocking call even though its frame is not in the after window", function()
+    local frames = {}
+    for i = 1, 10 do frames[i] = 1 / 60 end
+    local r = stats.compareWindows(frames, frames, 650)
+    expect(r.spikeMs).toBeNear(650, 0.01)
+    expect(r.spikeFromCall).toBe(true)
+    expect(stats.compareWindows(frames, frames).spikeFromCall).toBeNil()
+  end)
+end)

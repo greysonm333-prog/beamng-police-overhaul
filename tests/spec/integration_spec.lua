@@ -1,0 +1,93 @@
+-- Whole-mod smoke test: boots pog_core_main with every real subsystem against the fake
+-- engine, the way the game's extension manager would load them, then exercises the
+-- M1 flows end to end and switches the mod off. Plumbing only; not a substitute for the
+-- in-game run sheet.
+
+local Fake = require("fake_engine")
+local modfile = require("modfile")
+
+local engine
+
+local function pathOf(name)
+  return "lua/ge/extensions/" .. name:gsub("_", "/") .. ".lua"
+end
+
+-- Minimal extension manager: load dependencies first, call onExtensionLoaded once.
+local function loadExtension(name)
+  if rawget(_G, name) then return end
+  local m = modfile(pathOf(name))
+  for _, dep in ipairs(m.dependencies or {}) do loadExtension(dep) end
+  _G[name] = m
+  if type(m.onExtensionLoaded) == "function" then m.onExtensionLoaded() end
+end
+
+local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_events", "pog_core_config",
+  "pog_core_scheduler", "pog_core_rng", "pog_adapter", "pog_police_configs", "pog_police_vanilla",
+  "pog_police_pool", "pog_police_drivers", "pog_dragy_main", "pog_dragy_meter", "pog_dragy_store",
+  "pog_ui_panel", "pog_debug_overlay" }
+local function boot()
+  Fake.uninstall()
+  for _, n in ipairs(NAMES) do _G[n] = nil end -- other specs leave stubs behind
+  engine = Fake.install()
+  engine.playerId = engine.addVehicle({ model = "pickup", config = "base", pos = { x = 0, y = 0, z = 0 } })
+  local policeCar = engine.addVehicle({})
+  engine.traffic[policeCar] = { roleName = "police" }
+  engine.trafficState = "on"
+  _G.extensions.load = loadExtension
+  loadExtension("pog_core_main")
+  _G.pog_core_log.setSink(function() end)
+  return policeCar
+end
+
+local function frames(n)
+  for _ = 1, n do _G.pog_core_main.onUpdate(1 / 60) end
+end
+
+describe("whole mod (fake engine)", function()
+  it("boots every subsystem, builds the pool, drives a unit, and switches off cleanly", function()
+    local trafficCop = boot()
+    frames(30)
+    local main = _G.pog_core_main
+    local status = main.status()
+    for name, s in pairs(status.subsystems) do
+      expect(s.loaded and true or name).toBe(true)
+      expect(s.failure).toBeNil()
+    end
+    -- Vanilla police off, traffic police removed.
+    expect(engine.police.enabled).toBe(false)
+    expect(engine.vehicle(trafficCop)).toBeNil()
+    -- Pool built (6 by default) and parked.
+    local pool = _G.pog_police_pool
+    expect(pool.counts().parked).toBe(6)
+    -- Materialize one and have it follow the player.
+    local slot = pool.materialize({ x = 40, y = 40, z = 0 }, { x = 0, y = 1, z = 0 }, 0)
+    frames(2)
+    local cop = pool.pogStatus().slots[slot].vehId
+    expect(_G.pog_police_drivers.isAttached(cop)).toBe(true)
+    expect(_G.pog_police_drivers.command(cop, { mode = "follow", targetId = engine.playerId })).toBe(true)
+    frames(10)
+    -- Debug overlay draws it.
+    main.setDebugOverlay(true)
+    frames(2)
+    expect(#engine.draws > 0).toBe(true)
+    -- Status report is written.
+    expect(main.dumpStatus()).toBe(true)
+    -- Off: vanilla restored, our cars gone, nothing scheduled except main's own UI push.
+    main.setEnabled(false)
+    expect(engine.police.enabled).toBe(true)
+    expect(engine.count()).toBe(1)
+    for _, t in ipairs(_G.pog_core_scheduler.stats()) do
+      expect(t.owner).toBe("main")
+    end
+    -- The control panel still answers while off.
+    _G.pog_ui_panel.request()
+    local sawPanel = false
+    for _, e in ipairs(engine.uiEvents) do if e.name == "PogPanel" then sawPanel = true end end
+    expect(sawPanel).toBe(true)
+    -- And back on.
+    main.setEnabled(true)
+    frames(10)
+    expect(engine.police.enabled).toBe(false)
+    expect(pool.counts().parked).toBe(6)
+  end)
+end)

@@ -170,6 +170,25 @@ M.engine = {
     end
     return pcallValue(cv.spawnNewVehicle, model, options)
   end,
+  -- Ids of every vehicle in the level (to find a vehicle that spawned even though
+  -- spawnNewVehicle reported failure; M0 bug: controller-less strip configs).
+  vehicleIds = function()
+    local ids = {}
+    local all = global("getAllVehicles")
+    if type(all) ~= "function" then
+      return ids
+    end
+    local ok, list = pcall(all)
+    if ok and type(list) == "table" then
+      for _, veh in ipairs(list) do
+        local okId, id = pcall(function() return veh:getID() end)
+        if okId and id then
+          ids[id] = true
+        end
+      end
+    end
+    return ids
+  end,
   delete = function(obj)
     local _, err = method(obj, "delete")
     if err then
@@ -196,7 +215,16 @@ M.engine = {
     if type(m) ~= "table" or type(m.findClosestRoad) ~= "function" then
       return nil, "map.findClosestRoad missing"
     end
-    local ok, a, b, dist = pcall(m.findClosestRoad, pos)
+    -- M0 bug fix: findClosestRoad needs an engine vec3, not a plain table.
+    local v3 = global("vec3")
+    local arg = pos
+    if type(v3) == "function" and type(pos) == "table" then
+      local okVec, made = pcall(v3, pos.x, pos.y, pos.z or 0)
+      if okVec and made ~= nil then
+        arg = made
+      end
+    end
+    local ok, a, b, dist = pcall(m.findClosestRoad, arg)
     if not ok then
       return nil, tostring(a)
     end
@@ -446,9 +474,23 @@ local function spawnTracked(r, model, configPath, pos, dir, label)
   if configPath then
     options.config = configPath
   end
+  local before = M.engine.vehicleIds and M.engine.vehicleIds() or {}
   local t0 = M.engine.now()
   local obj, err = M.engine.spawn(model, options)
   local spawnMs = (M.engine.now() - t0) * 1000
+  if obj == nil and M.engine.vehicleIds then
+    -- M0 bug fix: the call can report failure while the vehicle did spawn. Adopt any new
+    -- vehicle so it is measured and, above all, cleaned up.
+    for newId in pairs(M.engine.vehicleIds()) do
+      if not before[newId] then
+        obj = M.engine.getById(newId)
+        if obj ~= nil then
+          err = nil
+          break
+        end
+      end
+    end
+  end
   if obj == nil then
     return nil, "spawnNewVehicle failed: " .. tostring(err)
   end

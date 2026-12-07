@@ -1,0 +1,771 @@
+-- pog_adapter: the single gateway between pog systems and the BeamNG engine.
+--
+-- Every engine call the mod makes goes through this file, so that:
+--   * a BeamNG update that renames or changes a call is fixed in one place;
+--   * every call is guarded: nothing here raises, failures come back as nil, err;
+--   * systems work on plain Lua data ({x, y, z} tables, vehicle ids), never on
+--     engine objects, which keeps them unit-testable outside the game.
+--
+-- Status of each call (from the Milestone 0 runs on BeamNG 0.40.6, see
+-- docs/spikes/RESULTS.md) is noted beside it:
+--   [verified]   measured working in M0
+--   [unverified] not exercised in M0; checked by the M1 run sheet (capabilities())
+--
+-- Conventions
+--   positions/directions: { x, y, z } tables in world metres
+--   headings: a direction vector; the adapter converts to the engine quaternion
+--   ids: vehicle object ids (numbers)
+
+local M = {}
+
+M.dependencies = { "pog_core_probe", "pog_core_log" }
+
+local function probe()
+  return rawget(_G, "pog_core_probe")
+end
+
+local function warn(fmt, ...)
+  local log = rawget(_G, "pog_core_log")
+  if log then
+    log.warn("adapter", fmt, ...)
+  end
+end
+
+-- Call a method on an engine object under pcall. Returns ok, firstValue|error.
+local function method(object, name, ...)
+  if object == nil then
+    return false, "no object"
+  end
+  local ok, fn = pcall(function() return object[name] end)
+  if not ok or type(fn) ~= "function" then
+    return false, "missing method " .. name
+  end
+  local results = { pcall(fn, object, ...) }
+  if not results[1] then
+    return false, tostring(results[2])
+  end
+  return true, results[2], results[3], results[4]
+end
+
+local function global(path)
+  return probe().resolve(path)
+end
+
+local function callGlobal(path, ...)
+  local fn = global(path)
+  if type(fn) ~= "function" then
+    return false, "missing " .. path
+  end
+  local results = { pcall(fn, ...) }
+  if not results[1] then
+    return false, tostring(results[2])
+  end
+  return true, results[2], results[3], results[4]
+end
+
+-- Engine vector or {x,y,z} -> {x,y,z}; nil if not readable.
+local function xyz(v)
+  if v == nil then
+    return nil
+  end
+  local ok, out = pcall(function() return { x = v.x, y = v.y, z = v.z } end)
+  if ok and type(out.x) == "number" and type(out.y) == "number" and type(out.z) == "number" then
+    return out
+  end
+  return nil
+end
+M.xyz = xyz
+
+-- {x,y,z} -> engine vec3 (needed by map.findClosestRoad, castRayStatic, spawning).
+local function vec3(p)
+  local ctor = global("vec3")
+  if type(ctor) ~= "function" or p == nil then
+    return nil
+  end
+  local ok, v = pcall(ctor, p.x, p.y, p.z or 0)
+  return ok and v or nil
+end
+M.toVec3 = vec3
+
+local function flatUnit(d)
+  local len = math.sqrt(d.x * d.x + d.y * d.y)
+  if len < 1e-9 then
+    return nil
+  end
+  return { x = d.x / len, y = d.y / len, z = 0 }
+end
+
+-- Engine quaternion facing horizontal direction `dir`. BeamNG vehicles point along
+-- -y in object space, so the raw object rotation (setPosRot) is the heading turned
+-- 180 degrees, while spawning takes the visual heading. [verified: heading agreement
+-- 1.000 on every active teleport in M0 with raw = flipped]
+local function headingQuat(dir, raw)
+  local d = flatUnit(dir)
+  if not d then
+    return nil
+  end
+  if raw then
+    d = { x = -d.x, y = -d.y, z = 0 }
+  end
+  local ok, q = callGlobal("quatFromDir", vec3(d), vec3({ x = 0, y = 0, z = 1 }))
+  return ok and q or nil
+end
+
+-- Environment ------------------------------------------------------------------------------------
+
+-- Current level identifier, e.g. "west_coast_usa"; nil in the main menu. [verified]
+function M.levelName()
+  local ok, name = callGlobal("getCurrentLevelIdentifier")
+  if ok and type(name) == "string" and name ~= "" then
+    return name
+  end
+  return nil
+end
+
+-- Game version string. [verified]
+function M.gameVersion()
+  for _, path in ipairs({ "beamng_versiond", "beamng_version" }) do
+    local v = global(path)
+    if type(v) == "string" then
+      return v
+    end
+  end
+  return nil
+end
+
+-- High-resolution clock in seconds, for measuring cost. [verified: os.clockhp in M0]
+function M.clock()
+  local hp = global("os.clockhp")
+  if type(hp) == "function" then
+    local ok, t = pcall(hp)
+    if ok and type(t) == "number" then
+      return t
+    end
+  end
+  return os.clock()
+end
+
+-- Vehicles ---------------------------------------------------------------------------------------
+
+-- Engine object for an id, or nil. [verified]
+function M.getVehicle(id)
+  if id == nil then
+    return nil
+  end
+  local ok, veh = callGlobal("getObjectByID", id)
+  return ok and veh or nil
+end
+
+function M.exists(id)
+  return M.getVehicle(id) ~= nil
+end
+
+local function idOf(veh)
+  local ok, id = method(veh, "getID")
+  if not ok then
+    ok, id = method(veh, "getId")
+  end
+  return ok and tonumber(id) or nil
+end
+
+-- Id of the vehicle the player is driving, or nil. [verified]
+function M.playerVehicleId()
+  local be = global("be")
+  local ok, veh = method(be, "getPlayerVehicle", 0)
+  if not ok or veh == nil then
+    ok, veh = callGlobal("getPlayerVehicle", 0)
+  end
+  return (ok and veh ~= nil) and idOf(veh) or nil
+end
+
+-- Ids of every vehicle in the level. [unverified: getAllVehicles, be:getObjectCount]
+function M.vehicleIds()
+  local ids = {}
+  local ok, list = callGlobal("getAllVehicles")
+  if ok and type(list) == "table" then
+    for _, veh in ipairs(list) do
+      local id = idOf(veh)
+      if id then
+        ids[#ids + 1] = id
+      end
+    end
+    return ids
+  end
+  local be = global("be")
+  local okCount, count = method(be, "getObjectCount")
+  if okCount and type(count) == "number" then
+    for i = 0, count - 1 do
+      local okObj, veh = method(be, "getObject", i)
+      local id = okObj and idOf(veh) or nil
+      if id then
+        ids[#ids + 1] = id
+      end
+    end
+  end
+  return ids
+end
+
+-- World position of the vehicle's reference point. [verified]
+function M.position(id)
+  local ok, p = method(M.getVehicle(id), "getPosition")
+  return ok and xyz(p) or nil
+end
+
+-- Unit forward direction. [verified]
+function M.direction(id)
+  local ok, d = method(M.getVehicle(id), "getDirectionVector")
+  return ok and xyz(d) or nil
+end
+
+-- Velocity in m/s. [verified] The first reading after a teleport can be garbage
+-- (M0 saw 98,633 m/s); callers that care use pose() and check `speed` sanity.
+function M.velocity(id)
+  local ok, v = method(M.getVehicle(id), "getVelocity")
+  return ok and xyz(v) or nil
+end
+
+-- Speeds above this are treated as invalid readings (M0 bug 5).
+M.MAX_PLAUSIBLE_SPEED = 150 -- m/s, 540 km/h
+
+-- { pos, dir, vel, speed, valid } in one call. valid = false when the speed is implausible.
+function M.pose(id)
+  local veh = M.getVehicle(id)
+  if not veh then
+    return nil
+  end
+  local okP, p = method(veh, "getPosition")
+  local okD, d = method(veh, "getDirectionVector")
+  local okV, v = method(veh, "getVelocity")
+  local pos, dir, vel = okP and xyz(p), okD and xyz(d), okV and xyz(v)
+  if not pos or not dir then
+    return nil
+  end
+  vel = vel or { x = 0, y = 0, z = 0 }
+  local speed = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z)
+  return { pos = pos, dir = dir, vel = vel, speed = speed, valid = speed <= M.MAX_PLAUSIBLE_SPEED }
+end
+
+-- Size of the vehicle from its spawn bounding box: { length, width, height,
+-- front, rear } where front/rear are metres ahead of/behind the reference point
+-- along `dir`. Read it while the box matches the car (right after spawning).
+-- [verified: driver spike read 2.23 m wide police cars this way]
+function M.dimensions(id)
+  local veh = M.getVehicle(id)
+  local okBox, box = method(veh, "getSpawnWorldOOBB")
+  if not okBox or box == nil then
+    return nil, "getSpawnWorldOOBB: " .. tostring(box)
+  end
+  local pos, dir = M.position(id), M.direction(id)
+  if not pos or not dir then
+    return nil, "no pose"
+  end
+  local f = flatUnit(dir)
+  if not f then
+    return nil, "vertical direction"
+  end
+  local l = { x = -f.y, y = f.x }
+  local minF, maxF, minL, maxL, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge, math.huge, -math.huge
+  for i = 0, 7 do
+    local okPt, pt = method(box, "getPoint", i)
+    pt = okPt and xyz(pt) or nil
+    if not pt then
+      return nil, "getPoint failed"
+    end
+    local dx, dy = pt.x - pos.x, pt.y - pos.y
+    local along, side = dx * f.x + dy * f.y, dx * l.x + dy * l.y
+    minF, maxF = math.min(minF, along), math.max(maxF, along)
+    minL, maxL = math.min(minL, side), math.max(maxL, side)
+    minZ, maxZ = math.min(minZ, pt.z), math.max(maxZ, pt.z)
+  end
+  return { length = maxF - minF, width = maxL - minL, height = maxZ - minZ, front = maxF, rear = -minF }
+end
+
+-- Spawn a vehicle. BLOCKS for 400-880 ms in M0, so only call it behind a
+-- loading screen (the pool does). Returns id, or nil and error. [verified]
+function M.spawnVehicle(model, config, pos, dir)
+  local options = { config = config, pos = vec3(pos), rot = headingQuat(dir, false), autoEnterVehicle = false }
+  if not options.pos or not options.rot then
+    return nil, "cannot build spawn position/rotation"
+  end
+  local ok, veh = callGlobal("core_vehicles.spawnNewVehicle", model, options)
+  if not ok then
+    return nil, veh
+  end
+  local id = idOf(veh)
+  if not id then
+    return nil, "spawned object has no id"
+  end
+  return id
+end
+
+-- Delete a vehicle. Returns true if it is gone. [verified]
+function M.deleteVehicle(id)
+  local veh = M.getVehicle(id)
+  if not veh then
+    return true
+  end
+  local ok, err = method(veh, "delete")
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Physics on/off. An inactive car is not simulated or drawn. [verified, < 2 ms]
+-- NOTE: moving a car while inactive does not stick (M0: 58-126 m errors after
+-- setActive(0) -> setPosRot -> setActive(1)). Activate first, then teleport.
+function M.setActive(id, active)
+  local ok, err = method(M.getVehicle(id), "setActive", active and 1 or 0)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- [verified] Returns true/false, or nil if unknown.
+function M.isActive(id)
+  local ok, v = method(global("be"), "getObjectActive", id)
+  if ok and v ~= nil then
+    return v == true or v == 1
+  end
+  return nil
+end
+
+-- [verified, < 2 ms]
+function M.setHidden(id, hidden)
+  local ok, err = method(M.getVehicle(id), "setHidden", hidden and true or false)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- [verified] Returns true/false, or nil if unknown.
+function M.isHidden(id)
+  local ok, v = method(M.getVehicle(id), "isHidden")
+  if ok and v ~= nil then
+    return v == true or v == 1
+  end
+  return nil
+end
+
+-- Move an ACTIVE vehicle to `pos` facing `dir`. Returns the method used, or nil and
+-- error. [verified: setPosRot, < 2 ms, exact heading on active cars]
+function M.teleport(id, pos, dir)
+  local veh = M.getVehicle(id)
+  if not veh then
+    return nil, "no vehicle " .. tostring(id)
+  end
+  local raw = headingQuat(dir, true)
+  local errors = {}
+  if raw then
+    for _, name in ipairs({ "setPosRot", "setPositionRotation" }) do
+      local ok, err = method(veh, name, pos.x, pos.y, pos.z, raw.x, raw.y, raw.z, raw.w)
+      if ok then
+        return name
+      end
+      errors[#errors + 1] = name .. ": " .. tostring(err)
+    end
+  else
+    errors[#errors + 1] = "quatFromDir unavailable"
+  end
+  -- Slower fallback that also avoids static geometry. [unverified]
+  local ok, err = callGlobal("spawn.safeTeleport", veh, vec3(pos), headingQuat(dir, false), true, nil, false)
+  if ok then
+    return "spawn.safeTeleport"
+  end
+  errors[#errors + 1] = "spawn.safeTeleport: " .. tostring(err)
+  return nil, table.concat(errors, "; ")
+end
+
+-- Set the whole car's velocity (m/s). scale 0 replaces the current velocity. [verified]
+function M.setVelocity(id, vx, vy, vz)
+  local veh = M.getVehicle(id)
+  local okRef, ref = method(veh, "getRefNodeId")
+  if not okRef then
+    return false, "getRefNodeId: " .. tostring(ref)
+  end
+  local ok, err = method(veh, "applyClusterVelocityScaleAdd", ref, 0, vx, vy, vz or 0)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Queue a chunk of Lua in the vehicle's VM. Build chunks with M.literal(). [verified]
+function M.queueLua(id, chunk)
+  local ok, err = method(M.getVehicle(id), "queueLuaCommand", chunk)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Tell vanilla traffic to leave this vehicle alone. [verified]
+function M.markIgnoredByTraffic(id)
+  local ok, err = method(M.getVehicle(id), "setDynDataFieldbyName", "ignoreTraffic", 0, "true")
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Raw vehicle config list (plain Lua data; parsed by pog_police_configs).
+-- [verified: 1,873 configs in M0]
+function M.configList()
+  local ok, list = callGlobal("core_vehicles.getConfigList")
+  if not ok or type(list) ~= "table" then
+    return nil, "getConfigList: " .. tostring(list)
+  end
+  return list
+end
+
+-- The vehicle's build: { model, configFile, parts = {slot = part}, vars = {name = value} },
+-- copied to plain tables. Used to tell car setups apart (Dragy bests per setup).
+-- [unverified: core_vehicle_manager.getVehicleData(id).config, atlas 0.40.5]
+function M.vehicleSetup(id)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" then
+    return nil, "getVehicleData: " .. tostring(data)
+  end
+  local config = type(data.config) == "table" and data.config or {}
+  local function copyFlat(t)
+    local out = {}
+    if type(t) == "table" then
+      for k, v in pairs(t) do
+        local tv = type(v)
+        if tv == "string" or tv == "number" or tv == "boolean" then
+          out[tostring(k)] = v
+        end
+      end
+    end
+    return out
+  end
+  return {
+    model = data.model or config.model or data.mainPartName,
+    configFile = type(config.partConfigFilename) == "string" and config.partConfigFilename or nil,
+    parts = copyFlat(config.parts), vars = copyFlat(config.vars),
+  }
+end
+
+-- Serialise a plain Lua value (numbers, strings, booleans, nil, nested tables
+-- with string or number keys) as a Lua literal for queueLua chunks.
+function M.literal(value, depth)
+  depth = depth or 0
+  local t = type(value)
+  if t == "number" then
+    if value ~= value then return "0/0" end
+    if value == math.huge then return "math.huge" end
+    if value == -math.huge then return "-math.huge" end
+    return string.format("%.17g", value)
+  elseif t == "string" then
+    return string.format("%q", value)
+  elseif t == "boolean" or t == "nil" then
+    return tostring(value)
+  elseif t == "table" then
+    assert(depth < 8, "literal: table too deep")
+    local keys = {}
+    for k in pairs(value) do
+      keys[#keys + 1] = k
+    end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    local parts = {}
+    for _, k in ipairs(keys) do
+      local key
+      if type(k) == "string" and k:match("^[%a_][%w_]*$") then
+        key = k
+      else
+        key = "[" .. M.literal(k, depth + 1) .. "]"
+      end
+      parts[#parts + 1] = key .. "=" .. M.literal(value[k], depth + 1)
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  error("literal: cannot serialise a " .. t)
+end
+
+-- Call `fnPath` (e.g. "pog_driver.command") inside the vehicle VM with literal args,
+-- only if that extension is loaded there.
+function M.callVehicleExtension(id, extension, fn, ...)
+  local args = {}
+  for i = 1, select("#", ...) do
+    args[i] = M.literal((select(i, ...)))
+  end
+  local chunk = string.format("if %s then %s.%s(%s) end", extension, extension, fn, table.concat(args, ","))
+  return M.queueLua(id, chunk)
+end
+
+-- World ------------------------------------------------------------------------------------------
+
+-- The road graph: map.getMap() with .nodes. [verified, instant]
+function M.roadGraph()
+  local ok, graph = callGlobal("map.getMap")
+  if ok and type(graph) == "table" then
+    return graph
+  end
+  return nil, graph
+end
+
+-- Closest road to `pos`: node1, node2, distance. Takes a plain table and converts it
+-- (M0 bug 1: the call needs a vec3). [verified, 0.01 ms]
+function M.closestRoad(pos)
+  local v = vec3(pos)
+  if not v then
+    return nil
+  end
+  local ok, n1, n2, dist = callGlobal("map.findClosestRoad", v)
+  if not ok or n1 == nil then
+    return nil
+  end
+  return n1, n2, dist
+end
+
+-- Static-geometry ray from `from` towards `to`. Returns the hit distance (nil if
+-- clear) and the ray length. Vehicles are NOT reliably hit. [verified, 7 us/ray]
+function M.castRay(from, to)
+  local dx, dy, dz = to.x - from.x, to.y - from.y, to.z - from.z
+  local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+  if len < 1e-6 then
+    return nil, 0
+  end
+  local ok, hit = callGlobal("castRayStatic", vec3(from), vec3({ x = dx / len, y = dy / len, z = dz / len }), len)
+  if ok and type(hit) == "number" and hit < len then
+    return hit, len
+  end
+  return nil, len
+end
+
+-- Ground height under `pos`: casts down from `above` metres over it, `depth` metres.
+-- Returns z, or nil if nothing was hit. [verified ray; ground use unverified]
+function M.groundZ(pos, above, depth)
+  above, depth = above or 5, depth or 50
+  local from = { x = pos.x, y = pos.y, z = pos.z + above }
+  local hit = M.castRay(from, { x = pos.x, y = pos.y, z = pos.z + above - depth })
+  if hit then
+    return from.z - hit
+  end
+  return nil
+end
+
+-- Camera pose { pos, fwd, fovDeg }. [verified]
+function M.camera()
+  local okP, p = callGlobal("core_camera.getPosition")
+  local okF, f = callGlobal("core_camera.getForward")
+  local okV, fov = callGlobal("core_camera.getFovDeg")
+  local pos, fwd = okP and xyz(p), okF and xyz(f)
+  if not pos or not fwd then
+    return nil
+  end
+  return { pos = pos, fwd = fwd, fovDeg = okV and tonumber(fov) or 60 }
+end
+
+-- Vanilla police and traffic -------------------------------------------------------------------
+
+-- [verified] gameplay_police.enabled; returns nil if the module is missing.
+function M.vanillaPoliceEnabled()
+  local police = global("gameplay_police")
+  if type(police) ~= "table" then
+    return nil
+  end
+  return police.enabled
+end
+
+function M.setVanillaPoliceEnabled(enabled)
+  local police = global("gameplay_police")
+  if type(police) ~= "table" then
+    return false, "gameplay_police missing"
+  end
+  police.enabled = enabled
+  return true
+end
+
+-- [verified] Copy of the pursuit variables, or nil.
+function M.pursuitVars()
+  local ok, vars = callGlobal("gameplay_police.getPursuitVars")
+  if not ok then
+    ok, vars = callGlobal("gameplay_police.getPoliceVars")
+  end
+  if not ok or type(vars) ~= "table" then
+    return nil
+  end
+  local copy = {}
+  for k, v in pairs(vars) do
+    copy[k] = v
+  end
+  return copy
+end
+
+-- [verified] Merge `vars` into the pursuit variables.
+function M.setPursuitVars(vars)
+  local ok, err = callGlobal("gameplay_police.setPursuitVars", vars)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- [verified] Traffic table by vehicle id (roleName, ignorePursuit, ...), or nil.
+function M.trafficData()
+  local ok, data = callGlobal("gameplay_traffic.getTrafficData")
+  return (ok and type(data) == "table") and data or nil
+end
+
+-- Remove a vehicle from vanilla traffic (shows it, stops its traffic AI). [unverified]
+function M.removeFromTraffic(id)
+  local ok, err = callGlobal("gameplay_traffic.removeTraffic", id, true)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Drop a vanilla traffic special-vehicle provider (e.g. "police"), so new traffic
+-- spawns none of its vehicles. [unverified]
+function M.unregisterTrafficProvider(name)
+  local ok, err = callGlobal("gameplay_traffic.unregisterSpecialVehicleProvider", name)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Traffic state: "off", "spawning", "loading", "on", or nil. [unverified]
+function M.trafficState()
+  local ok, s = callGlobal("gameplay_traffic.getState")
+  return ok and s or nil
+end
+
+-- UI ---------------------------------------------------------------------------------------------
+
+-- Push an event to UI apps (bridge.events.on(name) in Vue). [verified]
+function M.uiTrigger(name, data)
+  local ok, err = callGlobal("guihooks.trigger", name, data)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Toast message at the top of the screen. [unverified]
+function M.uiMessage(text, seconds, category)
+  local ok = callGlobal("ui_message", text, seconds or 5, category or "pog")
+  return ok
+end
+
+-- Files (paths are relative to the BeamNG user folder) -------------------------------------------
+
+-- [verified]
+function M.readJson(path)
+  local ok, data = callGlobal("jsonReadFile", path)
+  if not ok then
+    return nil, data
+  end
+  return data
+end
+
+-- [verified]
+function M.writeJson(path, data)
+  local ok, err = callGlobal("jsonWriteFile", path, data, true)
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
+-- Debug drawing (debug overlay only) [unverified signatures] ---------------------------------------
+
+local drawFailures = {}
+
+local function color(c, ctorName)
+  local ctor = global(ctorName or "ColorF")
+  if type(ctor) ~= "function" then
+    return nil
+  end
+  local ok, v
+  if ctorName == "ColorI" then
+    ok, v = pcall(ctor, math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255),
+      math.floor((c[4] or 1) * 255))
+  else
+    ok, v = pcall(ctor, c[1], c[2], c[3], c[4] or 1)
+  end
+  return ok and v or nil
+end
+
+local function draw(name, ...)
+  if drawFailures[name] then
+    return false
+  end
+  local ok, err = method(global("debugDrawer"), name, ...)
+  if not ok then
+    drawFailures[name] = err
+    warn("debugDrawer:%s failed, overlay will skip it: %s", name, tostring(err))
+  end
+  return ok
+end
+
+-- colours are { r, g, b, a } in 0..1
+function M.drawSphere(pos, radius, rgba)
+  return draw("drawSphere", vec3(pos), radius, color(rgba))
+end
+
+function M.drawLine(a, b, rgba)
+  return draw("drawLine", vec3(a), vec3(b), color(rgba))
+end
+
+function M.drawText(pos, text, rgba, background)
+  local str = global("String")
+  local s = type(str) == "function" and str(text) or text
+  return draw("drawTextAdvanced", vec3(pos), s, color(rgba), true, false,
+    color(background or { 0, 0, 0, 0.6 }, "ColorI"))
+end
+
+function M.drawFailures()
+  return drawFailures
+end
+
+-- Live bounding box (added for the police driver) --------------------------------------------
+
+-- The vehicle's current box: { center = {x,y,z}, length, width, height }. Unlike
+-- dimensions() (spawn box), this follows the car as it moves, so it works for the player.
+-- The half extents are box-local with an unknown axis order; length and width are taken
+-- as the largest and middle extent (cars are longer than wide and wider than tall;
+-- confirmed in game by the M1 run sheet). [unverified: be:getObjectOOBBCenterXYZ (present in M0),
+-- be:getObjectOOBBHalfExtentsXYZ, atlas 0.40.5 cpp.md]
+function M.liveBox(id)
+  local be = global("be")
+  local okC, cx, cy, cz = method(be, "getObjectOOBBCenterXYZ", id)
+  if not okC or type(cx) ~= "number" or type(cy) ~= "number" or type(cz) ~= "number" then
+    return nil, "getObjectOOBBCenterXYZ: " .. tostring(cx)
+  end
+  local okE, ex, ey, ez = method(be, "getObjectOOBBHalfExtentsXYZ", id)
+  if not okE or type(ex) ~= "number" or type(ey) ~= "number" or type(ez) ~= "number" then
+    return nil, "getObjectOOBBHalfExtentsXYZ: " .. tostring(ex)
+  end
+  local e = { math.abs(ex), math.abs(ey), math.abs(ez) }
+  table.sort(e)
+  return { center = { x = cx, y = cy, z = cz }, length = 2 * e[3], width = 2 * e[2], height = 2 * e[1] }
+end
+
+-- Capability report ------------------------------------------------------------------------------
+
+-- Which engine calls exist right now (for the run sheet and the debug overlay).
+M.CAPABILITIES = {
+  "getObjectByID", "getAllVehicles", "be.getObjectCount", "be.getObjectActive", "be.getPlayerVehicle",
+  "core_vehicles.spawnNewVehicle", "core_vehicles.getConfigList", "quatFromDir", "vec3", "spawn.safeTeleport",
+  "map.getMap", "map.findClosestRoad", "castRayStatic", "core_camera.getPosition", "core_camera.getForward",
+  "gameplay_police.getPursuitVars", "gameplay_police.setPursuitVars", "gameplay_traffic.getTrafficData",
+  "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
+  "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
+  "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
+  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
+}
+
+function M.capabilities()
+  local out = {}
+  for _, path in ipairs(M.CAPABILITIES) do
+    out[path] = probe().has(path)
+  end
+  return out
+end
+
+return M

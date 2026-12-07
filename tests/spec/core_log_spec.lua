@@ -1,0 +1,71 @@
+local load = require("modfile")
+local log = load("lua/ge/extensions/pog/core/log.lua")
+
+local lines
+before_each(function()
+  lines = {}
+  log.setSink(function(level, tag, message) lines[#lines + 1] = { level, tag, message } end)
+  log.setLevel("info")
+  log.setCapacity(5)
+  local t = 0
+  log.setClock(function() t = t + 1; return t end)
+end)
+
+describe("log levels", function()
+  it("drops messages below the threshold from the sink", function()
+    log.debug("x", "hidden")
+    log.info("x", "shown %d", 1)
+    expect(#lines).toBe(1)
+    expect(lines[1]).toEqual({ "info", "x", "shown 1" })
+  end)
+
+  it("accepts only known level names", function()
+    expect(log.setLevel("loud")).toBe(false)
+    expect(log.getLevel()).toBe("info")
+    expect(log.setLevel("debug")).toBe(true)
+    log.debug("x", "now shown")
+    expect(#lines).toBe(1)
+  end)
+
+  it("keeps warnings in the ring even when the threshold hides them", function()
+    log.setLevel("error")
+    log.warn("x", "quiet warning")
+    expect(#lines).toBe(0)
+    expect(log.recent()[1].message).toBe("quiet warning")
+  end)
+end)
+
+describe("formatting", function()
+  it("never raises on a bad format", function()
+    local msg = log.info("x", "%d apples", "many")
+    expect(msg).toContain("many")
+  end)
+
+  it("passes a plain message through untouched", function()
+    expect(log.info("x", "100% done")).toBe("100% done")
+  end)
+end)
+
+describe("ring buffer", function()
+  it("keeps the newest entries, oldest first", function()
+    for i = 1, 7 do log.info("x", "m%d", i) end
+    local r = log.recent()
+    expect(#r).toBe(5)
+    expect(r[1].message).toBe("m3")
+    expect(r[5].message).toBe("m7")
+    expect(log.recent(2)[1].message).toBe("m6")
+  end)
+
+  it("counts entries per level", function()
+    log.info("x", "a"); log.warn("x", "b"); log.error("x", "c"); log.warn("x", "d")
+    expect(log.counts()).toEqual({ info = 1, warn = 2, error = 1 })
+  end)
+end)
+
+describe("sink failures", function()
+  it("survive a sink that raises", function()
+    log.setSink(function() error("broken sink") end)
+    log.info("x", "still fine")
+    expect(log.recent(1)[1].message).toBe("still fine")
+  end)
+end)
