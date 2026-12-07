@@ -247,14 +247,24 @@ function M.install(opts)
   _G.setExtensionUnloadMode = function() end
   _G.beamng_versiond = "0.40.6.0"
   _G.log = function() end
+  -- Like the game: every argument must be a real value ("expect userdata, got nil").
+  local function need(...)
+    for i = 1, select("#", ...) do
+      if select(i, ...) == nil then error("expect userdata, got nil", 2) end
+    end
+  end
   _G.debugDrawer = {
-    drawSphere = function(_, pos, r) table.insert(engine.draws, { "sphere", pos, r }) end,
-    drawLine = function(_, a, b) table.insert(engine.draws, { "line", a, b }) end,
-    drawTextAdvanced = function(_, pos, text) table.insert(engine.draws, { "text", pos, text }) end,
+    drawSphere = function(_, pos, r, c) need(pos, r, c); table.insert(engine.draws, { "sphere", pos, r }) end,
+    drawLine = function(_, a, b, c) need(a, b, c); table.insert(engine.draws, { "line", a, b }) end,
+    drawTextAdvanced = function(_, pos, text, c, _, _, bg)
+      need(pos, text, c, bg); table.insert(engine.draws, { "text", pos, text })
+    end,
   }
-  _G.ColorF = function(r, g, b, a) return { r, g, b, a } end
-  _G.ColorI = function(r, g, b, a) return { r, g, b, a } end
-  _G.String = function(s) return s end
+  -- In game the colour and string constructors are callable objects, not plain functions.
+  local function callable(fn) return setmetatable({}, { __call = function(_, ...) return fn(...) end }) end
+  _G.ColorF = callable(function(r, g, b, a) return { r, g, b, a } end)
+  _G.ColorI = callable(function(r, g, b, a) return { r, g, b, a } end)
+  _G.String = callable(function(s) return s end)
 
   M.engine = engine
   return engine

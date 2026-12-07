@@ -554,6 +554,38 @@ describe("modes (closed loop)", function()
     expect(minGap(log) > 0.2).toBe(true)
   end)
 
+  -- Run 5 retest: a car placed behind the player, who then turned before follow started,
+  -- began 20 m off the trail and aborted at once. The trail now starts at the police car.
+  it("follow starts cleanly when the target has turned since the car was placed", function()
+    local v = 8.0
+    local target = carWithFront(TARGET, 0, 0, math.pi / 2, v) -- now heading north
+    local police = carWithFront(POLICE, -30, -4, 0, 0)        -- still facing east, standing
+    local _, log = simulate({ known = -1, target = target, police = police,
+      targetScript = function() return v, 0 end, plan = { { { mode = "follow", gap = 12 }, 30 } } })
+    local worst = 0
+    for _, row in ipairs(log) do worst = math.max(worst, math.abs(row.out.lateralError or 0)) end
+    expect(worst < 1.5).toBe(true)
+    expect(log[#log].out.aborted).toBe(false)
+    expect(log[1].out.lateralError).toBeNear(0, 0.5)
+    local last = log[#log].out
+    expect(last.gapError).toBeNear(0, 0.5)
+    expect(last.lateralError).toBeNear(0, 0.2)
+  end)
+
+  it("follow slows for a tight curve even while closing the gap", function()
+    local v, r = 14.0, 30
+    local _, log = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, v), police = carWithFront(POLICE, -TARGET.length - 30, 0, 0, v),
+      targetScript = function(t) return v, (t > 3 and t < 3 + (math.pi / 2) * r / v) and v / r or 0 end,
+      plan = { { { mode = "follow", gap = 12 }, 20 } } })
+    expect(log[#log].out.aborted).toBe(false)
+    local capped = false
+    for _, row in ipairs(log) do
+      if row.out.speedCmd and row.out.speedCmd < math.sqrt(5.0 * r) + 0.5 then capped = true end
+    end
+    expect(capped).toBe(true)
+  end)
+
   it("holdBeside holds its slot on a curve, on the inside and the outside", function()
     for _, side in ipairs({ "left", "right" }) do
       local ctl, log = simulate({ known = -1,
@@ -733,6 +765,36 @@ describe("safety", function()
     expect(out.throttle).toBe(0)
   end)
 
+  it("aborts as stuck when it pushes without moving", function()
+    local ctl = C.new({ steerProbe = false })
+    C.setMode(ctl, { mode = "follow" })
+    local inp = {
+      police = { x = -30, y = 0, fx = 1, fy = 0, vx = 0, vy = 0, speed = 0 },
+      target = { rearX = 0, rearY = 0, fx = 1, fy = 0, vx = 10, vy = 0, length = 4.6, width = 1.9 },
+      targetAge = 0,
+    }
+    for _ = 1, 150 do C.update(ctl, inp, 0.02) end -- 3.0 s: not yet
+    expect(ctl.aborted).toBe(false)
+    for _ = 1, 25 do C.update(ctl, inp, 0.02) end
+    expect(ctl.abortReason).toBe("stuck")
+    expect(ctl.mode).toBe("stop")
+  end)
+
+  it("does not call a car stuck while it gets moving", function()
+    local ctl = C.new({ steerProbe = false })
+    C.setMode(ctl, { mode = "follow" })
+    local v = 0
+    for _ = 1, 400 do
+      v = math.min(v + 0.02 * 2.0, 12) -- a slow car: 2 m/s^2
+      C.update(ctl, {
+        police = { x = -30, y = 0, fx = 1, fy = 0, vx = v, vy = 0, speed = v },
+        target = { rearX = 0, rearY = 0, fx = 1, fy = 0, vx = 10, vy = 0, length = 4.6, width = 1.9 },
+        targetAge = 0,
+      }, 0.02)
+    end
+    expect(ctl.aborted).toBe(false)
+  end)
+
   it("aborts when the lateral position is lost for a while", function()
     local ctl = C.new({ steerProbe = false })
     C.setMode(ctl, { mode = "follow" })
@@ -806,8 +868,9 @@ describe("release and teleports", function()
     expect(ctl.sDes).toBeNil()
     inp.police.x, inp.police.y = -40, 3
     local out = C.update(ctl, inp, 0.02)
-    expect(out.sDes).toBeNear(-40, 0.1)
-    expect(out.yDes).toBeNear(3, 0.05)
+    -- Follow restarts its trail at the car's new position: a straight leg to the target.
+    expect(out.sDes).toBeNear(-math.sqrt(40 * 40 + 3 * 3), 0.1)
+    expect(out.yDes).toBeNear(0, 0.05)
   end)
 end)
 
@@ -856,5 +919,42 @@ describe("follow trail", function()
     expect(C.trailProject(tr, 0, 0, 3)).toBe(nil)
     C.trailPush(tr, 0, 0, 1.0, 250)
     expect(C.trailProject(tr, 0, 0, 3)).toBe(nil)
+  end)
+end)
+
+describe("follow trail window", function()
+  it("stays on the part of the trail it was on when the trail loops back past it", function()
+    local tr = C.newTrail()
+    for i = 0, 40 do C.trailPush(tr, i, 0, 1.0, 250) end          -- east 40 m
+    for i = 1, 40 do C.trailPush(tr, 40 - i, 6, 1.0, 250) end     -- then back west, 6 m north
+    -- A point 4 m north of the first leg is nearer the return leg (2 m, to its left as it
+    -- heads west) than its own (4 m).
+    local global = C.trailProject(tr, 10, 4, 3)
+    expect(global.y).toBeNear(2, 1e-6)
+    expect(global.arc > 40).toBe(true)
+    local windowed = C.trailProject(tr, 10, 4, 3, 0, 30)
+    expect(windowed.y).toBeNear(4, 1e-6)
+    expect(windowed.arc).toBeNear(10, 1e-6)
+  end)
+
+  it("finds the sharpest curve ahead", function()
+    local tr = C.newTrail()
+    for i = 0, 30 do C.trailPush(tr, i, 0, 1.0, 250) end
+    local r = 20
+    for i = 1, 31 do
+      local a = i / r
+      C.trailPush(tr, 30 + r * math.sin(a), r - r * math.cos(a), 1.0, 250)
+    end
+    expect(C.trailMaxCurvature(tr, 0, 10, 3)).toBeNear(0, 1e-6)
+    expect(C.trailMaxCurvature(tr, 20, 25, 3)).toBeNear(1 / r, 0.01)
+  end)
+end)
+
+describe("steering limit", function()
+  it("allows more lock at walking pace than at road speed", function()
+    local cfg = C.new().cfg
+    expect(C.steerLimitAt(cfg, 2)).toBe(cfg.steerLimitLow)
+    expect(C.steerLimitAt(cfg, 30)).toBe(cfg.steerLimit)
+    expect(C.steerLimitAt(cfg, 10)).toBeNear((cfg.steerLimitLow + cfg.steerLimit) / 2, 1e-9)
   end)
 end)

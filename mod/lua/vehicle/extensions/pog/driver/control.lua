@@ -65,6 +65,11 @@ M.DEFAULTS = {
   trailSpacing = 1.0,           -- m between stored trail points
   trailLength = 250.0,          -- m of trail kept behind the target
   trailCurvatureSpan = 3,       -- segments on each side used to estimate the trail's curvature
+  trailWindowBack = 10.0,       -- m of trail behind the last projection searched for the new one
+  trailWindowAhead = 40.0,      -- m ahead (the projection only moves along the trail, never jumps
+                                -- to another part of it, e.g. where the target looped back)
+  trailLookahead = 25.0,        -- m of trail ahead of the car checked for curves
+  curveLatAccel = 5.0,          -- m/s^2, speed cap on the trail: v <= sqrt(curveLatAccel / curvature)
 
   -- setpoint and output rate limits (no steps on mode changes)
   lateralSlewRate = 1.0,        -- m/s, lateral setpoint speed (M0)
@@ -86,7 +91,11 @@ M.DEFAULTS = {
   lateralKi = 0.01,             -- rad of wheel per (m * s) of lateral error (M0)
   lateralILimit = 0.05,         -- rad, cap on the integral wheel trim (M0)
   lateralIBand = 0.2,           -- m, the integral only runs inside this lateral error (M0)
-  steerLimit = 0.5,             -- max |leftCmd| while driving (M0)
+  steerLimit = 0.5,             -- max |leftCmd| at and above steerLimitFullSpeed (M0)
+  steerLimitLow = 0.9,          -- max |leftCmd| at and below steerLimitLowSpeed (city corners; at 0.5 the
+                                -- tightest circle is about 10 m radius, too wide for a 90 degree corner)
+  steerLimitLowSpeed = 6.0,     -- m/s
+  steerLimitFullSpeed = 14.0,   -- m/s, linear blend in between
 
   -- longitudinal: gap -> relative speed -> pedal PID on speed
   gapKp = 0.8,                  -- (m/s) per m of gap error (M0)
@@ -120,6 +129,10 @@ M.DEFAULTS = {
   lateralAbort = 4.0,           -- m of error against the slewed lateral setpoint
   lateralAbortHold = 1.0,       -- s of continuous lateral error before aborting
   contactOverlap = 0.3,         -- m both bodies must overlap (in the target frame) to count as contact
+  stuckSpeedCmd = 3.0,          -- m/s: asking for at least this much...
+  stuckSpeed = 1.0,             -- m/s: ...while moving slower than this...
+  stuckThrottle = 0.3,          -- ...with at least this much throttle...
+  stuckHold = 3.0,              -- s: ...for this long means the car is stuck (wall, barrier, kerb)
 }
 
 -- Not tunable: conventions and fallbacks.
@@ -127,6 +140,7 @@ local DEFAULT_INPUT_FOR_LEFT = -1      -- vanilla kbdSteer sends right - left (a
 local DEFAULT_SIDE = 1                 -- +1 = left of the target (also the side used to pass it)
 local DEFAULT_OWN = { length = 5.0, width = 2.0, front = 2.5 } -- m, used until configure sends dims
 local MAX_STEP_DT = 0.25               -- s, a longer frame (hitch, pause) is integrated as this long
+local TRAIL_SEED_SIDE_M = 6.0          -- m: a car further to the side than this starts its trail at itself
 
 -- Probe states reported in telemetry.
 M.PROBE = { pending = "pending", plus = "plus", minus = "minus", done = "done",
@@ -486,6 +500,27 @@ function M.trailPush(trail, x, y, spacing, maxLength)
   return trail
 end
 
+--- Start a trail with a smooth leg from the police car (position, heading) to the target's
+-- rear bumper (position, heading): a cubic Hermite curve sampled every `spacing` metres, so
+-- the first leg has no kink and its curves are visible to the speed cap. The tangents are as
+-- long as the straight distance, which keeps the leg free of loops for headings within about
+-- 90 degrees of each other. Returns the trail.
+function M.trailSeed(trail, px, py, pfx, pfy, tx, ty, tfx, tfy, spacing)
+  local dist = math.sqrt((tx - px) ^ 2 + (ty - py) ^ 2)
+  local ax, ay = M.unit(pfx, pfy)
+  local bx, by = M.unit(tfx, tfy)
+  local steps = math.max(1, math.floor(dist / spacing + 0.5))
+  for k = 0, steps - 1 do
+    local u = k / steps
+    local h00, h10 = 2 * u ^ 3 - 3 * u ^ 2 + 1, u ^ 3 - 2 * u ^ 2 + u
+    local h01, h11 = -2 * u ^ 3 + 3 * u ^ 2, u ^ 3 - u ^ 2
+    local x = h00 * px + h10 * dist * ax + h01 * tx + h11 * dist * bx
+    local y = h00 * py + h10 * dist * ay + h01 * ty + h11 * dist * by
+    M.trailPush(trail, x, y, spacing * 0.5, math.huge)
+  end
+  return trail
+end
+
 -- Unit heading of segment i (points i -> i+1), or nil if it has no length.
 local function segmentDir(trail, i)
   local dx, dy = trail.x[i + 1] - trail.x[i], trail.y[i + 1] - trail.y[i]
@@ -504,7 +539,7 @@ end
 --   y          signed offset, + = left of the trail
 --   fx, fy     trail heading at the projection
 --   curvature  1/m, + = turning left, averaged over `span` segments on each side
-function M.trailProject(trail, px, py, span)
+function M.trailProject(trail, px, py, span, fromArc, toArc)
   local n = trail.n
   if n < 2 then
     return nil
@@ -512,7 +547,8 @@ function M.trailProject(trail, px, py, span)
   local best, bestD2, bestT
   for i = 1, n - 1 do
     local fx, fy, len = segmentDir(trail, i)
-    if fx then
+    local inWindow = (fromArc == nil or trail.arc[i + 1] >= fromArc) and (toArc == nil or trail.arc[i] <= toArc)
+    if fx and inWindow then
       local t = (px - trail.x[i]) * fx + (py - trail.y[i]) * fy
       local tc = M.clamp(t, 0, len)
       if (i == 1 and t < 0) or (i == n - 1 and t > len) then
@@ -530,7 +566,8 @@ function M.trailProject(trail, px, py, span)
   end
   local fx, fy = segmentDir(trail, best)
   local y = fx * (py - trail.y[best]) - fy * (px - trail.x[best])
-  local s = trail.arc[best] + bestT - trail.arc[n]
+  local arcAbs = trail.arc[best] + bestT
+  local s = arcAbs - trail.arc[n]
   -- Curvature: heading change across the neighbouring segments over their arc length.
   local lo, hi = math.max(1, best - span), math.min(n - 1, best + span)
   local curvature = 0
@@ -542,7 +579,27 @@ function M.trailProject(trail, px, py, span)
       curvature = M.wrapAngle(M.heading(hx, hy) - M.heading(lx, ly)) / arcSpan
     end
   end
-  return { s = s, y = y, fx = fx, fy = fy, curvature = curvature }
+  return { s = s, y = y, fx = fx, fy = fy, curvature = curvature, arc = arcAbs, segment = best }
+end
+
+--- Largest |curvature| (1/m) of the trail from absolute arc `fromArc` to `fromArc + distance`.
+function M.trailMaxCurvature(trail, fromArc, distance, span)
+  local worst = 0
+  for i = 2, trail.n - 2 do
+    if trail.arc[i] > fromArc + distance then
+      break
+    end
+    if trail.arc[i + 1] >= fromArc then
+      local lo, hi = math.max(1, i - span), math.min(trail.n - 1, i + span)
+      local lx, ly = segmentDir(trail, lo)
+      local hx, hy = segmentDir(trail, hi)
+      local arcSpan = (trail.arc[hi] + trail.arc[hi + 1]) / 2 - (trail.arc[lo] + trail.arc[lo + 1]) / 2
+      if lx and hx and arcSpan > 1e-3 then
+        worst = math.max(worst, math.abs(M.wrapAngle(M.heading(hx, hy) - M.heading(lx, ly)) / arcSpan))
+      end
+    end
+  end
+  return worst
 end
 
 ---------------------------------------------------------------------------
@@ -657,7 +714,7 @@ function M.new(overrides)
     probe = { state = cfg.steerProbe and M.PROBE.pending or M.PROBE.skipped, t = 0, attempts = 0,
       sumPlus = 0, nPlus = 0, sumMinus = 0, nMinus = 0 },
     stopHeading = nil,            -- world heading held while braking (latched on entry)
-    staleTime = 0, overspeedTime = 0, lateralTime = 0,
+    staleTime = 0, overspeedTime = 0, lateralTime = 0, stuckTime = 0,
     aborted = false, abortReason = nil,
     releasing = false,            -- release(): stop, then go idle with the parking brake on
     parked = false,               -- stopped and holding the parking brake
@@ -735,10 +792,10 @@ function M.setMode(ctl, cmd)
     ctl.sDes, ctl.yDes = nil, nil
   end
   if norm.mode == "follow" and not wasFollow then
-    ctl.trail = M.newTrail()
+    ctl.trail, ctl.trailArc = M.newTrail(), nil
   end
   ctl.aborted, ctl.abortReason, ctl.abortDetail = false, nil, nil
-  ctl.staleTime, ctl.overspeedTime, ctl.lateralTime = 0, 0, 0
+  ctl.staleTime, ctl.overspeedTime, ctl.lateralTime, ctl.stuckTime = 0, 0, 0, 0
   ctl.releasing, ctl.parked = false, false
   ctl.stopHeading = nil
   if not spec.drives then
@@ -773,9 +830,10 @@ end
 --- The car jumped (teleport, vehicle reset): forget everything tied to its old position.
 function M.onTeleport(ctl)
   ctl.sDes, ctl.yDes = nil, nil
+  ctl.trail, ctl.trailArc = M.newTrail(), nil -- restarts at the new position on the next step
   ctl.stopHeading = nil
   ctl.relCmd = 0
-  ctl.lateralTime, ctl.overspeedTime = 0, 0
+  ctl.lateralTime, ctl.overspeedTime, ctl.stuckTime = 0, 0, 0
   resetLoops(ctl)
 end
 
@@ -806,14 +864,24 @@ end
 -- kept for the steering feed-forward. nil until the trail has a usable segment (the first
 -- step of a follow uses the target frame, which agrees with the trail on a straight start).
 local function trailView(ctl, t, p, speed)
-  local proj = M.trailProject(ctl.trail, p.x, p.y, ctl.cfg.trailCurvatureSpan)
+  local cfg, hint = ctl.cfg, ctl.trailArc
+  local proj = M.trailProject(ctl.trail, p.x, p.y, cfg.trailCurvatureSpan,
+    hint and hint - cfg.trailWindowBack, hint and hint + cfg.trailWindowAhead)
+  if not proj and hint then
+    proj = M.trailProject(ctl.trail, p.x, p.y, cfg.trailCurvatureSpan) -- window emptied by trimming
+  end
   if not proj then
     return nil
   end
+  ctl.trailArc = proj.arc
+  -- From one car length back: the rear of the car is still in a curve the front has left.
+  local back = ctl.own.length
+  local maxK = M.trailMaxCurvature(ctl.trail, proj.arc - back, cfg.trailLookahead + back, cfg.trailCurvatureSpan)
   local tfx, tfy = M.unit(t.fx, t.fy)
   return {
     s = proj.s, y = proj.y, length = t.length, width = t.width,
     yawRate = proj.curvature * speed, curvature = proj.curvature, trail = true,
+    curveSpeed = maxK > 1e-4 and math.sqrt(cfg.curveLatAccel / maxK) or nil,
     relHeading = M.wrapAngle(M.heading(p.fx, p.fy) - M.heading(proj.fx, proj.fy)),
     targetAlong = t.vx * tfx + t.vy * tfy,
     policeAlong = p.vx * proj.fx + p.vy * proj.fy,
@@ -879,9 +947,17 @@ local function pedalsOut(ctl, out, speed)
   out.throttle, out.brake, out.parkingbrake = M.standstillPedals(cfg, speed, throttle, brake)
 end
 
-local function steerOut(ctl, out, leftGoal, dt)
+--- Steering limit (|leftCmd|) at a speed: wide at walking pace, the M0 value at road speed.
+function M.steerLimitAt(cfg, speed)
+  local lo, hi = cfg.steerLimitLowSpeed, cfg.steerLimitFullSpeed
+  local u = hi > lo and M.clamp(((speed or 0) - lo) / (hi - lo), 0, 1) or 1
+  return cfg.steerLimitLow + (cfg.steerLimit - cfg.steerLimitLow) * u
+end
+
+local function steerOut(ctl, out, leftGoal, dt, speed)
   local cfg = ctl.cfg
-  leftGoal = M.clamp(leftGoal, -cfg.steerLimit, cfg.steerLimit)
+  local limit = M.steerLimitAt(cfg, speed)
+  leftGoal = M.clamp(leftGoal, -limit, limit)
   ctl.leftCmd = M.slew(ctl.leftCmd, leftGoal, cfg.steerSlewRate, dt)
   out.leftCmd = ctl.leftCmd
   out.steer = ctl.leftCmd * ctl.inputForLeft
@@ -894,7 +970,7 @@ local function brakeStep(ctl, out, speed, heading, dt)
     ctl.stopHeading = heading
   end
   local wheel = M.headingHoldWheelAngle(cfg, ctl.stopHeading - heading, speed)
-  steerOut(ctl, out, speed < cfg.standstillSpeed and 0 or wheel / cfg.maxWheelAngle, dt)
+  steerOut(ctl, out, speed < cfg.standstillSpeed and 0 or wheel / cfg.maxWheelAngle, dt, speed)
   ctl.pedal = M.slew(ctl.pedal, -cfg.stopBrake, cfg.pedalSlewRate, dt)
   pedalsOut(ctl, out, speed)
   if speed < cfg.standstillSpeed and ctl.mode == "stop" then
@@ -981,6 +1057,21 @@ function M.update(ctl, inp, dt)
       end
       if ctl.mode == "follow" then
         local t = inp.target
+        if ctl.trail.n == 0 then
+          ctl.trailArc = nil
+          if fr.s < 0 or math.abs(fr.y) > TRAIL_SEED_SIDE_M then
+            -- Behind the target (or well off to its side): start the trail at the police car, so the first leg drives
+            -- straight to where the target is and the car starts on its own path (in game a
+            -- car placed behind a target that had since turned started 20 m off the trail).
+            M.trailSeed(ctl.trail, p.x, p.y, p.fx, p.fy, t.rearX, t.rearY, t.fx, t.fy, cfg.trailSpacing)
+          else
+            -- Alongside or ahead: start with a short leg along the target's heading; the
+            -- setpoints route the car back around the target onto the trail.
+            local hx, hy = M.unit(t.fx, t.fy)
+            M.trailPush(ctl.trail, t.rearX - hx * cfg.trailSpacing, t.rearY - hy * cfg.trailSpacing,
+              cfg.trailSpacing, cfg.trailLength)
+          end
+        end
         M.trailPush(ctl.trail, t.rearX, t.rearY, cfg.trailSpacing, cfg.trailLength)
         fr = trailView(ctl, t, p, speed) or fr
       end
@@ -1019,8 +1110,14 @@ function M.update(ctl, inp, dt)
   end
   ctl.relCmd = M.slew(ctl.relCmd, relGoal, cfg.relSpeedSlewRate, dt)
   local cap = math.min(ctl.cmd.speedCap or cfg.maxSpeed, cfg.maxSpeed)
+  if fr.curveSpeed then
+    cap = math.min(cap, fr.curveSpeed) -- slow down for the trail's curves ahead
+  end
   local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
   local speedErr = vCmd - fr.policeAlong
+  -- The speed along the target's heading (or trail) is below the true speed whenever the car
+  -- points across it, so a cap compared with it alone lets the car speed up in a curve.
+  speedErr = math.min(speedErr, cap - speed)
   if ctl.preload then
     M.pidPreload(ctl.speedPid, ctl.pedal, speedErr)
     ctl.preload = false
@@ -1029,6 +1126,19 @@ function M.update(ctl, inp, dt)
   ctl.pedal = M.slew(ctl.pedal, pedalGoal, cfg.pedalSlewRate, dt)
   pedalsOut(ctl, out, speed)
   out.speedCmd = vCmd
+
+  -- Safety: pushing against something (first in-game run: a car kept flooring it behind a
+  -- barrier). Stop and report; the GE side decides what to do with a stuck unit.
+  if vCmd >= cfg.stuckSpeedCmd and speed < cfg.stuckSpeed and ctl.pedal >= cfg.stuckThrottle then
+    ctl.stuckTime = ctl.stuckTime + dt
+    if ctl.stuckTime > cfg.stuckHold then
+      abort(ctl, "stuck", { err = 0, s = fr.s, y = fr.y, headingDeg = math.deg(fr.relHeading),
+        speed = speed, trail = fr.trail == true })
+      return finish(ctl, brakeStep(ctl, out, speed, heading, dt))
+    end
+  else
+    ctl.stuckTime = 0
+  end
 
   -- Steering sign probe: until it has run the wheel is held straight, then it wiggles
   -- once (+probe, -probe). The lateral setpoint follows the car meanwhile, so no error
@@ -1086,7 +1196,7 @@ function M.update(ctl, inp, dt)
     -- long as the target keeps its own.
     wheel = M.lateralWheelAngle(cfg, 0, fr.relHeading, speed, fr.yawRate)
   end
-  steerOut(ctl, out, wheel / cfg.maxWheelAngle, dt)
+  steerOut(ctl, out, wheel / cfg.maxWheelAngle, dt, speed)
   return finish(ctl, out)
 end
 

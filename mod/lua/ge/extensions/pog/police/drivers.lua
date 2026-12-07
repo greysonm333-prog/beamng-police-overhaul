@@ -237,7 +237,9 @@ function M.onTelemetry(vehId, t)
   unit.telemetry, unit.telemetryAt = t, now()
   if t.aborted and not wasAborted then
     local reason = tostring(t.abortReason or "vehicle")
-    if type(t.abortErr) == "number" then
+    if type(t.abortErr) == "number" and reason == "stuck" then
+      reason = string.format("stuck (at s %.1f y %.1f, %.1f m/s)", t.abortS or 0, t.abortY or 0, t.abortSpeed or 0)
+    elseif type(t.abortErr) == "number" then
       reason = string.format("%s (error %.1f m at s %.1f y %.1f, heading %.0f deg, %.1f m/s, %s)", reason,
         t.abortErr, t.abortS or 0, t.abortY or 0, t.abortHeadingDeg or 0, t.abortSpeed or 0,
         t.abortTrail and "trail" or "target frame")
