@@ -23,6 +23,10 @@
   level ready, so the pool parked next to the player); spike log lines mirror live to beamng.log (a crash lost
   them); Dragy history write moved out of the sample task (22 ms frame), sample budget 1 ms.
 
+- **Perf spike passed in game (2026-12-07, Borderless):** baseline 13.9 ms/frame, about 0.57 ms per active police
+  car (r2 0.60, noisy), 8 cars measured, recommended unit cap 6 for a 4 ms budget. Pool placement error <0.1 mm
+  over 9 placements (M0: 58-126 m). Driver follow mode drives straight into barriers (no obstacle handling yet).
+
 ## Next
 - Greyson runs `docs/m1/RUN_SHEET.md`; read results from his user folder; set the unit cap from the perf result.
 - M2: police brains (state machine), chases, simulated radio.
