@@ -267,6 +267,65 @@ function M.status()
   }
 end
 
+M.STATUS_FILE = "settings/pog/status.json"
+
+-- JSON-safe copy: string keys, finite numbers, no functions/userdata/cycles.
+local function jsonSafe(value, depth, seen)
+  local t = type(value)
+  if t == "number" then
+    if value ~= value or value == math.huge or value == -math.huge then
+      return tostring(value)
+    end
+    return value
+  elseif t == "string" or t == "boolean" then
+    return value
+  elseif t ~= "table" then
+    return nil
+  end
+  seen = seen or {}
+  if seen[value] or (depth or 0) > 10 then
+    return "<cut>"
+  end
+  seen[value] = true
+  local isArray, n = true, 0
+  for k in pairs(value) do
+    n = n + 1
+    if type(k) ~= "number" or k ~= math.floor(k) or k < 1 then
+      isArray = false
+    end
+  end
+  isArray = isArray and n == #value
+  local out = {}
+  for k, v in pairs(value) do
+    local safe = jsonSafe(v, (depth or 0) + 1, seen)
+    if isArray then
+      out[k] = safe
+    else
+      out[tostring(k)] = safe
+    end
+  end
+  seen[value] = nil
+  return out
+end
+M._jsonSafe = jsonSafe
+
+-- Write status, engine capabilities and recent log lines to settings/pog/status.json,
+-- so a run can be checked from the user folder without copying console output.
+-- Console: pog_core_main.dumpStatus()
+function M.dumpStatus(path)
+  local report = M.status()
+  report.capabilities = adapter().capabilities()
+  report.gameVersion = adapter().gameVersion()
+  report.recentLog = log().recent()
+  report.schedulerTasks = scheduler().stats()
+  report.events = events().stats()
+  local ok, err = adapter().writeJson(path or M.STATUS_FILE, jsonSafe(report))
+  if ok then
+    log().info("main", "status written to %s", path or M.STATUS_FILE)
+  end
+  return ok, err
+end
+
 -- BeamNG hooks -----------------------------------------------------------------------------------
 
 -- Load and start subsystems. Runs on the first frame after this extension loads,
