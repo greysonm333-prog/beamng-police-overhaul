@@ -194,13 +194,15 @@ end
 function M.stats()
   local out = {}
   for _, task in ipairs(tasks) do
-    out[#out + 1] = {
-      name = task.name, owner = task.owner, kind = task.kind,
-      hz = task.kind == "every" and task.interval > 0 and 1 / task.interval or nil,
-      calls = task.calls, totalMs = task.totalMs, maxMs = task.maxMs,
-      avgMs = task.calls > 0 and task.totalMs / task.calls or 0,
+    if not task.cancelled then
+        out[#out + 1] = {
+        name = task.name, owner = task.owner, kind = task.kind,
+        hz = task.kind == "every" and task.interval > 0 and 1 / task.interval or nil,
+        calls = task.calls, totalMs = task.totalMs, maxMs = task.maxMs,
+        avgMs = task.calls > 0 and task.totalMs / task.calls or 0,
       overBudget = task.overBudget, errors = task.errors, budgetMs = task.budgetMs,
-    }
+      }
+    end
   end
   table.sort(out, function(a, b) return a.totalMs > b.totalMs end)
   return out
