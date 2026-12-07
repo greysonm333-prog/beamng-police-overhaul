@@ -6,7 +6,8 @@
 -- toBeNear(expected, tolerance), toContain(substring or element), toThrow().
 -- Exits with status 1 if any test fails.
 
-package.path = "./tests/support/?.lua;" .. package.path
+-- mod/lua/common is on package.path in both game VMs (shared pure modules: require("pog/...")).
+package.path = "./tests/support/?.lua;./mod/lua/common/?.lua;" .. package.path
 
 local results = { passed = 0, failed = 0, failures = {} }
 local stack = {}       -- describe names

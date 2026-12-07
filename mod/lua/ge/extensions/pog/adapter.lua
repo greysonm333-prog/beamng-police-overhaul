@@ -760,6 +760,192 @@ function M.liveBox(id)
   return { center = { x = cx, y = cy, z = cz }, length = 2 * e[3], width = 2 * e[2], height = 2 * e[1] }
 end
 
+-- Weapons (bullet system) -----------------------------------------------------------------------
+
+-- Like callGlobal, but engine bindings may be callable userdata/tables (the ColorF lesson
+-- from the first in-game M1 run), so anything non-nil is tried with pcall.
+local function callAny(path, ...)
+  local fn = global(path)
+  if fn == nil then
+    return false, "missing " .. path
+  end
+  local results = { pcall(fn, ...) }
+  if not results[1] then
+    return false, tostring(results[2])
+  end
+  return true, results[2], results[3], results[4]
+end
+
+--- Oriented bounding box of an object: { center, axes = {unit x3}, half = {h1, h2, h3} }.
+-- be:getObjectOOBBCenterXYZ(id) and be:getObjectOOBBHalfAxisXYZ(id, 0..2) (half-axis vectors).
+-- [unverified in game; signature from freeroam/crashCamMode.lua (0.40.6)]
+function M.objectBox(id)
+  local be = global("be")
+  local okC, cx, cy, cz = method(be, "getObjectOOBBCenterXYZ", id)
+  if not okC or type(cx) ~= "number" or type(cy) ~= "number" or type(cz) ~= "number" then
+    return nil, "getObjectOOBBCenterXYZ: " .. tostring(cx)
+  end
+  local box = { center = { x = cx, y = cy, z = cz }, axes = {}, half = {} }
+  for i = 0, 2 do
+    local ok, x, y, z = method(be, "getObjectOOBBHalfAxisXYZ", id, i)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then
+      return nil, "getObjectOOBBHalfAxisXYZ: " .. tostring(x)
+    end
+    local l = math.sqrt(x * x + y * y + z * z)
+    if l < 1e-6 then
+      return nil, "degenerate box"
+    end
+    box.axes[i + 1] = { x = x / l, y = y / l, z = z / l }
+    box.half[i + 1] = l
+  end
+  return box
+end
+
+--- Static world hit with its surface normal, between two points: global castRay(origin,
+-- target, includeTerrain, renderGeometry) from ge_utils.lua -> { pt, norm }. Returns
+-- { pos, normal, dist } or nil. Slower than castRayStatic: only used to refine a known hit.
+-- [unverified in game; signature verified in ge_utils.lua (0.40.6)]
+function M.castRaySurface(from, to, includeTerrain)
+  local ok, res = callAny("castRay", vec3(from), vec3(to), includeTerrain ~= false, false)
+  if not ok or type(res) ~= "table" or res.pt == nil then
+    return nil
+  end
+  local pos, normal = xyz(res.pt), xyz(res.norm)
+  if not pos then
+    return nil
+  end
+  local dx, dy, dz = pos.x - from.x, pos.y - from.y, pos.z - from.z
+  return { pos = pos, normal = normal, dist = math.sqrt(dx * dx + dy * dy + dz * dz) }
+end
+
+--- World positions of some nodes of a car, read from GE: veh:getNodeAbsPosition(cid).
+-- Returns a list matching cids (nil entries for failures) or nil if the car is gone.
+-- [unverified in game; method listed on BeamNGVehicle in the 0.40.5 atlas]
+function M.nodePositions(id, cids)
+  local veh = M.getVehicle(id)
+  if not veh then
+    return nil
+  end
+  local out = {}
+  for i, cid in ipairs(cids) do
+    local ok, p = method(veh, "getNodeAbsPosition", cid)
+    out[i] = ok and xyz(p) or nil
+  end
+  return out
+end
+
+--- Simulation time scale and whether physics runs (be:getSimulationTimeScale,
+-- be:getPhysicsRunning). Missing calls count as 1 and running. [unverified]
+function M.simTime()
+  local be = global("be")
+  local okS, scale = method(be, "getSimulationTimeScale")
+  local okR, running = method(be, "getPhysicsRunning")
+  scale = (okS and type(scale) == "number") and scale or 1
+  if okR and running == false then
+    return scale, false
+  end
+  return scale, true
+end
+
+--- Draw one decal for this frame only: Engine.Render.DynamicDecalMgr.addDecal(data) with
+-- { texture, position, normal, forwardVec, scale (vec3), color (ColorF), fadeStart, fadeEnd },
+-- the call editor/vizHelper.lua makes every frame. d = { texture, pos, normal, forward,
+-- size (m), rgba = {r,g,b,a}, fadeStart, fadeEnd }. [unverified in game; on cars: unknown]
+function M.drawDecal(d)
+  local fn = global("Engine.Render.DynamicDecalMgr.addDecal")
+  if fn == nil then
+    return false, "missing DynamicDecalMgr.addDecal"
+  end
+  local c = d.rgba or { 1, 1, 1, 1 }
+  local col = color({ c[1] or c.r or 1, c[2] or c.g or 1, c[3] or c.b or 1, c[4] or c.a or 1 }, "ColorF")
+  local data = {
+    texture = d.texture, position = vec3(d.pos), normal = vec3(d.normal), forwardVec = vec3(d.forward),
+    scale = vec3({ x = d.size, y = d.size, z = d.depth or d.size }), color = col,
+    fadeStart = d.fadeStart or 60, fadeEnd = d.fadeEnd or 80,
+  }
+  local ok, err = pcall(fn, data)
+  if not ok then
+    drawFailures.decal = (drawFailures.decal or 0) + 1
+    return false, tostring(err)
+  end
+  return true
+end
+
+-- Particle emitters live in the adapter so systems only see handles.
+local emitters, nextEmitter = {}, 0
+
+--- One-shot particle emitter at pos: createObject("ParticleEmitterNode") with field
+-- emitter = name ("BNGP_<n>") and dataBlock, registered and added to MissionGroup (the
+-- pattern of flowgraph/nodes/scene/particleEmitter.lua). Returns a handle or nil, err.
+-- [unverified in game]
+function M.spawnEmitter(emitterName, pos, dataBlock)
+  local okC, object = callAny("createObject", "ParticleEmitterNode")
+  if not okC or object == nil then
+    return nil, "createObject: " .. tostring(object)
+  end
+  nextEmitter = nextEmitter + 1
+  local ok, err = pcall(function()
+    object:setPosition(vec3(pos))
+    object:setField("rotation", 0, "1 0 0 0")
+    object:setField("emitter", 0, emitterName)
+    object:setField("dataBlock", 0, dataBlock or "lightExampleEmitterNodeData1")
+    object.canSave = false
+    object:registerObject("pog_fx_" .. nextEmitter)
+    local tree = global("scenetree")
+    local group = tree and tree.MissionGroup
+    if group then
+      group:addObject(object.obj or object)
+    end
+  end)
+  if not ok then
+    pcall(function() object:delete() end)
+    return nil, tostring(err)
+  end
+  emitters[nextEmitter] = object
+  return nextEmitter
+end
+
+function M.deleteEmitter(handle)
+  local object = emitters[handle]
+  emitters[handle] = nil
+  if object == nil then
+    return false
+  end
+  return (pcall(function() object:delete() end))
+end
+
+function M.emitterCount()
+  local n = 0
+  for _ in pairs(emitters) do n = n + 1 end
+  return n
+end
+
+--- What is under the mouse: global cameraMouseRayCast() -> { pos, normal, objectId, distance }
+-- or nil. [unverified in game; fields verified in editor/vizHelper.lua]
+function M.mouseHit()
+  local ok, hit = callAny("cameraMouseRayCast")
+  if not ok or type(hit) ~= "table" or hit.pos == nil then
+    return nil
+  end
+  local objectId
+  if hit.object then
+    local okId, idv = method(hit.object, "getId")
+    objectId = okId and idv or nil
+  end
+  return { pos = xyz(hit.pos), normal = xyz(hit.normal), objectId = objectId, distance = hit.distance }
+end
+
+--- Run a chunk in a car's VM, loading a vehicle extension first if it is not there yet.
+function M.callVehicleExtensionEnsure(id, extension, fn, ...)
+  local args = {}
+  for i = 1, select("#", ...) do
+    args[i] = M.literal((select(i, ...)))
+  end
+  local chunk = string.format("if not %s then extensions.load(%q) end if %s then %s.%s(%s) end",
+    extension, extension, extension, extension, fn, table.concat(args, ","))
+  return M.queueLua(id, chunk)
+end
+
 -- Capability report ------------------------------------------------------------------------------
 
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
@@ -772,6 +958,9 @@ M.CAPABILITIES = {
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
   "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
   "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
+  -- bullet system
+  "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "createObject",
+  "cameraMouseRayCast", "be.getSimulationTimeScale", "be.getPhysicsRunning",
 }
 
 function M.capabilities()

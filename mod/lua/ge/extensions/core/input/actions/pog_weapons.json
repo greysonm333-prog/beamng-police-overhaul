@@ -1,0 +1,7 @@
+{
+"pog_weapons_fire"        :{"cat":"gameplay", "order": 900, "ctx": "tlua", "onDown":"if pog_weapons_main then pog_weapons_main.triggerDown('camera') end", "onUp":"if pog_weapons_main then pog_weapons_main.triggerUp() end", "title": "POG: fire test weapon (camera)", "desc": "Fires the selected test weapon along the camera view; hold for automatic weapons." },
+"pog_weapons_fire_mouse"  :{"cat":"gameplay", "order": 901, "ctx": "tlua", "onDown":"if pog_weapons_main then pog_weapons_main.triggerDown('mouse') end", "onUp":"if pog_weapons_main then pog_weapons_main.triggerUp() end", "title": "POG: fire test weapon (at mouse)", "desc": "Fires from the camera at whatever is under the mouse cursor." },
+"pog_weapons_cycle"       :{"cat":"gameplay", "order": 902, "ctx": "tlua", "onDown":"if pog_weapons_main then pog_weapons_main.uiAction('cycleWeapon') end", "title": "POG: next test weapon", "desc": "Cycles pistol, .40, rifle, shotgun, slug, marksman, .50 test." },
+"pog_weapons_debug"       :{"cat":"gameplay", "order": 903, "ctx": "tlua", "onDown":"if pog_weapons_main then pog_weapons_main.uiAction('toggleDebug') end", "title": "POG: bullet debug view", "desc": "Toggles trajectories and hit labels." },
+"pog_weapons_clear"       :{"cat":"gameplay", "order": 904, "ctx": "tlua", "onDown":"if pog_weapons_main then pog_weapons_main.uiAction('clearHoles') end", "title": "POG: clear bullet holes", "desc": "Removes all bullet hole decals and debug trails." }
+}

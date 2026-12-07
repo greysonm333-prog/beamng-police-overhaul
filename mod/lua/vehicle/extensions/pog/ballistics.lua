@@ -1,0 +1,373 @@
+-- pog_ballistics: vehicle-side glue of the bullet system (vehicle VM, any car that gets hit).
+--
+-- Loaded on demand by the GE subsystem pog_weapons_main the first time a round enters this
+-- car's bounding box, in the same queued chunk as the first hit:
+--   if not pog_ballistics then extensions.load("pog_ballistics") end
+--   if pog_ballistics then pog_ballistics.hit({...}) end
+-- Calls from GE:
+--   pog_ballistics.hit(req)       trace one round through this car, apply damage, reply
+--   pog_ballistics.repair()       forget leaks and windshield hit counts (after a reset)
+--   pog_ballistics.describe()     send the hit model summary to GE (debug panel)
+-- Reply: pog_weapons_main.onVehicleResult(result) through obj:queueGameEngineLua.
+--
+-- The geometry and damage choices are pure (pog/vehicle_hits, unit-tested). This file reads
+-- node positions, applies the effects with vanilla functions, and runs slow tyre leaks.
+--
+-- Engine / vanilla calls (docs/weapons.md has the full list):
+--   [verified in code]  obj:getPosition, obj:getNodePosition (relative to obj position;
+--                       beamstate/fire use it), obj:breakBeam (engine then calls the global
+--                       onBeamBroke: beamstate, wheels, powertrain, energyStorage),
+--                       global onBeamDeformed(id, ratio) (main.lua), beamstate.breakBreakGroup,
+--                       beamstate.deflateTire, beamstate.isTriangleBroken, beamstate.addDamage,
+--                       obj:getGroupPressure / obj:setGroupPressure, powertrain.getDevice /
+--                       getDevicesByType, device:applyDeformGroupDamage(amount, type),
+--                       device.engineBlockNodes, energyStorage.getStorages,
+--                       obj:applyForceVectorTime(cid, force, dt), sounds.playSoundOnceAtNode,
+--                       obj:addParticleByNodesRelative, obj:queueGameEngineLua
+--   [unverified]        that all of these behave as read when called from an extension
+--                       (none was exercised in game yet); semantics of applyForceVectorTime's
+--                       third argument (assumed: duration in s)
+-- Every call is guarded; failures are counted and reported to GE, never raised.
+
+-- luacheck: read globals beamstate powertrain energyStorage sounds
+
+local M = {}
+
+local ATMOSPHERE = 101325          -- Pa
+local PSI = 6894.757               -- Pa
+local FLAT_GAUGE = 0.1 * PSI       -- Pa; what vanilla deflateTire leaves in a flat tyre
+local FLAT_THRESHOLD = 3 * PSI     -- Pa; a leaking tyre below this gauge pressure counts as flat
+local LEAK_TAU_9MM = 25            -- s; pressure time constant for one 9 mm hole (realistic slow leak)
+local REFERENCE_DIAMETER = 0.009   -- m
+local ENGINE_MAIN_DAMAGE_PER_J = 1 / 100000   -- vanilla "main" engine damage per joule absorbed
+local ENGINE_MAIN_DAMAGE_MAX = 0.004          -- per hit (0.01 is the vanilla full scale)
+local ENGINE_OIL_DAMAGE_PER_J = 1 / 200000    -- oil pan leak damage per joule (x10 = kg/s leak)
+local ENGINE_OIL_DAMAGE_MAX = 0.005
+local SOUND_VOLUME = 0.8
+local GLASS_PARTICLES = 6
+local SPARK_PARTICLES = 4
+
+local B, D, H = nil, nil, nil
+local loadError = nil
+
+local model = nil
+local modelMs = 0
+local windshieldHits = {}
+local leaks = {}                   -- wheelId -> { pg, tau, holes, name }
+local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, effects = {} }
+
+local function requireAll()
+  if H then return true end
+  local ok, err = pcall(function()
+    B = require("pog/ballistics")
+    D = require("pog/ballistics_data")
+    H = require("pog/vehicle_hits")
+  end)
+  if not ok then
+    loadError = tostring(err)
+    return false
+  end
+  return true
+end
+
+local function clock()
+  return os.clock()
+end
+
+local function fail(what, err)
+  stats.errors = stats.errors + 1
+  stats.lastError = what .. ": " .. tostring(err)
+end
+
+local function guard(what, fn, ...)
+  local ok, res = pcall(fn, ...)
+  if not ok then
+    fail(what, res)
+    return nil
+  end
+  return res
+end
+
+local function sendGE(chunk)
+  guard("queueGameEngineLua", function() obj:queueGameEngineLua(chunk) end)
+end
+
+-- Model ----------------------------------------------------------------------------------------------
+
+local function source()
+  local engines, storages = {}, {}
+  if powertrain and powertrain.getDevicesByType then
+    local devs = guard("getDevicesByType", powertrain.getDevicesByType, "combustionEngine") or {}
+    for _, dev in pairs(devs) do
+      if type(dev) == "table" and type(dev.engineBlockNodes) == "table" and #dev.engineBlockNodes > 0 then
+        engines[#engines + 1] = { name = dev.name, blockNodes = dev.engineBlockNodes }
+      end
+    end
+  end
+  if energyStorage and energyStorage.getStorages then
+    local all = guard("getStorages", energyStorage.getStorages) or {}
+    for name, s in pairs(all) do
+      if type(s) == "table" and s.type == "fuelTank" and s.breakTriggerBeam then
+        storages[#storages + 1] = { name = name, triggerBeams = s.breakTriggerBeam }
+      end
+    end
+  end
+  return { nodes = v.data.nodes, beams = v.data.beams, triangles = v.data.triangles, wheels = v.data.wheels,
+    engines = engines, storages = storages }
+end
+
+local function ensureModel()
+  if model then return model end
+  if not requireAll() then return nil end
+  local t0 = clock()
+  model = guard("build", H.build, source())
+  modelMs = (clock() - t0) * 1000
+  return model
+end
+
+local base = { x = 0, y = 0, z = 0 }
+local function posOf(cid)
+  local p = obj:getNodePosition(cid)
+  if not p then return nil end
+  return { x = base.x + p.x, y = base.y + p.y, z = base.z + p.z }
+end
+
+local function refreshBase()
+  local p = obj:getPosition()
+  base = { x = p.x, y = p.y, z = p.z }
+  return base
+end
+
+-- Effects --------------------------------------------------------------------------------------------
+
+local function count(kind)
+  stats.effects[kind] = (stats.effects[kind] or 0) + 1
+end
+
+local function pressureGroupOf(wheelId)
+  local w = v.data.wheels and v.data.wheels[wheelId]
+  if not w or not w.pressureGroup or not v.data.pressureGroups then return nil end
+  return v.data.pressureGroups[w.pressureGroup], w.name
+end
+
+local function puncture(e, settings)
+  local pg, name = pressureGroupOf(e.wheelId)
+  if settings.tireLeak == "instant" or pg == nil then
+    guard("deflateTire", beamstate.deflateTire, e.wheelId)
+    return
+  end
+  local holeArea = ((e.diameter or REFERENCE_DIAMETER) / REFERENCE_DIAMETER) ^ 2
+  local leak = leaks[e.wheelId] or { pg = pg, holes = 0, name = name }
+  leak.holes = leak.holes + holeArea
+  leak.tau = LEAK_TAU_9MM / leak.holes * (settings.tireLeakTauScale or 1)
+  leaks[e.wheelId] = leak
+end
+
+local function dent(e)
+  local w = e.weights
+  for i, cid in ipairs(e.nodes) do
+    local share = w[i] or 0
+    if share > 0 then
+      local k = share / e.duration
+      local f = vec3(e.impulse.x * k, e.impulse.y * k, e.impulse.z * k)
+      guard("applyForceVectorTime", function() obj:applyForceVectorTime(cid, f, e.duration) end)
+    end
+  end
+end
+
+local function engineDamage(e)
+  local dev = powertrain and powertrain.getDevice and guard("getDevice", powertrain.getDevice, e.device)
+  if not dev or not dev.applyDeformGroupDamage then return end
+  local j = e.joules or 0
+  guard("engine main damage", function()
+    dev:applyDeformGroupDamage(math.min(ENGINE_MAIN_DAMAGE_MAX, j * ENGINE_MAIN_DAMAGE_PER_J), "main")
+  end)
+  guard("engine oil damage", function()
+    dev:applyDeformGroupDamage(math.min(ENGINE_OIL_DAMAGE_MAX, j * ENGINE_OIL_DAMAGE_PER_J), "oilPan")
+  end)
+end
+
+local function apply(e, settings)
+  count(e.type)
+  if e.type == "puncture" then
+    puncture(e, settings)
+  elseif e.type == "breakGroup" then
+    guard("breakBreakGroup", beamstate.breakBreakGroup, e.group)
+  elseif e.type == "breakBeam" then
+    guard("breakBeam", function() obj:breakBeam(e.beamCid) end)
+  elseif e.type == "deformBeam" then
+    local fn = rawget(_G, "onBeamDeformed")
+    if fn then guard("onBeamDeformed", fn, e.beamCid, 1) end
+  elseif e.type == "engineDamage" then
+    engineDamage(e)
+  elseif e.type == "dent" then
+    dent(e)
+  end
+end
+
+local function feedback(res)
+  -- sound + particles at the first crossing (vanilla effects; cheap, one per hit)
+  local c = res.crossings[1]
+  local hole = res.holes[1]
+  local nodes = hole and hole.nodes
+  if not c then return end
+  local kind = c.kind
+  if nodes then
+    local snd = (kind == "plastic" or kind == "light") and D.SOUNDS.plastic or D.SOUNDS.metal
+    if sounds and sounds.playSoundOnceAtNode then
+      guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME, 1.4)
+    end
+    if kind == "steel" then
+      guard("particles", function()
+        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.sparks, 0, SPARK_PARTICLES)
+      end)
+    elseif kind == "windshield" then
+      guard("particles", function()
+        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.glass1, 0, GLASS_PARTICLES)
+      end)
+    elseif kind == "plastic" then
+      guard("particles", function()
+        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.plastic, 0, 1)
+      end)
+    end
+  end
+end
+
+-- GE calls --------------------------------------------------------------------------------------------
+
+--- Trace one round through this car.
+-- req = { id, origin, dir, length, mass, diameter, speed, vehPos (GE-time car position, for
+--         latency compensation), seed, settings = { dentScale, thicknessScale, tireLeak,
+--         tireLeakTauScale, windshieldHitsToBreak, maxCrossings, applyDamage } }
+function M.hit(req)
+  local t0 = clock()
+  local reply = { id = req.id, vehId = obj:getID(), ok = false }
+  if not ensureModel() then
+    reply.error = loadError or stats.lastError or "no model"
+    sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleResult(%s) end",
+      B and B.encode(reply) or string.format("{id=%d,ok=false,error=%q}", req.id or 0, reply.error)))
+    return
+  end
+  local settings = req.settings or {}
+  local p = refreshBase()
+  local origin = req.origin
+  if req.vehPos then
+    -- the car moved between GE's test and now: shift the ray with it
+    origin = { x = origin.x + p.x - req.vehPos.x, y = origin.y + p.y - req.vehPos.y,
+      z = origin.z + p.z - req.vehPos.z }
+  end
+  local opts = {
+    rand = B.rng(req.seed or 1), thicknessScale = settings.thicknessScale, dentScale = settings.dentScale,
+    windshieldHits = windshieldHits, windshieldHitsToBreak = settings.windshieldHitsToBreak,
+    maxCrossings = settings.maxCrossings,
+    isTriBroken = beamstate and beamstate.isTriangleBroken and function(cid)
+      local ok, broken = pcall(beamstate.isTriangleBroken, cid)
+      return ok and broken
+    end or nil,
+  }
+  local res = guard("trace", H.trace, model, posOf, { origin = origin, dir = req.dir, length = req.length },
+    { mass = req.mass, diameter = req.diameter }, req.speed, opts)
+  if res then
+    if settings.applyDamage ~= false then
+      for _, e in ipairs(res.effects) do apply(e, settings) end
+      local absorbed = 0
+      for _, c in ipairs(res.crossings) do absorbed = absorbed + (c.absorbed or 0) end
+      if beamstate and beamstate.addDamage and absorbed > 0 then guard("addDamage", beamstate.addDamage, absorbed) end
+      feedback(res)
+    end
+    reply.ok = true
+    reply.stopped = res.stopped
+    reply.exit = res.exit
+    reply.tested = res.tested
+    reply.candidates = res.candidates
+    reply.shift = { x = origin.x - req.origin.x, y = origin.y - req.origin.y, z = origin.z - req.origin.z }
+    reply.crossings = {}
+    for i, c in ipairs(res.crossings) do
+      reply.crossings[i] = { pos = c.pos, normal = c.normal, kind = c.kind, result = c.result,
+        speedIn = c.speedIn, speedOut = c.speedOut, absorbed = c.absorbed, grazing = c.grazing, group = c.group }
+    end
+    reply.holes = {}
+    for i, h in ipairs(res.holes) do
+      reply.holes[i] = { kind = h.kind, nodes = h.nodes, bary = h.bary, normal = h.normal, pos = h.pos,
+        exit = h.exit, normalSign = h.normalSign }
+    end
+    reply.effects = {}
+    for i, e in ipairs(res.effects) do
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
+    end
+    -- positions relative to the car so GE can place them on the car as it is when the reply lands
+    reply.carPos = p
+  else
+    reply.error = stats.lastError
+  end
+  local ms = (clock() - t0) * 1000
+  stats.hits = stats.hits + 1
+  stats.lastMs = ms
+  if ms > stats.maxMs then stats.maxMs = ms end
+  reply.ms = ms
+  reply.modelMs = modelMs
+  reply.errors = stats.errors
+  reply.lastError = stats.lastError
+  sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleResult(%s) end", B.encode(reply)))
+end
+
+function M.repair()
+  windshieldHits = {}
+  leaks = {}
+  model = nil
+end
+
+--- Send the hit model summary and stats to GE (debug panel).
+function M.describe()
+  local info = { vehId = obj:getID(), loadError = loadError }
+  if ensureModel() then
+    info.tris = #model.tris
+    info.counts = model.counts
+    info.components = {}
+    for i, c in ipairs(model.components) do
+      info.components[i] = { kind = c.kind, group = c.group, device = c.device, storage = c.storage, nodes = #c.nodes }
+    end
+    info.groups = model.groups
+    info.modelMs = modelMs
+  end
+  info.stats = stats
+  local l = {}
+  for wid, leak in pairs(leaks) do l[#l + 1] = { wheelId = wid, name = leak.name, tau = leak.tau } end
+  info.leaks = l
+  sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleInfo(%s) end", B and B.encode(info)
+    or "{}"))
+end
+
+-- Vehicle hooks --------------------------------------------------------------------------------------
+
+function M.updateGFX(dt)
+  if next(leaks) == nil or dt <= 0 then return end
+  for wid, leak in pairs(leaks) do
+    local p = guard("getGroupPressure", function() return obj:getGroupPressure(leak.pg) end)
+    if p then
+      local gauge = p - ATMOSPHERE
+      if gauge <= FLAT_THRESHOLD then
+        guard("setGroupPressure", function() obj:setGroupPressure(leak.pg, ATMOSPHERE + FLAT_GAUGE) end)
+        local w = wheels and wheels.wheels and wheels.wheels[wid]
+        if w then w.isTireDeflated = true end
+        leaks[wid] = nil
+      else
+        local newGauge = gauge * math.exp(-dt / leak.tau)
+        guard("setGroupPressure", function() obj:setGroupPressure(leak.pg, ATMOSPHERE + newGauge) end)
+      end
+    else
+      leaks[wid] = nil
+    end
+  end
+end
+
+function M.onReset()
+  M.repair()
+  sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleReset(%d) end", obj:getID()))
+end
+
+function M.onExtensionLoaded()
+  requireAll()
+end
+
+return M

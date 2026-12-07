@@ -1,0 +1,65 @@
+local load = require("modfile")
+local H = load("lua/ge/extensions/pog/weapons/holes.lua")
+
+local function v(x, y, z) return { x = x, y = y, z = z } end
+local function hole(n) return { nodes = { n, n + 1, n + 2 }, bary = { 1 / 3, 1 / 3, 1 / 3 }, kind = "steel" } end
+
+describe("weapons holes", function()
+  it("caps holes per car and in the world, oldest out", function()
+    local s = H.new({ maxPerCar = 2, maxWorld = 3 })
+    for i = 1, 4 do s:addCar(7, hole(i)) end
+    expect(#s.cars[7]).toBe(2)
+    expect(s.cars[7][1].nodes[1]).toBe(3)
+    for i = 1, 5 do s:addWorld({ pos = v(i, 0, 0), normal = v(0, 0, 1), kind = "concrete" }) end
+    expect(#s.world).toBe(3)
+    expect(s.world[1].pos.x).toBe(3)
+    local c = s:counts()
+    expect(c.cars).toBe(1)
+    expect(c.carHoles).toBe(2)
+    expect(c.worldHoles).toBe(3)
+    expect(c.added).toBe(9)
+  end)
+
+  it("rejects malformed holes and shrinks to new limits", function()
+    local s = H.new()
+    expect(s:addCar(1, { nodes = { 1, 2 }, bary = {} })).toBe(false)
+    expect(s:addWorld({ pos = v(0, 0, 0) })).toBe(false)
+    for i = 1, 10 do s:addCar(1, hole(i)) end
+    s:setLimits(4, 0)
+    expect(#s.cars[1]).toBe(4)
+    s:clearCar(1)
+    expect(s.cars[1]).toBeNil()
+  end)
+
+  it("lists the unique nodes a car's holes need", function()
+    local s = H.new()
+    s:addCar(1, hole(1))
+    s:addCar(1, hole(2))
+    expect(s:carNodes(1)).toEqual({ 1, 2, 3, 4 })
+    expect(s:carNodes(99)).toEqual({})
+  end)
+
+  it("places a hole from barycentric weights and the triangle normal", function()
+    local h = { nodes = { 1, 2, 3 }, bary = { 0.5, 0.25, 0.25 }, normalSign = 1, roll = 0 }
+    local pos, n, f = H.place(h, v(0, 0, 0), v(1, 0, 0), v(0, 1, 0))
+    expect(pos.x).toBeNear(0.25, 1e-12)
+    expect(pos.y).toBeNear(0.25, 1e-12)
+    expect(n.z).toBeNear(1, 1e-12)
+    expect(math.abs(f.x * n.x + f.y * n.y + f.z * n.z) < 1e-9).toBeTruthy()
+    h.normalSign = -1
+    local _, n2 = H.place(h, v(0, 0, 0), v(1, 0, 0), v(0, 1, 0))
+    expect(n2.z).toBeNear(-1, 1e-12)
+    expect(H.place(h, v(0, 0, 0), v(0, 0, 0), v(0, 0, 0))).toBeNil()
+    expect(H.place(h, nil, v(0, 0, 0), v(0, 0, 0))).toBeNil()
+  end)
+
+  it("works out the normal sign and picks a look per surface", function()
+    expect(H.normalSign(v(0, 0, 0), v(1, 0, 0), v(0, 1, 0), v(0, 0, 1))).toBe(1)
+    expect(H.normalSign(v(0, 0, 0), v(1, 0, 0), v(0, 1, 0), v(0, 0, -1))).toBe(-1)
+    local tex, size = H.look("windshield", 0.009)
+    expect(tex).toContain("hole_glass")
+    expect(size >= 0.18).toBeTruthy()
+    local _, s2 = H.look("unknown", 0.009)
+    expect(s2).toBeNear(math.max(0.03, 0.009 * 4.5), 1e-12)
+  end)
+end)

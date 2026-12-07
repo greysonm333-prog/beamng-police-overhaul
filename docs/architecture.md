@@ -18,11 +18,15 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_police_vanilla            vanilla police off while the mod is on, restored after
     pog_police_pool               hidden pre-spawned police cars; materialize / dematerialize
     pog_police_drivers            GE side of the police driver (pose feed + commands)
+    pog_chase_main                patrol unit, perception, pursuit brain, radio (M2)
     pog_dragy_main                Dragy-style performance meter
+    pog_weapons_main              bullet system test bench (R&D, idle until something fires)
     pog_ui_panel                  control panel state and actions for the UI apps
     pog_debug_overlay             3D markers + stats panel, only when switched on
 vehicle VM: pog_driver            steering / throttle / brake controller in each police car
-UI apps (Vue): PogDragy, PogControl, PogDebug
+vehicle VM: pog_ballistics        traces rounds through a car and applies damage (loaded on first hit)
+lua/common/pog/                   pure modules shared by both VMs: require("pog/ballistics") etc.
+UI apps (Vue): PogDragy, PogControl, PogDebug, PogWeapons
 ```
 
 ## Rules
@@ -75,6 +79,8 @@ it is not started.
 | `chase.stateChanged` | `{from, to, why, callsign}` |
 | `chase.radio` | `{speaker, text, priority, t, duration}` |
 | `chase.outcome` | scorecard `{kind, reason, callsign, durationS, topSpeedMph, offenses, points, level, at}` |
+| `weapons.shot` | `{shotId, weapon, shooterId, pellets}` |
+| `weapons.hit` | `{kind = world\|vehicle, vehId, weapon, material, result, crossings, effects, ms}` |
 
 UI events from the chase (M2): `PogChase` (2 Hz state), `PogRadio` (each transmission), `PogChaseOutcome`.
 

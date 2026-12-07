@@ -20,6 +20,7 @@ local GLOBALS = {
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
+  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree",
 }
 
 local saved
@@ -95,6 +96,12 @@ function M.install(opts)
     function obj.applyClusterVelocityScaleAdd(_, _, scale, vx, vy, vz)
       veh.vel = v3(veh.vel.x * scale + vx, veh.vel.y * scale + vy, veh.vel.z * scale + vz)
     end
+    -- Bullet system: node positions come from veh.nodes[cid] (tests fill it).
+    veh.nodes = {}
+    function obj.getNodeAbsPosition(_, cid)
+      local p = veh.nodes[cid]
+      return p and v3(p.x, p.y, p.z) or nil
+    end
     function obj.queueLuaCommand(_, chunk)
       engine.lua[veh.id] = engine.lua[veh.id] or {}
       table.insert(engine.lua[veh.id], chunk)
@@ -167,6 +174,16 @@ function M.install(opts)
       if not v then return nil end
       return v.width / 2, v.length / 2, v.height / 2
     end,
+    -- half-axis vectors: 0 = right * width/2, 1 = forward * length/2, 2 = up * height/2
+    getObjectOOBBHalfAxisXYZ = function(_, id, i)
+      local v = engine.vehicles[id]
+      if not v then return nil end
+      if i == 0 then return v.dir.y * v.width / 2, -v.dir.x * v.width / 2, 0 end
+      if i == 1 then return v.dir.x * v.length / 2, v.dir.y * v.length / 2, 0 end
+      return 0, 0, v.height / 2
+    end,
+    getSimulationTimeScale = function() return engine.timeScale or 1 end,
+    getPhysicsRunning = function() return engine.physicsRunning ~= false end,
   }
   _G.getPlayerVehicle = function() local v = engine.vehicles[engine.playerId]; return v and v.obj end
   _G.getAllVehicles = function()
@@ -210,14 +227,22 @@ function M.install(opts)
       return best, second, bestD
     end,
   }
-  -- Flat ground at engine.groundZ; optional walls: engine.walls = { {x1,y1,x2,y2} } block horizontal rays.
-  _G.castRayStatic = function(origin, dir, maxDist)
-    local best = maxDist
+  -- Flat ground at engine.groundZ; optional walls of two kinds:
+  --   engine.planes = { { p = {x,y,z}, n = {x,y,z} } }   infinite planes (bullet tests)
+  --   engine.walls  = { {x1,y1,x2,y2} }                  2D segments of unlimited height (chase sight tests)
+  local function staticHit(origin, dir, maxDist)
+    local best, normal = maxDist, nil
     if dir.z < -1e-6 then
       local t = (origin.z - engine.groundZ) / -dir.z
-      if t >= 0 and t <= best then best = t end
+      if t >= 0 and t <= best then best, normal = t, v3(0, 0, 1) end
     end
-    -- Walls: 2D segments of unlimited height. Hit distance along the (3D unit) ray.
+    for _, pl in ipairs(engine.planes or {}) do
+      local denom = dir.x * pl.n.x + dir.y * pl.n.y + dir.z * pl.n.z
+      if math.abs(denom) > 1e-9 then
+        local t = ((pl.p.x - origin.x) * pl.n.x + (pl.p.y - origin.y) * pl.n.y + (pl.p.z - origin.z) * pl.n.z) / denom
+        if t >= 0 and t < best then best, normal = t, v3(pl.n.x, pl.n.y, pl.n.z) end
+      end
+    end
     for _, w in ipairs(engine.walls or {}) do
       local ex, ey = w[3] - w[1], w[4] - w[2]
       local den = dir.x * ey - dir.y * ex
@@ -225,11 +250,42 @@ function M.install(opts)
         local ox, oy = w[1] - origin.x, w[2] - origin.y
         local t = (ox * ey - oy * ex) / den
         local u = (ox * dir.y - oy * dir.x) / den
-        if t >= 0 and t < best and u >= 0 and u <= 1 then best = t end
+        if t >= 0 and t < best and u >= 0 and u <= 1 then
+          local l = math.sqrt(ex * ex + ey * ey)
+          local nx, ny = -ey / l, ex / l
+          if nx * dir.x + ny * dir.y > 0 then nx, ny = -nx, -ny end
+          best, normal = t, v3(nx, ny, 0)
+        end
       end
     end
-    return best
+    return best, normal
   end
+  _G.castRayStatic = function(origin, dir, maxDist)
+    return (staticHit(origin, dir, maxDist))
+  end
+  _G.castRay = function(origin, target)
+    local dx, dy, dz = target.x - origin.x, target.y - origin.y, target.z - origin.z
+    local len = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if len < 1e-9 then return nil end
+    local dir = v3(dx / len, dy / len, dz / len)
+    local t, n = staticHit(origin, dir, len)
+    if not n then return nil end
+    return { pt = v3(origin.x + dir.x * t, origin.y + dir.y * t, origin.z + dir.z * t), norm = n }
+  end
+  engine.decals, engine.objects = {}, {}
+  _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } } }
+  _G.createObject = function(class)
+    local o = { class = class, fields = {}, deleted = false }
+    function o.setPosition(_, p) o.pos = p end
+    function o.setField(_, k, _, val) o.fields[k] = val end
+    function o.registerObject(_, name) o.name = name end
+    function o.delete() o.deleted = true end
+    table.insert(engine.objects, o)
+    if engine.failCreateObject then return nil end
+    return o
+  end
+  _G.scenetree = { MissionGroup = { addObject = function() end } }
+  _G.cameraMouseRayCast = function() return engine.mouseHit end
   _G.core_camera = {
     getPosition = function() return engine.camera.pos end,
     getForward = function() return engine.camera.fwd end,

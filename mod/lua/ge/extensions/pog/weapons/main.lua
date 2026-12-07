@@ -1,0 +1,903 @@
+-- pog_weapons_main: GE side of the bullet system (R&D module, not wired to the police yet).
+--
+-- Rounds are real projectiles: each frame they move with gravity and air drag
+-- (pog/ballistics), and the path they swept is tested against
+--   * the static world: castRayStatic (cheap), refined with castRay for the surface normal;
+--     the round ricochets or stops (pog/ballistics.impact with a world material);
+--   * cars: oriented bounding boxes (broad phase). A round that enters a box is handed to
+--     that car's VM (pog_ballistics.hit), which traces it through the collision triangles,
+--     applies the damage, and replies through onVehicleResult with the crossings, the holes
+--     and where (and how fast) the round left the car. The round waits for that reply
+--     (usually the next frame), then flies on or stops.
+-- Holes are drawn every frame as decals (pog_weapons_holes): on cars they follow the three
+-- nodes of the triangle that was hit.
+--
+-- Firing (console, UI app PogWeapons, or input actions in core/input/actions/pog_weapons.json):
+--   pog_weapons_main.fire({ origin = {x,y,z}, dir = {x,y,z}, weapon = "pistol", shooterId = id })
+--   pog_weapons_main.fireFromCamera()          -- along the camera view
+--   pog_weapons_main.fireAtMouse()             -- from the camera to what is under the mouse
+--   pog_weapons_main.fireFromVehicle(shooterId, targetId)
+--   pog_weapons_main.startTurret(shooterId, targetId, seconds)   -- automatic test fire
+--   pog_weapons_main.triggerDown("camera") / triggerUp()          -- hold to fire (auto weapons)
+-- Events: weapons.shot {shotId, weapon, shooterId, pellets}, weapons.hit {kind = "vehicle" |
+-- "world", vehId, crossings, pos, result}.
+--
+-- Settings live under "weapons.*" (see M.SETTINGS). Everything is off the frame until the
+-- first shot: the step task runs only while rounds are in flight, the draw task only while
+-- there are holes or the debug view is on.
+
+local B = require("pog/ballistics")
+local D = require("pog/ballistics_data")
+
+local M = {}
+
+M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
+  "pog_weapons_holes" }
+
+M.UI_EVENT = "PogWeapons"
+M.VEHICLE_EXTENSION = "pog_ballistics"
+
+M.SETTINGS = {
+  ["weapons.weapon"] = { type = "enum", values = D.WEAPON_ORDER, default = "pistol",
+    description = "Weapon used by the test fire commands and key bindings." },
+  ["weapons.applyDamage"] = { type = "boolean", default = true,
+    description = "Hits damage cars (tyres, glass, lights, fuel tank, radiator, engine, dents)." },
+  ["weapons.dentScale"] = { type = "number", default = 1, min = 0, max = 200,
+    description = "Multiplier on the momentum a hit gives the panel. 1 = physical (tiny dents)." },
+  ["weapons.penetrationScale"] = { type = "number", default = 1, min = 0.1, max = 10,
+    description = "Above 1 rounds go through more material, below 1 less." },
+  ["weapons.tireLeak"] = { type = "enum", values = { "slow", "instant" }, default = "slow",
+    description = "A tyre hit leaks down over ~25 s per 9 mm hole (slow) or goes flat at once." },
+  ["weapons.tireLeakScale"] = { type = "number", default = 1, min = 0.05, max = 20,
+    description = "Multiplier on the slow-leak time." },
+  ["weapons.windshieldHits"] = { type = "integer", default = 6, min = 1, max = 50,
+    description = "Hits before a laminated windshield gives way (side and rear glass shatter at once)." },
+  ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
+    description = "Rounds in flight at once; the oldest is dropped beyond this." },
+  ["weapons.maxRange"] = { type = "number", default = 1500, min = 50, max = 5000,
+    description = "Rounds are dropped after this distance, m." },
+  ["weapons.holes"] = { type = "boolean", default = true, description = "Draw bullet holes." },
+  ["weapons.maxHolesPerCar"] = { type = "integer", default = 48, min = 0, max = 400,
+    description = "Bullet holes kept per car (oldest first out)." },
+  ["weapons.maxWorldHoles"] = { type = "integer", default = 150, min = 0, max = 2000,
+    description = "Bullet holes kept on walls and roads." },
+  ["weapons.holeDrawDistance"] = { type = "number", default = 70, min = 5, max = 500,
+    description = "Holes further than this from the camera are not drawn, m." },
+  ["weapons.worldFx"] = { type = "boolean", default = true,
+    description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
+  ["weapons.tracers"] = { type = "boolean", default = false,
+    description = "Draw a short glowing streak behind tracer rounds (5.56, .50)." },
+  ["weapons.debug"] = { type = "boolean", default = false,
+    description = "3D debug view: trajectories, hit markers with numbers, tested car boxes." },
+  ["weapons.debugTrails"] = { type = "integer", default = 24, min = 1, max = 200,
+    description = "How many recent trajectories the debug view keeps." },
+  ["weapons.vehicleMargin"] = { type = "number", default = 0.25, min = 0, max = 2,
+    description = "Car bounding boxes are inflated by this for the broad phase, m." },
+}
+
+local OWNER = "weapons"
+local STEP_HZ = 240               -- scheduler runs at most once per frame, i.e. every frame
+local STEP_BUDGET_MS = 1.0
+local DRAW_BUDGET_MS = 0.8
+local UI_HZ = 4
+local VEHICLE_LIST_HZ = 2
+local MIN_SPEED = 25              -- m/s; slower rounds are spent
+local MAX_LIFE = 6                -- s
+local VEHICLE_REPLY_TIMEOUT = 0.5 -- s (real time) before a car that did not answer counts as a miss
+local IGNORE_AFTER_EXIT = 0.08    -- s a round ignores the car it just left
+local MUZZLE_OFFSET = 0.6         -- m in front of the camera / outside the shooter's box
+local GROUND_NORMAL_Z = 0.7       -- normal.z above this counts as road/ground
+local SURFACE_PROBE = 0.25        -- m either side of a castRayStatic hit for the normal ray
+local HIT_LOG = 30
+local TRACER_LENGTH = 6           -- m
+local FX_SECONDS = 0.35
+local FX_MAX = 6
+local FX_EMITTERS = { dust = "BNGP_4", sparks = "BNGP_1" }
+
+local state = {
+  ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
+  stepTask = nil, drawTask = nil, uiTask = nil, vehicleTask = nil, triggerTask = nil, turrets = {},
+  vehicles = {}, holes = nil, trails = {}, hits = {}, carInfo = {}, fx = {}, fxFailed = false,
+  stats = nil, realTime = 0,
+}
+
+local function adapter() return rawget(_G, "pog_adapter") end
+local function holesMod() return rawget(_G, "pog_weapons_holes") end
+local function cfg(key) return state.ctx.config.get(key) end
+
+local function newStats()
+  return {
+    shots = 0, rounds = 0, vehicleHits = 0, worldHits = 0, ricochets = 0, penetrations = 0, stops = 0,
+    expired = 0, dropped = 0, timeouts = 0, vehicleErrors = 0, lastVehicleError = nil,
+    stepMs = 0, stepMaxMs = 0, drawMs = 0, drawMaxMs = 0, vmMs = 0, vmMaxMs = 0, modelMs = 0,
+    replyFrames = 0, replyMaxS = 0, decalFailures = 0, fxSpawned = 0, fxFailures = 0, lastFxError = nil,
+  }
+end
+
+local function emit(name, payload)
+  state.ctx.events.emit(name, payload)
+end
+
+local function logHit(entry)
+  entry.t = state.realTime
+  table.insert(state.hits, 1, entry)
+  while #state.hits > HIT_LOG do table.remove(state.hits) end
+  emit("weapons.hit", entry)
+end
+
+-- Tasks ----------------------------------------------------------------------------------------------
+
+local ensureDrawTask
+
+local function ensureStepTask()
+  if not state.stepTask and state.ctx then
+    state.stepTask = state.ctx.scheduler.every("weapons.step", STEP_HZ, M.step,
+      { owner = OWNER, budgetMs = STEP_BUDGET_MS })
+  end
+end
+
+local function stopStepTaskIfIdle()
+  if state.stepTask and #state.bullets == 0 and next(state.pending) == nil and #state.fx == 0 then
+    state.ctx.scheduler.cancel(state.stepTask)
+    state.stepTask = nil
+  end
+end
+
+-- Vehicles (broad phase) -----------------------------------------------------------------------------
+
+local function refreshVehicles()
+  local a = adapter()
+  local list = {}
+  for _, id in ipairs(a.vehicleIds()) do
+    if a.isActive(id) ~= false and a.isHidden(id) ~= true then list[#list + 1] = id end
+  end
+  state.vehicles = list
+end
+
+local function boxesThisFrame()
+  local a = adapter()
+  local boxes = {}
+  for _, id in ipairs(state.vehicles) do
+    local box = a.objectBox(id)
+    if box then
+      local h = box.half
+      box.radius = math.sqrt(h[1] * h[1] + h[2] * h[2] + h[3] * h[3])
+      box.id = id
+      boxes[#boxes + 1] = box
+    end
+  end
+  return boxes
+end
+
+-- Firing ---------------------------------------------------------------------------------------------
+
+local function rand()
+  return state.ctx.rng:next()
+end
+
+local function addTrail(b)
+  if not cfg("weapons.debug") then return end
+  b.trail = { { x = b.pos.x, y = b.pos.y, z = b.pos.z, s = B.len(b.vel) } }
+  table.insert(state.trails, b.trail)
+  local keep = cfg("weapons.debugTrails")
+  while #state.trails > keep do table.remove(state.trails, 1) end
+end
+
+--- Fire one shot (one round, or several pellets for buckshot).
+-- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale }
+-- Returns the shot id, or nil and an error.
+function M.fire(spec)
+  if not state.ctx then return nil, "weapons not running" end
+  local w = D.weapon(spec.weapon or cfg("weapons.weapon"))
+  if not w then return nil, "unknown weapon " .. tostring(spec.weapon) end
+  local dir = spec.dir and B.norm(spec.dir)
+  if not spec.origin or not dir then return nil, "origin and dir needed" end
+  state.nextShot = state.nextShot + 1
+  local aim = B.spread(dir, spec.spreadDeg or w.spreadDeg, rand)
+  local k = B.dragK(w)
+  local speed = w.speed * (spec.speedScale or 1)
+  for p = 1, w.pellets do
+    local d = aim
+    if w.pellets > 1 then d = B.spread(aim, w.pelletSpreadDeg or 0.8, rand) end
+    state.nextId = state.nextId + 1
+    local b = {
+      id = state.nextId, shot = state.nextShot, weapon = w.id, mass = w.mass, diameter = w.diameter, k = k,
+      pos = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, vel = B.scale(d, speed),
+      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tracer = w.tracer,
+      seed = state.seedBase + state.nextId * 7919 + p,
+    }
+    if spec.shooterId then b.ignore[spec.shooterId] = math.huge end
+    state.bullets[#state.bullets + 1] = b
+    addTrail(b)
+    state.stats.rounds = state.stats.rounds + 1
+  end
+  local cap = cfg("weapons.maxBullets")
+  while #state.bullets > cap do
+    table.remove(state.bullets, 1)
+    state.stats.dropped = state.stats.dropped + 1
+  end
+  state.stats.shots = state.stats.shots + 1
+  emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets })
+  ensureStepTask()
+  return state.nextShot
+end
+
+function M.fireFromCamera(weapon)
+  local cam = adapter().camera()
+  if not cam then return nil, "no camera" end
+  local origin = B.add(cam.pos, B.scale(cam.fwd, MUZZLE_OFFSET))
+  return M.fire({ origin = origin, dir = cam.fwd, weapon = weapon, shooterId = adapter().playerVehicleId() })
+end
+
+function M.fireAtMouse(weapon)
+  local cam = adapter().camera()
+  if not cam then return nil, "no camera" end
+  local hit = adapter().mouseHit()
+  local dir = hit and hit.pos and B.norm(B.sub(hit.pos, cam.pos)) or cam.fwd
+  local origin = B.add(cam.pos, B.scale(dir, MUZZLE_OFFSET))
+  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = adapter().playerVehicleId() })
+end
+
+--- From the shooter car's roof edge toward the target car's box centre (or a point).
+function M.fireFromVehicle(shooterId, target, weapon)
+  local a = adapter()
+  local sbox = a.objectBox(shooterId)
+  if not sbox then return nil, "no shooter box" end
+  local aimPoint
+  if type(target) == "table" then
+    aimPoint = target
+  else
+    local tbox = a.objectBox(target)
+    if not tbox then return nil, "no target box" end
+    aimPoint = tbox.center
+  end
+  local from = B.add(sbox.center, { x = 0, y = 0, z = 0.35 })
+  local dir = B.norm(B.sub(aimPoint, from))
+  if not dir then return nil, "target too close" end
+  local tIn, tOut = B.rayBox(from, dir, 50, sbox, 0)
+  local origin = B.add(from, B.scale(dir, (tOut or tIn or 0) + MUZZLE_OFFSET * 0.5))
+  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId })
+end
+
+local function interval(weapon)
+  local w = D.weapon(weapon or cfg("weapons.weapon"))
+  return 60 / ((w and w.rpm) or 60), w
+end
+
+--- Hold-to-fire: fires at once, then repeats at the weapon's rate while it is automatic.
+-- mode = "camera" (default) or "mouse".
+function M.triggerDown(mode)
+  if not state.ctx then return false end
+  local fireFn = mode == "mouse" and M.fireAtMouse or M.fireFromCamera
+  fireFn()
+  local dt, w = interval()
+  if w and w.auto and not state.triggerTask then
+    state.triggerTask = state.ctx.scheduler.every("weapons.trigger", 1 / dt, function() fireFn() end,
+      { owner = OWNER })
+  end
+  return true
+end
+
+function M.triggerUp()
+  if state.triggerTask and state.ctx then
+    state.ctx.scheduler.cancel(state.triggerTask)
+  end
+  state.triggerTask = nil
+end
+
+--- Automatic test fire from one car at another for `seconds` at the weapon's rate.
+function M.startTurret(shooterId, targetId, seconds, weapon)
+  if not state.ctx then return nil, "weapons not running" end
+  local dt = interval(weapon)
+  local key = tostring(shooterId)
+  M.stopTurret(shooterId)
+  local stopAt = state.realTime + (seconds or 3)
+  state.turrets[key] = state.ctx.scheduler.every("weapons.turret." .. key, 1 / dt, function()
+    if state.realTime >= stopAt then
+      M.stopTurret(shooterId)
+      return
+    end
+    M.fireFromVehicle(shooterId, targetId, weapon)
+  end, { owner = OWNER })
+  return true
+end
+
+function M.stopTurret(shooterId)
+  local key = tostring(shooterId)
+  if state.turrets[key] and state.ctx then
+    state.ctx.scheduler.cancel(state.turrets[key])
+  end
+  state.turrets[key] = nil
+end
+
+-- World impacts --------------------------------------------------------------------------------------
+
+local function worldMaterial(normal)
+  if normal and normal.z > GROUND_NORMAL_Z then return "asphalt" end
+  return "concrete"
+end
+
+local function spawnFx(kind, pos)
+  if not cfg("weapons.worldFx") or state.fxFailed or #state.fx >= FX_MAX then return end
+  local handle, err = adapter().spawnEmitter(FX_EMITTERS[kind] or FX_EMITTERS.dust, pos)
+  if handle then
+    state.fx[#state.fx + 1] = { handle = handle, untilT = state.realTime + FX_SECONDS }
+    state.stats.fxSpawned = state.stats.fxSpawned + 1
+  else
+    state.stats.fxFailures = state.stats.fxFailures + 1
+    state.stats.lastFxError = err
+    if state.stats.fxFailures >= 3 then
+      state.fxFailed = true -- stop trying this session; the debug panel shows why
+      state.ctx.log.warn("weapons", "world particle effects disabled: %s", tostring(err))
+    end
+  end
+end
+
+local function updateFx()
+  for i = #state.fx, 1, -1 do
+    local f = state.fx[i]
+    if state.realTime >= f.untilT then
+      adapter().deleteEmitter(f.handle)
+      table.remove(state.fx, i)
+    end
+  end
+end
+
+-- Returns true if the round goes on (ricochet), false if it stopped.
+local function hitWorld(b, hitPos, dir, speed)
+  local a = adapter()
+  local probeFrom = B.sub(hitPos, B.scale(dir, SURFACE_PROBE))
+  local probeTo = B.add(hitPos, B.scale(dir, SURFACE_PROBE))
+  local surf = a.castRaySurface(probeFrom, probeTo, true)
+  local normal = surf and surf.normal and B.norm(surf.normal) or B.scale(dir, -1)
+  local pos = surf and surf.pos or hitPos
+  if B.dot(normal, dir) > 0 then normal = B.scale(normal, -1) end
+  local matName = worldMaterial(normal)
+  local grazing = B.grazingDeg(dir, normal)
+  local res = B.impact(b, speed, grazing, D.material(matName), { rand = rand })
+  local s = state.stats
+  s.worldHits = s.worldHits + 1
+  if cfg("weapons.holes") then
+    state.holes:addWorld({ pos = pos, normal = normal, kind = matName, diameter = b.diameter, roll = rand() * 6.283 })
+    ensureDrawTask()
+  end
+  spawnFx(res.kind == "ricochet" and "sparks" or "dust", pos)
+  logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
+    speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id })
+  if b.trail then b.trail[#b.trail + 1] = { x = pos.x, y = pos.y, z = pos.z, s = speed, hit = res.kind } end
+  if res.kind == "ricochet" and res.speedOut > MIN_SPEED then
+    s.ricochets = s.ricochets + 1
+    local nd = B.jitter(B.reflect(dir, normal), res.deflectDeg, rand)
+    b.pos = B.add(pos, B.scale(nd, 0.02))
+    b.vel = B.scale(nd, res.speedOut)
+    return true
+  end
+  s.stops = s.stops + 1
+  return false
+end
+
+-- Cars -----------------------------------------------------------------------------------------------
+
+local function settingsForVehicle()
+  return {
+    dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
+    tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
+    windshieldHitsToBreak = cfg("weapons.windshieldHits"), applyDamage = cfg("weapons.applyDamage"),
+  }
+end
+
+local function sendToVehicle(b, box, entryPos, dir, length, speed)
+  local a = adapter()
+  local req = {
+    id = b.id, origin = entryPos, dir = dir, length = length, mass = b.mass, diameter = b.diameter,
+    speed = speed, vehPos = a.position(box.id), seed = b.seed, settings = settingsForVehicle(),
+  }
+  local ok, err = a.callVehicleExtensionEnsure(box.id, M.VEHICLE_EXTENSION, "hit", req)
+  if not ok then
+    state.stats.vehicleErrors = state.stats.vehicleErrors + 1
+    state.stats.lastVehicleError = tostring(err)
+    return false
+  end
+  b.pending = { vehId = box.id, sentAt = state.realTime, entry = entryPos, dir = dir, speed = speed,
+    box = box, length = length }
+  state.pending[b.id] = b
+  return true
+end
+
+local function removeBullet(b)
+  for i, x in ipairs(state.bullets) do
+    if x == b then
+      table.remove(state.bullets, i)
+      break
+    end
+  end
+  state.pending[b.id] = nil
+end
+
+--- Resume a round that a car did not stop (miss, exit, timeout or error).
+local function resume(b, pos, dir, speed, vehId)
+  b.pending = nil
+  state.pending[b.id] = nil
+  b.pos = { x = pos.x, y = pos.y, z = pos.z }
+  b.vel = B.scale(dir, speed)
+  b.ignore[vehId] = b.age + IGNORE_AFTER_EXIT
+  if speed < MIN_SPEED then removeBullet(b) end
+end
+
+--- Reply from a car's pog_ballistics.hit (called through queueGameEngineLua).
+function M.onVehicleResult(r)
+  if not state.ctx or type(r) ~= "table" then return end
+  local b = state.pending[r.id]
+  local s = state.stats
+  if r.ms then
+    s.vmMs = r.ms
+    if r.ms > s.vmMaxMs then s.vmMaxMs = r.ms end
+  end
+  if r.modelMs then s.modelMs = math.max(s.modelMs, r.modelMs) end
+  if r.lastError then s.lastVehicleError = r.lastError end
+  if not b then return end -- timed out already, or the bullet was dropped
+  local p = b.pending
+  local waited = state.realTime - p.sentAt
+  if waited > s.replyMaxS then s.replyMaxS = waited end
+  if not r.ok then
+    s.vehicleErrors = s.vehicleErrors + 1
+    s.lastVehicleError = tostring(r.error)
+    resume(b, B.add(p.entry, B.scale(p.dir, p.length)), p.dir, p.speed, p.vehId)
+    return
+  end
+  local crossings = r.crossings or {}
+  if #crossings > 0 then
+    s.vehicleHits = s.vehicleHits + 1
+    for _, c in ipairs(crossings) do
+      if c.result == "penetrate" then s.penetrations = s.penetrations + 1
+      elseif c.result == "ricochet" then s.ricochets = s.ricochets + 1
+      elseif c.result == "stop" then s.stops = s.stops + 1 end
+      if b.trail then
+        b.trail[#b.trail + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z, s = c.speedOut, hit = c.result }
+      end
+    end
+    if cfg("weapons.holes") then
+      for _, h in ipairs(r.holes or {}) do
+        state.holes:addCar(r.vehId or p.vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind,
+          diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
+      end
+      ensureDrawTask()
+    end
+    logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, crossings = crossings,
+      effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
+      speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms })
+  end
+  if r.stopped or not r.exit then
+    removeBullet(b)
+  else
+    resume(b, r.exit.pos, r.exit.dir, r.exit.speed, r.vehId or p.vehId)
+  end
+  stopStepTaskIfIdle()
+end
+
+--- A car was reset or repaired: its holes go (called by pog_ballistics.onReset).
+function M.onVehicleReset(vehId)
+  if state.holes then state.holes:clearCar(vehId) end
+end
+
+--- Hit model summary from a car (debug panel), see pog_ballistics.describe.
+function M.onVehicleInfo(info)
+  if type(info) == "table" and info.vehId then state.carInfo[info.vehId] = info end
+end
+
+function M.describeVehicle(vehId)
+  vehId = vehId or adapter().playerVehicleId()
+  if not vehId then return false end
+  return adapter().callVehicleExtensionEnsure(vehId, M.VEHICLE_EXTENSION, "describe")
+end
+
+-- Step -----------------------------------------------------------------------------------------------
+
+local function stepBullet(b, dtSim, boxes, maxRange)
+  local p0 = b.pos
+  local p1, v1 = B.step(p0, b.vel, b.k, dtSim)
+  local seg = B.sub(p1, p0)
+  local dir, len = B.norm(seg)
+  b.age = b.age + dtSim
+  if not dir then return true end
+  local speed = B.len(b.vel)
+
+  -- static world
+  local staticDist = adapter().castRay(p0, p1)
+  local nearest = staticDist or math.huge
+  -- cars
+  local hitBox, tIn, tOut
+  local margin = cfg("weapons.vehicleMargin")
+  for _, box in ipairs(boxes) do
+    local until_ = b.ignore[box.id]
+    if not until_ or b.age > until_ then
+      -- cheap sphere reject before the slab test
+      if B.segmentSphere(p0, p1, box.center, box.radius + margin) then
+        local e, x = B.rayBox(p0, dir, len, box, margin)
+        if e and e < nearest then
+          nearest, hitBox, tIn, tOut = e, box, e, x
+        end
+      end
+    end
+  end
+
+  if hitBox then
+    local entry = B.add(p0, B.scale(dir, tIn))
+    -- the car traces the round through its whole box (plus margin), not just this frame's segment
+    local _, fullOut = B.rayBox(entry, dir, 20, hitBox, margin)
+    local length = (fullOut or (tOut - tIn)) + 0.05
+    if b.trail then b.trail[#b.trail + 1] = { x = entry.x, y = entry.y, z = entry.z, s = speed } end
+    b.vel = B.scale(dir, B.len(v1))
+    if not sendToVehicle(b, hitBox, entry, dir, length, speed) then
+      b.ignore[hitBox.id] = math.huge
+      b.pos, b.vel = p1, v1
+    end
+    return true
+  end
+  if staticDist then
+    local hitPos = B.add(p0, B.scale(dir, staticDist))
+    return hitWorld(b, hitPos, dir, speed)
+  end
+
+  b.pos, b.vel = p1, v1
+  b.travelled = b.travelled + len
+  if b.trail then b.trail[#b.trail + 1] = { x = p1.x, y = p1.y, z = p1.z, s = B.len(v1) } end
+  if b.travelled > maxRange or b.age > MAX_LIFE or B.len(v1) < MIN_SPEED then
+    state.stats.expired = state.stats.expired + 1
+    return false
+  end
+  return true
+end
+
+--- One frame of flight for every round (scheduler task while rounds are in flight).
+function M.step(dtReal)
+  if not state.ctx then return end
+  local t0 = os.clock()
+  state.realTime = state.realTime + (dtReal or 0)
+  updateFx()
+  local scale, running = adapter().simTime()
+  local dtSim = running and (dtReal or 0) * scale or 0
+
+  -- cars that did not answer in time: treat as a miss and fly on
+  for _, b in pairs(state.pending) do
+    local p = b.pending
+    if p and state.realTime - p.sentAt > VEHICLE_REPLY_TIMEOUT then
+      state.stats.timeouts = state.stats.timeouts + 1
+      resume(b, B.add(p.entry, B.scale(p.dir, p.length)), p.dir, p.speed, p.vehId)
+    end
+  end
+
+  if dtSim > 0 and #state.bullets > 0 then
+    local boxes = boxesThisFrame()
+    local maxRange = cfg("weapons.maxRange")
+    local i = 1
+    while i <= #state.bullets do
+      local b = state.bullets[i]
+      local keep = true
+      if not b.pending then
+        keep = stepBullet(b, dtSim, boxes, maxRange)
+      end
+      if keep and state.bullets[i] == b then
+        i = i + 1
+      elseif not keep then
+        removeBullet(b)
+      end
+    end
+  end
+  local ms = (os.clock() - t0) * 1000
+  local s = state.stats
+  s.stepMs = s.stepMs * 0.9 + ms * 0.1
+  if ms > s.stepMaxMs then s.stepMaxMs = ms end
+  stopStepTaskIfIdle()
+end
+
+-- Drawing --------------------------------------------------------------------------------------------
+
+local HIT_COLOURS = {
+  penetrate = { 0.2, 1, 0.3, 0.9 }, stop = { 1, 0.2, 0.2, 0.9 }, ricochet = { 0.3, 0.6, 1, 0.9 },
+}
+
+local function speedColour(s)
+  local f = math.max(0, math.min(1, (s or 0) / 900))
+  return { 1, 0.3 + 0.7 * (1 - f), 0.1, 0.9 }
+end
+
+local function drawHoles(camPos)
+  local a, H = adapter(), holesMod()
+  local maxD2 = cfg("weapons.holeDrawDistance") ^ 2
+  local drawn = 0
+  for vehId, list in pairs(state.holes.cars) do
+    local box = camPos and a.objectBox(vehId)
+    if box == nil and camPos then
+      state.holes:clearCar(vehId) -- the car is gone
+    elseif not camPos or H.distance2(box.center, camPos) < maxD2 then
+      local cids = state.holes:carNodes(vehId)
+      local positions = a.nodePositions(vehId, cids)
+      if positions then
+        local at = {}
+        for i, cid in ipairs(cids) do at[cid] = positions[i] end
+        for _, h in ipairs(list) do
+          local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
+          if pos then
+            local tex, size = H.look(h.kind, h.diameter)
+            local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size, depth = 0.08,
+              rgba = { 1, 1, 1, 1 } })
+            if ok then drawn = drawn + 1 else state.stats.decalFailures = state.stats.decalFailures + 1 end
+          end
+        end
+      end
+    end
+  end
+  for _, h in ipairs(state.holes.world) do
+    if not camPos or H.distance2(h.pos, camPos) < maxD2 then
+      local tex, size = H.look(h.kind, h.diameter)
+      local ok = a.drawDecal({ texture = tex, pos = h.pos, normal = h.normal, forward = H.forward(h.normal, h.roll),
+        size = size, depth = 0.2, rgba = { 1, 1, 1, 1 } })
+      if ok then drawn = drawn + 1 else state.stats.decalFailures = state.stats.decalFailures + 1 end
+    end
+  end
+  state.stats.holesDrawn = drawn
+end
+
+local function drawDebug()
+  local a = adapter()
+  for _, trail in ipairs(state.trails) do
+    for i = 2, #trail do
+      a.drawLine(trail[i - 1], trail[i], speedColour(trail[i].s))
+      if trail[i].hit then
+        a.drawSphere(trail[i], 0.05, HIT_COLOURS[trail[i].hit] or HIT_COLOURS.stop)
+      end
+    end
+  end
+  for i = 1, math.min(8, #state.hits) do
+    local h = state.hits[i]
+    if h.pos then
+      local label
+      if h.kind == "vehicle" then
+        local c = h.crossings[1]
+        label = string.format("%s %s %d>%d m/s x%d", h.weapon, c.kind, math.floor(c.speedIn or 0),
+          math.floor(h.speedOut or 0), #h.crossings)
+      else
+        label = string.format("%s %s %s %d>%d m/s %d deg", h.weapon, h.material, h.result,
+          math.floor(h.speedIn or 0), math.floor(h.speedOut or 0), math.floor(h.grazing or 0))
+      end
+      a.drawText({ x = h.pos.x, y = h.pos.y, z = h.pos.z + 0.25 }, label, { 1, 1, 1, 1 }, true)
+    end
+  end
+  for _, b in pairs(state.pending) do
+    local box = b.pending and b.pending.box
+    if box then a.drawSphere(box.center, 0.15, { 1, 0.8, 0.1, 0.8 }) end
+  end
+end
+
+local function drawTracers()
+  local a = adapter()
+  for _, b in ipairs(state.bullets) do
+    if b.tracer and not b.pending then
+      local d = B.norm(b.vel)
+      if d then a.drawLine(B.sub(b.pos, B.scale(d, TRACER_LENGTH)), b.pos, { 1, 0.55, 0.15, 0.9 }) end
+    end
+  end
+end
+
+function M.draw()
+  if not state.ctx then return end
+  local t0 = os.clock()
+  local cam = adapter().camera()
+  if cfg("weapons.holes") then drawHoles(cam and cam.pos) end
+  if cfg("weapons.debug") then drawDebug() end
+  if cfg("weapons.tracers") then drawTracers() end
+  local ms = (os.clock() - t0) * 1000
+  local s = state.stats
+  s.drawMs = s.drawMs * 0.9 + ms * 0.1
+  if ms > s.drawMaxMs then s.drawMaxMs = ms end
+  local c = state.holes:counts()
+  if c.carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and not cfg("weapons.tracers") then
+    state.ctx.scheduler.cancel(state.drawTask)
+    state.drawTask = nil
+  end
+end
+
+ensureDrawTask = function()
+  if not state.drawTask and state.ctx then
+    state.drawTask = state.ctx.scheduler.every("weapons.draw", STEP_HZ, M.draw,
+      { owner = OWNER, budgetMs = DRAW_BUDGET_MS })
+  end
+end
+
+-- UI / commands --------------------------------------------------------------------------------------
+
+function M.clearHoles()
+  if state.holes then state.holes:clear() end
+  state.trails = {}
+end
+
+function M.clearStats()
+  state.stats = newStats()
+  state.hits = {}
+end
+
+local function weaponList()
+  local out = {}
+  for _, id in ipairs(D.WEAPON_ORDER) do
+    local w = D.weapon(id)
+    out[#out + 1] = { id = id, label = w.label, round = w.roundLabel, speed = w.speed, mass = w.mass * 1000,
+      energy = math.floor(B.energy(w.mass, w.speed)), rpm = w.rpm, auto = w.auto, pellets = w.pellets }
+  end
+  return out
+end
+
+local SETTING_KEYS = {}
+for key in pairs(M.SETTINGS) do SETTING_KEYS[#SETTING_KEYS + 1] = key end
+table.sort(SETTING_KEYS)
+
+function M.uiState()
+  if not state.ctx then return { running = false } end
+  local settings = {}
+  for _, key in ipairs(SETTING_KEYS) do
+    local spec = M.SETTINGS[key]
+    settings[#settings + 1] = { key = key, value = cfg(key), type = spec.type, min = spec.min, max = spec.max,
+      values = spec.values, description = spec.description }
+  end
+  local hits = {}
+  for i, h in ipairs(state.hits) do
+    if i > 12 then break end
+    local parts = {}
+    for _, c in ipairs(h.crossings or {}) do
+      parts[#parts + 1] = string.format("%s:%s %d>%d", c.kind, c.result, math.floor(c.speedIn or 0),
+        math.floor(c.speedOut or 0))
+    end
+    local eff = {}
+    for _, e in ipairs(h.effects or {}) do eff[#eff + 1] = e.type .. (e.group and ("(" .. e.group .. ")") or "") end
+    hits[#hits + 1] = { kind = h.kind, weapon = h.weapon, vehId = h.vehId, material = h.material, result = h.result,
+      detail = table.concat(parts, "  "), effects = table.concat(eff, ", "), ms = h.ms, age = state.realTime - h.t }
+  end
+  local cars = {}
+  for id, info in pairs(state.carInfo) do cars[#cars + 1] = info; info.vehId = id end
+  return {
+    running = true, weapon = cfg("weapons.weapon"), weapons = weaponList(), stats = state.stats,
+    inFlight = #state.bullets, pending = (function() local n = 0 for _ in pairs(state.pending) do n = n + 1 end
+      return n end)(), holes = state.holes:counts(), settings = settings, hits = hits, cars = cars,
+    fxDisabled = state.fxFailed, turrets = (function() local n = 0 for _ in pairs(state.turrets) do n = n + 1 end
+      return n end)(), decalFailures = state.stats.decalFailures,
+  }
+end
+
+M.REPORT_FILE = "settings/pog/weapons/report.json"
+
+--- Write the counters, recent hits (full detail), car models and settings to a JSON file in the user folder,
+-- so in-game test results can be read without screenshots. Console: pog_weapons_main.dumpReport()
+-- Also written automatically when the level ends or the mod stops, if anything was fired.
+function M.dumpReport(path)
+  if not state.ctx then return false, "weapons not running" end
+  local ui = M.uiState()
+  local report = { version = state.ctx.version, level = state.ctx.levelName, realTime = state.realTime,
+    stats = state.stats, hits = state.hits, cars = ui.cars, holes = ui.holes, settings = ui.settings,
+    fxDisabled = state.fxFailed }
+  local ok, err = adapter().writeJson(path or M.REPORT_FILE, report)
+  if ok then state.ctx.log.info(OWNER, "report written to %s", path or M.REPORT_FILE) end
+  return ok, err
+end
+
+function M.pushUi()
+  adapter().uiTrigger(M.UI_EVENT, M.uiState())
+end
+
+--- Actions from the PogWeapons app (bridge.api.engineLua). Returns true when handled.
+function M.uiAction(action, arg)
+  if not state.ctx then return false end
+  local a = adapter()
+  local player = a.playerVehicleId()
+  if action == "fireCamera" then M.fireFromCamera()
+  elseif action == "fireMouse" then M.fireAtMouse()
+  elseif action == "burstCamera" then
+    for i = 0, (arg or 5) - 1 do
+      state.ctx.scheduler.after(i * interval(), function() M.fireFromCamera() end, { owner = OWNER })
+    end
+  elseif action == "shootNearest" or action == "nearestShootsMe" then
+    local nearest, best = nil, math.huge
+    local pp = player and a.position(player)
+    for _, id in ipairs(a.vehicleIds()) do
+      local p = a.position(id)
+      if id ~= player and p and pp then
+        local d = B.len(B.sub(p, pp))
+        if d < best then nearest, best = id, d end
+      end
+    end
+    if not nearest or not player then return false end
+    if action == "shootNearest" then M.startTurret(player, nearest, arg or 2)
+    else M.startTurret(nearest, player, arg or 2) end
+  elseif action == "stopTurrets" then
+    for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
+  elseif action == "clearHoles" then M.clearHoles()
+  elseif action == "clearStats" then M.clearStats()
+  elseif action == "saveReport" then M.dumpReport()
+  elseif action == "describe" then M.describeVehicle(arg)
+  elseif action == "set" and type(arg) == "table" then
+    local ok, err = state.ctx.config.set(arg.key, arg.value)
+    if not ok and err then state.ctx.log.warn("weapons", "setting %s: %s", tostring(arg.key), tostring(err)) end
+  elseif action == "cycleWeapon" then
+    local cur = cfg("weapons.weapon")
+    for i, id in ipairs(D.WEAPON_ORDER) do
+      if id == cur then
+        state.ctx.config.set("weapons.weapon", D.WEAPON_ORDER[i % #D.WEAPON_ORDER + 1])
+        break
+      end
+    end
+    a.uiMessage("Weapon: " .. D.weapon(cfg("weapons.weapon")).label, 2, "pogWeapons")
+  elseif action == "toggleDebug" then
+    state.ctx.config.set("weapons.debug", not cfg("weapons.debug"))
+  else
+    return false
+  end
+  M.pushUi()
+  return true
+end
+
+local function onConfigChanged(change)
+  if change.key == "weapons.maxHolesPerCar" or change.key == "weapons.maxWorldHoles" then
+    state.holes:setLimits(cfg("weapons.maxHolesPerCar"), cfg("weapons.maxWorldHoles"))
+  elseif change.key == "weapons.debug" or change.key == "weapons.tracers" then
+    if change.value then ensureDrawTask() end
+    if change.key == "weapons.debug" and not change.value then state.trails = {} end
+  end
+end
+
+-- Subsystem contract ---------------------------------------------------------------------------------
+
+function M.pogStart(ctx)
+  state.ctx = ctx
+  state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
+  state.turrets, state.fxFailed, state.realTime = {}, false, 0
+  state.stats = newStats()
+  state.seedBase = (ctx.seed or 1) % 100000
+  state.holes = holesMod().new({ maxPerCar = cfg("weapons.maxHolesPerCar"), maxWorld = cfg("weapons.maxWorldHoles") })
+  ctx.events.on("config.changed", onConfigChanged, OWNER)
+  state.vehicleTask = ctx.scheduler.every("weapons.vehicles", VEHICLE_LIST_HZ, refreshVehicles, { owner = OWNER })
+  state.uiTask = ctx.scheduler.every("weapons.ui", UI_HZ, M.pushUi, { owner = OWNER })
+  refreshVehicles()
+  if cfg("weapons.debug") or cfg("weapons.tracers") then ensureDrawTask() end
+end
+
+function M.pogLevelReady()
+  if state.ctx then refreshVehicles() end
+end
+
+function M.pogLevelEnd()
+  if not state.ctx then return end
+  if state.stats.shots > 0 then M.dumpReport() end
+  state.bullets, state.pending = {}, {}
+  M.triggerUp()
+  for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
+  for _, f in ipairs(state.fx) do adapter().deleteEmitter(f.handle) end
+  state.fx = {}
+  M.clearHoles()
+  state.vehicles = {}
+end
+
+function M.pogStop(ctx)
+  if not state.ctx then return end
+  M.pogLevelEnd()
+  ctx = ctx or state.ctx
+  ctx.scheduler.cancelOwner(OWNER)
+  ctx.events.offOwner(OWNER)
+  state.stepTask, state.drawTask, state.uiTask, state.vehicleTask, state.triggerTask = nil, nil, nil, nil, nil
+  state.ctx = nil
+end
+
+function M.pogStatus()
+  if not state.ctx then return { running = false } end
+  local pending = 0
+  for _ in pairs(state.pending) do pending = pending + 1 end
+  return { running = true, inFlight = #state.bullets, pending = pending, holes = state.holes:counts(),
+    stats = state.stats, fxDisabled = state.fxFailed, vehicles = #state.vehicles }
+end
+
+function M.onExtensionLoaded()
+  local config = rawget(_G, "pog_core_config")
+  if config then
+    config.defineAll(M.SETTINGS)
+  end
+end
+
+return M

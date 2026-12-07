@@ -1,0 +1,439 @@
+-- pog/vehicle_hits: pure hit model of one car for the bullet system (runs in the vehicle VM).
+--
+-- Loaded with require("pog/vehicle_hits") by the vehicle extension pog_ballistics. No engine
+-- calls: the glue passes plain copies of the jbeam data and a node-position getter.
+--
+-- build(src) turns jbeam data into a hit model, once per car (and after a reset):
+--   * every collision triangle with its node cids and a kind: tire, glass, windshield, light,
+--     plastic or steel (body skin);
+--   * "components": parts that have no collision triangles but matter when a round gets
+--     inside the car, as spheres around their nodes: engine block (engine device's
+--     engineBlockNodes), radiator / oil pan (beams in the vanilla deformGroups the engine
+--     reads), fuel tank (energy storage breakTriggerBeam), lights and mirrors (breakGroups).
+--
+-- trace(model, posOf, ray, round, speed, opts) follows one round through the car:
+--   nearest triangle or component along the ray -> pog/ballistics.impact -> penetrate
+--   (slower, slightly deflected), ricochet (reflected) or stop; repeat. Each crossing yields
+--   effects for the glue to apply (puncture, breakGroup, breakBeam, deformBeam, engineDamage,
+--   dent) and a hole record for the decals on the GE side.
+--
+-- Field names read from jbeam data (nodes: cid, nodeMaterial, partOrigin; beams: cid, id1,
+-- id2, name, breakGroup, deformGroup, wheelID; triangles: cid, id1..id3, breakGroup,
+-- pressureGroup; wheels: pressureGroup) are the ones beamstate.lua uses. The string matches
+-- on group names are heuristics (see docs/weapons.md) and every miss falls back to steel.
+
+local B = require("pog/ballistics")
+local D = require("pog/ballistics_data")
+
+local M = {}
+
+M.COMPONENT_MAX_RADIUS = 0.35   -- m, cap for a component sphere
+M.COMPONENT_MIN_RADIUS = 0.06   -- m
+M.ENGINE_RADIUS = 0.22          -- m, sphere around the engine block nodes' centre
+M.STEP_EPS = 0.002              -- m, advance past a surface before looking for the next
+M.MAX_CROSSINGS = 24            -- hard stop for one round inside one car
+M.MAX_RICOCHETS = 2
+M.REGATHER_DEG = 0.5            -- deg; a deflection above this rebuilds the broad phase
+M.BROAD_SLACK = 0.08            -- m added to triangle bounding spheres in the broad phase
+M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force = impulse / this)
+
+local RADIATOR_GROUPS = { radiator_damage = "radiator", oilpan_damage = "oilPan", oilradiator_damage = "oilRadiator" }
+
+local function lower(s) return type(s) == "string" and s:lower() or "" end
+
+local function list(x)
+  if x == nil then return {} end
+  if type(x) == "table" then return x end
+  return { x }
+end
+
+--- Kind of a breakGroup / part from its name: windshield, glass, light, mirror, fuelTank or nil.
+function M.groupKind(name)
+  local s = lower(name)
+  if s == "" then return nil end
+  if s:find("windshield", 1, true) or s:find("windscreen", 1, true) then return "windshield" end
+  if s:find("glass", 1, true) or s:find("window", 1, true) then return "glass" end
+  if s:find("mirror", 1, true) then return "mirror" end
+  if s:find("light", 1, true) or s:find("lamp", 1, true) or s:find("signal", 1, true) then return "light" end
+  if s:find("fueltank", 1, true) or s:find("fuel_tank", 1, true) or s:find("gastank", 1, true) then
+    return "fuelTank"
+  end
+  return nil
+end
+
+local KIND_MATERIAL = {
+  tire = "rubber", glass = "glass", windshield = "windshield", light = "plastic", mirror = "glass",
+  plastic = "plastic", steel = "steel", engine = "engine", radiator = "plastic", oilPan = "steel",
+  oilRadiator = "plastic", fuelTank = "steel",
+}
+M.KIND_MATERIAL = KIND_MATERIAL
+
+-- Model ----------------------------------------------------------------------------------------------
+
+local function centreAndRadius(cids, posOf, minR, maxR)
+  local n, cx, cy, cz = 0, 0, 0, 0
+  for _, cid in ipairs(cids) do
+    local p = posOf(cid)
+    if p then
+      n = n + 1
+      cx, cy, cz = cx + p.x, cy + p.y, cz + p.z
+    end
+  end
+  if n == 0 then return nil end
+  local c = B.vec(cx / n, cy / n, cz / n)
+  local r = 0
+  for _, cid in ipairs(cids) do
+    local p = posOf(cid)
+    if p then
+      local d = B.len(B.sub(p, c))
+      if d > r then r = d end
+    end
+  end
+  if r < minR then r = minR end
+  if r > maxR then r = maxR end
+  return c, r
+end
+M.centreAndRadius = centreAndRadius
+
+--- Build the hit model from plain jbeam-like tables.
+-- src = { nodes, beams, triangles, wheels, engines = { {name, blockNodes = {cid...}} },
+--         storages = { {name, triggerBeams = {beamName...}} } }
+function M.build(src)
+  local nodes = src.nodes or {}
+  local beams = src.beams or {}
+  local model = { tris = {}, components = {}, counts = {}, groups = {} }
+
+  local cidOf = {}
+  local nodeMat = {}
+  for key, n in pairs(nodes) do
+    if type(n) == "table" and n.cid then
+      cidOf[key] = n.cid
+      nodeMat[n.cid] = n.nodeMaterial
+    end
+  end
+
+  -- wheels: pressure group name -> wheel id; node cid -> wheel id (from tire beams)
+  local wheelOfPG = {}
+  for wid, w in pairs(src.wheels or {}) do
+    if type(w) == "table" and w.pressureGroup then wheelOfPG[w.pressureGroup] = wid end
+  end
+  local wheelOfNode = {}
+  local groupNodes = {}       -- breakGroup -> set of node cids
+  local deformBeams = {}      -- component kind -> { beamCid = first beam, nodes = {cid...} }
+  local beamByName = {}
+  for _, b in pairs(beams) do
+    if type(b) == "table" and b.cid then
+      local c1, c2 = cidOf[b.id1], cidOf[b.id2]
+      if b.name then beamByName[b.name] = { cid = b.cid, c1 = c1, c2 = c2 } end
+      if b.wheelID ~= nil then
+        if c1 then wheelOfNode[c1] = b.wheelID end
+        if c2 then wheelOfNode[c2] = b.wheelID end
+      end
+      for _, g in ipairs(list(b.breakGroup)) do
+        local set = groupNodes[g] or {}
+        if c1 then set[c1] = true end
+        if c2 then set[c2] = true end
+        groupNodes[g] = set
+      end
+      for _, g in ipairs(list(b.deformGroup)) do
+        local kind = RADIATOR_GROUPS[lower(g)]
+        if kind then
+          local entry = deformBeams[kind] or { beamCid = b.cid, nodes = {}, seen = {} }
+          for _, c in ipairs({ c1, c2 }) do
+            if c and not entry.seen[c] then
+              entry.seen[c] = true
+              entry.nodes[#entry.nodes + 1] = c
+            end
+          end
+          deformBeams[kind] = entry
+        end
+      end
+    end
+  end
+
+  local function count(kind) model.counts[kind] = (model.counts[kind] or 0) + 1 end
+
+  -- triangles
+  for _, t in pairs(src.triangles or {}) do
+    if type(t) == "table" and t.cid then
+      local a, b, c = cidOf[t.id1], cidOf[t.id2], cidOf[t.id3]
+      if a and b and c then
+        local kind, group, wheelId
+        if t.pressureGroup and wheelOfPG[t.pressureGroup] ~= nil then
+          kind, wheelId = "tire", wheelOfPG[t.pressureGroup]
+        elseif wheelOfNode[a] ~= nil and wheelOfNode[a] == wheelOfNode[b] and wheelOfNode[b] == wheelOfNode[c] then
+          kind, wheelId = "tire", wheelOfNode[a]
+        end
+        if not kind then
+          for _, g in ipairs(list(t.breakGroup)) do
+            local gk = M.groupKind(g)
+            if gk == "windshield" or gk == "glass" or gk == "light" or gk == "mirror" then
+              kind, group = gk, g
+              break
+            end
+          end
+        end
+        if not kind then
+          local glass, plastic = 0, 0
+          for _, cid in ipairs({ a, b, c }) do
+            if nodeMat[cid] == 5 then glass = glass + 1 end
+            if nodeMat[cid] == 3 then plastic = plastic + 1 end
+          end
+          if glass >= 2 then
+            kind = "glass"
+            group = list(t.breakGroup)[1]
+          elseif plastic >= 2 then
+            kind = "plastic"
+          else
+            kind = "steel"
+          end
+        end
+        model.tris[#model.tris + 1] = { cid = t.cid, a = a, b = b, c = c, kind = kind, group = group,
+          wheelId = wheelId }
+        count(kind)
+      end
+    end
+  end
+
+  -- components (sphere centres are computed on demand from live node positions)
+  local function addComponent(kind, cids, extra)
+    if #cids == 0 then return end
+    local comp = { kind = kind, nodes = cids }
+    for k, val in pairs(extra or {}) do comp[k] = val end
+    model.components[#model.components + 1] = comp
+    count(kind)
+  end
+
+  for _, e in ipairs(src.engines or {}) do
+    addComponent("engine", e.blockNodes or {}, { device = e.name, fixedRadius = M.ENGINE_RADIUS })
+  end
+  for kind, entry in pairs(deformBeams) do
+    addComponent(kind, entry.nodes, { beamCid = entry.beamCid })
+  end
+  for _, s in ipairs(src.storages or {}) do
+    local cids, trigger = {}, nil
+    for _, name in ipairs(list(s.triggerBeams)) do
+      local b = beamByName[name]
+      if b then
+        trigger = trigger or b.cid
+        if b.c1 then cids[#cids + 1] = b.c1 end
+        if b.c2 then cids[#cids + 1] = b.c2 end
+      end
+    end
+    if trigger then addComponent("fuelTank", cids, { beamCid = trigger, storage = s.name }) end
+  end
+  local groupNames = {}
+  for g in pairs(groupNodes) do groupNames[#groupNames + 1] = g end
+  table.sort(groupNames)
+  for _, g in ipairs(groupNames) do
+    local gk = M.groupKind(g)
+    model.groups[#model.groups + 1] = { name = g, kind = gk }
+    if gk == "light" or gk == "mirror" or gk == "fuelTank" then
+      local cids = {}
+      for cid in pairs(groupNodes[g]) do cids[#cids + 1] = cid end
+      table.sort(cids)
+      addComponent(gk, cids, { group = g })
+    end
+  end
+  return model
+end
+
+-- Trace ----------------------------------------------------------------------------------------------
+
+local function componentSphere(comp, posOf)
+  local c, r = centreAndRadius(comp.nodes, posOf, M.COMPONENT_MIN_RADIUS, M.COMPONENT_MAX_RADIUS)
+  if c and comp.fixedRadius then r = comp.fixedRadius end
+  return c, r
+end
+
+--- Follow one round through the car.
+-- posOf(cid) -> {x,y,z} world position (cached by the caller or here).
+-- ray = { origin, dir (unit), length }
+-- round = { mass, diameter }
+-- opts = { rand, thicknessScale, isTriBroken(cid), windshieldHits (table group -> n, updated),
+--          windshieldHitsToBreak, dentScale, maxCrossings, maxRicochets }
+-- Returns { crossings, effects, holes, exit = {pos, dir, speed} | nil, stopped = bool, tested }.
+function M.trace(model, posOf, ray, round, speed, opts)
+  opts = opts or {}
+  local cache = {}
+  local function P(cid)
+    local p = cache[cid]
+    if p == nil then
+      p = posOf(cid) or false
+      cache[cid] = p
+    end
+    return p or nil
+  end
+
+  local spheres = {}
+  for i, comp in ipairs(model.components) do
+    local c, r = componentSphere(comp, P)
+    if c then spheres[i] = { c = c, r = r } end
+  end
+
+  local o, d = ray.origin, ray.dir
+  local remaining = ray.length
+  local out = { crossings = {}, effects = {}, holes = {}, stopped = false, tested = 0 }
+  local used = {}           -- component index -> true once crossed
+  local lastTri = nil
+  local ricochets = 0
+  local maxCross = opts.maxCrossings or M.MAX_CROSSINGS
+  local maxRic = opts.maxRicochets or M.MAX_RICOCHETS
+  local thickness = opts.thicknessScale or 1
+  local wsHits = opts.windshieldHits or {}
+
+  local function effect(e) out.effects[#out.effects + 1] = e end
+
+  -- Broad phase: only triangles whose bounding sphere comes near the (straight) path. Rebuilt
+  -- after a ricochet; small deflections after a penetration stay inside the slack.
+  local candidates
+  local function gather()
+    candidates = {}
+    local len = remaining
+    for _, tri in ipairs(model.tris) do
+      local a, b, c = P(tri.a), P(tri.b), P(tri.c)
+      if a and b and c then
+        local cx, cy, cz = (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3
+        local r2 = 0
+        for _, q in ipairs({ a, b, c }) do
+          local dx, dy, dz = q.x - cx, q.y - cy, q.z - cz
+          local dd = dx * dx + dy * dy + dz * dz
+          if dd > r2 then r2 = dd end
+        end
+        local r = math.sqrt(r2) + M.BROAD_SLACK
+        local rx, ry, rz = cx - o.x, cy - o.y, cz - o.z
+        local along = rx * d.x + ry * d.y + rz * d.z
+        if along > -r and along < len + r then
+          if along < 0 then along = 0 elseif along > len then along = len end
+          local px, py, pz = rx - d.x * along, ry - d.y * along, rz - d.z * along
+          if px * px + py * py + pz * pz <= r * r then candidates[#candidates + 1] = tri end
+        end
+      end
+    end
+    out.candidates = (out.candidates or 0) + #candidates
+  end
+  gather()
+
+  while remaining > M.STEP_EPS and #out.crossings < maxCross do
+    -- nearest triangle
+    local bestT, bestTri, bu, bw = remaining, nil, nil, nil
+    for _, tri in ipairs(candidates) do
+      if tri ~= lastTri and not (opts.isTriBroken and opts.isTriBroken(tri.cid)) then
+        local a, b, c = P(tri.a), P(tri.b), P(tri.c)
+        if a and b and c then
+          out.tested = out.tested + 1
+          local t, u, w = B.rayTriangle(o, d, a, b, c, bestT)
+          if t and t > M.STEP_EPS * 0.5 and t < bestT then
+            bestT, bestTri, bu, bw = t, tri, u, w
+          end
+        end
+      end
+    end
+    -- nearest component (only ones not crossed yet)
+    local bestComp = nil
+    local segEnd = B.add(o, B.scale(d, bestT))
+    for i, s in pairs(spheres) do
+      if not used[i] then
+        local f = B.segmentSphere(o, segEnd, s.c, s.r)
+        if f and f * bestT > M.STEP_EPS * 0.5 then
+          local t = f * bestT
+          bestT, bestComp, bestTri = t, i, nil
+          segEnd = B.add(o, B.scale(d, bestT))
+        end
+      end
+    end
+    if not bestTri and not bestComp then break end
+
+    local pos = B.add(o, B.scale(d, bestT))
+    local kind, normal, nodes, bary, comp
+    if bestTri then
+      kind = bestTri.kind
+      local a, b, c = P(bestTri.a), P(bestTri.b), P(bestTri.c)
+      normal = B.triangleNormal(a, b, c) or B.scale(d, -1)
+      if B.dot(normal, d) > 0 then normal = B.scale(normal, -1) end -- face the incoming round
+      nodes = { bestTri.a, bestTri.b, bestTri.c }
+      bary = { 1 - bu - bw, bu, bw }
+    else
+      comp = model.components[bestComp]
+      used[bestComp] = true
+      kind = comp.kind
+      normal = B.scale(d, -1)
+    end
+
+    local material = D.material(KIND_MATERIAL[kind] or "steel")
+    local grazing = bestTri and B.grazingDeg(d, normal) or 90
+    local res = B.impact(round, speed, grazing, material, { rand = opts.rand, thicknessScale = thickness,
+      noRicochet = (comp ~= nil) })
+    local crossing = { t = bestT, pos = pos, normal = normal, kind = kind, result = res.kind,
+      speedIn = speed, speedOut = res.speedOut, absorbed = res.absorbed, grazing = grazing,
+      tri = bestTri and bestTri.cid or nil, group = bestTri and bestTri.group or (comp and comp.group) }
+    out.crossings[#out.crossings + 1] = crossing
+
+    -- effects of this crossing
+    if kind == "tire" then
+      effect({ type = "puncture", wheelId = bestTri.wheelId, diameter = round.diameter })
+    elseif kind == "glass" and crossing.group then
+      effect({ type = "breakGroup", group = crossing.group, kind = "glass" })
+    elseif kind == "windshield" and crossing.group then
+      wsHits[crossing.group] = (wsHits[crossing.group] or 0) + 1
+      if wsHits[crossing.group] >= (opts.windshieldHitsToBreak or math.huge) then
+        effect({ type = "breakGroup", group = crossing.group, kind = "windshield" })
+      end
+    elseif (kind == "light" or kind == "mirror") and crossing.group then
+      effect({ type = "breakGroup", group = crossing.group, kind = kind })
+    elseif kind == "fuelTank" and comp then
+      if comp.beamCid then
+        effect({ type = "breakBeam", beamCid = comp.beamCid, kind = "fuelTank", storage = comp.storage })
+      elseif comp.group then
+        effect({ type = "breakGroup", group = comp.group, kind = "fuelTank" })
+      end
+    elseif (kind == "radiator" or kind == "oilPan" or kind == "oilRadiator") and comp then
+      effect({ type = "deformBeam", beamCid = comp.beamCid, kind = kind })
+    elseif kind == "engine" and comp then
+      effect({ type = "engineDamage", device = comp.device, joules = res.absorbed })
+    end
+    if bestTri and (kind == "steel" or kind == "plastic") then
+      local j = B.impulse(round.mass, speed, res.speedOut) * (opts.dentScale or 1)
+      if j > 0 then
+        effect({ type = "dent", nodes = nodes, weights = bary, impulse = B.scale(d, j),
+          duration = M.DENT_DURATION })
+      end
+    end
+    if bestTri and kind ~= "tire" and kind ~= "glass" then
+      local triN = B.triangleNormal(P(bestTri.a), P(bestTri.b), P(bestTri.c))
+      out.holes[#out.holes + 1] = { kind = kind, pos = pos, normal = normal, nodes = nodes, bary = bary,
+        exit = (#out.crossings > 1), result = res.kind,
+        normalSign = (triN and B.dot(triN, normal) < 0) and -1 or 1 }
+    end
+
+    remaining = remaining - bestT
+    lastTri = bestTri
+    if res.kind == "stop" then
+      out.stopped = true
+      out.stopPos = pos
+      return out
+    elseif res.kind == "ricochet" then
+      ricochets = ricochets + 1
+      if ricochets > maxRic then
+        out.stopped = true
+        out.stopPos = pos
+        return out
+      end
+      d = B.jitter(B.reflect(d, normal), res.deflectDeg, opts.rand or math.random)
+      remaining = math.max(remaining, 3) -- a ricochet may leave the box another way
+      o = B.add(pos, B.scale(d, M.STEP_EPS))
+      gather()
+    else
+      d = B.jitter(d, res.deflectDeg, opts.rand or math.random)
+      o = B.add(pos, B.scale(d, M.STEP_EPS))
+      if res.deflectDeg > M.REGATHER_DEG then gather() end
+    end
+    speed = res.speedOut
+    o = B.add(pos, B.scale(d, M.STEP_EPS))
+  end
+
+  out.exit = { pos = o, dir = d, speed = speed }
+  return out
+end
+
+return M
