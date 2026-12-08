@@ -814,6 +814,38 @@ local function draw(name, ...)
 end
 
 -- colours are { r, g, b, a } in 0..1
+-- Solid triangle through the vanilla FFI wrapper utils/debugDraw (packed colour from the global color(),
+-- depth tested). [unverified in game; signature drawTriSolid(posA, posB, posC, packedCol, useZ) from atlas
+-- 0.40.5 common/utils/debugDraw.lua; debugDrawer:drawTriSolid itself has 179 vanilla call sites]
+local debugDraw = nil
+function M.drawTriSolid(a, b, c, rgba)
+  if drawFailures.triSolid then
+    return false
+  end
+  if debugDraw == nil then
+    local ok, mod = pcall(require, "utils/debugDraw")
+    debugDraw = (ok and type(mod) == "table") and mod or false
+  end
+  local pack = global("color")
+  if not debugDraw or type(debugDraw.drawTriSolid) ~= "function" or type(pack) ~= "function" then
+    drawFailures.triSolid = "utils/debugDraw.drawTriSolid or color() missing"
+    warn("drawTriSolid unavailable: %s", drawFailures.triSolid)
+    return false
+  end
+  local okC, col = pcall(pack, math.floor(rgba[1] * 255), math.floor(rgba[2] * 255), math.floor(rgba[3] * 255),
+    math.floor((rgba[4] or 1) * 255))
+  if not okC then
+    drawFailures.triSolid = tostring(col)
+    return false
+  end
+  local ok, err = pcall(debugDraw.drawTriSolid, vec3(a), vec3(b), vec3(c), col, true)
+  if not ok then
+    drawFailures.triSolid = tostring(err)
+    warn("drawTriSolid failed, car holes will not show: %s", tostring(err))
+  end
+  return ok
+end
+
 function M.drawSphere(pos, radius, rgba)
   return draw("drawSphere", vec3(pos), radius, color(rgba))
 end

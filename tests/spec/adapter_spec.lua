@@ -181,6 +181,16 @@ describe("ui, files, drawing, capabilities", function()
     expect(adapter.readJson("settings/pog/x.json").v).toBe(2)
   end)
 
+  it("draws solid triangles through utils/debugDraw with a packed colour, depth tested", function()
+    engine.draws = {}
+    expect(adapter.drawTriSolid({ x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 1, z = 0 },
+      { 1, 0, 0, 1 })).toBe(true)
+    local d = engine.draws[#engine.draws]
+    expect(d[1]).toBe("tri")
+    expect(d[5]).toBe(((255 * 256 + 0) * 256 + 0) * 256 + 255)
+    expect(d[6]).toBe(true)
+  end)
+
   it("stops calling a draw function after it fails once", function()
     local calls = 0
     _G.debugDrawer.drawSphere = function() calls = calls + 1; error("bad signature") end

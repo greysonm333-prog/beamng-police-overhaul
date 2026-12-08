@@ -73,6 +73,11 @@ M.SETTINGS = {
   ["weapons.carHoleDecals"] = { type = "boolean", default = false,
     description = "Draw bullet-hole decals on cars (experimental: the decal manager does not show them on cars "
       .. "in 0.40.6, and drawing them cost ~2 ms per frame in run 4). Holes are still recorded." },
+  ["weapons.carHoleShapes"] = { type = "boolean", default = true,
+    description = "Draw bullet holes on cars as small shapes (dark hole, chipped ring) that move with the car." },
+  ["weapons.carHoleOffset"] = { type = "number", default = 0.02, min = 0, max = 0.1,
+    description = "How far car holes sit off the car's physics surface, m: raise it if holes hide inside "
+      .. "the body, lower it if they float." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
   ["weapons.tracers"] = { type = "boolean", default = false,
@@ -868,7 +873,9 @@ local function drawHoles(camPos)
   local a, H = adapter(), holesMod()
   local maxD2 = cfg("weapons.holeDrawDistance") ^ 2
   local drawn = 0
-  local cars = cfg("weapons.carHoleDecals") and state.holes.cars or {}
+  local decals, shapes = cfg("weapons.carHoleDecals"), cfg("weapons.carHoleShapes")
+  local offset = cfg("weapons.carHoleOffset")
+  local cars = (decals or shapes) and state.holes.cars or {}
   for vehId, list in pairs(cars) do
     local box = camPos and a.objectBox(vehId)
     if box == nil and camPos then
@@ -881,7 +888,14 @@ local function drawHoles(camPos)
         for i, cid in ipairs(cids) do at[cid] = positions[i] end
         for _, h in ipairs(list) do
           local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
-          if pos then
+          if pos and shapes and (not camPos or H.facing(pos, n, camPos)) then
+            local ok = true
+            for _, t in ipairs(H.shape(pos, n, f, h.kind, h.diameter, offset)) do
+              ok = a.drawTriSolid(t[1], t[2], t[3], t[4]) and ok
+            end
+            if ok then drawn = drawn + 1 else state.stats.shapeFailures = (state.stats.shapeFailures or 0) + 1 end
+          end
+          if pos and decals then
             local tex, size = H.look(h.kind, h.diameter)
             local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size,
               depth = CAR_DECAL_DEPTH, rgba = { 1, 1, 1, 1 } })
@@ -1066,7 +1080,7 @@ function M.draw()
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
-  local carHoles = cfg("weapons.carHoleDecals") and c.carHoles or 0
+  local carHoles = (cfg("weapons.carHoleDecals") or cfg("weapons.carHoleShapes")) and c.carHoles or 0
   if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
       and not state.decalTest and #state.sparks == 0 then
     state.ctx.scheduler.cancel(state.drawTask)

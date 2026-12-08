@@ -134,7 +134,56 @@ local function norm(a)
   return { x = a.x / l, y = a.y / l, z = a.z / l }
 end
 
+-- Car holes as geometry (DynamicDecalMgr decals do not draw on cars, run 3): a dark hole and a ring
+-- around it (bare metal where the paint chipped, a stress mark in plastic, a crack halo in glass), as
+-- flat triangles a few cm off the collision triangle. holeScale x the round's radius, ring x ringScale.
+M.SHAPES = {
+  steel = { hole = { 0.04, 0.04, 0.045, 1 }, ring = { 0.6, 0.6, 0.58, 1 }, holeScale = 1.1, ringScale = 2.2 },
+  plastic = { hole = { 0.03, 0.03, 0.03, 1 }, ring = { 0.72, 0.72, 0.7, 1 }, holeScale = 1.2, ringScale = 1.9 },
+  light = { hole = { 0.05, 0.05, 0.05, 1 }, ring = { 0.85, 0.85, 0.85, 0.8 }, holeScale = 1.3, ringScale = 3.0 },
+  glass = { hole = { 0.08, 0.08, 0.09, 0.9 }, ring = { 0.92, 0.94, 0.97, 0.45 }, holeScale = 1.2, ringScale = 7 },
+  windshield = { hole = { 0.08, 0.08, 0.09, 0.9 }, ring = { 0.92, 0.94, 0.97, 0.45 }, holeScale = 1.2,
+    ringScale = 7 },
+}
+M.SHAPE_SEGMENTS = 6
+
+--- Triangles of a car hole at pos (normal n, forward f), lifted `offset` m along n:
+-- { { a, b, c, rgba } ... }, the hole disc first, then the ring. Both windings, so the hole shows whichever
+-- side the renderer culls.
+function M.shape(pos, n, f, kind, diameter, offset)
+  local look = M.SHAPES[kind] or M.SHAPES.steel
+  local r = (diameter or 0.009) * 0.5
+  local rHole, rRing = r * look.holeScale, r * look.ringScale
+  local side = cross(n, f)
+  local o = offset or 0
+  local c = { x = pos.x + n.x * o, y = pos.y + n.y * o, z = pos.z + n.z * o }
+  local function at(k, radius)
+    local th = 2 * math.pi * k / M.SHAPE_SEGMENTS
+    local u, v = math.cos(th) * radius, math.sin(th) * radius
+    return { x = c.x + f.x * u + side.x * v, y = c.y + f.y * u + side.y * v, z = c.z + f.z * u + side.z * v }
+  end
+  local tris = {}
+  local function both(a, b, d, col)
+    tris[#tris + 1] = { a, b, d, col }
+    tris[#tris + 1] = { a, d, b, col }
+  end
+  for k = 0, M.SHAPE_SEGMENTS - 1 do
+    both(c, at(k, rHole), at(k + 1, rHole), look.hole)
+  end
+  for k = 0, M.SHAPE_SEGMENTS - 1 do
+    local i0, i1, o0, o1 = at(k, rHole), at(k + 1, rHole), at(k, rRing), at(k + 1, rRing)
+    both(i0, o0, o1, look.ring)
+    both(i0, o1, i1, look.ring)
+  end
+  return tris
+end
+
 --- A unit vector perpendicular to n, turned by roll radians around n.
+--- Is a hole at pos with outward normal n facing the camera? (Holes facing away are not drawn.)
+function M.facing(pos, n, camPos)
+  return (camPos.x - pos.x) * n.x + (camPos.y - pos.y) * n.y + (camPos.z - pos.z) * n.z > 0
+end
+
 function M.forward(n, roll)
   local ref = math.abs(n.z) < 0.9 and { x = 0, y = 0, z = 1 } or { x = 1, y = 0, z = 0 }
   local a = norm(cross(n, ref))

@@ -263,6 +263,38 @@ describe("weapons main: cars", function()
     expect(#engine.decals).toBe(0)
   end)
 
+  it("draws car holes as small shapes anchored to the car's nodes, only facing the camera", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    local function result(id, sign)
+      main.onVehicleResult({ id = id, vehId = car, ok = true, stopped = true, ms = 0.4,
+        crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
+          speedOut = 0 } },
+        holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = sign } } })
+    end
+    result(r.id, 1)
+    local function tris()
+      engine.draws = {}
+      frames(1)
+      local n = 0
+      for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
+      return n
+    end
+    local facing = tris()
+    main.clearHoles()
+    main.fireFromCamera()
+    frames(3)
+    result(requestsTo(car)[1].id, -1)
+    local other = tris()
+    -- one of the two sides faces the camera: 6 hole + 12 ring triangles, both windings
+    expect(math.max(facing, other)).toBe(36)
+    expect(math.min(facing, other)).toBe(0)
+    expect(main.pogStatus().stats.holesDrawn).toBe(other > 0 and 1 or 0)
+    core.config.set("weapons.carHoleShapes", false)
+    expect(tris()).toBe(0)
+  end)
+
   it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
     core.config.set("weapons.carHoleDecals", true)
     main.fireFromCamera()

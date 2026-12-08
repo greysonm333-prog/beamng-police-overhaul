@@ -295,6 +295,22 @@ has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (
 - Setting `gun.movingAccuracy` (0 = off, 1 = default, up to 3). The module is shared so police shooters can use
   the same rule later.
 
+## Bullet holes on cars as shapes (2026-12-08, unit-tested only)
+
+Run 3 showed `DynamicDecalMgr` decals never draw on cars. What was checked (atlas 0.40.5): the vehicle method
+`obj:addDecal` exists but no vanilla Lua calls it (no known signature, so not used); the livery system
+`editor_api_dynamicDecals` bakes layers into the player car's texture from a camera projection, needs the
+editor tool's setup and works on the player car only (not police cars), so it is far too heavy for holes.
+Chosen: draw each car hole as flat geometry with the vanilla FFI wrapper `utils/debugDraw.drawTriSolid`
+(`pog_adapter.drawTriSolid`, packed colour from the global `color()`, depth tested): a dark six-sided disc
+(1.1x the round's radius) and a ring around it (bare metal 2.2x on steel, a pale stress mark on plastic, a
+7x crack halo on glass), anchored to the hit triangle's nodes like before, so it moves and bends with the
+car. Holes facing away from the camera are skipped; both windings are drawn because the culling side is not
+known. Physics triangles sit a little off the visible body, so the shape is lifted `weapons.carHoleOffset`
+(0.02 m) along the surface normal: if holes hide inside the body or float, that setting is the knob. Settings
+`weapons.carHoleShapes` (on), `weapons.carHoleOffset`; the old decal path stays behind `weapons.carHoleDecals`.
+Cost: 36 triangles per visible hole (cap 48 per car, `weapons.holeDrawDistance`).
+
 ## Performance design
 
 - Nothing runs while nothing is in flight: the step task starts on the first shot and stops when the last round

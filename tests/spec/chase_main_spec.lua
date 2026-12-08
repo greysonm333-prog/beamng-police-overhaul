@@ -850,7 +850,7 @@ describe("bystanders and 911 calls", function()
 
   -- The police unit far away behind a wall (hears nothing); a traffic car next to the player.
   local function scene()
-    start()
+    start({ config = { ["chase.relocateM"] = 3000 } }) -- the far unit stays where it is
     actions = {}
     step(3)
     local cop = engine.vehicle(unitId())

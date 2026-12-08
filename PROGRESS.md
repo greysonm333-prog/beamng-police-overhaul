@@ -85,6 +85,9 @@
 - **Bystanders and 911 calls (2026-12-08, unit-tested only, 984 tests):** `pog_chase_witness`: traffic near
   shots flees / pulls over / honks (vanilla role actions via `pog_adapter.trafficReact`), witnesses call 911
   20-50 s later; a described car books the offense and sends units. Setting `chase.witnesses`.
+- **Bullet holes on cars (2026-12-08, unit-tested only, 988 tests):** drawn as small shapes (dark hole, chipped
+  ring / glass crack halo) with `utils/debugDraw.drawTriSolid`, node-anchored; settings `weapons.carHoleShapes`,
+  `weapons.carHoleOffset`. Research notes in `docs/weapons.md`.
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.

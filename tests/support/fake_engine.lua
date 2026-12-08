@@ -21,7 +21,7 @@ local GLOBALS = {
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment",
-  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS",
+  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
 }
 
 local saved
@@ -353,6 +353,13 @@ function M.install(opts)
   _G.ColorF = callable(function(r, g, b, a) return { r, g, b, a } end)
   _G.ColorI = callable(function(r, g, b, a) return { r, g, b, a } end)
   _G.String = callable(function(s) return s end)
+  -- vanilla utils.lua color(r, g, b, a) packs 0..255 channels into one integer; utils/debugDraw draws with it
+  _G.color = function(r, g, b, a) return ((r * 256 + g) * 256 + b) * 256 + a end
+  package.loaded["utils/debugDraw"] = {
+    drawTriSolid = function(a, b, c, col, useZ)
+      need(a, b, c, col); table.insert(engine.draws, { "tri", a, b, c, col, useZ })
+    end,
+  }
 
   M.engine = engine
   return engine
@@ -360,6 +367,7 @@ end
 
 function M.uninstall()
   if not saved then return end
+  package.loaded["utils/debugDraw"] = nil
   for _, name in ipairs(GLOBALS) do
     _G[name] = saved[name]
   end
