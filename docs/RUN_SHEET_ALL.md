@@ -1,0 +1,126 @@
+# One run sheet for everything not yet tested in game
+
+Covers everything on main that has not had an in-game run yet:
+- M3 pursuit AI
+- gun run 6 (new aiming, real sounds, gun pool)
+- the weapons and polish picks
+- the POG parts menu (gap cam, dash cams, plates, drag pack)
+
+Everything here is **unit-tested only**. About 2 to 2.5 hours in total. You can stop after any section and pick up
+later. For each step, a short note is enough: "as written", or what looked wrong, where it happened and what the
+overlay or radio said.
+
+When you're done, just say "done" in the thread. The results are read from your user folder: `beamng.log`,
+`settings/pog/status.json`, `settings/pog/selftest/report.json`, `settings/pog/chase/history.json` and
+`settings/pog/weapons/report.json`.
+
+The ids in brackets are the step numbers in the older sheets (`docs/m3/RUN_SHEET.md`,
+`docs/weapons/RUN_SHEET.md`, `docs/weapons/RUN_SHEET_POLISH.md`, `docs/parts/RUN_SHEET.md`). Those sheets have
+more detail if a step is unclear.
+
+## 0. Setup (once)
+
+1. Close BeamNG and say so in the thread. The new zip is only swapped in while the game is closed. Then start the
+   game again.
+2. Pick **Freeroam > West Coast USA** in a fast vanilla car. Use **Borderless** display mode and turn traffic **off**
+   for now.
+3. In **POG Control**: check the mod is **On**, then turn **Debug overlay** on.
+4. Use **Add app** to add **POG Gun** and **POG Weapons**.
+5. In **Options > Controls > Gameplay**, bind **POG gun: next weapon** and **POG gun: previous weapon** if they
+   aren't bound yet. Mouse wheel works well.
+
+## A. Quick high-risk checks (5 min)
+
+If one of these fails badly, stop there and tell me. It saves the rest of the run.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| A1 [P1] | **POG Control > Self-test > Run**, standing still on a road with space beside you. | A finished report with PASS/FAIL lines, ideally no FAIL. Note any FAIL line. |
+| A2 [parts P1] | Open **Vehicle Config > Parts**. | A **POG** slot at the top level with **POG items** inside: Gap camera, Dash cams, Drag pack, License plates. |
+| A3 [gun G1, G2] | Driver camera, take the gun out, then look straight ahead. | Crosshair in the middle of the screen. It turns red with an X through the windshield, and left click does nothing. |
+
+## B. Parts menu (traffic off, about 30 min)
+
+Fit everything at once so the car only respawns once. Go to **Parts > POG**:
+- Gap camera: "Gap camera (360 cam on a suction pole)"
+- Dash cams: "Front and rear dash cams"
+- Drag pack: "Drag chute pack"
+- License plates: "QUIET plates"
+
+| # | Do | Expect |
+| --- | --- | --- |
+| B1 [gap G1] | Look at the rear of the car. | A suction mount at the top of the rear glass, a black pole leaning back, and the camera on top. Note if it floats, sinks into the car, or points the wrong way. |
+| B2 [D1] | Look at the windshield and rear glass from outside. | Small black cams at the top middle of each glass, inside the car. |
+| B3 [K1] | Look at the rear bumper. | A tube frame off the middle of the bumper holding a black chute bag, with a strap hanging down. |
+| B4 [L2] | Look at the plates. Then press Ctrl+R. | Both plates read QUIET, and still do after the reload. |
+| B5 [gap G6] | Press C to cycle cameras. | A "pog_gapcam" view from the pole tip: wide, looking forward over the car. The mouse looks around. |
+| B6 [D2, D3] | Keep cycling to "pog_dashcam". | Top half: the road ahead with the hood just above the middle. Bottom half: the rear view, its top edge fading softly into the front view. **Take a screenshot.** |
+| B7 [D4] | Compare FPS (Ctrl+Shift+F) in the dash cam view and in the orbit camera. | Tell me both numbers. |
+| B8 [D5] | Settings: toggle `parts.rearcamMirror`, then turn `parts.dashcamSplit` off and back on. | Mirror flips the rear picture left/right. With split off you get the front view only. |
+| B9 [D7] | Switch to the orbit camera. | The rear picture is gone. |
+| B10 [gap G2, D6, K2] | Open **Tuning** and move the sliders under "POG gap camera", "POG dash cams" and "POG drag pack". Apply after each. | Each part moves with its sliders. The gap camera view follows the pole tip. |
+| B11 [gap G4] | Drive to 100 mph and brake hard. | Nothing shakes loose or flies off. |
+| B12 [gap G5, K3] | Back into a wall at about 30 mph. | The pole and the drag pack bend or snap off, and the car itself isn't hurt by them. |
+| B13 [L1, L3] | Set License plates to "No plates", then to "Stock plates". | No plates: both plates and their holders are gone. Stock: the normal plate text comes back. |
+| B14 [gap G3, parts P2] | Fit the gap cam on a Sunburst, a D-Series and a Roamer, plus a mod car if you have one. Take a screenshot of each from behind. | A sensible spot on each car. Tell me which ones needed the sliders. |
+| B15 [parts P3] | Save the config, then spawn it again from the vehicle selector. | It loads without errors. |
+
+## C. Gun from your car (traffic off, about 30 min)
+
+Park a target car 10-15 m to your side and get back into your own car.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| C1 [G3, G4] | Look out of the closed driver window at the target and fire once. Do the same out of the passenger side. | The crosshair is **yellow**, your window breaks on that shot, and the round lands under the crosshair. After that it's white. |
+| C2 [G5] | Reset the car, roll the driver window down, and aim out of it. | White straight away, and no glass breaks. |
+| C3 [G6, G7] | Hit the target a few times, then hold fire with the AK-47 for 2 s. | A small X flashes on each hit. The crosshair ticks spread while firing and close again afterwards. |
+| C4 [G8, G9] | Chase camera: aim at the target and fire. Then aim at the ground behind your car or past the bonnet. | The round hits under the crosshair, with no muzzle flash. Behind the car or past the bonnet: red, no shot. |
+| C5 [G10] | Cycle all 8 guns and fire a few rounds with each. | The name shows on screen and each gun keeps its own ammo. The auto Glock, SMG and AK keep firing while held. The sawed-off has 2 shells and a wide spread. |
+| C6 [G11, G12] | Fire a few shots in the driver camera, then in third person, then from free camera 30 m away. Also fire through the closed passenger window. | Real gunshots that don't repeat exactly: fuller inside the car, sharper outside. The passenger window breaks with shards. Tell me which guns sound wrong. |
+| C7 [P3] | Shoot the target's door, bonnet and a side window from 5-10 m. | Small dark holes that stay on the panel as you walk around and move with the car. Tell me if they're hidden inside the panel or float off it. |
+| C8 [P2] | Take the gun out while parked, then drive at 40 mph and 90 mph, then hit a kerb. | The crosshair gap opens a little at 40, more at 90, and jumps open on the kerb, settling in about half a second. |
+| C9 [P13] | At about 50 mph, pick another gun in the POG Gun dropdown. Then: AK in car A, SMG in car B, back to car A. | The gun changes at once and the car keeps its speed. Back in car A a toast says the AK is "this car's gun". |
+
+## D. Chases without shooting (traffic off, about 35 min)
+
+Useful console lines (open the console with `~`):
+
+```lua
+pog_chase_main.offense("stolen")  -- wanted (level 3): chased on sight
+pog_chase_main.spawn()            -- put a unit near you again
+pog_chase_main.reset()            -- forget the chase; backup goes home
+```
+
+| # | Do | Expect |
+| --- | --- | --- |
+| D1 [M3 1] | Get chased a few times. Use `reset()`, `offense("stolen")` and `spawn()` between chases. | Only fast modern police cars: Bastion V8s, interceptors and Roamer SUVs. |
+| D2 [M3 2] | While wanted, drive at 50-70 mph through an area with lots of junctions. | "tactic: intercept". It cuts across to where you're going instead of tailing you. |
+| D3 [M3 3] | Drive twisty canyon roads fast. | It brakes late, takes the inside of bends and keeps up. Tell me if it's too timid or crashes a lot. |
+| D4 [M3 4] | Leave the road, weave around, then come back onto it. | A "suspect is off-road" call. It follows your tracks, then goes back to normal road driving. |
+| D5 [M3 5] | On a long straight at 25-45 mph, let it get right behind you. | "attempting a PIT", then "successful" or "unsuccessful". Never above about 55 mph, and never in a bend. |
+| D6 [M3 6] | Stay in the chase for 30 s or more at 25-40 mph on a straight. | Backup comes from ahead, then a rolling box: one car in front, one beside you, one behind. Stop and you get "boxed in", then arrested. |
+| D7 [M3 7] | `reset()`, then speed past a patrol unit and pull over. | It stops about 7 m behind you, slightly to the left, and you get a ticket after 4 s. |
+| D8 [P14] | In Parts, set "No plates". Drive past a patrol car at legal speed, within about 35 m. | Radio says "... no plates, I'll be making a stop". Pull over for the ticket. The same unit then leaves you alone for 5 min. With stock or QUIET plates, nothing happens. |
+| D9 [M3 8] | Set the time to night and get chased. | Cops use low beams on patrol and high beams in the chase. |
+
+## E. Gunfire and cops (traffic ON, about 25 min)
+
+| # | Do | Expect |
+| --- | --- | --- |
+| E1 [P4] | With a patrol car out of sight 100-400 m away, fire a few pistol rounds. | Radio: "hearing shots fired", then "shots fired, suspect is armed". The unit drives to where you fired, with lights and siren. A rifle is heard from farther away. |
+| E2 [P5] | Fire while a cop is watching you. | Straight into a pursuit, with one more backup car than usual. The chase isn't called off for being too dangerous. |
+| E3 [P6] | Shoot a unit's grille or bonnet about 4 times. | "I'm hit, I'm out of the pursuit". That car stops with its lights on, and a new unit is sent. Shooting the tyres alone never takes a unit out. |
+| E4 [P7] | After shooting at a unit, stop near it. | The officer fires controlled pairs at your car, but only from a stopped car. They hold fire about 20 s after your last shot. |
+| E5 [P8] | Same as E4, with a traffic car between you and the officer. | No police fire until the line is clear. |
+| E6 [P9] | Fire near traffic. | Nearby cars flee or pull over, and some honk. |
+| E7 [P10] | Far from any patrol, fire next to traffic. | 20-50 s later, dispatch reports a 911 caller and a unit heads for the spot. |
+| E8 [M3 9] | Have one more chase with traffic on. | Cops steer around traffic. Note any crashes into it. |
+
+## F. Settings, performance, wrap-up (about 10 min)
+
+| # | Do | Expect |
+| --- | --- | --- |
+| F1 [P11] | Turn off `chase.gunfireReactions`, `chase.witnesses`, `chase.shotUnitsDropOut` and `chase.policeShoot`, one at a time. | That part stops each time. |
+| F2 [P12] | During a gunfight with 2-3 units, compare the FPS with a normal chase. **POG Weapons > Perf** shows the draw ms. | Tell me both numbers. |
+| F3 [parts P4] | In POG Control, turn the mod off and press Ctrl+R. Then turn it on and press Ctrl+R again. | Off: the POG slot is gone and the car loads normally. On: the slot is back. |
+| F4 [M3 10] | In the console, run `pog_core_main.dumpStatus()`, then in POG Weapons press **Save report**. | Writes the result files. |
