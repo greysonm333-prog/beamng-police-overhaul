@@ -16,7 +16,7 @@
 --   vector helpers            add, sub, scale, dot, cross, len, norm, lerp
 --   flight                    dragK(round), step(pos, vel, k, dt) with gravity + quadratic drag
 --   geometry                  rayBox (oriented box slab test), rayTriangle (Moller-Trumbore),
---                             segmentSphere, reflect
+--                             segmentSphere, segmentPointDistance, falloff, reflect
 --   aiming                    spread(dir, halfAngleDeg, rand), basis(dir)
 --   terminal ballistics       energy, impact(round, speed, cosIncidence, material, rand)
 --
@@ -147,6 +147,26 @@ end
 --- Unit normal of triangle abc (right-hand order), or nil if degenerate.
 function M.triangleNormal(a, b, c)
   return M.norm(M.cross(M.sub(b, a), M.sub(c, a)))
+end
+
+--- Closest distance from point c to segment p0->p1, and the fraction along the segment where it occurs.
+function M.segmentPointDistance(p0, p1, c)
+  local d = M.sub(p1, p0)
+  local a = M.dot(d, d)
+  local t = 0
+  if a > M.EPS then
+    t = M.dot(M.sub(c, p0), d) / a
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+  end
+  return M.len(M.sub(M.add(p0, M.scale(d, t)), c)), t
+end
+
+--- Volume factor (linear amplitude) for a sound heard at distance d (m): 1 inside refDistance, then 1/d
+-- (sound pressure in open air: -6 dB per doubling of distance), 0 beyond maxDistance.
+function M.falloff(d, refDistance, maxDistance)
+  if d >= maxDistance then return 0 end
+  if d <= refDistance then return 1 end
+  return refDistance / d
 end
 
 --- Segment p0->p1 against a sphere; returns the entry fraction in [0, 1] or nil.

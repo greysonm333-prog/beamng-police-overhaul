@@ -273,7 +273,11 @@ function M.install(opts)
     return { pt = v3(origin.x + dir.x * t, origin.y + dir.y * t, origin.z + dir.z * t), norm = n }
   end
   engine.decals, engine.objects = {}, {}
-  _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } } }
+  engine.sounds = {}
+  _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } },
+    Audio = { playOnce = function(channel, event, data)
+      table.insert(engine.sounds, { channel = channel, event = event, volume = data.volume, pitch = data.pitch })
+    end } }
   _G.createObject = function(class)
     local o = { class = class, fields = {}, deleted = false }
     function o.setPosition(_, p) o.pos = p end

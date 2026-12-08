@@ -908,6 +908,28 @@ function M.spawnEmitter(emitterName, pos, dataBlock)
   return nextEmitter
 end
 
+--- Reuse an emitter: move it and show or hide it (obj:setPosition, obj.hidden as
+-- flowgraph/nodes/scene/particleEmitter.lua does). Creating an emitter per hit cost 3-40 ms
+-- spikes in the first in-game run; a pool of hidden emitters avoids that.
+-- [spawnEmitter seen working in game (dust/sparks); move/hide unverified in game]
+function M.moveEmitter(handle, pos)
+  local object = emitters[handle]
+  if object == nil then
+    return false, "no emitter " .. tostring(handle)
+  end
+  local ok, err = pcall(function() object:setPosition(vec3(pos)) end)
+  return ok, ok and nil or tostring(err)
+end
+
+function M.setEmitterHidden(handle, hidden)
+  local object = emitters[handle]
+  if object == nil then
+    return false, "no emitter " .. tostring(handle)
+  end
+  local ok, err = pcall(function() object.hidden = hidden and true or false end)
+  return ok, ok and nil or tostring(err)
+end
+
 function M.deleteEmitter(handle)
   local object = emitters[handle]
   emitters[handle] = nil
@@ -949,6 +971,17 @@ function M.callVehicleExtensionEnsure(id, extension, fn, ...)
   return M.queueLua(id, chunk)
 end
 
+--- Non-positional one-shot sound in GE: Engine.Audio.playOnce('AudioGui', event, {volume, pitch}), the call
+-- gameplay/drift/sounds.lua and flowgraph/nodes/audio/playOnce.lua make. Callers scale the volume by distance.
+-- [unverified in game; call verified in game Lua 0.40.6]
+function M.playSound2D(event, volume, pitch)
+  local ok, err = callAny("Engine.Audio.playOnce", "AudioGui", event, { volume = volume or 1, pitch = pitch or 1 })
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
 -- Capability report ------------------------------------------------------------------------------
 
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
@@ -962,8 +995,8 @@ M.CAPABILITIES = {
   "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
   "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
   -- bullet system
-  "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "createObject",
-  "cameraMouseRayCast", "be.getSimulationTimeScale", "be.getPhysicsRunning",
+  "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "Engine.Audio.playOnce",
+  "createObject", "cameraMouseRayCast", "be.getSimulationTimeScale", "be.getPhysicsRunning",
 }
 
 function M.capabilities()

@@ -80,6 +80,11 @@ M.SOUNDS = {
   -- Placeholder gunshot: vanilla has no gun sounds, this is an exhaust backfire crack (a vanilla FMOD event
   -- used by combustion engines), pitched per weapon below. Replace with a real gunshot bank later.
   shot = "event:>Vehicle>Afterfire>01_Single_EQ1",
+  -- Placeholders too (vanilla has no bullet sounds): supersonic crack of a round passing close to the
+  -- listener (the backfire crack, pitched up), ricochet ping and world impact thud (vanilla part impacts).
+  crack = "event:>Vehicle>Afterfire>01_Single_EQ1",
+  ricochet = "event:>Destruction>Vehicle>vehicle_part_impact",
+  impactWorld = "event:>Destruction>Vehicle>vehicle_part_impact_plastic",
 }
 
 --- Gunshot pitch per weapon (placeholder sound above); unknown weapons use 1.
