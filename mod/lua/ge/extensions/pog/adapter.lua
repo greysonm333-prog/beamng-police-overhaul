@@ -555,6 +555,24 @@ function M.groundZ(pos, above, depth)
   return nil
 end
 
+-- Is it night in the level? core_environment.getLightState().isNight, else the time of day
+-- (0 = noon, 0.5 = midnight; night between about 0.23 and 0.79). Returns true/false, or nil if
+-- unknown. [unverified: atlas 0.40.5 core/environment]
+local NIGHT_FROM, NIGHT_TO = 0.23, 0.79
+function M.isNight()
+  local ok, ls = callGlobal("core_environment.getLightState")
+  if ok and type(ls) == "table" and type(ls.isNight) == "boolean" then
+    return ls.isNight
+  end
+  local okT, tod = callGlobal("core_environment.getTimeOfDay")
+  local t = okT and type(tod) == "table" and tonumber(tod.time)
+  if t then
+    t = t % 1
+    return t > NIGHT_FROM and t < NIGHT_TO
+  end
+  return nil
+end
+
 -- Camera pose { pos, fwd, fovDeg }. [verified]
 function M.camera()
   local okP, p = callGlobal("core_camera.getPosition")
@@ -1043,7 +1061,8 @@ M.CAPABILITIES = {
   "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
   "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
-  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
+  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ", "core_environment.getLightState",
+  "core_environment.getTimeOfDay",
   -- bullet system
   "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "Engine.Audio.playOnce",
   "core_camera.getRight", "core_camera.isCameraInside",

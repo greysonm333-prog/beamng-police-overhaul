@@ -384,3 +384,24 @@ describe("no car available", function()
     expect(math.abs(pos.x) >= 150 and math.abs(pos.x) <= 300).toBe(true) -- the normal ring around the player
   end)
 end)
+
+describe("headlights", function()
+  it("uses low beams on patrol at night, high beams in a chase, none by day", function()
+    start()
+    engine.night = true
+    step(3)
+    local id = unitId()
+    expect(anyLua(id, "pog_driver.setHeadlights(1)")).toBe(true)
+    stage(80, 30)
+    step(1)
+    expect(chase.pogStatus().state).toBe("stop")
+    expect(anyLua(id, "pog_driver.setHeadlights(2)")).toBe(true)
+  end)
+
+  it("leaves them off by day", function()
+    start()
+    engine.night = false
+    step(3)
+    expect(anyLua(unitId(), "pog_driver.setHeadlights(1)")).toBe(false)
+  end)
+end)

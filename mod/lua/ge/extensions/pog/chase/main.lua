@@ -83,6 +83,7 @@ local RELOCATE_AFTER_S = 15        -- s beyond chase.relocateM before a patrol u
 local VIEW_MARGIN_DEG = 15         -- extra angle outside the camera's field of view
 local SPOT_EYE_HEIGHT_M = 1.5
 local HISTORY_KEEP = 20
+local NIGHT_CHECK_S = 2.0          -- s between day/night checks
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
 local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
 local DISPATCH = "Dispatch"
@@ -232,6 +233,7 @@ end
 local function releaseUnit()
   local u = state.unit
   state.unit, state.lastLights = nil, nil
+  state.lastHeadlights = nil
   if u and pool() then
     pool().dematerialize(u.vehId)
   end
@@ -246,6 +248,7 @@ local function onMaterialized(p)
   state.unit = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(),
     slowFor = 0, farFor = 0 }
   state.lastLights, state.searchWp, state.pendingAbort = nil, nil, nil
+  state.lastHeadlights = nil
   if pend.purpose == "respawn" then
     state.respawns = state.respawns + 1
   elseif pend.purpose == "relocate" then
@@ -258,6 +261,7 @@ end
 local function onDematerialized(p)
   if state.unit and p.vehId == state.unit.vehId then
     state.unit, state.lastLights = nil, nil
+    state.lastHeadlights = nil
   end
 end
 
@@ -342,6 +346,29 @@ local function applyDriver(d, unitPose)
     end
   elseif u.applied.mode ~= "stop" then
     command({ mode = "stop" })
+  end
+end
+
+-- Night: refreshed every NIGHT_CHECK_S. Headlights low on patrol at night, high beams in an active
+-- chase (stop, pursuit, lost, search), off by day.
+local function isNight()
+  local t = now()
+  if state.nightAt == nil or t - state.nightAt >= NIGHT_CHECK_S then
+    state.nightAt = t
+    state.night = adapter().isNight() == true
+  end
+  return state.night
+end
+
+local HIGH_BEAM_STATES = { stop = true, pursuit = true, lost = true, search = true }
+
+local function applyHeadlights()
+  local want = 0
+  if isNight() then
+    want = HIGH_BEAM_STATES[state.brain.state] and 2 or 1
+  end
+  if want ~= state.lastHeadlights and drivers().setHeadlights(state.unit.vehId, want) then
+    state.lastHeadlights = want
   end
 end
 
@@ -432,6 +459,7 @@ local function maintainUnit(playerPose)
   end
   if state.unit and not adapter().exists(state.unit.vehId) then
     state.unit, state.lastLights = nil, nil
+    state.lastHeadlights = nil
   end
   if not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
@@ -497,7 +525,7 @@ local function tick(dt)
   local seen, dist = false, nil
   if u then
     local why
-    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray })
+    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight() })
     state.lastSightReason = why
   end
   state.seen = seen
@@ -566,6 +594,7 @@ local function tick(dt)
   end
   applyDriver(out.driver, up)
   applyLights(out.lights)
+  applyHeadlights()
   local stuck = watchStuck(dt, up, out.driver, est)
   if stuck then
     log().warn("chase", "%s not moving for %.0f s; treating it as stuck", state.brain.callsign, STUCK_S)
@@ -648,6 +677,7 @@ function M.reset()
   resetChase()
   if state.unit then state.unit.applied = {} end
   state.lastLights = nil
+  state.lastHeadlights = nil
   return true
 end
 
@@ -704,6 +734,7 @@ function M.pogLevelEnd(ctx)
   state.levelReady = false
   ctx.scheduler.cancelOwner("chase.index")
   state.unit, state.pending, state.lastLights, state.playerId, state.vehicleLabel = nil, nil, nil, nil, nil
+  state.lastHeadlights = nil
   state.index, state.graphNodes = nil, nil
   resetChase()
 end

@@ -185,6 +185,17 @@ function M.setLights(vehId, n)
   return true
 end
 
+--- Headlights of an attached car: 0 off, 1 low beam, 2 high beam. Returns true if sent.
+function M.setHeadlights(vehId, n)
+  local unit = state.units[vehId]
+  if not unit or (n ~= 0 and n ~= 1 and n ~= 2) then
+    return false
+  end
+  unit.headlights = n
+  call(vehId, "setHeadlights", n)
+  return true
+end
+
 --- Hand a car back (brake, park, stop reporting) and forget it.
 function M.detach(vehId)
   local unit = state.units[vehId]
