@@ -95,16 +95,18 @@ end
 -- as a pursuit driver at speed.
 local function setAi(mode, cmd)
   local speedCap = cmd and cmd.speedCap
+  local hot = cmd and cmd.hot           -- pursuit: no speed limit, whole road (racing line)
   local ok = pcall(function()
     if mode == "manual" then
-      -- [unverified] speed modes: "limit" = drive normally up to setSpeed, "legal" = road limits.
+      -- [atlas 0.40.5 vehicle/ai] speed modes: "limit" = drive up to setSpeed, "legal" = road limits,
+      -- "off" = no limit.
       if speedCap then
         ai.setSpeedMode("limit")
         ai.setSpeed(speedCap)
       else
-        ai.setSpeedMode("legal")
+        ai.setSpeedMode(hot and "off" or "legal")
       end
-      ai.driveInLane("on")
+      ai.driveInLane(hot and "off" or "on")
       ai.setTarget(cmd.node)
       ai.setMode("manual")
     elseif mode == "follow" then
@@ -120,6 +122,16 @@ local function setAi(mode, cmd)
       end
     end
   end)
+  if ok and cmd and cmd.aggression and mode ~= "traffic" and mode ~= "disabled" then
+    -- [unverified] ai.setAggression (0.3 normal .. 1 limit of grip; atlas 0.40.5). Applied after setMode,
+    -- which re-initialises the AI. Kept separate so a missing function does not undo the mode.
+    if not pcall(function() ai.setAggression(cmd.aggression) end) then
+      fail("aiAggression")
+    end
+  end
+  if ok and mode ~= "traffic" and mode ~= "disabled" then
+    pcall(function() ai.setAvoidCars("on") end) -- [unverified] steer around traffic in manual mode too
+  end
   if ok then
     aiMode = mode
   else

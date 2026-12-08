@@ -77,7 +77,7 @@ local function send(unit)
   state.cmdSeq = state.cmdSeq + 1
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
-    node = c.node, targetId = c.targetId, cmdSeq = state.cmdSeq })
+    node = c.node, targetId = c.targetId, aggression = c.aggression, hot = c.hot, cmdSeq = state.cmdSeq })
 end
 
 --- Target pose packed for pog_driver.setTarget, or nil if unreadable/implausible.
@@ -227,7 +227,7 @@ function M.command(vehId, cmd)
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
   end
-  for _, key in ipairs({ "gap", "along", "speedCap" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "aggression" }) do
     local v = cmd[key]
     if v ~= nil and (type(v) ~= "number" or v ~= v or math.abs(v) == math.huge) then
       return false, key .. " must be a finite number"
@@ -242,7 +242,8 @@ function M.command(vehId, cmd)
   local unit = state.units[vehId]
   local changed = unit.cmd.mode ~= cmd.mode
   unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
-    node = cmd.node, targetId = cmd.mode == "aiFollow" and cmd.targetId or nil }
+    node = cmd.node, targetId = cmd.mode == "aiFollow" and cmd.targetId or nil,
+    aggression = cmd.aggression, hot = cmd.hot and true or nil }
   if unit.targetId ~= cmd.targetId then
     unit.track, unit.yawRate = nil, 0
   end

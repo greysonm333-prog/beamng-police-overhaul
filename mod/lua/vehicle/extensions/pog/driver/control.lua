@@ -666,6 +666,15 @@ function M.normalizeCommand(cmd)
   if out.speedCap and out.speedCap <= 0 then
     return nil, "speedCap must be > 0"
   end
+  if cmd.aggression ~= nil then
+    if not M.isFinite(cmd.aggression) then
+      return nil, "aggression must be a finite number"
+    end
+    out.aggression = M.clamp(cmd.aggression, 0.1, 1.0)
+  end
+  if cmd.hot ~= nil then
+    out.hot = cmd.hot == true
+  end
   if cmd.mode == "aiGoto" then
     if type(cmd.node) ~= "string" or #cmd.node == 0 or #cmd.node > 128 then
       return nil, "aiGoto needs a road node name"
