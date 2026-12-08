@@ -122,7 +122,7 @@ describe("weapons main: world", function()
     expect(#engine.objects).toBe(0) -- no emitter for sparks
     local function lines()
       local n = 0
-      for _, d in ipairs(engine.draws) do if d[1] == "line" then n = n + 1 end end
+      for _, e in ipairs(engine.draws) do if e[1] == "line" then n = n + 1 end end
       return n
     end
     engine.draws = {}
