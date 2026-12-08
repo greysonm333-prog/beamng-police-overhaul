@@ -1,8 +1,9 @@
 -- pog_parts_kit: the POG slot in the vanilla parts editor. Pure logic, no engine calls.
 --
 -- Every car gets one extra top-level slot, "POG", whose default part (pog_kit) holds one
--- sub-slot per POG item (gun now; gap camera, radar detector, ... once Greyson has sent
--- reference pictures). The parts themselves live in vehicles/common/pog/pog_kit.jbeam, which
+-- sub-slot per POG item (gap camera, dash cams, radar detector, plates, tint, ...; docs/parts.md).
+-- The gun is NOT here: swapping a part respawns the car (Greyson, 2026-12-08), so guns are
+-- picked in the HUD. The parts themselves live in vehicles/common/pog/pog_kit.jbeam, which
 -- tools/make_pog_parts.lua generates from this catalogue; a spec checks the file is current.
 --
 -- How the slot reaches every car (vanilla 0.40.6 Lua, read from the game code, not run in
@@ -14,7 +15,7 @@
 --   local kit = pog_parts_kit
 --   kit.addSlot(part)                    -- part = decoded jbeam part; returns true if added
 --   kit.addSlotInfo(available, mainName) -- copy of getAvailableParts() with the slot label
---   kit.loadout(partsMap)                -- { gun = "glock" | nil } from slotId -> part name
+--   kit.loadout(items, partsMap)         -- { kit = bool, <item key> = choice id } from slotId -> part
 
 local M = {}
 
@@ -27,26 +28,13 @@ M.SLOT_LABEL = "POG"
 M.KIT_LABEL = "POG items"
 M.AUTHORS = "POG"
 
--- Items, in the order the editor lists them. `default` is the part chosen when the
--- player has not picked one; `choices` are { id, label } pairs, one part each.
--- The gun's default keeps the in-game gun menu (next/previous weapon keys) in charge.
-M.GUN_DEFAULT_ID = "default"
+-- Items, in the order the editor lists them: { key, slot, label, default, choices = { {id, label} } }.
+-- `default` is the choice used when the player has not picked one; each choice is one part
+-- named pog_<key>_<id>. Empty until the first item is modeled.
+M.ITEMS = {}
 
-local function gunChoices(pool, weapons)
-  local out = { { id = M.GUN_DEFAULT_ID, label = "Use the in-game gun menu" } }
-  for _, id in ipairs(pool or {}) do
-    local w = weapons and weapons[id]
-    out[#out + 1] = { id = id, label = (w and w.label) or id }
-  end
-  return out
-end
-
--- Item catalogue. `data` = pog_lib/ballistics_data (gun pool and labels).
-function M.items(data)
-  return {
-    { key = "gun", slot = "pog_gun", label = "Gun", default = M.GUN_DEFAULT_ID,
-      choices = gunChoices(data and data.POOLS and data.POOLS.player, data and data.WEAPONS) },
-  }
+function M.items()
+  return M.ITEMS
 end
 
 -- Part name for an item choice: pog_<key>_<id>.
@@ -138,8 +126,8 @@ function M.flattenTree(tree)
   return out
 end
 
--- What the player picked: { gun = "<weapon id>" } (gun is nil while the default part, an
--- empty slot or an unknown part is chosen). `items` from M.items(); `partsMap` slotId -> part.
+-- What the player picked: { kit = bool, <item key> = choice id } (an item is absent while its
+-- default part, an empty slot or an unknown part is chosen). `partsMap` slotId -> part name.
 function M.loadout(items, partsMap)
   local out = { kit = false }
   if type(partsMap) ~= "table" then return out end

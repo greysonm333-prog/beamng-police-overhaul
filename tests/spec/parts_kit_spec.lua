@@ -1,5 +1,4 @@
 local load = require("modfile")
-local D = require("pog_lib/ballistics_data")
 
 local kit = load("lua/ge/extensions/pog/parts/kit.lua")
 
@@ -54,73 +53,78 @@ describe("parts kit: slot on the main part", function()
   end)
 end)
 
-describe("parts kit: catalogue and loadout", function()
-  local items = kit.items(D)
+-- A stand-in catalogue (the real one stays empty until the first item is modeled).
+local TEST_ITEMS = {
+  { key = "plate", slot = "pog_plate", label = "Plate", default = "stock",
+    choices = { { id = "stock", label = "Stock plate" }, { id = "none", label = "No plate" },
+      { id = "quiet", label = "QUIET plate" } } },
+  { key = "tint", slot = "pog_tint", label = "Window tint", default = "off",
+    choices = { { id = "off", label = "No tint" }, { id = "limo", label = "Limo" } } },
+}
 
-  it("offers the in-game gun menu first, then every gun of the player pool", function()
-    local gun = items[1]
-    expect(gun.key).toBe("gun")
-    expect(gun.slot).toBe("pog_gun")
-    expect(gun.choices[1].id).toBe("default")
-    expect(#gun.choices).toBe(#D.POOLS.player + 1)
-    for i, id in ipairs(D.POOLS.player) do
-      expect(gun.choices[i + 1].id).toBe(id)
-      expect(gun.choices[i + 1].label).toBe(D.WEAPONS[id].label)
+describe("parts kit: catalogue and loadout", function()
+  local items = TEST_ITEMS
+
+  it("keeps the gun out of the parts menu (a part swap respawns the car)", function()
+    for _, item in ipairs(kit.items()) do
+      expect(item.key ~= "gun").toBe(true)
     end
   end)
 
   it("maps part names to choices both ways", function()
-    expect(kit.partName("gun", "ak")).toBe("pog_gun_ak")
-    expect(kit.choiceOf("gun", "pog_gun_ak")).toBe("ak")
-    expect(kit.choiceOf("gun", "pog_gun_")).toBeNil()
-    expect(kit.choiceOf("gun", "pickup_engine_v8")).toBeNil()
-    expect(kit.choiceOf("gun", nil)).toBeNil()
+    expect(kit.partName("plate", "quiet")).toBe("pog_plate_quiet")
+    expect(kit.choiceOf("plate", "pog_plate_quiet")).toBe("quiet")
+    expect(kit.choiceOf("plate", "pog_plate_")).toBeNil()
+    expect(kit.choiceOf("plate", "pickup_engine_v8")).toBeNil()
+    expect(kit.choiceOf("plate", nil)).toBeNil()
   end)
 
-  it("reads the picked gun only while the kit is fitted and the part is known", function()
-    expect(kit.loadout(items, { pog = "pog_kit", pog_gun = "pog_gun_ak" })).toEqual({ kit = true, gun = "ak" })
-    expect(kit.loadout(items, { pog = "pog_kit", pog_gun = "pog_gun_default" })).toEqual({ kit = true })
-    expect(kit.loadout(items, { pog = "pog_kit", pog_gun = "pog_gun_rocket" })).toEqual({ kit = true })
-    expect(kit.loadout(items, { pog = "", pog_gun = "pog_gun_ak" })).toEqual({ kit = false })
+  it("reads picks only while the kit is fitted and the part is known", function()
+    expect(kit.loadout(items, { pog = "pog_kit", pog_plate = "pog_plate_none", pog_tint = "pog_tint_limo" }))
+      .toEqual({ kit = true, plate = "none", tint = "limo" })
+    expect(kit.loadout(items, { pog = "pog_kit", pog_plate = "pog_plate_stock" })).toEqual({ kit = true })
+    expect(kit.loadout(items, { pog = "pog_kit", pog_plate = "pog_plate_gold" })).toEqual({ kit = true })
+    expect(kit.loadout(items, { pog = "", pog_plate = "pog_plate_none" })).toEqual({ kit = false })
     expect(kit.loadout(items, nil)).toEqual({ kit = false })
   end)
 
   it("flattens a parts tree by slot id", function()
     local tree = { children = { pog = { id = "pog", chosenPartName = "pog_kit", children = {
-      pog_gun = { id = "pog_gun", chosenPartName = "pog_gun_smg" } } },
+      pog_plate = { id = "pog_plate", chosenPartName = "pog_plate_none" } } },
       pickup_engine = { id = "pickup_engine", chosenPartName = "pickup_engine_v8" } } }
-    expect(kit.flattenTree(tree)).toEqual({ pog = "pog_kit", pog_gun = "pog_gun_smg",
+    expect(kit.flattenTree(tree)).toEqual({ pog = "pog_kit", pog_plate = "pog_plate_none",
       pickup_engine = "pickup_engine_v8" })
   end)
 
   it("changes the signature only when a choice changes", function()
-    local a = kit.signature({ kit = true, gun = "ak" }, items)
-    expect(kit.signature({ kit = true, gun = "ak" }, items)).toBe(a)
-    expect(kit.signature({ kit = true, gun = "smg" }, items) ~= a).toBe(true)
+    local a = kit.signature({ kit = true, plate = "none" }, items)
+    expect(kit.signature({ kit = true, plate = "none" }, items)).toBe(a)
+    expect(kit.signature({ kit = true, plate = "quiet" }, items) ~= a).toBe(true)
     expect(kit.signature({ kit = false }, items) ~= a).toBe(true)
   end)
 end)
 
 describe("parts kit: jbeam file", function()
-  local items = kit.items(D)
-
   it("is up to date with the catalogue (run luajit tools/make_pog_parts.lua)", function()
     local f = assert(io.open("mod/vehicles/common/pog/pog_kit.jbeam", "r"))
     local text = f:read("*a")
     f:close()
-    expect(text == kit.jbeamText(items)).toBe(true)
+    expect(text == kit.jbeamText(kit.items())).toBe(true)
   end)
 
-  it("declares the kit, its gun slot and one part per choice", function()
-    local text = kit.jbeamText(items)
+  it("declares the kit, one slot per item and one part per choice", function()
+    local text = kit.jbeamText(TEST_ITEMS)
     expect(text).toContain('"pog_kit": {')
     expect(text).toContain('"slotType": "pog_kit"')
-    expect(text).toContain('["pog_gun", ["pog_gun"], [], "pog_gun_default", "Gun"]')
-    for _, c in ipairs(items[1].choices) do
-      expect(text).toContain('"pog_gun_' .. c.id .. '": {')
+    expect(text).toContain('["pog_plate", ["pog_plate"], [], "pog_plate_stock", "Plate"]')
+    expect(text).toContain('["pog_tint", ["pog_tint"], [], "pog_tint_off", "Window tint"]')
+    for _, item in ipairs(TEST_ITEMS) do
+      for _, c in ipairs(item.choices) do
+        expect(text).toContain('"pog_' .. item.key .. '_' .. c.id .. '": {')
+      end
     end
-    local _, slotTypes = text:gsub('"slotType": "pog_gun"', "")
-    expect(slotTypes).toBe(#items[1].choices)
+    local _, plates = text:gsub('"slotType": "pog_plate"', "")
+    expect(plates).toBe(3)
   end)
 
   it("escapes quotes in labels", function()

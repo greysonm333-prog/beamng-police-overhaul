@@ -3,8 +3,9 @@
 Every car gets a **POG** slot in the vanilla parts editor (Vehicle Config > Parts), with one dropdown per POG
 item. Works on vanilla cars, mods built on them and custom mod cars, because no car file is touched.
 
-Status: slot + gun dropdown built and unit-tested (2026-12-08). **Not run in game yet**
-(`docs/parts/RUN_SHEET.md`).
+Status: the empty slot is built and unit-tested (2026-12-08). **Not run in game yet**
+(`docs/parts/RUN_SHEET.md`). The gun is picked in the HUD, not here: swapping a part respawns the car and
+resets its motion (Greyson, 2026-12-08).
 
 ## How the slot gets onto every car
 
@@ -36,15 +37,34 @@ licence plate) needs a vanilla file override and puts POG in an odd place.
 Generated into `mod/vehicles/common/pog/pog_kit.jbeam` by `luajit tools/make_pog_parts.lua` from
 `pog_parts_kit.items()`; `tests/spec/parts_kit_spec.lua` fails while the file is stale.
 
-| Item | Status |
+Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reason to stop you):
+
+| Item | Notes |
 | --- | --- |
-| Gun | Built: "Use the in-game gun menu" (default) or any gun of the player pool. A pick sets `gun.weapon` once per change; next/previous keys still switch afterwards. |
-| Gap camera, radar detector, laser jammer, police scanner, strobes, plates, Dragy box | Waiting for Greyson's reference pictures before modeling. |
-| Blackout switch, window tint, run-flat tyres | No model needed; waiting for his answers on the item list. |
+| Gap camera | Insta360 on a pole, suction-cupped to the rear glass. Flush on every car, adjustable (sliders), breakable; linked wide camera view. Needs the universal mount (below). |
+| Dash cam + rear dash cam | Small models; split-screen view: front dashcam (hood visible) on top fading into the rear camera at the bottom. Live second view via RenderView (a 0.40 mod already shows live RenderView feeds in its UI). |
+| Radar detector | Windshield unit (reference: modern colour-screen detector, unbranded). |
+| Laser jammer, police scanner, Dragy box | Pictures still to come. |
+| Strobes | All kinds, mainly to dazzle cops behind: small slowdown or a few seconds of lower position confidence, never strong. |
+| Blackout switch | All outside lights off, brake lights included. |
+| Plates | Stock, none (stop reason), flip, tinted cover, QUIET / street-racing plates, decorations. |
+| Window tint | All cars. |
+| Drag pack | Cosmetic parachute pack hanging off the rear bumper. |
+| Run-flat tyres | Limp on after spikes. |
+| Drag beadlock wheels | Beadlock drag wheels with drag radials, on suitable cars. |
 
-Event: `parts.loadoutChanged` `{ vehId, loadout = { kit = bool, gun = id|nil } }`. Setting: `parts.slot`.
+## Universal mount (gap cam, drag pack, dash cams)
 
-## Open questions (asked 2026-12-08)
+To be flush, adjustable and breakable on every car, the item needs its own nodes and beams tied to the car's
+nodes near the mount spot. Jbeam node names differ per car, so this has to happen in Lua during loading:
+after `unifyPartJournal` + `tableSchema.process` (nodes known by name and position) and before
+`jbeamOptimization.assignCIDs` ("items cannot be added or deleted afterwards"). The `onJbeamLoadingPhase1` hook is
+too late for that. Plan: wrap `jbeam/tableSchema.process` the same way as `jbeam/io.getPart`, find the mount spot
+from the car's nodes (e.g. top of the rear glass), add nodes + breakable beams to the nearest structural nodes,
+and set the flexbody `pos` / `rot`. Tuning sliders come from jbeam variables. R&D, unverified.
 
-One gun or a loadout; what "strobes" means; whether items give cops a reason to stop you; free for now;
-automatic placement from the car's shape (no crash physics for the model) vs hand placement per car.
+Event: `parts.loadoutChanged` `{ vehId, loadout = { kit = bool, <item> = choice } }`. Setting: `parts.slot`.
+
+Other mods looked at: Beamstick 360 (rear-glass camera mount, 120 deg view, per-car backlight parts for ~10 cars,
+no licence stated), Enhanced Dashboard (live RenderView camera feeds, warns about FPS). Their files are not reused
+without the authors' permission.

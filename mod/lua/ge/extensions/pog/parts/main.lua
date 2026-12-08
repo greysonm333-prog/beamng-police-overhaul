@@ -2,14 +2,12 @@
 --
 -- While the mod is on, every car loaded gets a top-level "POG" slot (pog_parts_kit has the
 -- catalogue and the slot logic; pog_adapter.installJbeamPartHook does the engine side).
--- Inside it, one dropdown per POG item. Today only the gun exists; the other items get added
--- once Greyson has sent reference pictures (docs/parts.md lists them).
+-- Inside it, one dropdown per POG item (docs/parts.md lists the planned items).
 --
 -- The player car's choices are read a few times a second. When they change (new car, part
--- swapped in the editor, which respawns the car), the loadout is applied and announced:
---   gun: a picked gun becomes gun.weapon (the in-game next/previous keys still switch after
---        that); "Use the in-game gun menu" leaves gun.weapon alone.
--- Event emitted: "parts.loadoutChanged" { vehId, loadout = { kit = bool, gun = id|nil } }.
+-- swapped in the editor, which respawns the car), the loadout is announced so the systems
+-- behind each item can react.
+-- Event emitted: "parts.loadoutChanged" { vehId, loadout = { kit = bool, <item key> = choice } }.
 -- Setting: parts.slot (add the POG slot to cars; takes effect on the next spawn or Ctrl+R).
 
 local M = {}
@@ -28,11 +26,9 @@ local POLL_HZ = 2          -- choices only change through the parts editor (a re
 local POLL_BUDGET_MS = 0.5 -- one getVehicleData + a walk over ~100-300 slots
 local OWNER = "parts"
 
-local D = require("pog_lib/ballistics_data")
-
 local state = {
   ctx = nil, items = nil, hooked = false, hookError = nil, kitByCtx = nil,
-  vehId = nil, signature = nil, loadout = nil, changes = 0, gunApplied = 0, slotsAdded = 0, lastError = nil,
+  vehId = nil, signature = nil, loadout = nil, changes = 0, slotsAdded = 0, lastError = nil,
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
@@ -92,19 +88,6 @@ local function removeHook()
   logInfo("POG slot hook removed")
 end
 
-local function applyGun(id)
-  local config = state.ctx.config
-  if config.get("gun.weapon") == id then return end
-  local ok, err = config.set("gun.weapon", id)
-  if ok == false then
-    state.lastError = "gun.weapon: " .. tostring(err)
-    logWarn("could not select gun %s: %s", tostring(id), tostring(err))
-    return
-  end
-  state.gunApplied = state.gunApplied + 1
-  logInfo("gun from the parts menu: %s", id)
-end
-
 local function poll()
   local a = adapter()
   local vehId = a.playerVehicleId()
@@ -123,7 +106,6 @@ local function poll()
   if vehId == state.vehId and signature == state.signature then return end
   state.vehId, state.signature, state.loadout = vehId, signature, loadout
   state.changes = state.changes + 1
-  if loadout.gun then applyGun(loadout.gun) end
   state.ctx.events.emit(M.LOADOUT_EVENT, { vehId = vehId, loadout = loadout })
 end
 
@@ -136,12 +118,12 @@ function M.loadout()
 end
 
 function M.items()
-  return state.items or kit().items(D)
+  return state.items or kit().items()
 end
 
 function M.pogStart(ctx)
   state.ctx = ctx
-  state.items = kit().items(D)
+  state.items = kit().items()
   state.kitByCtx = setmetatable({}, { __mode = "k" })
   state.vehId, state.signature, state.loadout = nil, nil, nil
   if ctx.config.get("parts.slot") ~= false then installHook() end
@@ -172,7 +154,7 @@ function M.pogStatus()
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
     slotsAdded = state.slotsAdded, vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
-    gunApplied = state.gunApplied, lastError = state.lastError,
+    lastError = state.lastError,
   }
 end
 
