@@ -46,6 +46,18 @@ M.WEAPONS = {
 
 M.WEAPON_ORDER = { "pistol", "pistol40", "rifle", "shotgun", "slug", "marksman", "heavy" }
 
+-- Recoil bloom: each shot adds `perShot` heat (0..1); heat decays with time constant `recoverS`; the spread is
+-- spreadDeg * (1 + heat * maxFactor). Rapid fire opens the group, a pause brings it back.
+M.BLOOM = {
+  pistol = { perShot = 0.30, maxFactor = 3, recoverS = 0.35 },
+  pistol40 = { perShot = 0.35, maxFactor = 3, recoverS = 0.40 },
+  rifle = { perShot = 0.10, maxFactor = 5, recoverS = 0.30 },
+  shotgun = { perShot = 0.60, maxFactor = 2, recoverS = 0.60 },
+  slug = { perShot = 0.60, maxFactor = 2, recoverS = 0.60 },
+  marksman = { perShot = 0.80, maxFactor = 4, recoverS = 0.80 },
+  heavy = { perShot = 0.15, maxFactor = 6, recoverS = 0.40 },
+}
+
 -- Materials ------------------------------------------------------------------------------------------
 M.MATERIALS = {
   -- vehicle
@@ -103,6 +115,7 @@ function M.weapon(id)
   out.roundLabel = r.label
   out.label = w.label
   out.pellets = r.pellets or 1
+  out.bloom = M.BLOOM[id]
   return out
 end
 

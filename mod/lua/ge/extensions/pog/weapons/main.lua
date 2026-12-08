@@ -71,6 +71,8 @@ M.SETTINGS = {
     description = "Gunshot sound at the shooter's car (placeholder: a vanilla backfire crack)." },
   ["weapons.shotVolume"] = { type = "number", default = 1, min = 0, max = 3,
     description = "Gunshot sound volume." },
+  ["weapons.recoilBloom"] = { type = "boolean", default = true,
+    description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
   ["weapons.impactSounds"] = { type = "boolean", default = true,
     description = "Sounds for world impacts and ricochets, quieter with distance (placeholder sounds)." },
   ["weapons.nearMissSounds"] = { type = "boolean", default = true,
@@ -228,7 +230,21 @@ function M.fire(spec)
   local dir = spec.dir and B.norm(spec.dir)
   if not spec.origin or not dir then return nil, "origin and dir needed" end
   state.nextShot = state.nextShot + 1
-  local aim = B.spread(dir, spec.spreadDeg or w.spreadDeg, rand)
+  local spreadDeg = spec.spreadDeg
+  if not spreadDeg then
+    spreadDeg = w.spreadDeg
+    if cfg("weapons.recoilBloom") and w.bloom then
+      -- per shooter (the camera counts as one shooter) and per weapon
+      local key = tostring(spec.shooterId or "camera") .. ":" .. w.id
+      local st = state.bloom[key] or { heat = 0, t = state.ctx.scheduler.time() }
+      local now = state.ctx.scheduler.time()
+      spreadDeg, st.heat = B.bloomShot(w.spreadDeg, st.heat, now - st.t, w.bloom)
+      st.t = now
+      state.bloom[key] = st
+    end
+  end
+  state.lastSpreadDeg = spreadDeg
+  local aim = B.spread(dir, spreadDeg, rand)
   local k = B.dragK(w)
   local speed = w.speed * (spec.speedScale or 1)
   for p = 1, w.pellets do
@@ -591,9 +607,18 @@ function M.onVehicleResult(r)
       end
     end
     if cfg("weapons.holes") then
+      local vehId = r.vehId or p.vehId
+      -- glass and lights that broke with this round take their holes with them
+      local broken = {}
+      for _, e in ipairs(r.effects or {}) do
+        if e.type == "breakGroup" and e.group then broken[e.group] = true end
+      end
+      for group in pairs(broken) do state.holes:clearCarGroup(vehId, group) end
       for _, h in ipairs(r.holes or {}) do
-        state.holes:addCar(r.vehId or p.vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind,
-          diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
+        if not (h.group and broken[h.group]) then
+          state.holes:addCar(vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind, group = h.group,
+            diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
+        end
       end
       ensureDrawTask()
     end
@@ -943,6 +968,7 @@ function M.uiState()
   for id, info in pairs(state.carInfo) do cars[#cars + 1] = info; info.vehId = id end
   return {
     running = true, weapon = cfg("weapons.weapon"), weapons = weaponList(), stats = state.stats,
+    spreadDeg = state.lastSpreadDeg,
     inFlight = #state.bullets, pending = (function() local n = 0 for _ in pairs(state.pending) do n = n + 1 end
       return n end)(), holes = state.holes:counts(), settings = settings, hits = hits, cars = cars,
     fxDisabled = state.fxFailed, turrets = (function() local n = 0 for _ in pairs(state.turrets) do n = n + 1 end
@@ -1036,7 +1062,7 @@ end
 function M.pogStart(ctx)
   state.ctx = ctx
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
-  state.fxPool, state.fxAll, state.fxCount = {}, {}, {}
+  state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000

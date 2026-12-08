@@ -263,4 +263,16 @@ describe("ballistics encode and rng", function()
     expect(B.falloff(12, 6, 150)).toBeNear(0.5, 1e-9)
     expect(B.falloff(200, 6, 150)).toBe(0)
   end)
+
+  it("opens the spread with rapid fire and recovers after a pause", function()
+    local bloom = { perShot = 0.1, maxFactor = 5, recoverS = 0.3 }
+    local spread, heat = B.bloomShot(0.12, 0, 0, bloom)
+    expect(spread).toBeNear(0.12, 1e-9) -- first shot is accurate
+    for _ = 1, 9 do spread, heat = B.bloomShot(0.12, heat, 0.08, bloom) end
+    expect(spread > 0.25).toBeTruthy()
+    expect(spread <= 0.12 * 6 + 1e-9).toBeTruthy()
+    local after = B.bloomShot(0.12, heat, 2.0, bloom)
+    expect(after).toBeNear(0.12, 0.001)
+    expect(B.bloomShot(0.3, 0.9, 0, nil)).toBe(0.3)
+  end)
 end)

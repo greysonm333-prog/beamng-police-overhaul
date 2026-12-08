@@ -231,6 +231,27 @@ describe("weapons main: cars", function()
     expect(engine.decals[1].position.x).toBeNear(2.25, 1e-9)
   end)
 
+  it("removes a pane's holes when the pane breaks, and adds none for the breaking round", function()
+    local hole = { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "windshield", group = "windshield",
+      normalSign = 1 }
+    local crossing = { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "windshield", result = "stop", speedIn = 300,
+      speedOut = 0 }
+    for _ = 1, 2 do
+      main.fireFromCamera()
+      frames(3)
+      local r = requestsTo(car)[1]
+      main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
+        holes = { hole }, effects = {} })
+    end
+    expect(main.pogStatus().holes.carHoles).toBe(2)
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
+      holes = { hole }, effects = { { type = "breakGroup", group = "windshield", kind = "windshield" } } })
+    expect(main.pogStatus().holes.carHoles).toBe(0)
+  end)
+
   it("flies on from the exit point and ignores the car it just left", function()
     main.fireFromCamera()
     frames(3)
@@ -337,6 +358,21 @@ describe("weapons main: ui and lifecycle", function()
     expect(n > 5).toBeTruthy()
     frames(30)
     expect(main.pogStatus().stats.shots).toBe(n)
+  end)
+
+  it("opens the spread while holding automatic fire, and not with bloom switched off", function()
+    core.config.set("weapons.weapon", "rifle")
+    main.fireFromCamera()
+    local first = main.uiState().spreadDeg
+    main.triggerDown("camera")
+    frames(60)
+    main.triggerUp()
+    local held = main.uiState().spreadDeg
+    expect(first).toBeNear(0.12, 1e-9)
+    expect(held > first * 2).toBeTruthy()
+    core.config.set("weapons.recoilBloom", false)
+    main.fireFromCamera()
+    expect(main.uiState().spreadDeg).toBeNear(0.12, 1e-9)
   end)
 
   it("fires once per press for semi-automatic weapons", function()

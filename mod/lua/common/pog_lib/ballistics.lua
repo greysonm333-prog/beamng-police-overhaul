@@ -16,7 +16,7 @@
 --   vector helpers            add, sub, scale, dot, cross, len, norm, lerp
 --   flight                    dragK(round), step(pos, vel, k, dt) with gravity + quadratic drag
 --   geometry                  rayBox (oriented box slab test), rayTriangle (Moller-Trumbore),
---                             segmentSphere, segmentPointDistance, falloff, reflect
+--                             segmentSphere, segmentPointDistance, falloff, reflect, bloomShot
 --   aiming                    spread(dir, halfAngleDeg, rand), basis(dir)
 --   terminal ballistics       energy, impact(round, speed, cosIncidence, material, rand)
 --
@@ -147,6 +147,16 @@ end
 --- Unit normal of triangle abc (right-hand order), or nil if degenerate.
 function M.triangleNormal(a, b, c)
   return M.norm(M.cross(M.sub(b, a), M.sub(c, a)))
+end
+
+--- Recoil bloom. heat in [0, 1] decays exponentially over dt seconds (time constant bloom.recoverS); returns
+-- the spread (degrees) for a shot now and the heat after that shot. bloom = { perShot, maxFactor, recoverS }.
+function M.bloomShot(baseSpreadDeg, heat, dt, bloom)
+  if not bloom then return baseSpreadDeg, 0 end
+  local h = (heat or 0) * math.exp(-math.max(0, dt or 0) / bloom.recoverS)
+  local spreadDeg = baseSpreadDeg * (1 + h * bloom.maxFactor)
+  h = math.min(1, h + bloom.perShot)
+  return spreadDeg, h
 end
 
 --- Closest distance from point c to segment p0->p1, and the fraction along the segment where it occurs.
