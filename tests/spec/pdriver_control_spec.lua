@@ -117,7 +117,7 @@ local function simulate(opts)
       police.h = police.h + police.v / POLICE.wheelbase * math.tan(wheel) * SIM_DT
       yawRate = C.yawRate(prevH, police.h, SIM_DT)
       -- target follows its script
-      local v, w = script(t)
+      local v, w = script(t, ctl)
       target.v, target.yawRate = v, w
       target.x = target.x + v * math.cos(target.h) * SIM_DT
       target.y = target.y + v * math.sin(target.h) * SIM_DT
@@ -347,8 +347,8 @@ describe("commands and configuration", function()
     expect(C.normalizeCommand({ mode = "holdBeside", side = "right", along = 1 }))
       .toEqual({ mode = "holdBeside", side = -1, along = 1 })
     expect(C.normalizeCommand({ mode = "follow", side = 1 }).side).toBe(1)
-    expect(C.normalizeCommand({ mode = "pit" })).toBeNil()
-    expect(select(2, C.normalizeCommand({ mode = "pit" }))).toContain("unknown mode")
+    expect(C.normalizeCommand({ mode = "fly" })).toBeNil()
+    expect(select(2, C.normalizeCommand({ mode = "fly" }))).toContain("unknown mode")
     expect(C.normalizeCommand({ mode = "follow", gap = 0 })).toBeNil()
     expect(C.normalizeCommand({ mode = "follow", gap = 0 / 0 })).toBeNil()
     expect(C.normalizeCommand({ mode = "follow", speedCap = -1 })).toBeNil()
@@ -956,5 +956,43 @@ describe("steering limit", function()
     expect(C.steerLimitAt(cfg, 2)).toBe(cfg.steerLimitLow)
     expect(C.steerLimitAt(cfg, 30)).toBe(cfg.steerLimit)
     expect(C.steerLimitAt(cfg, 10)).toBeNear((cfg.steerLimitLow + cfg.steerLimit) / 2, 1e-9)
+  end)
+end)
+
+describe("pit mode (closed loop)", function()
+  -- The kinematic model has no collisions, so a "spin" is scripted: the target starts rotating once the
+  -- controller reports the contact phase.
+  local function phases(log)
+    local seen, order = {}, {}
+    for _, r in ipairs(log) do
+      local ph = r.out.pitPhase
+      if ph and not seen[ph] then seen[ph] = true; order[#order + 1] = ph end
+    end
+    return order
+  end
+
+  it("aligns at the rear quarter, pushes, then breaks off when the push time is up", function()
+    local ctl, log = simulate({ known = -1, plan = { { { mode = "pit", side = 1 }, 20 } } })
+    expect(table.concat(phases(log), ",")).toBe("align,contact,clear")
+    expect(ctl.pit.result).toBe("pushed")
+    for _, r in ipairs(log) do expect(r.out.drive).toBe(true) end -- contact never aborts a PIT
+    expect(log[#log].gap > 3).toBe(true) -- broke off and dropped back clear of the target
+  end)
+
+  it("reports a spin as success", function()
+    local spin = function(_, ctl)
+      if ctl.pit and ctl.pit.phase ~= "align" then return MPH30, 1.2 end
+      return MPH30, 0
+    end
+    local ctl, log = simulate({ known = -1, targetScript = spin, plan = { { { mode = "pit", side = -1 }, 20 } } })
+    expect(ctl.pit.result).toBe("spun")
+    expect(table.concat(phases(log), ",")).toBe("align,contact,clear")
+  end)
+
+  it("gives up when it cannot line up in time", function()
+    local fast = function() return MPH30 * 2, 0 end -- the target runs away
+    local ctl, log = simulate({ known = -1, targetScript = fast, plan = { { { mode = "pit", side = 1 }, 14 } } })
+    expect(ctl.pit.result).toBe("alignTimeout")
+    expect(log[#log].out.pitPhase).toBe("clear")
   end)
 end)

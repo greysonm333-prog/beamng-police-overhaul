@@ -35,7 +35,7 @@ M.SETTINGS = {
 
 -- true: the mode needs the target's pose fed at drivers.poseHz.
 M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false,
-  follow = true, holdBeside = true, matchSpeed = true }
+  follow = true, holdBeside = true, matchSpeed = true, pit = true }
 
 local POSE_BUDGET_MS = 1.0
 local SAFETY_HZ = 2
@@ -350,7 +350,7 @@ function M.pogStatus()
       lateralError = t.lateralError, speed = t.speed, loopHz = t.loopHz, steerSign = t.steerSign,
       telemetryAge = u.telemetryAt and (now() - u.telemetryAt) or nil,
       aborted = (t.aborted or u.abortReason ~= nil) and true or false, abortReason = u.abortReason or t.abortReason,
-      skippedPoses = u.skippedPoses, lastError = t.lastError,
+      skippedPoses = u.skippedPoses, lastError = t.lastError, pitPhase = t.pitPhase, pitResult = t.pitResult,
     }
   end
   return { units = units }

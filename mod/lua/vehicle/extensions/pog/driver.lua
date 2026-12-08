@@ -382,6 +382,7 @@ local function sendTelemetry()
     t.gapError, t.lateralError, t.stale = lastOut.gapError, lastOut.lateralError, lastOut.stale
     t.steer, t.throttle, t.brake, t.parkingbrake = lastOut.steer, lastOut.throttle, lastOut.brake, lastOut.parkingbrake
     t.speed, t.speedCmd = lastOut.speed, lastOut.speedCmd
+    t.pitPhase, t.pitResult = lastOut.pitPhase, lastOut.pitResult
   end
   local okE, echo = pcall(function() return electrics.values.steering_input end)
   if okE and finite(echo) then
