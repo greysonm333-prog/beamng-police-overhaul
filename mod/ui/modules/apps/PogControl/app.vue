@@ -11,9 +11,12 @@ import { useBridge } from "@/bridge"
 
 const STATE = "PogState"
 const PANEL = "PogPanel"
+const SELFTEST = "PogSelfTest"
+const SELFTEST_MAX_FAILED = 6 // failed checks listed in the panel; the report file has all of them
 const STALE_MS = 3000
 const TICK_MS = 500
 const REQUEST = "if pog_ui_panel then pog_ui_panel.request() end"
+const SELFTEST_REQUEST = "if pog_selftest_main then pog_selftest_main.pushUi() end"
 
 function decode(data) {
   if (typeof data === "string") {
@@ -54,7 +57,7 @@ export default defineComponent({
   name: "PogControl",
   setup() {
     const link = connect()
-    const st = reactive({ state: null, panel: null, at: 0, now: Date.now(), note: "" })
+    const st = reactive({ state: null, panel: null, test: null, at: 0, now: Date.now(), note: "" })
 
     function lua(code) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
@@ -73,6 +76,17 @@ export default defineComponent({
       if (d) st.panel = d
     }
 
+    function onSelfTest(raw) {
+      const d = decode(raw)
+      if (d) st.test = d
+    }
+    function selfTest() {
+      const running = st.test && st.test.running
+      lua(running ? "if pog_selftest_main then pog_selftest_main.abort() end"
+        : "if pog_selftest_main then pog_selftest_main.run() end")
+      lua(SELFTEST_REQUEST)
+    }
+
     function act(code) {
       lua(code)
       request()
@@ -87,8 +101,10 @@ export default defineComponent({
       if (link.events) {
         link.events.on(STATE, onState)
         link.events.on(PANEL, onPanel)
+        link.events.on(SELFTEST, onSelfTest)
       }
       request()
+      lua(SELFTEST_REQUEST)
       timer = setInterval(() => {
         st.now = Date.now()
         if (st.now - st.at > STALE_MS) request()
@@ -98,6 +114,7 @@ export default defineComponent({
       if (link.events && typeof link.events.off === "function") {
         link.events.off(STATE, onState)
         link.events.off(PANEL, onPanel)
+        link.events.off(SELFTEST, onSelfTest)
       }
       if (timer) clearInterval(timer)
     })
@@ -138,6 +155,23 @@ export default defineComponent({
         h("span", "Status report"),
         h("button", { style: S.button + "background:#475569;", onClick: saveReport }, "Save"),
       ]))
+      const t = st.test || {}
+      out.push(h("div", { style: S.row }, [
+        h("span", "Self-test"),
+        h("button", {
+          style: S.button + "background:" + (t.running ? "#b45309" : "#2563eb") + ";",
+          onClick: selfTest,
+        }, t.running ? "Stop" : "Run"),
+      ]))
+      if (t.running && t.step) {
+        out.push(h("div", { style: S.small }, Math.round((t.progress || 0) * 100) + "%  " + t.step))
+      } else if (t.summary) {
+        out.push(h("div", { style: S.small + "color:" + (t.ok ? "#4ade80" : "#f87171") + ";" }, t.summary))
+      }
+      if (!t.running && Array.isArray(t.failed)) {
+        t.failed.slice(0, SELFTEST_MAX_FAILED).forEach((f) => out.push(
+          h("div", { style: S.error }, (f.title || f.id) + ": " + (f.detail || ""))))
+      }
       if (s.failures && typeof s.failures === "object") {
         Object.keys(s.failures).forEach((k) => out.push(h("div", { style: S.error }, k + ": " + s.failures[k])))
       }

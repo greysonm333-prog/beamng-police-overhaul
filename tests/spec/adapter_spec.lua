@@ -112,6 +112,22 @@ describe("vehicle Lua", function()
     expect(back).toEqual({ speed = 12.5, mode = "follow", list = { 1, 2 } })
   end)
 
+  it("repairs a car the vanilla way and says why when it cannot", function()
+    local id, veh = engine.addVehicle({ pos = { x = 5, y = 0, z = 0 } })
+    veh.pos = { x = 50, y = 0, z = 0 }
+    expect(adapter.resetVehicle(id)).toBe(true)
+    expect(veh.resets).toBe(1)
+    expect(veh.flexResets).toBe(1)
+    expect(veh.pos.x).toBe(5) -- back where it spawned: callers place it again
+    local ok, why = adapter.resetVehicle(99999)
+    expect(ok).toBe(false)
+    expect(why).toBe("no vehicle")
+    _G.RESET_PHYSICS = nil
+    ok, why = adapter.resetVehicle(id)
+    expect(ok).toBe(false)
+    expect(why).toContain("RESET_PHYSICS")
+  end)
+
   it("guards extension calls in the vehicle VM", function()
     local id = engine.addVehicle({})
     adapter.callVehicleExtension(id, "pog_driver", "command", { mode = "stop" })
@@ -163,6 +179,16 @@ describe("ui, files, drawing, capabilities", function()
     expect(engine.uiEvents[1].name).toBe("PogState")
     adapter.writeJson("settings/pog/x.json", { v = 2 })
     expect(adapter.readJson("settings/pog/x.json").v).toBe(2)
+  end)
+
+  it("draws solid triangles through utils/debugDraw with a packed colour, depth tested", function()
+    engine.draws = {}
+    expect(adapter.drawTriSolid({ x = 0, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 1, z = 0 },
+      { 1, 0, 0, 1 })).toBe(true)
+    local d = engine.draws[#engine.draws]
+    expect(d[1]).toBe("tri")
+    expect(d[5]).toBe(((255 * 256 + 0) * 256 + 0) * 256 + 255)
+    expect(d[6]).toBe(true)
   end)
 
   it("stops calling a draw function after it fails once", function()

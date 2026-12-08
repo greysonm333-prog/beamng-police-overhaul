@@ -1,0 +1,72 @@
+# Self-test (one button, in game)
+
+Status: **unit-tested only (920 tests); not run in game yet.** Every engine call it adds is marked below.
+
+The run sheets asked for 20+ manual steps per build. `pog_selftest_main` does the mechanical ones itself and
+writes pass / fail / skip with the numbers behind each verdict, so a test session starts with one click and only
+the things eyes and ears must judge are left.
+
+## How to run it
+
+- **POG Control** app: **Self-test > Run** (the button turns into **Stop** while it runs, about 15 s).
+- Or the GE console: `pog_selftest_main.run()`; `pog_selftest_main.abort()` stops it.
+- Stand on a road with a few metres of free space to one side, traffic off. If a car is parked within 40 m it is
+  used as the target; otherwise a parked police pool car is placed `selftest.targetDistance` (9 m) beside you,
+  shot, repaired and parked again. With neither, the shooting part is skipped and says so.
+- Results: a toast with the totals, failed checks listed in POG Control, the whole table in `beamng.log`
+  (lines tagged `selftest`), and `settings/pog/selftest/report.json`.
+
+## What it checks
+
+| Check | How | Pass means |
+|---|---|---|
+| `mod.subsystems`, `mod.tasks` | `pog_core_main.status()`, scheduler stats | every subsystem loaded, no task raised errors |
+| `engine.calls` | `pog_adapter.capabilities()` | a **note** (not a failure) lists engine functions this game version lacks |
+| `engine.draw` | `pog_adapter.drawFailures()` | no draw call failed |
+| `target`, `plan` | the target car loads `pog_ballistics` and answers `selfTestPlan` | the car built its hit model and found rays |
+| `door`, `sideGlass`, `windshield`, `tire`, `light`, `radiator`, `fuelTank`, `engine` | a real round along the planned ray | the car reported the expected crossing / effect |
+| `through` | a rifle round on the side window's line | it crossed the cabin and left the far side |
+| `sideGlass.game`, `light.game` | `obj:beamIsBroken` over the part's breakGroup, before and after | the game broke the beams |
+| `windshield.game` | triggered deform groups | the pane switched to its cracked look |
+| `tire.game` | `obj:getGroupPressure`, before and 5 s after | the pressure fell by at least 3 % |
+| `car.errors` | the car's own error counter | no Lua error in the car during the run |
+| `world` | a round into the road 16 m ahead | a world hit came back |
+| `perf` | bullet system timing for this run only (stats are reset at the start) | under the limits in `checks.PERF` |
+
+A part the car does not have (no radiator in the hit model, no glass-only break group) is a **skip** with the
+reason, never a failure. A ray blocked by a wall or by your own car is not fired.
+
+## How a ray is chosen
+
+`pog_lib/selftest_targets` (in the target car's VM) proposes rays from the hit model's geometry: side-facing
+steel at door height, the largest side-glass and windshield triangles, a tyre sidewall, and component spheres
+(light from its end of the car, radiator from the front, engine and tank from the side). Each proposal is
+**dry-traced** on the model (no damage) and only kept if the round really reaches that part, so a mirror or a
+bumper in the way cannot turn into a false failure. Up to 8 tries per part.
+
+## Still for your eyes
+
+The report repeats this list every time: spiderweb then shards on side glass, the cracked windshield look,
+real gunshot sounds inside and outside, crosshair colours, small dents.
+
+## Files
+
+| File | VM | What |
+|---|---|---|
+| `mod/lua/common/pog_lib/selftest_targets.lua` | vehicle | pure: pick confirmed rays on a hit model |
+| `mod/lua/vehicle/extensions/pog/ballistics.lua` | vehicle | `selfTestPlan`, `selfTestState` (readbacks) |
+| `mod/lua/ge/extensions/pog/selftest/checks.lua` | GE | pure: shot plan and every verdict |
+| `mod/lua/ge/extensions/pog/selftest/main.lua` | GE | subsystem: target car, step queue, report, UI state |
+
+Rounds fired by the self-test carry `tag = "selftest:<run>:<part>:<n>"` on `weapons.shot` and `weapons.hit`,
+and no `shooterId`, so police reactions to gunfire ignore them.
+
+## Engine calls added
+
+| Call | Where | Status |
+|---|---|---|
+| `veh:requestReset(RESET_PHYSICS)`, `veh:resetBrokenFlexMesh()` | `pog_adapter.resetVehicle` (repairs the borrowed pool car) | unverified in game; the flowgraph "Reset Vehicle" node makes these calls (atlas 0.40.5) |
+| `obj:beamIsBroken(cid)` | `pog_ballistics.selfTestState` | unverified in game; vanilla `beamstate.lua` uses it (atlas 0.40.5) |
+| `obj:getGroupPressure(pg)` | `pog_ballistics.selfTestState` | already used by the slow tyre leak (worked in runs 2-4) |
+
+Settings: `selftest.targetDistance` (9 m), `selftest.usePoolCar` (on).

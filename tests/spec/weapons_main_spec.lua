@@ -210,6 +210,19 @@ describe("weapons main: world", function()
   end)
 end)
 
+describe("weapons main: shooter steadiness", function()
+  it("multiplies the weapon's own spread by spreadScale, but leaves an explicit spread alone", function()
+    local o, d = { x = 0, y = 0, z = 50 }, { x = 0, y = 1, z = 0 }
+    main.fire({ origin = o, dir = d, weapon = "pistol" })
+    local base = main.uiState().spreadDeg
+    frames(120) -- recoil bloom settles
+    main.fire({ origin = o, dir = d, weapon = "pistol", spreadScale = 3 })
+    expect(main.uiState().spreadDeg).toBeNear(base * 3, base * 0.05)
+    main.fire({ origin = o, dir = d, weapon = "pistol", spreadDeg = 0.5, spreadScale = 3 })
+    expect(main.uiState().spreadDeg).toBe(0.5)
+  end)
+end)
+
 describe("weapons main: cars", function()
   local car
 
@@ -248,6 +261,38 @@ describe("weapons main: cars", function()
     frames(2)
     expect(main.pogStatus().holes.carHoles).toBe(1)
     expect(#engine.decals).toBe(0)
+  end)
+
+  it("draws car holes as small shapes anchored to the car's nodes, only facing the camera", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    local function result(id, sign)
+      main.onVehicleResult({ id = id, vehId = car, ok = true, stopped = true, ms = 0.4,
+        crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
+          speedOut = 0 } },
+        holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = sign } } })
+    end
+    result(r.id, 1)
+    local function tris()
+      engine.draws = {}
+      frames(1)
+      local n = 0
+      for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
+      return n
+    end
+    local facing = tris()
+    main.clearHoles()
+    main.fireFromCamera()
+    frames(3)
+    result(requestsTo(car)[1].id, -1)
+    local other = tris()
+    -- one of the two sides faces the camera: 6 hole + 12 ring triangles, both windings
+    expect(math.max(facing, other)).toBe(36)
+    expect(math.min(facing, other)).toBe(0)
+    expect(main.pogStatus().stats.holesDrawn).toBe(other > 0 and 1 or 0)
+    core.config.set("weapons.carHoleShapes", false)
+    expect(tris()).toBe(0)
   end)
 
   it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
@@ -331,6 +376,17 @@ describe("weapons main: cars", function()
     frames(5)
     expect(#requestsTo(shooter)).toBe(0)
     expect(#requestsTo(car)).toBe(1)
+  end)
+
+  it("passes a police officer's spread and tag on from vehicle to vehicle", function()
+    local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    core.scheduler.update(0.6)
+    local shots = {}
+    core.events.on("weapons.shot", function(p) shots[#shots + 1] = p end)
+    main.fireFromVehicle(shooter, car, "pistol", { spreadScale = 2, tag = "police:Adam-12" })
+    expect(shots[1].tag).toBe("police:Adam-12")
+    expect(shots[1].shooterId).toBe(shooter)
+    expect(main.uiState().spreadDeg).toBeNear(0.35 * 2, 0.35 * 2 * 0.5) -- base spread (bloom may add)
   end)
 
   it("plays the gunshot at the shooter's car and nowhere else", function()

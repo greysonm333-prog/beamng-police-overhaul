@@ -76,4 +76,30 @@ describe("weapons holes", function()
     expect(store:counts().carHoles).toBe(1)
     expect(store:clearCarGroup(8, "windshield")).toBe(0)
   end)
+
+  it("builds a car hole shape: dark disc and ring, lifted off the surface, both windings", function()
+    local n, f = v(0, 0, 1), v(1, 0, 0)
+    local tris = H.shape(v(1, 2, 3), n, f, "steel", 0.009, 0.02)
+    expect(#tris).toBe(36)
+    expect(tris[1][4]).toBe(H.SHAPES.steel.hole)
+    expect(tris[36][4]).toBe(H.SHAPES.steel.ring)
+    local maxR = 0
+    for _, t in ipairs(tris) do
+      for k = 1, 3 do
+        expect(t[k].z).toBeNear(3.02, 1e-9)
+        maxR = math.max(maxR, math.sqrt((t[k].x - 1) ^ 2 + (t[k].y - 2) ^ 2))
+      end
+    end
+    expect(maxR).toBeNear(0.0045 * 2.2, 1e-9)
+    expect(tris[2][2]).toBe(tris[1][3]) -- the second triangle is the first, wound the other way
+    -- glass gets a wide crack halo
+    local glass = H.shape(v(0, 0, 0), n, f, "glass", 0.009, 0)
+    expect(math.abs(glass[36][3].x) + math.abs(glass[36][3].y) > 0.02).toBe(true)
+    expect(H.shape(v(0, 0, 0), n, f, "unknown", nil, nil)[1][4]).toBe(H.SHAPES.steel.hole)
+  end)
+
+  it("tells whether a hole faces the camera", function()
+    expect(H.facing(v(0, 0, 0), v(0, 0, 1), v(0, 0, 5))).toBe(true)
+    expect(H.facing(v(0, 0, 0), v(0, 0, 1), v(0, 0, -5))).toBe(false)
+  end)
 end)

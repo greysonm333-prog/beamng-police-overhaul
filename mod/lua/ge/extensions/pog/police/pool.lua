@@ -26,6 +26,10 @@ M.SETTINGS = {
     description = "Police cars pre-spawned at level load (the physical unit cap)." },
   ["pool.fleet"] = { type = "string", default = "",
     description = "Optional fleet override: \"model/config, model/config\". Empty = stock police configs." },
+  ["pool.fleetMode"] = { type = "enum", values = { "pursuit", "all" }, default = "pursuit",
+    description = "pursuit: fast modern US police cars (sedans + SUVs); all: any stock police config." },
+  ["pool.suvShare"] = { type = "number", default = 0.34, min = 0, max = 1,
+    description = "Share of the pursuit fleet that is SUVs." },
   ["pool.maxModels"] = { type = "integer", default = 3, min = 1, max = 6,
     description = "Most distinct vehicle models in the pool (each one adds load time and memory)." },
 }
@@ -176,7 +180,7 @@ function M.build()
   end
   local list = configs().findPoliceConfigs(configs().normalizeConfigList(adapter().configList()))
   state.fleet = configs().chooseFleet(list, state.wanted, ctx.config.get("pool.fleet"),
-    ctx.config.get("pool.maxModels"))
+    ctx.config.get("pool.maxModels"), ctx.config.get("pool.fleetMode"), ctx.config.get("pool.suvShare"))
   state.park = chooseParking()
   state.building = true
   log().info("pool", "building pool of %d cars (%s) at %.0f, %.0f", state.wanted, state.fleet[1].source,

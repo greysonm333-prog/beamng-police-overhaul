@@ -33,7 +33,8 @@ local function install(opts)
     setTarget = function(n) aiCalls[#aiCalls + 1] = "target:" .. tostring(n) end,
     setTargetObjectID = function(id) aiCalls[#aiCalls + 1] = "targetId:" .. tostring(id) end,
   }
-  _G.electrics = { values = {}, set_lightbar_signal = function(n) car.lightbar = n end }
+  _G.electrics = { values = {}, set_lightbar_signal = function(n) car.lightbar = n end,
+    setLightsState = function(n) car.headlights = n end }
   _G.FILTER_PAD = 1
   _G.log = function() end
   _G.pog_driver_control = modfile("lua/vehicle/extensions/pog/driver/control.lua")
@@ -142,9 +143,12 @@ describe("pog_driver glue", function()
     install({ v = 0 })
     glue.configure({ unitId = 1, steerSign = -1 })
     glue.setLights(2)
+    glue.setHeadlights(2)
     expect(car.lightbar).toBe(2)
+    expect(car.headlights).toBe(2)
     glue.release()
     expect(car.lightbar).toBe(0)
+    expect(car.headlights).toBe(0)
     uninstall()
   end)
 

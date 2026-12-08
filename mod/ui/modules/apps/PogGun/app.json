@@ -1,6 +1,6 @@
 {
   "name": "POG Gun",
-  "description": "Your gun from the car: crosshair, ammo, reload, gun out/away and driver/passenger window buttons",
+  "description": "Your gun from the car: wanted level, gun picker, crosshair, ammo, reload, gun out/away and window buttons",
   "author": "POG",
   "version": "0.1.0",
   "directive": "pogGun",
@@ -9,5 +9,5 @@
   "types": ["ui.apps.categories.utility"],
   "interactive": "yes",
   "preserveAspectRatio": false,
-  "css": { "bottom": "140px", "right": "20px", "width": "240px", "height": "150px", "min-width": "180px", "min-height": "110px" }
+  "css": { "bottom": "140px", "right": "20px", "width": "240px", "height": "180px", "min-width": "180px", "min-height": "130px" }
 }

@@ -1,6 +1,8 @@
 <script>
 // POG Gun: compact HUD for the player's gun (pog_weapons_gun). Shows the "PogGun" event (8 per second):
-// weapon (with previous / next arrows over the player pool), ammo or reload time, the shot status, range, view;
+// the police's view of you while the chase runs (wanted stars 0-5, ARMED, what the police are doing), the
+// weapon (a dropdown of the player pool plus previous / next arrows; switching never touches the car), ammo or
+// reload time, the shot status, range, view;
 // buttons for gun out / put away, reload and the driver / passenger windows (green while down). Same render
 // pattern as PogWeapons.
 // The crosshair: the "PogGunAim" event (30 per second while the gun is out) drives a fixed crosshair teleported
@@ -20,6 +22,11 @@ const LOF = {
   blocked: { text: "no shot", colour: "#f87171" },
 }
 const CROSS = { clear: "#f8fafc", glass: "#facc15", blocked: "#ef4444", reload: "#94a3b8" }
+const MAX_STARS = 5
+const CHASE_STATE = {
+  patrol: "no one on you", stop: "traffic stop", pursuit: "in pursuit", lost: "lost sight of you",
+  search: "searching the area", clear: "called off", disabled: "unit down",
+}
 const TICK = 9      // px, length of each crosshair tick
 const MIN_GAP = 5   // px, gap at zero spread
 
@@ -64,6 +71,12 @@ const S = {
     "pointer-events:auto;user-select:none;",
   top: "display:flex;justify-content:space-between;align-items:baseline;",
   weapon: "font-weight:700;color:#cbd5e1;",
+  select: "max-width:9em;padding:0.1em 0.2em;font-weight:700;font-size:1em;color:#e2e8f0;background:#1e293b;" +
+    "border:1px solid #334155;border-radius:3px;cursor:pointer;",
+  wanted: "display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3em;",
+  stars: "font-size:1.15em;letter-spacing:0.08em;",
+  armed: "margin-left:0.4em;padding:0 0.35em;font-size:0.8em;font-weight:700;color:#fff;background:#b91c1c;" +
+    "border-radius:3px;",
   weaponRow: "display:flex;align-items:center;gap:0.3em;",
   arrow: "padding:0 0.35em;font-size:0.9em;color:#cbd5e1;background:#334155;border:none;border-radius:3px;" +
     "cursor:pointer;",
@@ -190,11 +203,32 @@ export default defineComponent({
         ? h("span", { style: S.reload }, "RELOAD " + fmt(d.reloading, 1) + " s")
         : h("span", { style: S.ammo }, d.ammo === undefined || d.ammo === null ? "inf" :
           d.ammo + " / " + d.magazine)
-      const out = [
+      const out = []
+      const w = d.wanted
+      if (w) {
+        const level = Math.max(0, Math.min(MAX_STARS, Number(w.level) || 0))
+        const starColour = level === 0 ? "#475569" : (level >= 4 ? "#f87171" : "#facc15")
+        out.push(h("div", { style: S.wanted }, [
+          h("span", null, [
+            h("span", { style: S.stars + "color:" + starColour + ";", title: "Wanted level " + level + " of 5" },
+              "\u2605".repeat(level) + "\u2606".repeat(MAX_STARS - level)),
+            w.armed ? h("span", { style: S.armed, title: "Police know you are armed" }, "ARMED") : null,
+          ]),
+          h("span", { style: S.small }, (CHASE_STATE[w.state] || w.state || "") + (w.seen ? ", seen" : "")),
+        ]))
+      }
+      const list = Array.isArray(d.weapons) ? d.weapons : []
+      const picker = list.length > 0
+        ? h("select", {
+          style: S.select, value: d.weaponId, title: d.perCar ? "This car keeps the gun you pick" : "Gun",
+          onChange: (e) => action("selectWeapon", e.target.value),
+        }, list.map((it) => h("option", { value: it.id, selected: it.id === d.weaponId }, it.label || it.id)))
+        : h("span", { style: S.weapon }, d.weapon || "-")
+      out.push(
         h("div", { style: S.top }, [
           h("span", { style: S.weaponRow }, [
             h("button", { style: S.arrow, title: "Previous weapon", onClick: () => action("prevWeapon") }, "\u25C0"),
-            h("span", { style: S.weapon }, d.weapon || "-"),
+            picker,
             h("button", { style: S.arrow, title: "Next weapon", onClick: () => action("nextWeapon") }, "\u25B6"),
           ]),
           ammo,
@@ -214,7 +248,7 @@ export default defineComponent({
           button(d.passengerOpen ? "Passenger down" : "Passenger window", () => action("window", "passenger"),
             d.passengerOpen ? S.on : ""),
         ]),
-      ]
+      )
       if (st.note) out.push(h("div", { style: S.error }, st.note))
       return withCrosshair(h("div", { style: S.root }, out))
     }

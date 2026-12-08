@@ -21,10 +21,13 @@ local function takenPaths()
   local function add(list, prefix, why)
     for _, rel in ipairs(list) do taken[(prefix or "") .. rel] = why .. ": " .. rel end
   end
-  add(luaFiles("mod/lua/vehicle/extensions"), nil, "vehicle extension")
-  add(luaFiles("mod/lua/ge/extensions"), nil, "GE extension")
-  add(luaFiles("mod/lua/vehicle"), nil, "vehicle file")
-  add(luaFiles("mod/lua/ge"), nil, "GE file")
+  -- devmod/ (developer tools zip) mounts into the same file system when installed next to the mod.
+  for _, root in ipairs({ "mod", "devmod" }) do
+    add(luaFiles(root .. "/lua/vehicle/extensions"), nil, "vehicle extension")
+    add(luaFiles(root .. "/lua/ge/extensions"), nil, "GE extension")
+    add(luaFiles(root .. "/lua/vehicle"), nil, "vehicle file")
+    add(luaFiles(root .. "/lua/ge"), nil, "GE file")
+  end
   return taken
 end
 
@@ -41,6 +44,25 @@ describe("module paths", function()
       if taken[rel] then clashes[#clashes + 1] = rel .. " clashes with " .. taken[rel] end
     end
     expect(table.concat(clashes, "; ")).toBe("")
+  end)
+
+  it("ships no developer spike code in the mod itself", function()
+    local leftovers = {}
+    for _, root in ipairs({ "mod/lua/ge/extensions", "mod/lua/vehicle/extensions" }) do
+      for _, rel in ipairs(luaFiles(root)) do
+        if rel:find("pog/spike", 1, true) then leftovers[#leftovers + 1] = root .. "/" .. rel end
+      end
+    end
+    expect(table.concat(leftovers, "; ")).toBe("")
+  end)
+
+  it("never defines the same file in the mod and in the developer tools", function()
+    local inMod, both = {}, {}
+    for _, rel in ipairs(luaFiles("mod/lua")) do inMod[rel] = true end
+    for _, rel in ipairs(luaFiles("devmod/lua")) do
+      if inMod[rel] then both[#both + 1] = rel end
+    end
+    expect(table.concat(both, "; ")).toBe("")
   end)
 
   it("keeps shared modules out of the pog/ namespace that extensions use", function()

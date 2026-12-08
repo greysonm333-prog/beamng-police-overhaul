@@ -744,6 +744,24 @@ function M.groundZ(pos, above, depth)
   return nil
 end
 
+-- Is it night in the level? core_environment.getLightState().isNight, else the time of day
+-- (0 = noon, 0.5 = midnight; night between about 0.23 and 0.79). Returns true/false, or nil if
+-- unknown. [unverified: atlas 0.40.5 core/environment]
+local NIGHT_FROM, NIGHT_TO = 0.23, 0.79
+function M.isNight()
+  local ok, ls = callGlobal("core_environment.getLightState")
+  if ok and type(ls) == "table" and type(ls.isNight) == "boolean" then
+    return ls.isNight
+  end
+  local okT, tod = callGlobal("core_environment.getTimeOfDay")
+  local t = okT and type(tod) == "table" and tonumber(tod.time)
+  if t then
+    t = t % 1
+    return t > NIGHT_FROM and t < NIGHT_TO
+  end
+  return nil
+end
+
 -- Camera pose { pos, fwd, fovDeg }. [verified]
 function M.camera()
   local okP, p = callGlobal("core_camera.getPosition")
@@ -838,6 +856,52 @@ end
 function M.trafficData()
   local ok, data = callGlobal("gameplay_traffic.getTrafficData")
   return (ok and type(data) == "table") and data or nil
+end
+
+-- Ids of vanilla traffic cars (AI and the player's, as gameplay_traffic lists them), or {}.
+-- [verified: getTrafficData; the player's car is in it per atlas 0.40.5 gameplay/traffic.lua]
+function M.trafficIds()
+  local data = M.trafficData()
+  local ids = {}
+  for id in pairs(data or {}) do
+    if type(id) == "number" then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  return ids
+end
+
+M.TRAFFIC_ACTIONS = { flee = "fleePostCrash", pullOver = "pullOver" }
+
+-- Make a vanilla traffic car react the way vanilla traffic reacts to a crash: "flee" sets the role's target
+-- and runs its "fleePostCrash" action, "pullOver" runs the base "pullOver" action; honkS > 0 honks.
+-- The role ends the action by itself and goes back to traffic. Returns ok, error.
+-- [unverified: traffic vehicle .role, role:setTarget(id), role:setAction(name), vehicle:honkHorn(s) from
+-- atlas 0.40.5 gameplay/traffic/baseRole.lua, roles/standard.lua, traffic/vehicle.lua; the actions are
+-- called without arguments, which the atlas does not confirm]
+function M.trafficReact(id, action, targetId, honkS)
+  local data = M.trafficData()
+  local tv = data and data[id]
+  if type(tv) ~= "table" then
+    return false, "not a traffic car"
+  end
+  local name = M.TRAFFIC_ACTIONS[action]
+  if name then
+    local role = tv.role
+    if type(role) ~= "table" then
+      return false, "no traffic role"
+    end
+    if targetId then
+      local ok, err = method(role, "setTarget", targetId)
+      if not ok then return false, "setTarget: " .. tostring(err) end
+    end
+    local ok, err = method(role, "setAction", name)
+    if not ok then return false, "setAction: " .. tostring(err) end
+  end
+  if honkS and honkS > 0 then
+    local ok, err = method(tv, "honkHorn", honkS)
+    if not ok then return false, "honkHorn: " .. tostring(err) end
+  end
+  return true
 end
 
 -- Remove a vehicle from vanilla traffic (shows it, stops its traffic AI). [unverified]
@@ -939,6 +1003,38 @@ local function draw(name, ...)
 end
 
 -- colours are { r, g, b, a } in 0..1
+-- Solid triangle through the vanilla FFI wrapper utils/debugDraw (packed colour from the global color(),
+-- depth tested). [unverified in game; signature drawTriSolid(posA, posB, posC, packedCol, useZ) from atlas
+-- 0.40.5 common/utils/debugDraw.lua; debugDrawer:drawTriSolid itself has 179 vanilla call sites]
+local debugDraw = nil
+function M.drawTriSolid(a, b, c, rgba)
+  if drawFailures.triSolid then
+    return false
+  end
+  if debugDraw == nil then
+    local ok, mod = pcall(require, "utils/debugDraw")
+    debugDraw = (ok and type(mod) == "table") and mod or false
+  end
+  local pack = global("color")
+  if not debugDraw or type(debugDraw.drawTriSolid) ~= "function" or type(pack) ~= "function" then
+    drawFailures.triSolid = "utils/debugDraw.drawTriSolid or color() missing"
+    warn("drawTriSolid unavailable: %s", drawFailures.triSolid)
+    return false
+  end
+  local okC, col = pcall(pack, math.floor(rgba[1] * 255), math.floor(rgba[2] * 255), math.floor(rgba[3] * 255),
+    math.floor((rgba[4] or 1) * 255))
+  if not okC then
+    drawFailures.triSolid = tostring(col)
+    return false
+  end
+  local ok, err = pcall(debugDraw.drawTriSolid, vec3(a), vec3(b), vec3(c), col, true)
+  if not ok then
+    drawFailures.triSolid = tostring(err)
+    warn("drawTriSolid failed, car holes will not show: %s", tostring(err))
+  end
+  return ok
+end
+
 function M.drawSphere(pos, radius, rgba)
   return draw("drawSphere", vec3(pos), radius, color(rgba))
 end
@@ -1199,6 +1295,27 @@ function M.mouseHit()
   return { pos = xyz(hit.pos), normal = xyz(hit.normal), objectId = objectId, distance = hit.distance }
 end
 
+--- Repair a car the vanilla way: veh:requestReset(RESET_PHYSICS) then veh:resetBrokenFlexMesh(), the calls
+-- the flowgraph "Reset Vehicle" node makes (atlas 0.40.5, flowgraph/nodes/vehicle/beamstate/reset). The car
+-- returns to its initial state, so place it again afterwards. Returns true, or false and a reason.
+-- [unverified in game]
+function M.resetVehicle(id)
+  local veh = M.getVehicle(id)
+  if veh == nil then
+    return false, "no vehicle"
+  end
+  local mode = global("RESET_PHYSICS")
+  if mode == nil then
+    return false, "missing RESET_PHYSICS"
+  end
+  local ok, err = method(veh, "requestReset", mode)
+  if not ok then
+    return false, err
+  end
+  method(veh, "resetBrokenFlexMesh")
+  return true
+end
+
 --- Run a chunk in a car's VM, loading a vehicle extension first if it is not there yet.
 function M.callVehicleExtensionEnsure(id, extension, fn, ...)
   local args = {}
@@ -1348,7 +1465,8 @@ M.CAPABILITIES = {
   "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
   "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
-  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
+  "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ", "core_environment.getLightState",
+  "core_environment.getTimeOfDay",
   -- bullet system
   "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "Engine.Audio.playOnce",
   "core_camera.getRight", "core_camera.isCameraInside",

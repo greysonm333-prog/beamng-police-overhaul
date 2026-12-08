@@ -88,7 +88,7 @@ the namespace extension names map to (see bug 1 above).
 |---|---|
 | `pog_weapons_main.fireFromCamera(weapon?)` | one shot along the camera view |
 | `pog_weapons_main.fireAtMouse(weapon?)` | one shot from the camera at whatever is under the cursor |
-| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, speedScale})` | any shot |
+| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, spreadScale, speedScale, tag})` | any shot; `tag` is copied to the `weapons.shot` and `weapons.hit` events (the self-test marks its rounds with it) |
 | `pog_weapons_main.fireFromVehicle(shooterId, targetIdOrPoint, weapon?)` | from a car's roof edge (police hook) |
 | `pog_weapons_main.startTurret(shooterId, targetId, seconds, weapon?)` / `stopTurret(id)` | car fires at a car at the weapon's rate |
 | `pog_weapons_main.describeVehicle(vehId)` | hit model summary of a car (triangles by kind, components) |
@@ -282,6 +282,51 @@ has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (
   setting `gun.weapon` (player pool only); next / previous weapon keys and the app's arrows cycle it, each weapon
   keeps its magazine, switching stops a burst or reload. The weapons test bench still lists every weapon.
 - Fixed on the way: the gun first asked the car for the driver's eye only after 1 s (start value of the retry timer).
+
+## Gun picker, one gun per car, wanted level in the POG Gun app (2026-12-08, unit-tested only)
+
+Greyson: "One gun per car but you can switch guns without resetting ur car (maybe don't put it in parts menu
+then ...). Maybe a mini drop down in the hud app showing wanted level, ammo, gun drop downs?" So the gun stays
+out of the parts menu (a part change respawns the car and drops its speed).
+
+- **Dropdown** in the POG Gun app lists the player pool (`uiState().weapons` = `{ id, label }`); picking calls
+  `uiAction("selectWeapon", id)` -> `pog_weapons_gun.selectWeapon(id)`. The arrows and keys still cycle. A
+  switch only changes the setting `gun.weapon`: nothing is sent to the car, so speed and damage are untouched.
+- **One gun per car** (setting `gun.perCar`, default on): the pick is saved under the car's model and config
+  file in `settings/pog/gun/cars.json` (`{ version = 1, cars = { ["model|configFile"] = weaponId } }`). When the
+  player gets into another car, the HUD task (8 per second) brings back that car's gun with a short toast; a car
+  with nothing saved keeps the current gun. Off = one gun for every car.
+- **Wanted row** (only while the chase runs): stars 0-5 from the heat level (`pog_chase_main.wanted()`), a red
+  ARMED tag once the police know you shoot (`heat.violent`), and what the primary unit is doing (in pursuit,
+  lost sight of you, searching, ...). Ammo / reload stays on the same app as before.
+
+## Shooting from a moving car (2026-12-08, unit-tested only)
+
+- `pog_lib/gun_steadiness` turns the shooter car's motion into one spread factor (1 = parked, capped at 4.5):
+  speed adds up to +1.5 (full at 40 m/s, about 90 mph), a jolt (bump, landing, crash; from the change of velocity
+  between samples) adds up to +2.0 and fades in about half a second. Smooth braking and cornering under 2.5 m/s2
+  count as steady.
+- The player gun samples its car at the aim rate (30 Hz), widens the crosshair gap by the factor and passes the
+  same factor to the shot (`fire({ spreadScale = ... })`), so the gap always shows what the next round will do.
+  An explicit `spreadDeg` is never scaled (self-test and test bench stay exact).
+- Setting `gun.movingAccuracy` (0 = off, 1 = default, up to 3). The module is shared so police shooters can use
+  the same rule later.
+
+## Bullet holes on cars as shapes (2026-12-08, unit-tested only)
+
+Run 3 showed `DynamicDecalMgr` decals never draw on cars. What was checked (atlas 0.40.5): the vehicle method
+`obj:addDecal` exists but no vanilla Lua calls it (no known signature, so not used); the livery system
+`editor_api_dynamicDecals` bakes layers into the player car's texture from a camera projection, needs the
+editor tool's setup and works on the player car only (not police cars), so it is far too heavy for holes.
+Chosen: draw each car hole as flat geometry with the vanilla FFI wrapper `utils/debugDraw.drawTriSolid`
+(`pog_adapter.drawTriSolid`, packed colour from the global `color()`, depth tested): a dark six-sided disc
+(1.1x the round's radius) and a ring around it (bare metal 2.2x on steel, a pale stress mark on plastic, a
+7x crack halo on glass), anchored to the hit triangle's nodes like before, so it moves and bends with the
+car. Holes facing away from the camera are skipped; both windings are drawn because the culling side is not
+known. Physics triangles sit a little off the visible body, so the shape is lifted `weapons.carHoleOffset`
+(0.02 m) along the surface normal: if holes hide inside the body or float, that setting is the knob. Settings
+`weapons.carHoleShapes` (on), `weapons.carHoleOffset`; the old decal path stays behind `weapons.carHoleDecals`.
+Cost: 36 triangles per visible hole (cap 48 per car, `weapons.holeDrawDistance`).
 
 ## Performance design
 

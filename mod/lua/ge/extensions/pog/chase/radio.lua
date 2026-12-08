@@ -42,6 +42,7 @@ end
 -- Templates: {key} is replaced from the fields table; unknown keys become "unknown".
 M.TEMPLATES = {
   radarHit = "{unit}, radar hit, {vehicle} {dir} at {speed}, I'll be making a stop.",
+  noPlates = "{unit}, {vehicle} {dir} with no plates, I'll be making a stop.",
   stopping = "{unit}, traffic stop, {vehicle}, lights on.",
   stopComplete = "{unit}, driver pulled over, I'll be out with the vehicle.",
   failToYield = "{unit}, vehicle failing to yield, {dir} at {speed}, I'm in pursuit.",
@@ -55,6 +56,26 @@ M.TEMPLATES = {
   surrender = "{unit}, driver has stopped and is complying.",
   ack = "Dispatch copies, {unit}.",
   disabled = "{unit}, I'm stuck, out of the pursuit.",
+  pitAttempt = "{unit}, I have a clear road, attempting a PIT.",
+  pitSpun = "{unit}, PIT successful, vehicle is spun out.",
+  pitMissed = "{unit}, PIT unsuccessful, still in pursuit.",
+  offroad = "{unit}, suspect is off-road, I'm following.",
+  backupRequest = "{unit}, requesting backup, vehicle {dir}.",
+  backupResponding = "{unit}, responding, I'll come in ahead of it.",
+  boxForm = "{unit}, units, set up a rolling box.",
+  boxSqueeze = "{unit}, box is set, slowing it down.",
+  boxPinned = "{unit}, vehicle is boxed in and stopped.",
+  boxBroken = "{unit}, box is broken, continuing pursuit.",
+  shotsFired = "{unit}, shots fired, shots fired! Driver of {vehicle} is shooting, {dir}.",
+  shotsHeard = "{unit}, I'm hearing shots fired close by, responding.",
+  takingFire = "{unit}, I'm taking fire! Shots fired at officers!",
+  armedSuspect = "Dispatch to all units, shots fired, suspect is armed. Use caution.",
+  unitDown = "{unit}, I'm hit, my vehicle is disabled, I'm out of the pursuit.",
+  unitReplaced = "Dispatch copies, {unit}. Sending another unit.",
+  returningFire = "{unit}, returning fire!",
+  witnessCall = "Dispatch to all units, caller reports shots fired from {vehicle}, last seen {dir}. Respond.",
+  victimCall = "Dispatch to all units, caller says the driver of {vehicle} shot at their car, last seen {dir}.",
+  witnessCallVague = "Dispatch, caller reports shots fired in the area, no vehicle description.",
 }
 
 --- Fill a template. Returns the text.

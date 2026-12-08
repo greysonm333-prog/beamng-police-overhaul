@@ -10,7 +10,7 @@ BeamNG supplies vehicles, physics and maps. Everything else is ours, written in 
 ## Layers
 
 ```
-scripts/pog/modScript.lua         loads pog_core_main (+ pog_spike_runner for developer tests)
+scripts/pog/modScript.lua         loads pog_core_main (the spikes are a separate zip: devmod/, pog_spike_runner)
 pog_core_main                     entry point, on/off switch, subsystem lifecycle
   core: probe, log, events, config, scheduler, rng
   pog_adapter                     the ONLY file that calls the engine
@@ -21,6 +21,7 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_chase_main                patrol unit, perception, pursuit brain, radio (M2)
     pog_dragy_main                Dragy-style performance meter
     pog_weapons_main              bullet system test bench (R&D, idle until something fires)
+    pog_selftest_main             one-button in-game self-test (docs/selftest.md; idle until started)
     pog_parts_main                POG slot in the vanilla parts editor (jbeam/io hook), applies the player's picks
     pog_ui_panel                  control panel state and actions for the UI apps
     pog_debug_overlay             3D markers + stats panel, only when switched on

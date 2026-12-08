@@ -20,7 +20,8 @@ local GLOBALS = {
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
-  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree",
+  "core_environment",
+  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
   "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
 }
 
@@ -110,6 +111,14 @@ function M.install(opts)
       engine.lua[veh.id] = engine.lua[veh.id] or {}
       table.insert(engine.lua[veh.id], chunk)
     end
+    -- Vanilla repair (flowgraph "Reset Vehicle" node): counted, and the car returns to where it spawned.
+    veh.resets, veh.flexResets = 0, 0
+    function obj.requestReset(_, mode)
+      assert(mode == _G.RESET_PHYSICS, "requestReset expects RESET_PHYSICS")
+      veh.resets = veh.resets + 1
+      veh.pos = v3(veh.spawnPos.x, veh.spawnPos.y, veh.spawnPos.z)
+    end
+    function obj.resetBrokenFlexMesh() veh.flexResets = veh.flexResets + 1 end
     function obj.setDynDataFieldbyName(_, name, _, value) veh.dyn[name] = value end
     function obj.getDynDataFieldbyName(_, name) return veh.dyn[name] end
     function obj.delete()
@@ -155,6 +164,7 @@ function M.install(opts)
   end
 
   _G.vec3 = v3
+  _G.RESET_PHYSICS = 2 -- opaque engine constant; only its identity matters here
   _G.quatFromDir = function(d)
     return { x = d.x, y = d.y, z = d.z, w = 0 }
   end
@@ -362,6 +372,8 @@ function M.install(opts)
     registerSpecialVehicleProvider = function(p) engine.trafficProviders[p.name] = p end,
     getState = function() return engine.trafficState end,
   }
+  -- engine.night: true/false for core_environment.getLightState().isNight (nil: no environment info).
+  _G.core_environment = { getLightState = function() return { isNight = engine.night } end }
   _G.guihooks = { trigger = function(name, data) table.insert(engine.uiEvents, { name = name, data = data }) end }
   _G.ui_message = function(text) table.insert(engine.messages, text) end
   _G.jsonReadFile = function(path) return engine.files[path] end
@@ -389,6 +401,13 @@ function M.install(opts)
   _G.ColorF = callable(function(r, g, b, a) return { r, g, b, a } end)
   _G.ColorI = callable(function(r, g, b, a) return { r, g, b, a } end)
   _G.String = callable(function(s) return s end)
+  -- vanilla utils.lua color(r, g, b, a) packs 0..255 channels into one integer; utils/debugDraw draws with it
+  _G.color = function(r, g, b, a) return ((r * 256 + g) * 256 + b) * 256 + a end
+  package.loaded["utils/debugDraw"] = {
+    drawTriSolid = function(a, b, c, col, useZ)
+      need(a, b, c, col); table.insert(engine.draws, { "tri", a, b, c, col, useZ })
+    end,
+  }
 
   -- jbeam/io and jbeam/loader as require()d modules (vanilla 0.40.6 shapes): getPart hands out a
   -- fresh copy of a part each call; getAvailableParts returns the cached descriptions by reference.
@@ -442,6 +461,7 @@ function M.uninstall()
     savedPackages = nil
   end
   if not saved then return end
+  package.loaded["utils/debugDraw"] = nil
   for _, name in ipairs(GLOBALS) do
     _G[name] = saved[name]
   end

@@ -41,6 +41,7 @@ local unitId = nil                -- GE-side unit id, echoed in telemetry
 local cfgSeq, cmdSeq = 0, 0       -- last configure / command sequence numbers, echoed as acks
 local aiMode = nil                -- vanilla AI mode we last set
 local lights = 0                  -- light bar state we last set
+local headlights = nil            -- headlight state we last set (nil: never touched)
 local knownSteerSign = nil        -- probe result, kept for later configures in this VM
 local inputsSent = false          -- the idle hand-off write has been made
 
@@ -94,16 +95,18 @@ end
 -- as a pursuit driver at speed.
 local function setAi(mode, cmd)
   local speedCap = cmd and cmd.speedCap
+  local hot = cmd and cmd.hot           -- pursuit: no speed limit, whole road (racing line)
   local ok = pcall(function()
     if mode == "manual" then
-      -- [unverified] speed modes: "limit" = drive normally up to setSpeed, "legal" = road limits.
+      -- [atlas 0.40.5 vehicle/ai] speed modes: "limit" = drive up to setSpeed, "legal" = road limits,
+      -- "off" = no limit.
       if speedCap then
         ai.setSpeedMode("limit")
         ai.setSpeed(speedCap)
       else
-        ai.setSpeedMode("legal")
+        ai.setSpeedMode(hot and "off" or "legal")
       end
-      ai.driveInLane("on")
+      ai.driveInLane(hot and "off" or "on")
       ai.setTarget(cmd.node)
       ai.setMode("manual")
     elseif mode == "follow" then
@@ -119,6 +122,16 @@ local function setAi(mode, cmd)
       end
     end
   end)
+  if ok and cmd and cmd.aggression and mode ~= "traffic" and mode ~= "disabled" then
+    -- [unverified] ai.setAggression (0.3 normal .. 1 limit of grip; atlas 0.40.5). Applied after setMode,
+    -- which re-initialises the AI. Kept separate so a missing function does not undo the mode.
+    if not pcall(function() ai.setAggression(cmd.aggression) end) then
+      fail("aiAggression")
+    end
+  end
+  if ok and mode ~= "traffic" and mode ~= "disabled" then
+    pcall(function() ai.setAvoidCars("on") end) -- [unverified] steer around traffic in manual mode too
+  end
   if ok then
     aiMode = mode
   else
@@ -253,6 +266,22 @@ function M.setTarget(t)
   return true
 end
 
+--- Headlights: 0 off, 1 low beam, 2 high beam. [unverified: electrics.setLightsState, atlas 0.40.5]
+function M.setHeadlights(n)
+  n = tonumber(n)
+  if n ~= 0 and n ~= 1 and n ~= 2 then
+    lastError = "badHeadlights"
+    return false
+  end
+  local ok = pcall(function() electrics.setLightsState(n) end)
+  if ok then
+    headlights = n
+  else
+    fail("headlights")
+  end
+  return ok
+end
+
 --- Light bar: 0 off, 1 lights, 2 lights and siren. [verified M0: electrics.set_lightbar_signal (snake case)]
 function M.setLights(n)
   n = tonumber(n)
@@ -279,6 +308,9 @@ function M.release()
   enterMode(ctl.mode)
   if lights ~= 0 then
     M.setLights(0)
+  end
+  if headlights and headlights ~= 0 then
+    M.setHeadlights(0)
   end
   if not C().MODES[ctl.mode].drives then
     attached = false
@@ -335,7 +367,7 @@ local function sendTelemetry()
     loopHz = loopTime > 0 and loopCount / loopTime or 0, computeMs = computeMs,
     targetAge = targetAge < math.huge and targetAge or -1, badTargets = badTargets,
     invalidSamples = invalidSamples, engineErrors = engineErrors, lastError = lastError, aiMode = aiMode,
-    lights = lights,
+    lights = lights, headlights = headlights,
   }
   if ctl then
     t.mode, t.probe, t.steerSign = ctl.mode, ctl.probe.state, ctl.inputForLeft
@@ -350,6 +382,7 @@ local function sendTelemetry()
     t.gapError, t.lateralError, t.stale = lastOut.gapError, lastOut.lateralError, lastOut.stale
     t.steer, t.throttle, t.brake, t.parkingbrake = lastOut.steer, lastOut.throttle, lastOut.brake, lastOut.parkingbrake
     t.speed, t.speedCmd = lastOut.speed, lastOut.speedCmd
+    t.pitPhase, t.pitResult = lastOut.pitPhase, lastOut.pitResult
   end
   local okE, echo = pcall(function() return electrics.values.steering_input end)
   if okE and finite(echo) then
@@ -454,6 +487,9 @@ function M.onExtensionUnloaded()
     end
     if lights ~= 0 then
       M.setLights(0)
+    end
+    if headlights and headlights ~= 0 then
+      M.setHeadlights(0)
     end
     sendInputs(0, 0, 0, 1)
   end

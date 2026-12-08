@@ -73,6 +73,11 @@ M.SETTINGS = {
   ["weapons.carHoleDecals"] = { type = "boolean", default = false,
     description = "Draw bullet-hole decals on cars (experimental: the decal manager does not show them on cars "
       .. "in 0.40.6, and drawing them cost ~2 ms per frame in run 4). Holes are still recorded." },
+  ["weapons.carHoleShapes"] = { type = "boolean", default = true,
+    description = "Draw bullet holes on cars as small shapes (dark hole, chipped ring) that move with the car." },
+  ["weapons.carHoleOffset"] = { type = "number", default = 0.02, min = 0, max = 0.1,
+    description = "How far car holes sit off the car's physics surface, m: raise it if holes hide inside "
+      .. "the body, lower it if they float." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
   ["weapons.tracers"] = { type = "boolean", default = false,
@@ -276,6 +281,8 @@ function M.fire(spec)
       st.t = now
       state.bloom[key] = st
     end
+    -- the shooter's unsteadiness (a moving, bouncing car: pog_lib/gun_steadiness) widens the whole group
+    spreadDeg = spreadDeg * (spec.spreadScale or 1)
   end
   state.lastSpreadDeg = spreadDeg
   local aim = B.spread(dir, spreadDeg, rand)
@@ -288,7 +295,7 @@ function M.fire(spec)
     local b = {
       id = state.nextId, shot = state.nextShot, weapon = w.id, mass = w.mass, diameter = w.diameter, k = k,
       pos = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, vel = B.scale(d, speed),
-      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {},
+      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tag = spec.tag,
       tracer = w.tracer and (state.nextShot % TRACER_EVERY == 1 or TRACER_EVERY <= 1) or false,
       seed = state.seedBase + state.nextId * 7919 + p,
     }
@@ -304,7 +311,8 @@ function M.fire(spec)
     state.stats.dropped = state.stats.dropped + 1
   end
   state.stats.shots = state.stats.shots + 1
-  emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets })
+  emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets,
+    origin = spec.origin, tag = spec.tag })
   if spec.shooterId and cfg("weapons.shotSound") then
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
@@ -346,7 +354,8 @@ function M.fireAtMouse(weapon)
 end
 
 --- From the shooter car's roof edge toward the target car's box centre (or a point).
-function M.fireFromVehicle(shooterId, target, weapon)
+-- opts (optional): { spreadScale, tag } passed on to M.fire (police officers use both).
+function M.fireFromVehicle(shooterId, target, weapon, opts)
   local a = adapter()
   local sbox = a.objectBox(shooterId)
   if not sbox then return nil, "no shooter box" end
@@ -363,7 +372,8 @@ function M.fireFromVehicle(shooterId, target, weapon)
   if not dir then return nil, "target too close" end
   local tIn, tOut = B.rayBox(from, dir, 50, sbox, 0)
   local origin = B.add(from, B.scale(dir, (tOut or tIn or 0) + MUZZLE_OFFSET * 0.5))
-  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId })
+  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId,
+    spreadScale = opts and opts.spreadScale, tag = opts and opts.tag })
 end
 
 local function interval(weapon)
@@ -597,7 +607,8 @@ local function hitWorld(b, hitPos, dir, speed)
   end
   impactSound(pos, res.kind)
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
-    speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id })
+    speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id, shooterId = b.shooterId,
+    tag = b.tag })
   if b.trail then b.trail[#b.trail + 1] = { x = pos.x, y = pos.y, z = pos.z, s = speed, hit = res.kind } end
   if res.kind == "ricochet" and res.speedOut > MIN_SPEED then
     s.ricochets = s.ricochets + 1
@@ -715,7 +726,8 @@ function M.onVehicleResult(r)
     logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
       crossings = crossings,
       effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
-      speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms })
+      speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms,
+      tag = b.tag })
   end
   if r.stopped or not r.exit then
     removeBullet(b)
@@ -861,7 +873,9 @@ local function drawHoles(camPos)
   local a, H = adapter(), holesMod()
   local maxD2 = cfg("weapons.holeDrawDistance") ^ 2
   local drawn = 0
-  local cars = cfg("weapons.carHoleDecals") and state.holes.cars or {}
+  local decals, shapes = cfg("weapons.carHoleDecals"), cfg("weapons.carHoleShapes")
+  local offset = cfg("weapons.carHoleOffset")
+  local cars = (decals or shapes) and state.holes.cars or {}
   for vehId, list in pairs(cars) do
     local box = camPos and a.objectBox(vehId)
     if box == nil and camPos then
@@ -874,7 +888,14 @@ local function drawHoles(camPos)
         for i, cid in ipairs(cids) do at[cid] = positions[i] end
         for _, h in ipairs(list) do
           local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
-          if pos then
+          if pos and shapes and (not camPos or H.facing(pos, n, camPos)) then
+            local ok = true
+            for _, t in ipairs(H.shape(pos, n, f, h.kind, h.diameter, offset)) do
+              ok = a.drawTriSolid(t[1], t[2], t[3], t[4]) and ok
+            end
+            if ok then drawn = drawn + 1 else state.stats.shapeFailures = (state.stats.shapeFailures or 0) + 1 end
+          end
+          if pos and decals then
             local tex, size = H.look(h.kind, h.diameter)
             local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size,
               depth = CAR_DECAL_DEPTH, rgba = { 1, 1, 1, 1 } })
@@ -1059,7 +1080,7 @@ function M.draw()
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
-  local carHoles = cfg("weapons.carHoleDecals") and c.carHoles or 0
+  local carHoles = (cfg("weapons.carHoleDecals") or cfg("weapons.carHoleShapes")) and c.carHoles or 0
   if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
       and not state.decalTest and #state.sparks == 0 then
     state.ctx.scheduler.cancel(state.drawTask)

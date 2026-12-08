@@ -141,6 +141,34 @@ function M.sampleSpawn(index, center, minR, maxR, rng, accept, tries)
   return nil, inRing == 0 and "no road in range" or "no acceptable spot"
 end
 
+local function segmentOffRoad(a, b, pos)
+  local ex, ey = b.x - a.x, b.y - a.y
+  local len2 = ex * ex + ey * ey
+  local u = len2 > 1e-9 and math.max(0, math.min(1, ((pos.x - a.x) * ex + (pos.y - a.y) * ey) / len2)) or 0
+  local px, py = a.x + ex * u, a.y + ey * u
+  local d = math.sqrt((pos.x - px) ^ 2 + (pos.y - py) ^ 2)
+  return math.max(0, d - (a.radius + (b.radius - a.radius) * u))
+end
+
+--- How far `pos` is outside the road near n1/n2 (m, 0 on the road): the smallest 2D distance to any road
+-- segment touching n1 or n2, minus the road's half-width there (node radius, interpolated). nil when n1 is
+-- unknown. Computed here rather than read from map.findClosestRoad's third value (meaning unverified), and
+-- over all segments at both nodes so the exact edge the engine reports does not matter.
+function M.offRoadDistance(index, n1, n2, pos)
+  local a, b = index.byName[n1], n2 and index.byName[n2]
+  if not a then
+    return nil
+  end
+  local best = segmentOffRoad(a, b or a, pos)
+  for _, node in ipairs({ a, b }) do
+    for _, l in ipairs(node.links) do
+      local other = index.byName[l.to]
+      if other then best = math.min(best, segmentOffRoad(node, other, pos)) end
+    end
+  end
+  return best
+end
+
 --- Nearest indexed node to `pos` (2D), linear scan. For tests and one-off lookups only;
 -- the game uses map.findClosestRoad through the adapter.
 function M.nearest(index, pos)
