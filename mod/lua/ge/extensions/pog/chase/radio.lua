@@ -65,6 +65,10 @@ M.TEMPLATES = {
   boxSqueeze = "{unit}, box is set, slowing it down.",
   boxPinned = "{unit}, vehicle is boxed in and stopped.",
   boxBroken = "{unit}, box is broken, continuing pursuit.",
+  shotsFired = "{unit}, shots fired, shots fired! Driver of {vehicle} is shooting, {dir}.",
+  shotsHeard = "{unit}, I'm hearing shots fired close by, responding.",
+  takingFire = "{unit}, I'm taking fire! Shots fired at officers!",
+  armedSuspect = "Dispatch to all units, shots fired, suspect is armed. Use caution.",
 }
 
 --- Fill a template. Returns the text.

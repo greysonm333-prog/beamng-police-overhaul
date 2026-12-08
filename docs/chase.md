@@ -20,6 +20,7 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
+| `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
 
 ## States
 
@@ -85,12 +86,30 @@ cone + 15 degrees or behind static geometry; one-way roads in their direction.
 Light bar 2 (lights and siren) in stop/pursuit/lost/search. Headlights at night (`core_environment`
 `getLightState().isNight`): low beams on patrol, high beams in an active chase, off by day.
 
+## Gunfire (unit-tested only, 2026-12-08)
+
+`pog_chase_main` listens to `weapons.shot` and `weapons.hit`. Only the player's own rounds count (self-test
+rounds tagged `selftest:` and the camera test bench are ignored), and only what a unit perceived:
+
+| Who | Knows | Radio |
+|---|---|---|
+| a unit with eyes on the shooter | who and exactly where; brain goes to `pursuit` | "shots fired, shots fired! Driver of ... is shooting" |
+| a unit within hearing range (pistol/SMG 500 m, shotgun 700 m, rifle 900 m, .50 1500 m; x0.6 with its own siren on) | roughly where (off by up to 15 % of the distance, at least 10 m; confidence 0.6 near .. 0.15 at the edge), put in the police picture only when it has nothing fresher; brain goes to `lost` = drives hot there, then searches | "I'm hearing shots fired close by, responding" |
+| the unit whose car a round hit | shooting at police; roughly where from (confidence 0.5) | "I'm taking fire!" |
+
+Dispatch adds "all units, shots fired, suspect is armed" (at most once a minute; units repeat a call at most
+every 12 s). Offenses `shotsFired` (12 points: level 3 on its own) and `shootingAtPolice` (20) are violent:
+the supervisor never terminates that pursuit, backup comes at once with one car more than
+`chase.maxBackups`, and the record stays (pursued on sight) until an arrest. A patrol, stop, clearing or
+searching unit responds; a unit in pursuit or lost just gets the better picture. Unheard shots change nothing
+(witnesses calling it in come next). Setting `chase.gunfireReactions`.
+
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
-`chase.radioToasts`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.radioToasts`, `chase.gunfireReactions`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 

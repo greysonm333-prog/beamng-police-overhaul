@@ -21,6 +21,8 @@
 --   verdict,                      -- nil or the supervisor's verdict this tick
 --   driverAbort,                  -- nil or a reason the unit's driver stopped by itself ("stuck", ...)
 --   vehicle,                      -- suspect description for the radio ("white Covet")
+--   alert,                        -- nil or { saw, why } when gunfire reached the police this tick
+--                                 -- (pog_chase_gunfire; main has put its position in the picture)
 -- }
 -- out = {
 --   state,                        -- current state name
@@ -34,7 +36,9 @@
 -- }
 --
 -- States: patrol -> stop (traffic stop) -> pursuit <-> lost -> search -> clear -> patrol;
--- disabled when the driver gives up (stuck); clear after any outcome.
+-- disabled when the driver gives up (stuck); clear after any outcome. Gunfire (inp.alert) sends a
+-- unit on patrol, in a stop, clearing or searching straight to pursuit (eyes on) or to lost (drive
+-- hot to where the shots were). The gunfire module does the radio for it.
 
 local M = {}
 
@@ -236,6 +240,7 @@ function TICK.disabled(b, _, out)
 end
 
 local ACTIVE = { stop = true, pursuit = true, lost = true, search = true }
+local ALERT_RESPONDS = { patrol = true, stop = true, clear = true, search = true }
 
 --- One tick. Returns out (see the header).
 function M.tick(b, inp)
@@ -245,6 +250,9 @@ function M.tick(b, inp)
     b.resume = ACTIVE[b.state] and (b.state == "search" and "search" or "lost") or "patrol"
     radio(out, "disabled", fields(b, inp), 3)
     enter(b, out, "disabled", "driver stuck")
+  end
+  if inp.alert and ALERT_RESPONDS[b.state] then
+    enter(b, out, inp.seen and "pursuit" or "lost", inp.alert.why or "shots fired")
   end
   TICK[b.state](b, inp, out) -- on a transition, the new state's driving starts next tick (0.1 s)
   out.state = b.state

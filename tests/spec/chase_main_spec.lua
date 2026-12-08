@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad" }) do
+    "squad", "gunfire" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -621,5 +621,95 @@ describe("headlights", function()
     engine.night = false
     step(3)
     expect(anyLua(unitId(), "pog_driver.setHeadlights(1)")).toBe(false)
+  end)
+end)
+
+describe("gunfire", function()
+  local function fire(over)
+    local p = engine.vehicle(player)
+    local s = { shooterId = player, weapon = "glock", origin = { x = p.pos.x, y = p.pos.y, z = 1 }, pellets = 1 }
+    for k, v in pairs(over or {}) do s[k] = v end
+    core.events.emit("weapons.shot", s)
+  end
+
+  local function hidden(opts)
+    start(opts)
+    step(3)
+    local cop, p = stage(200, 0) -- cop at x 100, player at x 300, a wall between them
+    engine.walls = { { 200, -20, 200, 20 } }
+    cop.vel = { x = 5, y = 0, z = 0 } -- driving (the fake does not move it), never "stuck"
+    step(2) -- longer than the sight hysteresis
+    expect(chase.pogStatus().seen).toBe(false)
+    return cop, p
+  end
+
+  it("sends a patrol unit that hears shots hot to them; heat jumps and the radio says so", function()
+    hidden()
+    expect(chase.pogStatus().state).toBe("patrol")
+    fire()
+    step(0.2)
+    local s = chase.pogStatus()
+    expect(s.state).toBe("lost")
+    expect(s.level >= 3).toBe(true)
+    expect(s.armed).toBe(true)
+    expect(s.offenses[1]).toBe("shots fired")
+    expect(s.picture).toBe("visual") -- the heard position is in the police picture
+    expect(lastCommand(unitId())).toContain('mode="aiGoto"')
+    expect(lastCommand(unitId())).toContain("speedCap=30")
+    expect(anyLua(unitId(), "pog_driver.setLights(2)")).toBe(true)
+    step(8)
+    expect(messages("hearing shots fired")).toBe(1)
+    expect(messages("suspect is armed")).toBe(1)
+    expect(s.gunfire.perceived).toBe(1)
+  end)
+
+  it("ignores self-test rounds, other shooters, far shots, and everything when switched off", function()
+    hidden()
+    fire({ tag = "selftest:1:door:1" })
+    fire({ shooterId = 999 })
+    fire({ origin = { x = 1200, y = 0, z = 1 } }) -- 1.1 km away: nobody hears a pistol
+    step(0.5)
+    expect(chase.pogStatus().state).toBe("patrol")
+    expect(chase.pogStatus().level).toBe(0)
+    core.config.set("chase.gunfireReactions", false)
+    fire()
+    step(0.5)
+    expect(chase.pogStatus().state).toBe("patrol")
+    expect(chase.pogStatus().armed).toBe(false)
+  end)
+
+  it("a unit that sees the shooter goes straight to pursuit and calls shots fired", function()
+    start()
+    step(3)
+    local cop = stage(40, 0)
+    cop.vel = { x = 5, y = 0, z = 0 }
+    step(1)
+    expect(chase.pogStatus().seen).toBe(true)
+    fire()
+    step(0.2)
+    expect(chase.pogStatus().state).toBe("pursuit")
+    step(6)
+    expect(messages("shots fired, shots fired")).toBe(1)
+    expect(messages("is shooting")).toBe(1)
+  end)
+
+  it("a round in a police car is shooting at officers: top level and 'taking fire'", function()
+    hidden()
+    core.events.emit("weapons.hit", { kind = "vehicle", vehId = unitId(), shooterId = player, weapon = "glock" })
+    core.events.emit("weapons.hit", { kind = "world", shooterId = player })
+    step(0.2)
+    local s = chase.pogStatus()
+    expect(s.level).toBe(5)
+    expect(s.state).toBe("lost")
+    expect(s.gunfire.unitHits).toBe(1)
+    step(6)
+    expect(messages("taking fire")).toBe(1)
+  end)
+
+  it("sends one more backup than usual for an armed suspect, without waiting", function()
+    hidden({ poolSize = 4, config = { ["chase.maxBackups"] = 2 } })
+    fire()
+    step(10)
+    expect(#chase.pogStatus().backupUnits).toBe(3)
   end)
 end)

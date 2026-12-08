@@ -36,6 +36,10 @@ describe("pog_chase_squad", function()
       expect(S.backupsWanted(sq, { state = "stop", heatLevel = 3 })).toBe(0)
       expect(S.backupsWanted(sq, { state = "clear", heatLevel = 3 })).toBe(0)
       expect(S.backupsWanted(sq, { state = "pursuit", heatLevel = 3, maxBackups = 1 })).toBe(1)
+      -- an armed suspect: at once, one more than the cap, but still only in an active chase
+      expect(S.backupsWanted(sq, { state = "pursuit", heatLevel = 0, pursuitAge = 0, violent = true })).toBe(3)
+      expect(S.backupsWanted(sq, { state = "lost", maxBackups = 1, violent = true })).toBe(2)
+      expect(S.backupsWanted(sq, { state = "patrol", heatLevel = 5, violent = true })).toBe(0)
     end)
   end)
 

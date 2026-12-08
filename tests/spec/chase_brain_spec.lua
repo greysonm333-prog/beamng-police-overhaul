@@ -190,3 +190,43 @@ describe("history", function()
     expect(B.force(b, "nonsense")).toBe(false)
   end)
 end)
+
+describe("gunfire", function()
+  local FAR = { status = "visual", pos = { x = 300, y = 0 }, lastPos = { x = 300, y = 0 } }
+
+  it("sends a patrol unit that only heard shots hot to the spot, lights and siren on", function()
+    local b = B.new()
+    run(b, 0.5, function() return { seen = false } end)
+    local outs = run(b, 0.1, function() return { seen = false, est = FAR, alert = { saw = false, why = "shots" } } end)
+    expect(b.state).toBe("lost")
+    expect(outs[1].changed).toBe(true)
+    expect(outs[1].driver.mode).toBe("goto")
+    expect(outs[1].driver.pos.x).toBe(300)
+    expect(outs[1].lights).toBe(2)
+    expect(#outs[1].radio).toBe(0) -- the gunfire module makes the calls
+    expect(b.history[#b.history].why).toBe("shots")
+  end)
+
+  it("goes straight to pursuit when it saw the shooter, also out of a traffic stop", function()
+    local b = B.new()
+    B.force(b, "stop", 0)
+    run(b, 0.1, function()
+      return { seen = true, dist = 20, suspectSpeed = 0, limit = LIMIT, alert = { saw = true } }
+    end)
+    expect(b.state).toBe("pursuit")
+  end)
+
+  it("restarts a search at the new position, and leaves a pursuit alone", function()
+    local b = B.new()
+    B.force(b, "search", 0)
+    run(b, 0.1, function() return { seen = false, est = FAR, alert = { saw = false } } end)
+    expect(b.state).toBe("lost")
+    B.force(b, "pursuit", b.t)
+    local n = #b.history
+    run(b, 0.1, function()
+      return { seen = true, dist = 30, suspectSpeed = 20, limit = LIMIT, alert = { saw = true } }
+    end)
+    expect(b.state).toBe("pursuit")
+    expect(#b.history).toBe(n)
+  end)
+end)

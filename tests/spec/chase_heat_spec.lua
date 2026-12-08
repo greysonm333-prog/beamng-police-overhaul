@@ -60,6 +60,27 @@ describe("heat", function()
     expect(H.supervisor(h, 65).terminate).toBe(false)
   end)
 
+  it("never calls off the pursuit of an armed suspect, and keeps that through new episodes", function()
+    local h = H.new()
+    H.offense(h, "speeding", 0)
+    expect(h.violent).toBe(false)
+    H.offense(h, "shotsFired", 0)
+    expect(h.violent).toBe(true)
+    expect(H.level(h)).toBe(3) -- 13 points
+    H.offense(h, "shootingAtPolice", 0)
+    expect(H.level(h)).toBe(5)
+    for t = 0, 60, 0.5 do
+      H.observeRisk(h, t, { speed = 90, limit = 10, nearMiss = true, wrongWay = true, traffic = 1 })
+    end
+    H.supervisor(h, 60)
+    local v = H.supervisor(h, 65)
+    expect(v.terminate).toBe(false)
+    expect(v.violent).toBe(true)
+    H.newEpisode(h)
+    expect(h.violent).toBe(true)
+    expect(H.offenseLabels(h)[2]).toBe("shots fired")
+  end)
+
   it("starts a new episode with the record kept", function()
     local h = H.new()
     H.offense(h, "evading", 0)

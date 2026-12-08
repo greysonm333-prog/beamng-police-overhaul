@@ -69,9 +69,12 @@
   tank and engine along rays the car confirms on its own hit model, and compares what the game reports before
   and after (tyre pressure, broken glass beams, deform groups). Report: `settings/pog/selftest/report.json` and
   `beamng.log`. See `docs/selftest.md`. New `pog_adapter.resetVehicle` (vanilla reset calls, unverified in game).
-
 - **Moving-car accuracy (2026-12-08, unit-tested only, 936 tests):** `pog_lib/gun_steadiness`; the player's
   spread grows with speed and jumps on bumps, the crosshair gap shows it; setting `gun.movingAccuracy`.
+- **Cops react to gunfire (2026-12-08, unit-tested only, 954 tests):** `pog_chase_gunfire`: units that see the
+  shooter pursue, units that hear it (by weapon, less with siren) drive hot to a rough position and search, a
+  round in a police car is shooting at police; violent offenses (level 3+/5), no call-off, +1 backup at once,
+  radio calls. Setting `chase.gunfireReactions`. See `docs/chase.md` "Gunfire".
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
