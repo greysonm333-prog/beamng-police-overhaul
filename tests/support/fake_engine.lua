@@ -21,6 +21,7 @@ local GLOBALS = {
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree",
+  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
 }
 
 local saved
@@ -215,7 +216,7 @@ function M.install(opts)
         partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",
         parts = (not veh.partsTree) and (veh.parts or { engine = "stock_engine" }) or nil,
         partsTree = veh.partsTree, vars = veh.vars or { ["$boost"] = 1 },
-      } }
+      }, vdata = veh.vdataNodes and { nodes = veh.vdataNodes } or nil }
     end,
   }
   _G.map = {
@@ -300,7 +301,46 @@ function M.install(opts)
     getForward = function() return engine.camera.fwd end,
     getFovDeg = function() return engine.camera.fov end,
     isCameraInside = function() return engine.camera.inside == true end,
+    getActiveCamName = function() return engine.camera.name end,
   }
+  -- Second render views and the imgui overlay (dash cam split screen). Records what was set/drawn.
+  engine.renderViews, engine.imageDraws, engine.destroyedViews = {}, {}, 0
+  _G.RenderViewManagerInstance = {
+    getOrCreateView = function(_, name)
+      local v = engine.renderViews[name] or { name = name }
+      engine.renderViews[name] = v
+      return v
+    end,
+    destroyView = function(_, v)
+      engine.renderViews[v.name] = nil
+      engine.destroyedViews = engine.destroyedViews + 1
+    end,
+  }
+  _G.QuatF = function(x, y, z, w)
+    return { getMatrix = function()
+      local m = { q = { x = x, y = y, z = z, w = w } }
+      function m.setPosition(self, p) self.pos = p end
+      return m
+    end }
+  end
+  _G.Point2I = function(x, y) return { x = x, y = y } end
+  _G.RectI = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end
+  _G.Frustum = { construct = function(ortho, fovRad, aspect, near, far)
+    return { ortho = ortho, fovRad = fovRad, aspect = aspect, near = near, far = far }
+  end }
+  _G.ui_imgui = {
+    ImVec2 = function(x, y) return { x = x, y = y } end,
+    ImVec4 = function(x, y, z, w) return { x = x, y = y, z = z, w = w } end,
+    GetColorU322 = function(c) return c end,
+    GetMainViewport = function() return { Size = { x = engine.screen.w, y = engine.screen.h } } end,
+    ImTextureHandler = function(path) return { getID = function() return path end } end,
+    GetBackgroundDrawList1 = function() return "bg" end,
+    ImDrawList_AddImage = function(dl, id, pmin, pmax, uvmin, uvmax, col)
+      engine.imageDraws[#engine.imageDraws + 1] = { dl = dl, tex = id, pmin = pmin, pmax = pmax, uvmin = uvmin,
+        uvmax = uvmax, alpha = col.w }
+    end,
+  }
+  engine.screen = { w = 1920, h = 1080 }
   _G.gameplay_police = {
     enabled = true,
     getPursuitVars = function() return engine.policeVars end,

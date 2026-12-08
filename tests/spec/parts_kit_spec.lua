@@ -157,6 +157,41 @@ describe("parts kit: jbeam file", function()
     end
   end)
 
+  it("ships front and front+rear dash cams with the view entry, mounts and sliders", function()
+    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
+    local dash
+    for _, item in ipairs(kit.items()) do
+      if item.key == "dashcam" then dash = item end
+    end
+    expect(dash ~= nil).toBe(true)
+    expect(dash.default).toBe("none")
+    local front, both = dash.choices[2].jbeam, dash.choices[3].jbeam
+    expect(front.cameras.pog_dashcam.pogDashcam).toBe(true)
+    expect(front.cameras.pog_dashcam.rear).toBe(false)
+    expect(both.cameras.pog_dashcam.rear).toBe(true)
+    expect(front.pogMounts.dashcamRear).toBeNil()
+    expect(both.pogMounts.dashcamRear.kind).toBe("dashcamRear")
+    for _, jb in ipairs({ front, both }) do
+      local declared = {}
+      for i, row in ipairs(jb.variables) do
+        if i > 1 then declared[row[1]] = true end
+      end
+      for _, spec in pairs(jb.pogMounts) do
+        expect(mountMod.KINDS[spec.kind] ~= nil).toBe(true)
+        for _, v in pairs(spec) do
+          if type(v) == "string" and v:sub(1, 1) == "$" then expect(declared[v]).toBe(true) end
+        end
+      end
+    end
+    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
+    local dae = f:read("*a")
+    f:close()
+    for i, row in ipairs(both.flexbodies) do
+      if i > 1 then expect(dae).toContain('<node id="' .. row[1] .. '"') end
+    end
+    expect(kit.loadout(kit.items(), { pog = "pog_kit", pog_dashcam = "pog_dashcam_both" }).dashcam).toBe("both")
+  end)
+
   it("encodes jbeam values as strict JSON", function()
     expect(kit.encode({ 1, 2.5, "a" })).toBe('[1, 2.5, "a"]')
     expect(kit.encode({ b = true, a = {} })).toBe('{"a": [], "b": true}')

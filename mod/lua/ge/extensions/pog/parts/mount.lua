@@ -1,4 +1,4 @@
--- pog_parts_mount: universal mounts for POG items (gap camera first). Pure logic, no engine calls.
+-- pog_parts_mount: universal mounts for POG items (gap camera, dash cams). Pure logic, no engine calls.
 --
 -- A POG item part cannot know the car it is fitted to, and jbeam node names differ per car. So the
 -- item's part only declares a "pogMounts" section; while the car loads, pog_adapter's jbeam table
@@ -15,7 +15,8 @@
 --
 -- Section format (from the part, variables already resolved by the loader):
 --   "pogMounts": { "gapcam": { "kind": "gapcam", "length": 1.6, "tilt": 35, "yaw": 0,
---                              "dx": 0, "dy": 0, "dz": 0 } }
+--                              "dx": 0, "dy": 0, "dz": 0 },
+--                  "dashcamFront": { "kind": "dashcamFront", "dy": 0, "dz": 0 } }
 
 local M = {}
 
@@ -101,9 +102,27 @@ function M.rearGlassTop(list)
   return { x = midX, y = best.y, z = best.z }
 end
 
--- The `count` nearest car nodes to a point within [ATTACH_MIN_DIST, ATTACH_MAX_DIST]; if none
--- is that close, the single nearest node (the mount must hang on something).
-function M.nearest(list, p, count)
+-- Top of the windshield: the frontmost roof-level node near the centre line (front is -Y).
+function M.windshieldTop(list)
+  if #list == 0 then return nil end
+  local b = bounds(list)
+  local halfWidth = math.max((b.maxX - b.minX) / 2, 0.1)
+  local midX = (b.maxX + b.minX) / 2
+  local band = halfWidth * M.CENTER_BAND
+  local best
+  for _, n in ipairs(list) do
+    if math.abs(n.x - midX) <= band and n.z >= b.maxZ - M.ROOF_BAND then
+      if not best or n.y < best.y then best = n end
+    end
+  end
+  if not best then return nil end
+  return { x = midX, y = best.y, z = best.z }
+end
+
+-- The `count` nearest car nodes to a point within [ATTACH_MIN_DIST, ATTACH_MAX_DIST]. If fewer than
+-- `minCount` (default 1) are that close, the next nearest nodes fill up to `minCount` whatever their
+-- distance (the mount must hang on something; a single-node mount needs 3 ties to not swing).
+function M.nearest(list, p, count, minCount)
   local found = {}
   for _, n in ipairs(list) do
     local d = math.sqrt((n.x - p.x) ^ 2 + (n.y - p.y) ^ 2 + (n.z - p.z) ^ 2)
@@ -114,11 +133,11 @@ function M.nearest(list, p, count)
     return a.d < b.d
   end)
   local out = {}
+  minCount = math.min(minCount or 1, count)
   for _, f in ipairs(found) do
-    if #out >= count or f.d > M.ATTACH_MAX_DIST then break end
+    if #out >= count or (f.d > M.ATTACH_MAX_DIST and #out >= minCount) then break end
     out[#out + 1] = f.name
   end
-  if #out == 0 and found[1] then out[1] = found[1].name end
   return out
 end
 
@@ -175,8 +194,37 @@ function M.gapcam(spec, base)
     tip = add(knuckle, dir, length) }
 end
 
+-- Dash cams: one small box behind the glass, hanging from the roof edge. `inset` moves it from
+-- the roof edge node into the cabin (y: +back for the front cam, -forward for the rear cam).
+M.DASHCAM = {
+  front = { node = "pog_dcf", mesh = "pog_dashcam_front", group = "pog_dashcam_front", insetY = 0.12,
+    insetZ = -0.08, yaw = 0 },
+  rear = { node = "pog_dcr", mesh = "pog_dashcam_rear", group = "pog_dashcam_rear", insetY = -0.12,
+    insetZ = -0.08, yaw = 180 },
+  maxOffset = 0.4, weight = 0.2,
+}
+
+local function dashcam(which, spec, base)
+  local D, c = M.DASHCAM, M.DASHCAM[which]
+  local dy = clamp(num(spec.dy, 0), -D.maxOffset, D.maxOffset)
+  local dz = clamp(num(spec.dz, 0), -D.maxOffset, D.maxOffset)
+  local p = { x = base.x, y = base.y + c.insetY + dy, z = base.z + c.insetZ + dz }
+  return {
+    nodes = { { name = c.node, pos = p, weight = D.weight, groups = { c.group }, attach = true,
+      minTies = M.ATTACH_COUNT } },
+    beams = {},
+    flex = { [c.mesh] = { pos = p, rot = { x = 0, y = 0, z = c.yaw }, scale = { x = 1, y = 1, z = 1 } } },
+    tip = p, base = base,
+  }
+end
+
+function M.dashcamFront(spec, base) return dashcam("front", spec, base) end
+function M.dashcamRear(spec, base) return dashcam("rear", spec, base) end
+
 M.KINDS = {
   gapcam = { spot = M.rearGlassTop, build = M.gapcam },
+  dashcamFront = { spot = M.windshieldTop, build = M.dashcamFront },
+  dashcamRear = { spot = M.rearGlassTop, build = M.dashcamRear },
 }
 
 -- Rows start from the vehicle's global options, like vanilla jbeam/utils addNodeWithOptions /
@@ -246,7 +294,7 @@ function M.apply(vehicle)
         for _, n in ipairs(built.nodes) do
           vehicle.nodes[n.name] = nodeRow(vehicle.options, n)
           if n.attach then
-            for _, carNode in ipairs(M.nearest(list, n.pos, M.ATTACH_COUNT)) do
+            for _, carNode in ipairs(M.nearest(list, n.pos, M.ATTACH_COUNT, n.minTies)) do
               built.beams[#built.beams + 1] = { id1 = n.name, id2 = carNode, kind = "attach" }
               attached[#attached + 1] = carNode
             end

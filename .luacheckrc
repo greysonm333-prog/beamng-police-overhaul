@@ -11,7 +11,8 @@ read_globals = {
   "gameplay_traffic", "gameplay_police", "guihooks", "getCurrentLevelIdentifier",
   "setExtensionUnloadMode", "getObjectByID", "castRayStatic", "spawn", "FS",
   "vec3", "quat", "quatFromDir", "Engine", "Point3F", "worldEditorCppApi",
-  "getPlayerVehicle", "MoveManager", "debugDrawer", "ColorF", "ui_message", "beamng_versiond", "beamng_versionb", "beamng_version",
+  "getPlayerVehicle", "MoveManager", "RenderViewManagerInstance", "QuatF", "Point2I", "RectI",
+  "Frustum", "ui_imgui", "debugDrawer", "ColorF", "ui_message", "beamng_versiond", "beamng_versionb", "beamng_version",
   -- Vehicle VM
   "obj", "ai", "input", "electrics", "controller", "v", "wheels", "sensors", "mapmgr",
 }

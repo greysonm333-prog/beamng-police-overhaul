@@ -4,7 +4,8 @@
     "slotType": "pog_kit",
     "slots2": [
       ["name", "allowTypes", "denyTypes", "default", "description"],
-      ["pog_gapcam", ["pog_gapcam"], [], "pog_gapcam_none", "Gap camera"]
+      ["pog_gapcam", ["pog_gapcam"], [], "pog_gapcam_none", "Gap camera"],
+      ["pog_dashcam", ["pog_dashcam"], [], "pog_dashcam_none", "Dash cams"]
     ]
   },
   "pog_gapcam_none": {
@@ -30,6 +31,43 @@
       ["$pog_gc_dx", "range", "m", "POG gap camera", 0, -0.6, 0.6, "Mount side offset", "Moves the mount sideways"],
       ["$pog_gc_dy", "range", "m", "POG gap camera", 0.05, -0.6, 0.6, "Mount front/back offset", "Moves the mount back (+) down the rear glass or forward (-) onto the roof"],
       ["$pog_gc_dz", "range", "m", "POG gap camera", -0.04, -0.6, 0.3, "Mount height offset", "Moves the mount up or down so the suction cups sit on the glass"]
+    ]
+  },
+  "pog_dashcam_none": {
+    "information": {"authors": "POG", "name": "No dash cam"},
+    "slotType": "pog_dashcam"
+  },
+  "pog_dashcam_front": {
+    "information": {"authors": "POG", "name": "Front dash cam"},
+    "slotType": "pog_dashcam",
+    "cameras": {"pog_dashcam": {"fov": 75, "order": 16, "pitchDeg": 9, "pogDashcam": true, "rear": false}},
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_dashcam_front", ["pog_dashcam_front"]]
+    ],
+    "pogMounts": {"dashcamFront": {"dy": "$pog_dcf_dy", "dz": "$pog_dcf_dz", "kind": "dashcamFront"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_dcf_dy", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Front cam front/back", "Moves the front dash cam back (+) into the cabin or forward (-) onto the glass"],
+      ["$pog_dcf_dz", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Front cam height", "Moves the front dash cam up or down"]
+    ]
+  },
+  "pog_dashcam_both": {
+    "information": {"authors": "POG", "name": "Front and rear dash cams (split screen view)"},
+    "slotType": "pog_dashcam",
+    "cameras": {"pog_dashcam": {"fov": 75, "order": 16, "pitchDeg": 9, "pogDashcam": true, "rear": true}},
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_dashcam_front", ["pog_dashcam_front"]],
+      ["pog_dashcam_rear", ["pog_dashcam_rear"]]
+    ],
+    "pogMounts": {"dashcamFront": {"dy": "$pog_dcf_dy", "dz": "$pog_dcf_dz", "kind": "dashcamFront"}, "dashcamRear": {"dy": "$pog_dcr_dy", "dz": "$pog_dcr_dz", "kind": "dashcamRear"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_dcf_dy", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Front cam front/back", "Moves the front dash cam back (+) into the cabin or forward (-) onto the glass"],
+      ["$pog_dcf_dz", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Front cam height", "Moves the front dash cam up or down"],
+      ["$pog_dcr_dy", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Rear cam front/back", "Moves the rear dash cam back (+) onto the glass or forward (-) into the cabin"],
+      ["$pog_dcr_dz", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Rear cam height", "Moves the rear dash cam up or down"]
     ]
   }
 }

@@ -13,6 +13,11 @@ Gap camera (pog_parts_mount places them): the knuckle on top of the suction moun
     pog_gapcam_mount  two suction cups, arms and the knuckle
     pog_gapcam_pole   a 1 m pole along +Y (scaled to the chosen length by the flexbody scale)
     pog_gapcam_head   the 360 camera: upright body with a lens on the front and back
+
+Dash cams: the adhesive pad on top is the origin, lens facing -Y (the rear cam is turned 180
+degrees by its flexbody rotation).
+    pog_dashcam_front   a small dash cam body hanging under its pad
+    pog_dashcam_rear    a smaller rear cam
 """
 
 from __future__ import annotations
@@ -127,6 +132,23 @@ def gapcam_meshes() -> list[Mesh]:
     return [mount, pole, head]
 
 
+def dashcam_mesh(name: str, width: float, height: float, depth: float, lens_r: float) -> Mesh:
+    mesh = Mesh(name)
+    box(mesh, "pog_black_plastic", (0.0, 0.0, -0.004), (0.035, 0.03, 0.008))  # pad
+    box(mesh, "pog_black_plastic", (0.0, 0.0, -0.014), (0.012, 0.012, 0.012))  # neck
+    cz = -0.02 - height / 2
+    box(mesh, "pog_black_plastic", (0.0, 0.0, cz), (width, depth, height))
+    cylinder(mesh, "pog_lens", (0.0, -depth / 2, cz), (0.0, -depth / 2 - 0.01, cz), lens_r)
+    return mesh
+
+
+def dashcam_meshes() -> list[Mesh]:
+    return [
+        dashcam_mesh("pog_dashcam_front", 0.075, 0.045, 0.03, 0.013),
+        dashcam_mesh("pog_dashcam_rear", 0.05, 0.03, 0.025, 0.009),
+    ]
+
+
 def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
 
@@ -227,7 +249,7 @@ def materials() -> dict:
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    meshes = gapcam_meshes()
+    meshes = gapcam_meshes() + dashcam_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     tris = sum(len(t) for m in meshes for t in m.parts.values())

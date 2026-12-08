@@ -54,8 +54,9 @@
   blind while no car is on the map, failed placements widen the ring, fall back to the player and are logged.
 - **POG parts menu (branch `claude/project-thread-s84qln`, unit-tested only):** every car gets a POG slot in the
   vanilla parts editor without overwriting car files (`pog_adapter.installJbeamPartHook` wraps `jbeam/io.getPart`;
-  read from the 0.40.6 game Lua). The slot is empty for now; items (gap cam, dash cams, plates, tint, ...) are
-  next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
+  read from the 0.40.6 game Lua). Items so far: gap camera (universal breakable mount added during jbeam loading,
+  Tuning sliders, pole-tip camera view) and dash cams (front view; with the rear cam a split screen, rear render
+  fading in below the hood). Plates, tint, drag pack and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
   Side fix: `adapter.vehicleSetup` read `config.parts`, which the 0.40.6 loader sets to nil after loading (only
   `partsTree` stays), so Dragy setup keys never included parts; it now flattens `partsTree` (existing Dragy bests
   are keyed under the old setup).

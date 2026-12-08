@@ -21,5 +21,18 @@ Install the new zip only while BeamNG is closed. Use Borderless display mode.
 | G5 | Back into a wall at about 30 mph. | The pole bends or snaps off; the car itself is unharmed by it. |
 | G6 | Cycle cameras (C) with the gap cam fitted, then on a car without it. | A "pog_gapcam" view from the pole tip looking forward over the car, wide angle; mouse looks around. Not offered on cars without the gap cam. |
 
+## Dash cams
+
+| # | Do | Expect |
+| --- | --- | --- |
+| D1 | Parts > POG > Dash cams: pick "Front dash cam". | A small black cam at the top middle of the windshield, inside the car, lens forward. Note if it floats or sits outside. |
+| D2 | Cycle cameras (C). | A "pog_dashcam" view from the cam: road ahead with the hood in the bottom part. Mouse looks around a bit. No rear picture yet. |
+| D3 | Pick "Front and rear dash cams" and go back to the dash cam view. | Top half: front view with the hood just above the middle. Bottom half: rear view out the back glass, its top edge fading softly into the front view. Screenshot it. |
+| D4 | Check the FPS in the dash cam view vs the orbit camera (Ctrl+Shift+F shows FPS). | Tell me the two numbers. Control panel setting `parts.rearcamQuality` (0.25-1) trades sharpness for FPS. |
+| D5 | Control panel: toggle `parts.rearcamMirror`, then `parts.dashcamSplit` off. | Mirror flips the rear picture left/right; split off shows the front view only. |
+| D6 | Tuning > "POG dash cams": move the four sliders, apply. | The cams move; the views move with them. |
+| D7 | Switch to orbit camera. | The rear picture disappears (it is only drawn in the dash cam view). |
+
 Results land in `beamng.log` (lines tagged `parts`) and `pog_core_main.dumpStatus()` -> `settings/pog/status.json`
-(`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`).
+(`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`; `pog_parts_dashcam`: `rear`, `rearNode`,
+`frames`, `failures`, `lastError`).

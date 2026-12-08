@@ -126,3 +126,50 @@ describe("parts mount: gap camera", function()
     expect(mount.apply({ nodes = {} })).toBeNil()
   end)
 end)
+
+describe("parts mount: dash cams", function()
+  local function dashVehicle(mounts)
+    local v = vehicle()
+    v.pogMounts = mounts
+    v.flexbodies = { { mesh = "body" }, { mesh = "pog_dashcam_front" }, { mesh = "pog_dashcam_rear" } }
+    return v
+  end
+
+  it("finds the top of the windshield at the front edge of the roof", function()
+    local spot = mount.windshieldTop(mount.carNodes(sedanNodes()))
+    expect(spot.y).toBeNear(-0.5, 1e-9)
+    expect(spot.z).toBeNear(1.40, 1e-9)
+    expect(mount.windshieldTop({})).toBeNil()
+  end)
+
+  it("hangs the front cam inside the windshield and the rear cam inside the rear glass", function()
+    local v = dashVehicle({ dashcamFront = { kind = "dashcamFront", dy = 0, dz = 0 },
+      dashcamRear = { kind = "dashcamRear", dy = 0, dz = 0 } })
+    local report = mount.apply(v)
+    expect(#report.errors).toBe(0)
+    local f, r = v.nodes.pog_dcf, v.nodes.pog_dcr
+    expect(f.posY).toBeNear(-0.5 + mount.DASHCAM.front.insetY, 1e-9)
+    expect(f.posZ).toBeNear(1.40 + mount.DASHCAM.front.insetZ, 1e-9)
+    expect(r.posY).toBeNear(0.30 + mount.DASHCAM.rear.insetY, 1e-9)
+    expect(f.collision).toBe(false)
+    expect(#report.mounts.dashcamFront.attached).toBe(mount.ATTACH_COUNT)
+    local ties = 0
+    for _, b in pairs(v.beams) do
+      if b.id1 == "pog_dcf" or b.id1 == "pog_dcr" then
+        ties = ties + 1
+        expect(b.beamStrength).toBe(mount.BEAM.attach.beamStrength)
+      end
+    end
+    expect(ties).toBe(2 * mount.ATTACH_COUNT)
+    expect(v.flexbodies[2].pos.y).toBeNear(f.posY, 1e-9)
+    expect(v.flexbodies[3].rot.z).toBe(180)
+  end)
+
+  it("moves the cams with the sliders, within limits", function()
+    local v = dashVehicle({ dashcamFront = { kind = "dashcamFront", dy = 0.1, dz = -9 } })
+    mount.apply(v)
+    expect(v.nodes.pog_dcf.posY).toBeNear(-0.5 + mount.DASHCAM.front.insetY + 0.1, 1e-9)
+    expect(v.nodes.pog_dcf.posZ).toBeNear(1.40 + mount.DASHCAM.front.insetZ - mount.DASHCAM.maxOffset, 1e-9)
+  end)
+end)
+

@@ -64,10 +64,51 @@ local GAPCAM_JBEAM = {
   },
 }
 
+local DASHCAM_CATEGORY = "POG dash cams"
+
+local DASHCAM_FRONT_VARIABLES = {
+  { "$pog_dcf_dy", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Front cam front/back",
+    "Moves the front dash cam back (+) into the cabin or forward (-) onto the glass" },
+  { "$pog_dcf_dz", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Front cam height",
+    "Moves the front dash cam up or down" },
+}
+local DASHCAM_REAR_VARIABLES = {
+  { "$pog_dcr_dy", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Rear cam front/back",
+    "Moves the rear dash cam back (+) onto the glass or forward (-) into the cabin" },
+  { "$pog_dcr_dz", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Rear cam height",
+    "Moves the rear dash cam up or down" },
+}
+
+local VARIABLES_HEADER = GAPCAM_VARIABLES[1]
+
+local function dashcamJbeam(rear)
+  local vars = { VARIABLES_HEADER }
+  for _, v in ipairs(DASHCAM_FRONT_VARIABLES) do vars[#vars + 1] = v end
+  local mounts = { dashcamFront = { kind = "dashcamFront", dy = "$pog_dcf_dy", dz = "$pog_dcf_dz" } }
+  local flex = { { "mesh", "[group]:", "nonFlexMaterials" }, { "pog_dashcam_front", { "pog_dashcam_front" } } }
+  if rear then
+    for _, v in ipairs(DASHCAM_REAR_VARIABLES) do vars[#vars + 1] = v end
+    mounts.dashcamRear = { kind = "dashcamRear", dy = "$pog_dcr_dy", dz = "$pog_dcr_dz" }
+    flex[#flex + 1] = { "pog_dashcam_rear", { "pog_dashcam_rear" } }
+  end
+  -- The dash cam view (core/cameraModes/pog_dashcam.lua) is offered only where this entry exists;
+  -- `rear` turns on the split screen (pog_parts_dashcam).
+  return {
+    cameras = { pog_dashcam = { pogDashcam = true, rear = rear, fov = 75, pitchDeg = 9, order = 16 } },
+    variables = vars,
+    pogMounts = mounts,
+    flexbodies = flex,
+  }
+end
+
 M.ITEMS = {
   { key = "gapcam", slot = "pog_gapcam", label = "Gap camera", default = "none",
     choices = { { id = "none", label = "No gap camera" },
       { id = "pole", label = "Gap camera (360 cam on a suction pole)", jbeam = GAPCAM_JBEAM } } },
+  { key = "dashcam", slot = "pog_dashcam", label = "Dash cams", default = "none",
+    choices = { { id = "none", label = "No dash cam" },
+      { id = "front", label = "Front dash cam", jbeam = dashcamJbeam(false) },
+      { id = "both", label = "Front and rear dash cams (split screen view)", jbeam = dashcamJbeam(true) } } },
 }
 
 function M.items()

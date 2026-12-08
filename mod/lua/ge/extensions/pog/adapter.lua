@@ -1212,6 +1212,122 @@ end
 
 -- Capability report ------------------------------------------------------------------------------
 
+-- Name of the active camera of the main view, e.g. "orbit", "pog_dashcam".
+-- [unverified: core_camera.getActiveCamName(0), atlas 0.40.5 core/camera]
+function M.activeCameraName()
+  local ok, name = callGlobal("core_camera.getActiveCamName", 0)
+  if ok and type(name) == "string" then return name end
+  return nil
+end
+
+-- The car's up vector. [unverified: vehicle getDirectionVectorUp] Falls back to world up.
+function M.vehicleUp(id)
+  local veh = M.getVehicle(id)
+  local ok, u = method(veh, "getDirectionVectorUp")
+  return (ok and xyz(u)) or { x = 0, y = 0, z = 1 }
+end
+
+-- CID of a named node of a car (vdata.nodes rows carry name and cid), or nil.
+-- [unverified: core_vehicle_manager.getVehicleData(id).vdata.nodes, vanilla 0.40.6 loader]
+function M.vehicleNodeCid(id, name)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" or type(data.vdata) ~= "table" then return nil end
+  for cid, node in pairs(type(data.vdata.nodes) == "table" and data.vdata.nodes or {}) do
+    if type(node) == "table" and node.name == name then return node.cid or cid end
+  end
+  return nil
+end
+
+-- Second camera rendered to a named texture ("#<name>"), e.g. the rear dash cam.
+-- o = { pos, dir, up, fovDeg, width, height }. Creates the view on first use.
+-- [unverified: RenderViewManagerInstance getOrCreateView / fields as set by vanilla 0.40.6
+-- render/renderViews.lua takeScreenshot, QuatF:getMatrix, Frustum.construct, Point2I, RectI]
+local renderViews = {}
+
+function M.renderViewUpdate(name, o)
+  local mgr = global("RenderViewManagerInstance")
+  if mgr == nil then return false, "no RenderViewManagerInstance" end
+  local ok, err = pcall(function()
+    local rv = renderViews[name]
+    if not rv then
+      rv = { view = mgr:getOrCreateView(name) }
+      rv.view.luaOwned = true
+      rv.view.renderCubemap = false
+      rv.view.renderEditorIcons = false
+      rv.view.namedTexTargetColor = name
+      renderViews[name] = rv
+    end
+    local view = rv.view
+    local w, h, fov = math.floor(o.width), math.floor(o.height), o.fovDeg or 75
+    if rv.w ~= w or rv.h ~= h or rv.fov ~= fov then
+      view.resolution = Point2I(w, h)
+      view.viewPort = RectI(0, 0, w, h)
+      view.frustum = Frustum.construct(false, math.rad(fov), w / h, 0.1, 2000)
+      view.fov = fov
+      rv.w, rv.h, rv.fov = w, h, fov
+    end
+    local q = global("quatFromDir")(vec3(o.dir), vec3(o.up))
+    local mat = QuatF(q.x, q.y, q.z, q.w):getMatrix()
+    mat:setPosition(vec3(o.pos))
+    view.cameraMatrix = mat
+  end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+function M.renderViewDestroy(name)
+  local rv = renderViews[name]
+  renderViews[name] = nil
+  if not rv then return true end
+  local mgr = global("RenderViewManagerInstance")
+  if mgr == nil then return false, "no RenderViewManagerInstance" end
+  local ok, err = pcall(function() mgr:destroyView(rv.view) end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+function M.renderViewActive(name)
+  return renderViews[name] ~= nil
+end
+
+-- Screen size of the main viewport in pixels. [unverified: ui_imgui.GetMainViewport().Size]
+function M.viewportSize()
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return nil end
+  local ok, w, h = pcall(function()
+    local vp = im.GetMainViewport()
+    return vp.Size.x, vp.Size.y
+  end)
+  if ok and tonumber(w) and tonumber(h) then return tonumber(w), tonumber(h) end
+  return nil
+end
+
+-- Draw a named texture over the game as image strips { x0, y0, x1, y1, u0, v0, u1, v1, alpha }
+-- on imgui's background draw list (vanilla editor/renderViewBuffers.lua shows "#<name>"
+-- textures through im.ImTextureHandler). [unverified: ui_imgui.GetBackgroundDrawList1,
+-- ImDrawList_AddImage, GetColorU322 in gameplay, read from vanilla 0.40.6 imgui_luaintf.lua]
+local texHandlers = {}
+
+function M.drawImageStrips(texName, strips)
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return false, "no ui_imgui" end
+  local ok, err = pcall(function()
+    local handler = texHandlers[texName]
+    if not handler then
+      handler = im.ImTextureHandler("#" .. texName)
+      texHandlers[texName] = handler
+    end
+    local id = handler:getID()
+    local dl = im.GetBackgroundDrawList1()
+    for _, s in ipairs(strips) do
+      im.ImDrawList_AddImage(dl, id, im.ImVec2(s.x0, s.y0), im.ImVec2(s.x1, s.y1), im.ImVec2(s.u0, s.v0),
+        im.ImVec2(s.u1, s.v1), im.GetColorU322(im.ImVec4(1, 1, 1, s.alpha)))
+    end
+  end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
 M.CAPABILITIES = {
   "getObjectByID", "getAllVehicles", "be.getObjectCount", "be.getObjectActive", "be.getPlayerVehicle",

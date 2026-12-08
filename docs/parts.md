@@ -42,7 +42,7 @@ Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reaso
 | Item | Notes |
 | --- | --- |
 | Gap camera | Built (unit-tested): `pog_gapcam_pole` part, 6 Tuning sliders, nodes/beams added by `pog_parts_mount`, meshes from `tools/make_pog_meshes.py`. Camera view `core/cameraModes/pog_gapcam.lua` (wide 115 deg from the pole tip, tipped down 14 deg, mouse look), offered only on cars whose jbeam `cameras` has the `pog_gapcam` entry the part adds. |
-| Dash cam + rear dash cam | Small models; split-screen view: front dashcam (hood visible) on top fading into the rear camera at the bottom. Live second view via RenderView (a 0.40 mod already shows live RenderView feeds in its UI). |
+| Dash cam + rear dash cam | Built (unit-tested): `pog_dashcam_front` / `pog_dashcam_both` parts, 2 Tuning sliders per cam, single-node mounts behind the top of the windshield / rear glass (3 breakable ties each). View `core/cameraModes/pog_dashcam.lua` (75 deg, tipped 9 deg, 16 deg while split). With the rear cam, `pog_parts_dashcam` renders the rear cam into texture `#pog_rearcam` (RenderView) only while the dash cam view is active and draws it over the bottom half with imgui, top edge faded in 12 bands (`pog_lib/dashcam_view`). Settings `parts.dashcamSplit`, `parts.rearcamQuality`, `parts.rearcamFovDeg`, `parts.rearcamMirror`. A failed render turns the rear view off for that car until the next respawn. |
 | Radar detector | Windshield unit (reference: modern colour-screen detector, unbranded). |
 | Laser jammer, police scanner, Dragy box | Pictures still to come. |
 | Strobes | All kinds, mainly to dazzle cops behind: small slowdown or a few seconds of lower position confidence, never strong. |
