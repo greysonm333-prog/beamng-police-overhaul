@@ -22,7 +22,7 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | # | What | How | Look for |
 |---|---|---|---|
 | 0 | Decal test | Fire tab: point the mouse at a wall (or look at it) and press **Decal test (1 m, 15 s)** | A 1 m bullet hole on the wall with a green ball in front of it. If you only see the ball, decals do not draw: say so |
-| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack (placeholder sound), concrete holes on the wall, dust puffs; shots skipping off the road at a shallow angle |
+| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack and impact thuds (placeholder sounds), concrete holes on the wall, dust puffs; shots skipping off the road with a ricochet ping and sparks |
 | 2 | Debug view | Fire tab: **Debug view** on. Fire a few shots | Coloured trajectories (colour = speed), labels at hits |
 | 3 | Door | Pistol, 3 shots into the target car's front door | Metal holes that stay on the door when you push the car; Hits tab shows `steel:penetrate` crossings |
 | 4 | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter, round exits the far side (debug trail continues) |
@@ -34,7 +34,8 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 10 | Shotgun | Shotgun, 1 shot at a door from 10 m | Nine small holes in a tight group |
 | 11 | Car vs car | Get in your car. Fire tab: **Nearest car shoots me 2 s**, then **I shoot nearest car 2 s** | Shots come from the other car's roof and hit; no freeze |
 | 12 | Reset | Switch to the target car and press `R` (reset vehicle) | Its holes disappear, tyres and glass are back |
-| 13 | Rapid fire | Rifle, hold fire for 3 s at the target car, then open the Perf tab | Note the numbers: step ms, draw ms, VM ms, reply frames |
+| 13 | Rapid fire | Rifle, hold fire for 3 s at the target car, then open the Perf tab | The group opens up the longer you hold (recoil). Note the numbers: step ms, draw ms, VM ms, reply frames, last shot spread |
+| 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
 | 14 | Report | Fire tab: **Save report**. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
 
 ## Tuning to try if you like
@@ -47,6 +48,7 @@ All in the **Tune** tab, saved automatically:
 - `weapons.penetrationScale`: above 1 makes panels thicker (fewer rounds get through).
 - `weapons.tracers`: tracer streaks for every round (on by default); off shows only real tracer rounds.
 - `weapons.shotVolume`: gunshot volume (the sound is a placeholder until we add a real gunshot).
+- `weapons.fxVolume`: impact, ricochet and near-miss volume; `weapons.recoilBloom` off keeps every shot accurate.
 
 ## If something goes wrong
 

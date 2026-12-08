@@ -205,6 +205,9 @@ export default defineComponent({
       const holes = d.holes || {}
       const out = []
       out.push(row("in flight / waiting on cars", (d.inFlight || 0) + " / " + (d.pending || 0)))
+      out.push(row("last shot spread", d.spreadDeg != null ? d.spreadDeg.toFixed(2) + " deg" : "-"))
+      out.push(row("sounds played / failed / near misses", (s.sounds || 0) + " / " + (s.soundFailures || 0) + " / " +
+        (s.nearMisses || 0)))
       out.push(row("step avg / max", fmt(s.stepMs, 3) + " / " + fmt(s.stepMaxMs, 2) + " ms"))
       out.push(row("draw avg / max", fmt(s.drawMs, 3) + " / " + fmt(s.drawMaxMs, 2) + " ms"))
       out.push(row("car trace last / max", fmt(s.vmMs, 3) + " / " + fmt(s.vmMaxMs, 2) + " ms"))
@@ -219,8 +222,8 @@ export default defineComponent({
         (s.timeouts || 0)))
       out.push(row("holes cars / world / drawn", (holes.carHoles || 0) + " / " + (holes.worldHoles || 0) + " / " +
         (s.holesDrawn || 0)))
-      out.push(row("particle fx spawned / failed", (s.fxSpawned || 0) + " / " + (s.fxFailures || 0) +
-        (d.fxDisabled ? " (disabled)" : "")))
+      out.push(row("particle fx shown / created / busy / failed", (s.fxSpawned || 0) + " / " + (s.fxCreated || 0) +
+        " / " + (s.fxSkipped || 0) + " / " + (s.fxFailures || 0) + (d.fxDisabled ? " (disabled)" : "")))
       if (s.decalFailures) out.push(row("decal failures", String(s.decalFailures), S.error))
       if (s.vehicleErrors) out.push(row("car errors", String(s.vehicleErrors), S.error))
       if (s.lastVehicleError) out.push(h("div", { style: S.error }, "car: " + s.lastVehicleError))

@@ -71,6 +71,14 @@ M.SETTINGS = {
     description = "Gunshot sound at the shooter's car (placeholder: a vanilla backfire crack)." },
   ["weapons.shotVolume"] = { type = "number", default = 1, min = 0, max = 3,
     description = "Gunshot sound volume." },
+  ["weapons.recoilBloom"] = { type = "boolean", default = true,
+    description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
+  ["weapons.impactSounds"] = { type = "boolean", default = true,
+    description = "Sounds for world impacts and ricochets, quieter with distance (placeholder sounds)." },
+  ["weapons.nearMissSounds"] = { type = "boolean", default = true,
+    description = "Supersonic crack when a round passes close to the camera (placeholder sound)." },
+  ["weapons.fxVolume"] = { type = "number", default = 1, min = 0, max = 3,
+    description = "Volume of impact, ricochet and near-miss sounds." },
   ["weapons.debug"] = { type = "boolean", default = false,
     description = "3D debug view: trajectories, hit markers with numbers, tested car boxes." },
   ["weapons.debugTrails"] = { type = "integer", default = 24, min = 1, max = 200,
@@ -95,9 +103,22 @@ local SURFACE_PROBE = 0.25        -- m either side of a castRayStatic hit for th
 local HIT_LOG = 30
 local TRACER_LENGTH = 6           -- m
 local FX_SECONDS = 0.35
-local FX_MAX = 6
+local FX_POOL_PER_KIND = 6       -- emitters per kind at most (busy ones are not interrupted)
+local FX_PREWARM = 3              -- emitters per kind created hidden at level load
+local FX_FAILURES_TO_DISABLE = 3
+local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wait
 local FX_EMITTERS = { dust = "BNGP_4", sparks = "BNGP_1" }
 local DECAL_TEST_SECONDS = 15
+local SPEED_OF_SOUND = 343        -- m/s; faster rounds make a crack when they pass close by
+local NEAR_MISS_RADIUS = 4        -- m from the camera
+local NEAR_MISS_MIN_TRAVEL = 12   -- m; the player's own rounds start at the camera and are not near misses
+local NEAR_MISS_VOLUME = 0.9
+local NEAR_MISS_PITCH = 2.2
+local IMPACT_VOLUME = 0.6
+local IMPACT_REF_DISTANCE = 6     -- m; full volume inside this
+local IMPACT_MAX_DISTANCE = 150   -- m; silent beyond this
+local IMPACT_PITCH = { ricochet = 1.9, stop = 0.75 }
+local SOUND_MIN_GAP = 0.03        -- s between impact sounds (nine buckshot pellets make one sound)
 local CAR_DECAL_DEPTH = 0.3       -- m; projection depth (render mesh can sit a few cm off collision tris)
 local WORLD_DECAL_DEPTH = 0.5     -- m
 local VEHICLE_ERRORS_LOGGED = 5
@@ -116,9 +137,11 @@ local function cfg(key) return state.ctx.config.get(key) end
 local function newStats()
   return {
     shots = 0, rounds = 0, vehicleHits = 0, worldHits = 0, ricochets = 0, penetrations = 0, stops = 0,
-    expired = 0, dropped = 0, timeouts = 0, vehicleErrors = 0, lastVehicleError = nil,
+    expired = 0, dropped = 0, timeouts = 0, nearMisses = 0, sounds = 0, soundFailures = 0, vehicleErrors = 0,
+    lastVehicleError = nil,
     stepMs = 0, stepMaxMs = 0, drawMs = 0, drawMaxMs = 0, vmMs = 0, vmMaxMs = 0, modelMs = 0,
-    replyFrames = 0, replyMaxS = 0, decalFailures = 0, fxSpawned = 0, fxFailures = 0, lastFxError = nil,
+    replyFrames = 0, replyMaxS = 0, decalFailures = 0, fxSpawned = 0, fxCreated = 0, fxSkipped = 0, fxFailures = 0,
+    lastFxError = nil,
   }
 end
 
@@ -207,7 +230,21 @@ function M.fire(spec)
   local dir = spec.dir and B.norm(spec.dir)
   if not spec.origin or not dir then return nil, "origin and dir needed" end
   state.nextShot = state.nextShot + 1
-  local aim = B.spread(dir, spec.spreadDeg or w.spreadDeg, rand)
+  local spreadDeg = spec.spreadDeg
+  if not spreadDeg then
+    spreadDeg = w.spreadDeg
+    if cfg("weapons.recoilBloom") and w.bloom then
+      -- per shooter (the camera counts as one shooter) and per weapon
+      local key = tostring(spec.shooterId or "camera") .. ":" .. w.id
+      local st = state.bloom[key] or { heat = 0, t = state.ctx.scheduler.time() }
+      local now = state.ctx.scheduler.time()
+      spreadDeg, st.heat = B.bloomShot(w.spreadDeg, st.heat, now - st.t, w.bloom)
+      st.t = now
+      state.bloom[key] = st
+    end
+  end
+  state.lastSpreadDeg = spreadDeg
+  local aim = B.spread(dir, spreadDeg, rand)
   local k = B.dragK(w)
   local speed = w.speed * (spec.speedScale or 1)
   for p = 1, w.pellets do
@@ -339,33 +376,120 @@ local function worldMaterial(normal)
   return "concrete"
 end
 
-local function spawnFx(kind, pos)
-  if not cfg("weapons.worldFx") or state.fxFailed or #state.fx >= FX_MAX then return end
-  local handle, err = adapter().spawnEmitter(FX_EMITTERS[kind] or FX_EMITTERS.dust, pos)
-  if handle then
-    state.fx[#state.fx + 1] = { handle = handle, untilT = state.realTime + FX_SECONDS }
-    state.stats.fxSpawned = state.stats.fxSpawned + 1
-  else
-    state.stats.fxFailures = state.stats.fxFailures + 1
-    state.stats.lastFxError = err
-    if state.stats.fxFailures >= 3 then
-      state.fxFailed = true -- stop trying this session; the debug panel shows why
-      state.ctx.log.warn("weapons", "world particle effects disabled: %s", tostring(err))
+local function fxFailed(err)
+  state.stats.fxFailures = state.stats.fxFailures + 1
+  state.stats.lastFxError = err
+  if state.stats.fxFailures >= FX_FAILURES_TO_DISABLE then
+    state.fxFailed = true -- stop trying this session; the debug panel shows why
+    state.ctx.log.warn(OWNER, "world particle effects disabled: %s", tostring(err))
+  end
+end
+
+-- World FX use a small pool of emitters per kind, created hidden at level load and then only moved and
+-- shown: creating an emitter per hit cost 3-40 ms frame spikes in the first in-game run.
+local function createFx(kind, pos, hidden)
+  local a = adapter()
+  local handle, err = a.spawnEmitter(FX_EMITTERS[kind] or FX_EMITTERS.dust, pos)
+  if not handle then
+    fxFailed(err)
+    return nil
+  end
+  state.fxAll[#state.fxAll + 1] = handle
+  state.fxCount[kind] = (state.fxCount[kind] or 0) + 1
+  state.stats.fxCreated = state.stats.fxCreated + 1
+  if hidden then a.setEmitterHidden(handle, true) end
+  return handle
+end
+
+local function prewarmFx()
+  if not cfg("weapons.worldFx") or state.fxFailed then return end
+  for kind in pairs(FX_EMITTERS) do
+    while (state.fxCount[kind] or 0) < FX_PREWARM and not state.fxFailed do
+      local h = createFx(kind, FX_PARK_POS, true)
+      if not h then break end
+      local pool = state.fxPool[kind] or {}
+      state.fxPool[kind] = pool
+      pool[#pool + 1] = h
     end
   end
 end
 
+local function spawnFx(kind, pos)
+  if not cfg("weapons.worldFx") or state.fxFailed then return end
+  local a = adapter()
+  local pool = state.fxPool[kind] or {}
+  state.fxPool[kind] = pool
+  local handle = table.remove(pool)
+  if handle then
+    local okM, errM = a.moveEmitter(handle, pos)
+    local okH, errH = a.setEmitterHidden(handle, false)
+    if not (okM and okH) then
+      fxFailed(errM or errH)
+      return
+    end
+  elseif (state.fxCount[kind] or 0) < FX_POOL_PER_KIND then
+    handle = createFx(kind, pos, false)
+    if not handle then return end
+  else
+    state.stats.fxSkipped = state.stats.fxSkipped + 1 -- every emitter of this kind is busy
+    return
+  end
+  state.fx[#state.fx + 1] = { handle = handle, kind = kind, untilT = state.realTime + FX_SECONDS }
+  state.stats.fxSpawned = state.stats.fxSpawned + 1
+end
+
 local function updateFx()
+  local a = adapter()
   for i = #state.fx, 1, -1 do
     local f = state.fx[i]
     if state.realTime >= f.untilT then
-      adapter().deleteEmitter(f.handle)
+      a.setEmitterHidden(f.handle, true)
+      local pool = state.fxPool[f.kind]
+      pool[#pool + 1] = f.handle
       table.remove(state.fx, i)
     end
   end
 end
 
 -- Returns true if the round goes on (ricochet), false if it stopped.
+local function playSound(event, volume, pitch)
+  if volume < 0.02 then return end
+  local ok, err = adapter().playSound2D(event, volume, pitch)
+  local s = state.stats
+  if ok then
+    s.sounds = s.sounds + 1
+  else
+    s.soundFailures = s.soundFailures + 1
+    s.lastSoundError = err
+  end
+end
+
+local function impactSound(pos, result)
+  if not cfg("weapons.impactSounds") or not state.camPos then return end
+  if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
+  local d = B.len(B.sub(pos, state.camPos))
+  local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
+  if vol < 0.02 then return end
+  state.lastImpactSound = state.realTime
+  playSound(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, vol,
+    IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+end
+
+-- A supersonic round passing within NEAR_MISS_RADIUS of the camera cracks once.
+local function nearMiss(b, p0, p1, speed)
+  if b.nearMissDone or not state.camPos or speed < SPEED_OF_SOUND or b.travelled < NEAR_MISS_MIN_TRAVEL then
+    return
+  end
+  local d = B.segmentPointDistance(p0, p1, state.camPos)
+  if d > NEAR_MISS_RADIUS then return end
+  b.nearMissDone = true
+  state.stats.nearMisses = state.stats.nearMisses + 1
+  if cfg("weapons.nearMissSounds") then
+    local closeness = 1 - d / NEAR_MISS_RADIUS * 0.6
+    playSound(D.SOUNDS.crack, cfg("weapons.fxVolume") * NEAR_MISS_VOLUME * closeness, NEAR_MISS_PITCH)
+  end
+end
+
 local function hitWorld(b, hitPos, dir, speed)
   local a = adapter()
   local probeFrom = B.sub(hitPos, B.scale(dir, SURFACE_PROBE))
@@ -384,6 +508,7 @@ local function hitWorld(b, hitPos, dir, speed)
     ensureDrawTask()
   end
   spawnFx(res.kind == "ricochet" and "sparks" or "dust", pos)
+  impactSound(pos, res.kind)
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
     speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id })
   if b.trail then b.trail[#b.trail + 1] = { x = pos.x, y = pos.y, z = pos.z, s = speed, hit = res.kind } end
@@ -482,9 +607,18 @@ function M.onVehicleResult(r)
       end
     end
     if cfg("weapons.holes") then
+      local vehId = r.vehId or p.vehId
+      -- glass and lights that broke with this round take their holes with them
+      local broken = {}
+      for _, e in ipairs(r.effects or {}) do
+        if e.type == "breakGroup" and e.group then broken[e.group] = true end
+      end
+      for group in pairs(broken) do state.holes:clearCarGroup(vehId, group) end
       for _, h in ipairs(r.holes or {}) do
-        state.holes:addCar(r.vehId or p.vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind,
-          diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
+        if not (h.group and broken[h.group]) then
+          state.holes:addCar(vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind, group = h.group,
+            diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
+        end
       end
       ensureDrawTask()
     end
@@ -526,6 +660,7 @@ local function stepBullet(b, dtSim, boxes, maxRange)
   b.age = b.age + dtSim
   if not dir then return true end
   local speed = B.len(b.vel)
+  nearMiss(b, p0, p1, speed)
 
   -- static world
   local staticDist = adapter().castRay(p0, p1)
@@ -593,6 +728,8 @@ function M.step(dtReal)
   end
 
   if dtSim > 0 and #state.bullets > 0 then
+    local cam = adapter().camera()
+    state.camPos = cam and cam.pos
     local boxes = boxesThisFrame()
     local maxRange = cfg("weapons.maxRange")
     local i = 1
@@ -831,6 +968,7 @@ function M.uiState()
   for id, info in pairs(state.carInfo) do cars[#cars + 1] = info; info.vehId = id end
   return {
     running = true, weapon = cfg("weapons.weapon"), weapons = weaponList(), stats = state.stats,
+    spreadDeg = state.lastSpreadDeg,
     inFlight = #state.bullets, pending = (function() local n = 0 for _ in pairs(state.pending) do n = n + 1 end
       return n end)(), holes = state.holes:counts(), settings = settings, hits = hits, cars = cars,
     fxDisabled = state.fxFailed, turrets = (function() local n = 0 for _ in pairs(state.turrets) do n = n + 1 end
@@ -924,6 +1062,7 @@ end
 function M.pogStart(ctx)
   state.ctx = ctx
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
+  state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000
@@ -936,7 +1075,9 @@ function M.pogStart(ctx)
 end
 
 function M.pogLevelReady()
-  if state.ctx then refreshVehicles() end
+  if not state.ctx then return end
+  refreshVehicles()
+  prewarmFx()
 end
 
 function M.pogLevelEnd()
@@ -945,8 +1086,8 @@ function M.pogLevelEnd()
   state.bullets, state.pending = {}, {}
   M.triggerUp()
   for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
-  for _, f in ipairs(state.fx) do adapter().deleteEmitter(f.handle) end
-  state.fx = {}
+  for _, h in ipairs(state.fxAll) do adapter().deleteEmitter(h) end
+  state.fx, state.fxPool, state.fxAll, state.fxCount = {}, {}, {}, {}
   M.clearHoles()
   state.vehicles = {}
 end

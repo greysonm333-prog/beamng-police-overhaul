@@ -401,8 +401,8 @@ function M.trace(model, posOf, ray, round, speed, opts)
     end
     if bestTri and kind ~= "tire" and kind ~= "glass" then
       local triN = B.triangleNormal(P(bestTri.a), P(bestTri.b), P(bestTri.c))
-      out.holes[#out.holes + 1] = { kind = kind, pos = pos, normal = normal, nodes = nodes, bary = bary,
-        exit = (#out.crossings > 1), result = res.kind,
+      out.holes[#out.holes + 1] = { kind = kind, group = crossing.group, pos = pos, normal = normal, nodes = nodes,
+        bary = bary, exit = (#out.crossings > 1), result = res.kind,
         normalSign = (triN and B.dot(triN, normal) < 0) and -1 or 1 }
     end
 

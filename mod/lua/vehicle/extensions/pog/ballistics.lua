@@ -324,8 +324,8 @@ hitImpl = function(req)
     end
     reply.holes = {}
     for i, h in ipairs(res.holes) do
-      reply.holes[i] = { kind = h.kind, nodes = h.nodes, bary = h.bary, normal = h.normal, pos = h.pos,
-        exit = h.exit, normalSign = h.normalSign }
+      reply.holes[i] = { kind = h.kind, group = h.group, nodes = h.nodes, bary = h.bary, normal = h.normal,
+        pos = h.pos, exit = h.exit, normalSign = h.normalSign }
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do

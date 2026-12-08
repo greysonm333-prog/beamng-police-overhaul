@@ -69,20 +69,90 @@ describe("weapons main: world", function()
     expect(st.inFlight).toBe(1)
   end)
 
-  it("spawns a short-lived particle emitter on a world hit and gives up after repeated failures", function()
+  it("shows a world-hit emitter briefly, then hides it and reuses it instead of creating another", function()
     engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fireFromCamera()
     frames(8)
-    expect(main.pogStatus().stats.fxSpawned).toBe(1)
-    expect(engine.objects[1].fields.emitter).toBeTruthy()
+    local st = main.pogStatus().stats
+    expect(st.fxSpawned).toBe(1)
+    expect(st.fxCreated).toBe(1)
+    local o = engine.objects[1]
+    expect(o.fields.emitter).toBeTruthy()
+    expect(o.hidden).toBeFalsy()
     frames(40)
-    expect(engine.objects[1].deleted).toBe(true)
+    expect(o.hidden).toBe(true)
+    expect(o.deleted).toBe(false)
+    main.fireFromCamera()
+    frames(8)
+    st = main.pogStatus().stats
+    expect(st.fxSpawned).toBe(2)
+    expect(st.fxCreated).toBe(1) -- reused
+    expect(o.hidden).toBe(false)
+    main.pogLevelEnd()
+    expect(o.deleted).toBe(true)
+  end)
+
+  it("creates a few hidden emitters per kind at level load", function()
+    main.pogLevelReady()
+    expect(main.pogStatus().stats.fxCreated).toBe(6)
+    for _, o in ipairs(engine.objects) do expect(o.hidden).toBe(true) end
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(8)
+    expect(main.pogStatus().stats.fxCreated).toBe(6)
+    expect(main.pogStatus().stats.fxSpawned).toBe(1)
+  end)
+
+  it("gives up on world effects after repeated failures", function()
     engine.failCreateObject = true
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     for _ = 1, 4 do
       main.fireFromCamera()
       frames(8)
     end
     expect(main.pogStatus().fxDisabled).toBe(true)
+  end)
+
+  it("plays a world impact sound, quieter with distance, and none far away", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(8)
+    expect(#engine.sounds).toBe(1)
+    local near = engine.sounds[1]
+    expect(near.channel).toBe("AudioGui")
+    expect(near.event).toContain("impact")
+    engine.sounds = {}
+    engine.planes = { { p = { x = 0, y = 60, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fire({ origin = { x = 0, y = -9, z = 1.5 }, dir = { x = 0, y = 1, z = 0 }, spreadDeg = 0 })
+    frames(20)
+    expect(#engine.sounds).toBe(1)
+    expect(engine.sounds[1].volume < near.volume).toBeTruthy()
+    engine.sounds = {}
+    core.config.set("weapons.impactSounds", false)
+    main.fireFromCamera()
+    frames(20)
+    expect(#engine.sounds).toBe(0)
+  end)
+
+  it("cracks once when a supersonic round passes close to the camera", function()
+    -- a rifle round fired from 100 m ahead toward a point 2 m beside the camera
+    core.config.set("weapons.weapon", "rifle")
+    engine.sounds = {}
+    main.fire({ origin = { x = 0, y = 90, z = 1 }, dir = { x = 2 / 100, y = -1, z = 0 }, spreadDeg = 0 })
+    frames(30)
+    local cracks = 0
+    for _, snd in ipairs(engine.sounds) do if snd.pitch > 2 then cracks = cracks + 1 end end
+    expect(cracks).toBe(1)
+    expect(main.pogStatus().stats.nearMisses).toBe(1)
+  end)
+
+  it("makes no crack for subsonic rounds or for the player's own shots", function()
+    core.config.set("weapons.weapon", "pistol40") -- 300 m/s
+    main.fire({ origin = { x = 0, y = 90, z = 1 }, dir = { x = 2 / 100, y = -1, z = 0 }, spreadDeg = 0 })
+    core.config.set("weapons.weapon", "rifle")
+    main.fireFromCamera()
+    frames(30)
+    expect(main.pogStatus().stats.nearMisses).toBe(0)
   end)
 
   it("does not move rounds while physics is paused", function()
@@ -159,6 +229,27 @@ describe("weapons main: cars", function()
     engine.decals = {}
     frames(1)
     expect(engine.decals[1].position.x).toBeNear(2.25, 1e-9)
+  end)
+
+  it("removes a pane's holes when the pane breaks, and adds none for the breaking round", function()
+    local hole = { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "windshield", group = "windshield",
+      normalSign = 1 }
+    local crossing = { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "windshield", result = "stop", speedIn = 300,
+      speedOut = 0 }
+    for _ = 1, 2 do
+      main.fireFromCamera()
+      frames(3)
+      local r = requestsTo(car)[1]
+      main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
+        holes = { hole }, effects = {} })
+    end
+    expect(main.pogStatus().holes.carHoles).toBe(2)
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
+      holes = { hole }, effects = { { type = "breakGroup", group = "windshield", kind = "windshield" } } })
+    expect(main.pogStatus().holes.carHoles).toBe(0)
   end)
 
   it("flies on from the exit point and ignores the car it just left", function()
@@ -267,6 +358,21 @@ describe("weapons main: ui and lifecycle", function()
     expect(n > 5).toBeTruthy()
     frames(30)
     expect(main.pogStatus().stats.shots).toBe(n)
+  end)
+
+  it("opens the spread while holding automatic fire, and not with bloom switched off", function()
+    core.config.set("weapons.weapon", "rifle")
+    main.fireFromCamera()
+    local first = main.uiState().spreadDeg
+    main.triggerDown("camera")
+    frames(60)
+    main.triggerUp()
+    local held = main.uiState().spreadDeg
+    expect(first).toBeNear(0.12, 1e-9)
+    expect(held > first * 2).toBeTruthy()
+    core.config.set("weapons.recoilBloom", false)
+    main.fireFromCamera()
+    expect(main.uiState().spreadDeg).toBeNear(0.12, 1e-9)
   end)
 
   it("fires once per press for semi-automatic weapons", function()

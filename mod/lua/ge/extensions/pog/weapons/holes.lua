@@ -74,6 +74,20 @@ function Store:clearCar(vehId)
   self.cars[vehId] = nil
 end
 
+--- Drop a car's holes on one break group (a pane or light that just broke: its holes would float in the air).
+function Store:clearCarGroup(vehId, group)
+  local list = self.cars[vehId]
+  if not list or group == nil then return 0 end
+  local removed = 0
+  for i = #list, 1, -1 do
+    if list[i].group == group then
+      table.remove(list, i)
+      removed = removed + 1
+    end
+  end
+  return removed
+end
+
 function Store:clear()
   self.cars = {}
   self.world = {}

@@ -89,3 +89,6 @@
   crashed in the vehicle VM (module path clash, fixed: `lua/common/pog_lib/`), the draw task died on a bad colour
   argument (fixed), tracers were off and there was no gunshot (fixed, placeholder sound). Not re-tested yet; decal
   visibility unconfirmed (Decal test button). See `docs/weapons.md`.
+- Bullet refinements (2026-12-08, unit-tested only): pooled world FX emitters, impact/ricochet/near-miss sounds
+  (non-positional, distance-scaled), recoil bloom, holes removed with broken glass/lights, penetration calibration
+  spec. Next: Greyson's retest of `docs/weapons/RUN_SHEET.md`.
