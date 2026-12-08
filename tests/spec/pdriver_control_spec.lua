@@ -1034,3 +1034,48 @@ describe("rolling box and offsets (closed loop)", function()
     expect(cmd.gap).toBe(2)
   end)
 end)
+
+describe("off-road and high-speed pursuits (closed loop)", function()
+  -- Off the road there is no lane to keep: the unit must drive the suspect's own tracks (trail follow).
+  it("tracks a suspect weaving across open ground with speed changes", function()
+    local function script(t)
+      local v = 12 + 4 * math.sin(t * 0.4)          -- 8 .. 16 m/s, throttle on and off
+      local w = 0.22 * math.sin(t * 0.9) + 0.08 * math.sin(t * 2.3) -- uneven weaving
+      return v, w
+    end
+    local _, log = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, 12), police = carWithFront(POLICE, -TARGET.length - 15, 0, 0, 12),
+      targetScript = script, plan = { { { mode = "follow", gap = 12 }, 40 } } })
+    expect(log[#log].out.aborted).toBe(false)
+    local steady = rows(log, "follow", 0.2)
+    expect(rms(steady, "lateralError") < 0.6).toBe(true)
+    expect(minGap(log) > 0.2).toBe(true)
+  end)
+
+  it("follows a tight off-road U-turn", function()
+    local v, r = 6.0, 10
+    local turnEnd = 5 + math.pi * r / v
+    local _, log, _, target = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, v), police = carWithFront(POLICE, -TARGET.length - 12, 0, 0, v),
+      targetScript = function(t) return v, (t > 5 and t < turnEnd) and v / r or 0 end,
+      plan = { { { mode = "follow", gap = 10 }, 30 } } })
+    expect(log[#log].out.aborted).toBe(false)
+    expect(math.abs(C.wrapAngle(target.h - math.pi)) < 0.05).toBe(true)
+    local last = log[#log].out
+    expect(math.abs(last.lateralError) < 0.3).toBe(true)
+    expect(math.abs(last.gapError) < 1.0).toBe(true)
+    expect(minGap(log) > 0.2).toBe(true)
+  end)
+
+  it("lines up a PIT at 45 mph", function()
+    local v = 20.0
+    local ctl, log = simulate({ known = -1,
+      target = carWithFront(TARGET, 0, 0, 0, v), police = carWithFront(POLICE, -TARGET.length - 15, 0.5, 0, v),
+      targetScript = function() return v, 0 end, plan = { { { mode = "pit", side = 1 }, 20 } } })
+    local phases = {}
+    for _, r in ipairs(log) do phases[r.out.pitPhase or "none"] = true end
+    expect(phases.contact).toBe(true)
+    expect(ctl.pit.result).toBe("pushed") -- no collision model here: the push runs its time
+    for _, r in ipairs(log) do expect(r.out.drive).toBe(true) end
+  end)
+end)
