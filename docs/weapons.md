@@ -181,7 +181,7 @@ Greyson on the ETK 800 and the patrol car:
   beams' nodes); a hit triggers the deformGroup once.
 - The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
 
-## Player gun from the car (R&D, unit-tested only; third person, colours and windows changed after run 4, see above)
+## Player gun from the car (R&D, unit-tested only; third person, colours and windows changed after run 4, see the run 4 section below)
 
 `pog_weapons_gun` + HUD app **POG Gun** + keys "POG gun: ..." (Greyson's direction, 2026-12-08): no gun model, no
 animations, immersive.
