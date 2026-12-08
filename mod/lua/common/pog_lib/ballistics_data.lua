@@ -27,24 +27,64 @@ M.ROUNDS = {
   ["00buck"] = { label = "12 ga 00 buckshot (9 pellets)", mass = 54 * GRAIN, diameter = 0.00838, speed = 400,
     cd = 0.47, pellets = 9, pelletSpreadDeg = 0.8 },
   ["slug"] = { label = "12 ga 1 oz slug", mass = 437.5 * GRAIN, diameter = 0.0185, speed = 480, cd = 0.40 },
+  ["762x39"] = { label = "7.62x39 mm 123 gr FMJ", mass = 123 * GRAIN, diameter = 0.00791, speed = 715, cd = 0.30 },
+  ["38spl"] = { label = ".38 Special 158 gr", mass = 158 * GRAIN, diameter = 0.00907, speed = 270, cd = 0.33 },
   ["50bmg"] = { label = ".50 BMG 660 gr (test round)", mass = 660 * GRAIN, diameter = 0.0127, speed = 890,
     cd = 0.25, tracer = true },
 }
 
 -- Weapons --------------------------------------------------------------------------------------------
--- rpm: fastest repeat rate; auto: holds fire; spreadDeg: shooter + weapon error (1 sigma).
+-- rpm: fastest repeat rate; auto: holds fire; spreadDeg: shooter + weapon error (1 sigma); sound: recorded
+-- gunshot (pog_lib/gun_sound_data); pelletSpreadDeg overrides the round's (short barrel).
 M.WEAPONS = {
-  pistol = { label = "Duty pistol (9 mm)", round = "9mm", rpm = 400, auto = false, spreadDeg = 0.35, magazine = 17 },
-  pistol40 = { label = "Duty pistol (.40)", round = "40sw", rpm = 360, auto = false, spreadDeg = 0.40, magazine = 15 },
-  rifle = { label = "Patrol rifle (5.56)", round = "556", rpm = 750, auto = true, spreadDeg = 0.12, magazine = 30 },
-  shotgun = { label = "Shotgun (00 buck)", round = "00buck", rpm = 70, auto = false, spreadDeg = 0.25, magazine = 6 },
-  slug = { label = "Shotgun (slug)", round = "slug", rpm = 70, auto = false, spreadDeg = 0.30, magazine = 6 },
+  -- police pool
+  pistol = { label = "Duty pistol (9 mm)", round = "9mm", rpm = 400, auto = false, spreadDeg = 0.35, magazine = 17,
+    sound = "pistol9" },
+  pistol40 = { label = "Duty pistol (.40)", round = "40sw", rpm = 360, auto = false, spreadDeg = 0.40, magazine = 15,
+    sound = "pistol45" },
+  rifle = { label = "Patrol rifle (5.56)", round = "556", rpm = 750, auto = true, spreadDeg = 0.12, magazine = 30,
+    sound = "ar15" },
+  shotgun = { label = "Shotgun (00 buck)", round = "00buck", rpm = 70, auto = false, spreadDeg = 0.25, magazine = 6,
+    sound = "shotgun" },
+  slug = { label = "Shotgun (slug)", round = "slug", rpm = 70, auto = false, spreadDeg = 0.30, magazine = 6,
+    sound = "shotgun" },
   marksman = { label = "Marksman rifle (.308)", round = "308", rpm = 120, auto = false, spreadDeg = 0.05,
-    magazine = 10 },
-  heavy = { label = "Test: .50 BMG", round = "50bmg", rpm = 600, auto = true, spreadDeg = 0.10, magazine = 100 },
+    magazine = 10, sound = "marksman" },
+  -- player (street) pool
+  glock = { label = "Glock 19 (9 mm)", round = "9mm", rpm = 450, auto = false, spreadDeg = 0.40, magazine = 15,
+    sound = "pistol9" },
+  glockauto = { label = "Glock, auto switch (9 mm)", round = "9mm", rpm = 1100, auto = true, spreadDeg = 0.55,
+    magazine = 31, sound = "pistol9" },
+  revolver = { label = ".38 snub revolver", round = "38spl", rpm = 220, auto = false, spreadDeg = 0.50,
+    magazine = 5, sound = "revolver" },
+  smg = { label = "Micro SMG (9 mm)", round = "9mm", rpm = 950, auto = true, spreadDeg = 0.45, magazine = 32,
+    sound = "smg" },
+  draco = { label = "AK pistol (7.62x39)", round = "762x39", rpm = 500, auto = false, spreadDeg = 0.30,
+    magazine = 30, sound = "ak47" },
+  ak = { label = "AK-47 (7.62x39)", round = "762x39", rpm = 600, auto = true, spreadDeg = 0.18, magazine = 30,
+    sound = "ak47" },
+  ar15 = { label = "AR-15 (5.56)", round = "556", rpm = 600, auto = false, spreadDeg = 0.14, magazine = 30,
+    sound = "ar15" },
+  sawedoff = { label = "Sawed-off shotgun", round = "00buck", rpm = 200, auto = false, spreadDeg = 0.50,
+    magazine = 2, pelletSpreadDeg = 2.2, sound = "sawedoff" },
+  -- test
+  heavy = { label = "Test: .50 BMG", round = "50bmg", rpm = 600, auto = true, spreadDeg = 0.10, magazine = 10,
+    sound = "heavy" },
 }
 
-M.WEAPON_ORDER = { "pistol", "pistol40", "rifle", "shotgun", "slug", "marksman", "heavy" }
+--- Who carries what. police: the duty kit future police shooters draw from; player: the street guns the player's
+--- gun cycles through (Greyson 2026-12-08: "cops have a gun pool, player has a gun pool with glocks / smgs / ars").
+M.POOLS = {
+  police = { "pistol", "pistol40", "rifle", "shotgun", "slug", "marksman" },
+  player = { "glock", "glockauto", "revolver", "smg", "draco", "ak", "ar15", "sawedoff" },
+  test = { "heavy" },
+}
+
+--- Every weapon, police first (the weapons test bench lists and cycles all of them).
+M.WEAPON_ORDER = {}
+for _, pool in ipairs({ "police", "player", "test" }) do
+  for _, id in ipairs(M.POOLS[pool]) do M.WEAPON_ORDER[#M.WEAPON_ORDER + 1] = id end
+end
 
 -- Recoil bloom: each shot adds `perShot` heat (0..1); heat decays with time constant `recoverS`; the spread is
 -- spreadDeg * (1 + heat * maxFactor). Rapid fire opens the group, a pause brings it back.
@@ -56,6 +96,14 @@ M.BLOOM = {
   slug = { perShot = 0.60, maxFactor = 2, recoverS = 0.60 },
   marksman = { perShot = 0.80, maxFactor = 4, recoverS = 0.80 },
   heavy = { perShot = 0.15, maxFactor = 6, recoverS = 0.40 },
+  glock = { perShot = 0.32, maxFactor = 3, recoverS = 0.35 },
+  glockauto = { perShot = 0.22, maxFactor = 6, recoverS = 0.45 },
+  revolver = { perShot = 0.45, maxFactor = 3, recoverS = 0.45 },
+  smg = { perShot = 0.14, maxFactor = 5, recoverS = 0.35 },
+  draco = { perShot = 0.40, maxFactor = 4, recoverS = 0.50 },
+  ak = { perShot = 0.14, maxFactor = 5, recoverS = 0.35 },
+  ar15 = { perShot = 0.18, maxFactor = 4, recoverS = 0.30 },
+  sawedoff = { perShot = 0.70, maxFactor = 2, recoverS = 0.60 },
 }
 
 -- Player gun: magazine, reload (Greyson: "kinda short"), reticle recoil (deg up, +- deg sideways).
@@ -67,6 +115,14 @@ M.HANDLING = {
   slug = { magazine = 6, reloadS = 2.0, recoil = { pitch = 4.5, yaw = 1.0 } },
   marksman = { magazine = 10, reloadS = 1.8, recoil = { pitch = 2.5, yaw = 0.6 } },
   heavy = { magazine = 10, reloadS = 2.4, recoil = { pitch = 5.0, yaw = 1.2 } },
+  glock = { magazine = 15, reloadS = 1.1, recoil = { pitch = 1.8, yaw = 0.7 } },
+  glockauto = { magazine = 31, reloadS = 1.4, recoil = { pitch = 1.4, yaw = 1.1 } },
+  revolver = { magazine = 5, reloadS = 2.2, recoil = { pitch = 2.6, yaw = 0.8 } },
+  smg = { magazine = 32, reloadS = 1.5, recoil = { pitch = 0.9, yaw = 0.7 } },
+  draco = { magazine = 30, reloadS = 1.8, recoil = { pitch = 2.4, yaw = 1.0 } },
+  ak = { magazine = 30, reloadS = 1.9, recoil = { pitch = 1.2, yaw = 0.6 } },
+  ar15 = { magazine = 30, reloadS = 1.7, recoil = { pitch = 1.0, yaw = 0.45 } },
+  sawedoff = { magazine = 2, reloadS = 1.8, recoil = { pitch = 5.0, yaw = 1.4 } },
 }
 
 -- Materials ------------------------------------------------------------------------------------------
@@ -151,7 +207,8 @@ end
 
 --- Gunshot pitch per weapon (placeholder sound above); unknown weapons use 1.
 M.SHOT_PITCH = { pistol = 1.6, pistol40 = 1.45, rifle = 1.8, shotgun = 0.95, slug = 0.9, marksman = 1.25,
-  heavy = 0.7 }
+  heavy = 0.7, glock = 1.6, glockauto = 1.6, revolver = 1.4, smg = 1.65, draco = 1.3, ak = 1.4, ar15 = 1.8,
+  sawedoff = 0.9 }
 
 --- Weapon definition merged with its round, or nil for an unknown id.
 function M.weapon(id)

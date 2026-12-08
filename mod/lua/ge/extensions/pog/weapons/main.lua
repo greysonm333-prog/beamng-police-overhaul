@@ -317,6 +317,18 @@ function M.fire(spec)
   return state.nextShot
 end
 
+--- Spread (degrees) the next shot of this shooter and weapon would have: the base spread opened by recoil
+-- bloom that is still recovering. For the crosshair gap.
+function M.currentSpread(shooterId, weaponId)
+  local w = D.weapon(weaponId)
+  if not w or not state.ctx then return 0 end
+  if not (cfg("weapons.recoilBloom") and w.bloom) then return w.spreadDeg or 0 end
+  local st = state.bloom[tostring(shooterId or "camera") .. ":" .. w.id]
+  if not st then return w.spreadDeg or 0 end
+  local h = st.heat * math.exp(-math.max(0, state.ctx.scheduler.time() - st.t) / w.bloom.recoverS)
+  return (w.spreadDeg or 0) * (1 + h * w.bloom.maxFactor)
+end
+
 function M.fireFromCamera(weapon)
   local cam = adapter().camera()
   if not cam then return nil, "no camera" end
@@ -700,7 +712,8 @@ function M.onVehicleResult(r)
       end
       ensureDrawTask()
     end
-    logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, crossings = crossings,
+    logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
+      crossings = crossings,
       effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
       speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms })
   end

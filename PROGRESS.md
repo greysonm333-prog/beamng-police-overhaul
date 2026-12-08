@@ -116,3 +116,10 @@
   distance (off by default), snappier reticle, synthesized gun sounds (inside/outside, `tools/make_gun_sounds.py`),
   car hole decals off by default. Run sheet: "Gun from your car (run 5)". Follow-up: Battlehawk (Bastion) rear
   windows break (glass triangles found by the glass-beam node box), unit-tested.
+- Bullet run 5 (2026-12-08, in game, PR 17 build): aiming too janky, synthesized sounds bad. Rebuilt (unit-tested
+  only, 800 tests): fixed HUD crosshair, aim where the camera looks (`pog_lib/drive_aim`), hidden muzzle outside the
+  aimed side window, zones (windshield cone / own car = red, closed window breaks first = yellow), spread gap and
+  hit marker; real CC0 gunshots with variants (`tools/import_gun_sounds.py`, credits `docs/weapons/SOUNDS.md`);
+  gun pools (`ballistics_data.POOLS`: police kit, player street guns incl. Glock, auto Glock, SMG, AK, AR,
+  sawed-off) with next / previous weapon keys. Run sheet: "Gun from your car (run 6)". Police shooting back with
+  the police pool is not built yet.

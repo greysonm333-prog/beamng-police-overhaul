@@ -181,7 +181,7 @@ Greyson on the ETK 800 and the patrol car:
   beams' nodes); a hit triggers the deformGroup once.
 - The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
 
-## Player gun from the car (R&D, unit-tested only; third person, colours and windows changed after run 4, see the run 4 section below)
+## Player gun from the car (R&D, unit-tested only; history: changed after run 4, aiming replaced after run 5, see below)
 
 `pog_weapons_gun` + HUD app **POG Gun** + keys "POG gun: ..." (Greyson's direction, 2026-12-08): no gun model, no
 animations, immersive.
@@ -236,8 +236,8 @@ reticle good but too draggy, world sparks good. Problems and what changed:
 - **Tracers.** The orange fragments were per-frame segments drawn at full alpha. Now `weapons.tracers` is off; tracer
   ammo (every 4th rifle round) draws the path covered since the last frame, fading in from 15 to 60 m.
 - **Reticle.** Stiffer spring (320/34), max lag 3 degrees: much less drag.
-- **Gun sounds.** No CC0 recordings were reachable from the build machine (opengameart/freesound blocked), so
-  `tools/make_gun_sounds.py` synthesizes them: N-wave blast, noise burst, gas-column sweep, supersonic crack for
+- **Gun sounds** (replaced by real recordings after run 5, see below). No CC0 recordings were reachable from the
+  build machine (opengameart/freesound blocked), so a script synthesized them: N-wave blast, noise burst, gas-column sweep, supersonic crack for
   rifle rounds, action tick; an outside version (ground slap-back + long outdoor tail) and an inside-the-car
   version (dense cabin reflections, muffled tail, slight saturation) per weapon. The shooter's car plays them on
   pooled sources (`obj:createSFXSource(file, "AudioDefault3D", profile, node)`, three voices per file, +-3 % pitch);
@@ -250,6 +250,38 @@ reticle good but too draggy, world sparks good. Problems and what changed:
   d21/d23/d25/d26/d27 while every window triangle also uses d22 or d24, so no triangle was all-glass-beam nodes. A
   triangle now also belongs to a side pane when it uses one glass-beam node and all three nodes lie inside the box
   of the glass-beam nodes (2 cm tolerance; thin across the car, so roof and door-skin triangles stay out).
+
+## Fifth in-game run (2026-12-08, PR 17 build): new aiming, real sounds, gun pools (unit-tested only)
+
+Greyson: the first / third person aiming was "too janky, needs an overhaul ... doesn't have to be as realistic";
+the synthesized sounds were "still so bad", use real recordings; add street guns: "cops have a gun pool, player
+has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (the synthesized files played).
+
+- **Aiming, rebuilt** (`pog_lib/drive_aim`, `pog_weapons_gun`), modelled on GTA-style drive-bys and Scraps' "aim
+  where the camera looks": one rule for both views. A fixed HUD crosshair (screen centre in first person,
+  `gun.crosshairRaise` = 0.18 of half the screen above it in third person, so it sits over the car). The aim point
+  is what lies under it: castRayStatic for the world plus box tests for other cars, the own car ignored. The round
+  leaves a hidden muzzle 0.25 m outside the car's side on the aimed side, at the driver's eye height (the car
+  reports its eye once, `pog_ballistics.eyeInfo`), and flies to the aim point. Gone: the lagging 3D reticle, cursor
+  aim, lean origins and the 20 Hz own-car probes (`aim.lua`, `line_of_fire.lua`, VM `probe`).
+- **Zones instead of probes.** Red = no shot: within `gun.frontBlockDeg` (25) of straight ahead (the windshield) or
+  when the muzzle-to-target line crosses the own box (shrunk 0.15 m). Yellow = the closed window on that side
+  (driver or passenger) breaks on the first shot (`pog_ballistics.breakWindow`: vanilla breakGroup, shards and
+  sound; the gun marks it broken at once). White = open or broken window.
+- **Crosshair** (POG Gun app, teleported to the page body so it does not depend on where the app sits): four ticks
+  whose gap is the current spread (recoil bloom), red X when blocked, grey while reloading, a white X for 160 ms on
+  each car hit by the player's rounds (`weapons.hit` with `shooterId`).
+- **Real gunshots.** `tools/import_gun_sounds.py` cuts the "Prepared SFX" tracks of the Free Firearm Sound Library
+  (CC0, see `docs/weapons/SOUNDS.md`): 2-3 separate shots per gun (variants; a shot never repeats the variant played
+  last, plus +-3 % pitch), trimmed at -52 dB or 2.5x the track's noise floor, an outside version (as recorded, rumble
+  cut) and an inside-the-car version (2-9 ms cabin reflections, highs rolled off, low end up, tail muffled, gentle
+  saturation, 0.85x). 10 sounds, ~1 MB. One unusable file makes that weapon fall back to the placeholder for good.
+- **Gun pools** (`ballistics_data.POOLS`): police = duty pistol 9 mm / .40, patrol rifle, shotgun (buck / slug),
+  marksman rifle; player = Glock 19, Glock with auto switch, .38 snub revolver, micro SMG, AK pistol, AK-47, AR-15,
+  sawed-off (2 shells, wide pattern); test = .50 BMG. New rounds 7.62x39 and .38 Special. The gun uses its own
+  setting `gun.weapon` (player pool only); next / previous weapon keys and the app's arrows cycle it, each weapon
+  keeps its magazine, switching stops a burst or reload. The weapons test bench still lists every weapon.
+- Fixed on the way: the gun first asked the car for the driver's eye only after 1 s (start value of the retry timer).
 
 ## Performance design
 

@@ -407,7 +407,7 @@ describe("weapons main: ui and lifecycle", function()
     expect(main.uiAction("nope")).toBe(false)
     local ui = main.uiState()
     expect(ui.running).toBe(true)
-    expect(#ui.weapons).toBe(7)
+    expect(#ui.weapons).toBe(#require("pog_lib/ballistics_data").WEAPON_ORDER)
     expect(#ui.settings > 10).toBeTruthy()
   end)
 
