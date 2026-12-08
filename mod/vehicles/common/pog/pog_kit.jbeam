@@ -3,7 +3,32 @@
     "information": {"authors": "POG", "name": "POG items"},
     "slotType": "pog_kit",
     "slots2": [
-      ["name", "allowTypes", "denyTypes", "default", "description"]
+      ["name", "allowTypes", "denyTypes", "default", "description"],
+      ["pog_gapcam", ["pog_gapcam"], [], "pog_gapcam_none", "Gap camera"]
+    ]
+  },
+  "pog_gapcam_none": {
+    "information": {"authors": "POG", "name": "No gap camera"},
+    "slotType": "pog_gapcam"
+  },
+  "pog_gapcam_pole": {
+    "information": {"authors": "POG", "name": "Gap camera (360 cam on a suction pole)"},
+    "slotType": "pog_gapcam",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_gapcam_mount", ["pog_gapcam_mount"]],
+      ["pog_gapcam_pole", ["pog_gapcam_pole"]],
+      ["pog_gapcam_head", ["pog_gapcam_head"]]
+    ],
+    "pogMounts": {"gapcam": {"dx": "$pog_gc_dx", "dy": "$pog_gc_dy", "dz": "$pog_gc_dz", "kind": "gapcam", "length": "$pog_gc_len", "tilt": "$pog_gc_tilt", "yaw": "$pog_gc_yaw"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_gc_len", "range", "m", "POG gap camera", 1.6, 0.6, 2.6, "Pole length", "Length of the camera pole"],
+      ["$pog_gc_tilt", "range", "deg", "POG gap camera", 35, 0, 85, "Pole angle", "How steeply the pole rises behind the car (0 = level)"],
+      ["$pog_gc_yaw", "range", "deg", "POG gap camera", 0, -90, 90, "Pole turn", "Turns the pole left or right"],
+      ["$pog_gc_dx", "range", "m", "POG gap camera", 0, -0.6, 0.6, "Mount side offset", "Moves the mount sideways"],
+      ["$pog_gc_dy", "range", "m", "POG gap camera", 0.05, -0.6, 0.6, "Mount front/back offset", "Moves the mount back (+) down the rear glass or forward (-) onto the roof"],
+      ["$pog_gc_dz", "range", "m", "POG gap camera", -0.04, -0.6, 0.3, "Mount height offset", "Moves the mount up or down so the suction cups sit on the glass"]
     ]
   }
 }

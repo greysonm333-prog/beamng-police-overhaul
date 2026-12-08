@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Generate the POG item meshes (Collada) and their materials.
+
+Usage (from anywhere):
+    python3 tools/make_pog_meshes.py
+
+Writes mod/vehicles/common/pog/pog_items.dae and mod/vehicles/common/pog/main.materials.json.
+The meshes are simple low-poly shapes built from boxes and cylinders, authored in jbeam vehicle
+space (metres, +Z up, +Y towards the rear of the car, -Y forward). Each mesh is one named node,
+which is the name a jbeam flexbody row uses.
+
+Gap camera (pog_parts_mount places them): the knuckle on top of the suction mount is the origin.
+    pog_gapcam_mount  two suction cups, arms and the knuckle
+    pog_gapcam_pole   a 1 m pole along +Y (scaled to the chosen length by the flexbody scale)
+    pog_gapcam_head   the 360 camera: upright body with a lens on the front and back
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+OUT_DIR = REPO / "mod" / "vehicles" / "common" / "pog"
+DAE = OUT_DIR / "pog_items.dae"
+MATERIALS = OUT_DIR / "main.materials.json"
+
+SEGMENTS = 14  # cylinder sides
+
+# name -> (base colour RGBA, roughness, metallic)
+MATERIAL_DEFS = {
+    "pog_black_plastic": ((0.025, 0.025, 0.025, 1.0), 0.55, 0.0),
+    "pog_carbon": ((0.04, 0.04, 0.045, 1.0), 0.35, 0.3),
+    "pog_rubber": ((0.015, 0.015, 0.015, 1.0), 0.9, 0.0),
+    "pog_lens": ((0.02, 0.03, 0.05, 1.0), 0.05, 0.6),
+    "pog_metal": ((0.55, 0.55, 0.57, 1.0), 0.3, 1.0),
+}
+
+
+class Mesh:
+    """Triangles grouped by material, with flat normals."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.parts: dict[str, list[tuple]] = {}
+
+    def tri(self, material: str, a, b, c):
+        self.parts.setdefault(material, []).append((a, b, c))
+
+    def quad(self, material: str, a, b, c, d):
+        self.tri(material, a, b, c)
+        self.tri(material, a, c, d)
+
+
+def add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def scale(v, s):
+    return (v[0] * s, v[1] * s, v[2] * s)
+
+
+def sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def norm(v):
+    length = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+    return (0.0, 0.0, 1.0) if length < 1e-12 else (v[0] / length, v[1] / length, v[2] / length)
+
+
+def box(mesh: Mesh, material: str, center, size):
+    cx, cy, cz = center
+    hx, hy, hz = size[0] / 2, size[1] / 2, size[2] / 2
+    p = [(cx + sx * hx, cy + sy * hy, cz + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
+    # index = (sx>0)*4 + (sy>0)*2 + (sz>0); faces wound counter-clockwise seen from outside
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    for f in faces:
+        mesh.quad(material, p[f[0]], p[f[1]], p[f[2]], p[f[3]])
+
+
+def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None):
+    axis = norm(sub(b, a))
+    helper = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
+    u = norm(cross(axis, helper))
+    v = cross(axis, u)
+    ring_a, ring_b = [], []
+    for i in range(SEGMENTS):
+        ang = 2 * math.pi * i / SEGMENTS
+        off = add(scale(u, math.cos(ang) * radius), scale(v, math.sin(ang) * radius))
+        ring_a.append(add(a, off))
+        ring_b.append(add(b, off))
+    for i in range(SEGMENTS):
+        j = (i + 1) % SEGMENTS
+        mesh.quad(material, ring_a[i], ring_a[j], ring_b[j], ring_b[i])
+    if caps:
+        cm = cap_material or material
+        for i in range(SEGMENTS):
+            j = (i + 1) % SEGMENTS
+            mesh.tri(cm, a, ring_a[j], ring_a[i])
+            mesh.tri(cm, b, ring_b[i], ring_b[j])
+
+
+def gapcam_meshes() -> list[Mesh]:
+    mount = Mesh("pog_gapcam_mount")
+    cup_z, cup_y = -0.09, -0.03
+    for x in (-0.11, 0.11):
+        cylinder(mount, "pog_rubber", (x, cup_y, cup_z - 0.012), (x, cup_y, cup_z + 0.006), 0.055)
+        cylinder(mount, "pog_black_plastic", (x, cup_y, cup_z + 0.006), (x, cup_y, cup_z + 0.03), 0.03)
+        cylinder(mount, "pog_metal", (x, cup_y, cup_z + 0.03), (0.0, 0.0, -0.01), 0.009)
+    box(mount, "pog_black_plastic", (0.0, 0.0, 0.0), (0.045, 0.045, 0.04))
+
+    pole = Mesh("pog_gapcam_pole")
+    cylinder(pole, "pog_carbon", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.0125)
+
+    head = Mesh("pog_gapcam_head")
+    box(head, "pog_black_plastic", (0.0, 0.0, 0.05), (0.046, 0.03, 0.115))
+    for y in (-0.015, 0.015):
+        tip = (0.0, y + (0.012 if y > 0 else -0.012), 0.085)
+        cylinder(head, "pog_lens", (0.0, y, 0.085), tip, 0.017)
+    cylinder(head, "pog_metal", (0.0, 0.0, -0.012), (0.0, 0.0, 0.0), 0.01)
+    return [mount, pole, head]
+
+
+def fmt(values) -> str:
+    return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
+
+
+def collada(meshes: list[Mesh]) -> str:
+    out = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">',
+        "  <asset><contributor><authoring_tool>POG make_pog_meshes.py</authoring_tool></contributor>"
+        '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>',
+        "  <library_effects>",
+    ]
+    for name, (rgba, _, _) in MATERIAL_DEFS.items():
+        out.append(
+            f'    <effect id="{name}-effect"><profile_COMMON><technique sid="common"><lambert><diffuse>'
+            f'<color sid="diffuse">{fmt(rgba)}</color></diffuse></lambert></technique></profile_COMMON></effect>'
+        )
+    out.append("  </library_effects>")
+    out.append("  <library_materials>")
+    for name in MATERIAL_DEFS:
+        out.append(f'    <material id="{name}-material" name="{name}"><instance_effect url="#{name}-effect"/></material>')
+    out.append("  </library_materials>")
+    out.append("  <library_geometries>")
+    for mesh in meshes:
+        positions, normals, prims = [], [], []
+        for material, tris in sorted(mesh.parts.items()):
+            indices = []
+            for a, b, c in tris:
+                n = norm(cross(sub(b, a), sub(c, a)))
+                for p in (a, b, c):
+                    positions.append(p)
+                    normals.append(n)
+                    i = len(positions) - 1
+                    indices += [i, i]
+            prims.append((material, len(tris), indices))
+        gid = mesh.name + "-mesh"
+        out.append(f'    <geometry id="{gid}" name="{mesh.name}"><mesh>')
+        out.append(
+            f'      <source id="{gid}-positions"><float_array id="{gid}-positions-array" count="{len(positions) * 3}">'
+            f"{fmt([c for p in positions for c in p])}</float_array><technique_common>"
+            f'<accessor source="#{gid}-positions-array" count="{len(positions)}" stride="3">'
+            '<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>'
+            "</accessor></technique_common></source>"
+        )
+        out.append(
+            f'      <source id="{gid}-normals"><float_array id="{gid}-normals-array" count="{len(normals) * 3}">'
+            f"{fmt([c for p in normals for c in p])}</float_array><technique_common>"
+            f'<accessor source="#{gid}-normals-array" count="{len(normals)}" stride="3">'
+            '<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>'
+            "</accessor></technique_common></source>"
+        )
+        out.append(f'      <vertices id="{gid}-vertices"><input semantic="POSITION" source="#{gid}-positions"/></vertices>')
+        for material, count, indices in prims:
+            out.append(
+                f'      <triangles material="{material}-material" count="{count}">'
+                f'<input semantic="VERTEX" source="#{gid}-vertices" offset="0"/>'
+                f'<input semantic="NORMAL" source="#{gid}-normals" offset="1"/>'
+                f"<p>{' '.join(str(i) for i in indices)}</p></triangles>"
+            )
+        out.append("    </mesh></geometry>")
+    out.append("  </library_geometries>")
+    out.append('  <library_visual_scenes><visual_scene id="Scene" name="Scene">')
+    for mesh in meshes:
+        binds = "".join(
+            f'<instance_material symbol="{m}-material" target="#{m}-material"/>' for m in sorted(mesh.parts)
+        )
+        out.append(
+            f'    <node id="{mesh.name}" name="{mesh.name}" type="NODE"><matrix sid="transform">'
+            "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix>"
+            f'<instance_geometry url="#{mesh.name}-mesh" name="{mesh.name}"><bind_material><technique_common>'
+            f"{binds}</technique_common></bind_material></instance_geometry></node>"
+        )
+    out.append("  </visual_scene></library_visual_scenes>")
+    out.append('  <scene><instance_visual_scene url="#Scene"/></scene>')
+    out.append("</COLLADA>")
+    return "\n".join(out) + "\n"
+
+
+def materials() -> dict:
+    out = {}
+    for name, (rgba, rough, metal) in MATERIAL_DEFS.items():
+        out[name] = {
+            "name": name,
+            "mapTo": name,
+            "class": "Material",
+            "version": 1.5,
+            "materialTag0": "beamng",
+            "materialTag1": "vehicle",
+            "Stages": [
+                {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal},
+                {},
+                {},
+                {},
+            ],
+        }
+    return out
+
+
+def main() -> int:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    meshes = gapcam_meshes()
+    DAE.write_text(collada(meshes), encoding="utf-8")
+    MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
+    tris = sum(len(t) for m in meshes for t in m.parts.values())
+    print(f"wrote {DAE.relative_to(REPO)} ({len(meshes)} meshes, {tris} triangles) and {MATERIALS.relative_to(REPO)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

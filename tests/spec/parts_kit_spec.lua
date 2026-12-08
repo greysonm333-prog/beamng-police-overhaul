@@ -127,6 +127,43 @@ describe("parts kit: jbeam file", function()
     expect(plates).toBe(3)
   end)
 
+  it("ships a gap camera whose meshes, mount and sliders line up", function()
+    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
+    local gap
+    for _, item in ipairs(kit.items()) do
+      if item.key == "gapcam" then gap = item end
+    end
+    expect(gap ~= nil).toBe(true)
+    expect(gap.default).toBe("none")
+    local pole = gap.choices[2].jbeam
+    expect(pole.pogMounts.gapcam.kind).toBe("gapcam")
+    local declared = {}
+    for i, row in ipairs(pole.variables) do
+      if i > 1 then declared[row[1]] = true end
+    end
+    for _, v in pairs(pole.pogMounts.gapcam) do
+      if type(v) == "string" and v:sub(1, 1) == "$" then expect(declared[v]).toBe(true) end
+    end
+    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
+    local dae = f:read("*a")
+    f:close()
+    for i, row in ipairs(pole.flexbodies) do
+      if i > 1 then
+        local known = false
+        for _, mesh in pairs(mountMod.GAPCAM.meshes) do known = known or mesh == row[1] end
+        expect(known).toBe(true)
+        expect(dae).toContain('<node id="' .. row[1] .. '"')
+      end
+    end
+  end)
+
+  it("encodes jbeam values as strict JSON", function()
+    expect(kit.encode({ 1, 2.5, "a" })).toBe('[1, 2.5, "a"]')
+    expect(kit.encode({ b = true, a = {} })).toBe('{"a": [], "b": true}')
+    expect(kit.encode(0.05)).toBe("0.05")
+    expect(kit.encode(-0.04)).toBe("-0.04")
+  end)
+
   it("escapes quotes in labels", function()
     local text = kit.jbeamText({ { key = "x", slot = "pog_x", label = 'A "B"', default = "a",
       choices = { { id = "a", label = 'say "hi"' } } } })

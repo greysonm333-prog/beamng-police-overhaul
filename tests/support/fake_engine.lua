@@ -376,10 +376,13 @@ function M.install(opts)
     getMainPartName = function() return engine.jbeam.mainName end,
   }
   engine.jbeamLoader = { onFileChanged = function() engine.jbeam.cacheClears = engine.jbeam.cacheClears + 1 end }
-  savedPackages = { io = package.loaded["jbeam/io"], loader = package.loaded["jbeam/loader"] }
+  engine.jbeamTableSchema = { process = function(vehicle) return type(vehicle) == "table" end }
+  savedPackages = { io = package.loaded["jbeam/io"], loader = package.loaded["jbeam/loader"],
+    tableSchema = package.loaded["jbeam/tableSchema"] }
   if not opts.noJbeam then
     package.loaded["jbeam/io"] = engine.jbeamIO
     package.loaded["jbeam/loader"] = engine.jbeamLoader
+    package.loaded["jbeam/tableSchema"] = engine.jbeamTableSchema
   end
 
   M.engine = engine
@@ -389,6 +392,7 @@ end
 function M.uninstall()
   if savedPackages then
     package.loaded["jbeam/io"], package.loaded["jbeam/loader"] = savedPackages.io, savedPackages.loader
+    package.loaded["jbeam/tableSchema"] = savedPackages.tableSchema
     savedPackages = nil
   end
   if not saved then return end

@@ -27,6 +27,7 @@ before_each(function()
   engine = Fake.install()
   core = Fake.loadCore()
   _G.pog_parts_kit = load("lua/ge/extensions/pog/parts/kit.lua")
+  _G.pog_parts_mount = load("lua/ge/extensions/pog/parts/mount.lua")
   main = load("lua/ge/extensions/pog/parts/main.lua")
   core.config.defineAll(main.SETTINGS)
   core.config.define("gun.weapon", { type = "enum", values = { "glock", "ak", "smg" }, default = "glock" })
@@ -108,6 +109,30 @@ describe("parts main: slot hook", function()
     main.pogStart(ctx)
     expect(main.pogStatus().hooked).toBe(false)
     expect(main.pogStatus().hookError).toContain("jbeam/io")
+  end)
+
+  it("builds mounts for cars that carry a pogMounts section, inside the loader", function()
+    main.pogStart(ctx)
+    local nodes = {}
+    for i, y in ipairs({ -0.5, 0.3, 0.65, 1.0 }) do
+      nodes["n" .. i] = { posX = 0, posY = y, posZ = 1.4 - (y > 0.3 and (y - 0.3) or 0) }
+      nodes["l" .. i] = { posX = -0.7, posY = y, posZ = 1.3 }
+      nodes["r" .. i] = { posX = 0.7, posY = y, posZ = 1.3 }
+    end
+    local car1 = { options = {}, nodes = nodes, beams = {}, flexbodies = {},
+      pogMounts = { gapcam = { kind = "gapcam", length = 1.6, tilt = 35 } } }
+    expect(engine.jbeamTableSchema.process(car1)).toBe(true)
+    expect(car1.nodes.pog_gc_t ~= nil).toBe(true)
+    local plain = { options = {}, nodes = { a = { posX = 0, posY = 0, posZ = 0 } }, beams = {} }
+    engine.jbeamTableSchema.process(plain)
+    expect(plain.nodes.pog_gc_t).toBeNil()
+    expect(main.pogStatus().mountsApplied).toBe(1)
+    expect(main.pogStatus().lastMount.mounts.gapcam ~= nil).toBe(true)
+    main.pogStop(ctx)
+    local car2 = { options = {}, nodes = nodes, beams = {},
+      pogMounts = { gapcam = { kind = "gapcam" } } }
+    engine.jbeamTableSchema.process(car2)
+    expect(main.pogStatus().mountsApplied).toBe(1) -- unhooked after stop
   end)
 
   it("follows the parts.slot setting", function()

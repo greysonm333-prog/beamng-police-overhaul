@@ -501,7 +501,8 @@ end
 -- run the hooks while installed; uninstalling restores the originals if nobody wrapped them
 -- after us, otherwise the wrappers stay but pass straight through.
 -- hooks.part(part, ioCtx, getPart) edits a fresh decoded part copy in place;
--- hooks.available(result, mainPartName) returns the (copied) getAvailableParts result.
+-- hooks.available(result, mainPartName) returns the (copied) getAvailableParts result;
+-- hooks.table(vehicle) (optional) edits the unified vehicle table, see below.
 -- [unverified: require("jbeam/io") in GE and the wrap taking effect, read from vanilla 0.40.6 Lua]
 local jbeamHook = { jio = nil, hooks = nil, origGetPart = nil, origAvailable = nil, wrapGetPart = nil,
   wrapAvailable = nil, errors = 0, lastError = nil }
@@ -557,6 +558,29 @@ function M.installJbeamPartHook(hooks)
     end
     jio.getAvailableParts = jbeamHook.wrapAvailable
   end
+  -- Optional: hooks.table(vehicle) right after jbeam/tableSchema.process, which jbeam/loader calls
+  -- through the module table once all parts are unified and variables resolved, before CIDs exist.
+  -- [unverified: hook point read from vanilla 0.40.6 jbeam/loader.lua loadJbeam]
+  if type(hooks.table) == "function" then
+    local tsOk, ts = pcall(require, "jbeam/tableSchema")
+    if tsOk and type(ts) == "table" and type(ts.process) == "function" and ts.process ~= jbeamHook.wrapTable then
+      local orig = ts.process
+      jbeamHook.origTable = orig
+      jbeamHook.wrapTable = function(vehicle, ...)
+        local res = orig(vehicle, ...)
+        local h = jbeamHook.hooks
+        if res and h and type(h.table) == "function" and type(vehicle) == "table" then
+          local hookOk, err = pcall(h.table, vehicle)
+          if not hookOk then hookError(err) end
+        end
+        return res
+      end
+      ts.process = jbeamHook.wrapTable
+      jbeamHook.ts = ts
+    elseif not tsOk then
+      warn("jbeam/tableSchema unavailable: %s", tostring(ts))
+    end
+  end
   jbeamHook.jio = jio
   jbeamHook.hooks = hooks
   return true
@@ -564,6 +588,12 @@ end
 
 function M.uninstallJbeamPartHook()
   jbeamHook.hooks = nil
+  local ts = jbeamHook.ts
+  if ts and ts.process == jbeamHook.wrapTable and jbeamHook.origTable then
+    ts.process = jbeamHook.origTable
+    jbeamHook.wrapTable, jbeamHook.origTable = nil, nil
+  end
+  jbeamHook.ts = nil
   local jio = jbeamHook.jio
   if not jio then return true end
   if jio.getPart == jbeamHook.wrapGetPart and jbeamHook.origGetPart then
@@ -583,6 +613,7 @@ function M.jbeamPartHookStatus()
   return {
     installed = jbeamHook.hooks ~= nil,
     wrapped = jio ~= nil and jio.getPart == jbeamHook.wrapGetPart,
+    tableWrapped = jbeamHook.ts ~= nil and jbeamHook.ts.process == jbeamHook.wrapTable,
     errors = jbeamHook.errors, lastError = jbeamHook.lastError,
   }
 end

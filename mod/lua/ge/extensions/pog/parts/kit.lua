@@ -28,10 +28,43 @@ M.SLOT_LABEL = "POG"
 M.KIT_LABEL = "POG items"
 M.AUTHORS = "POG"
 
--- Items, in the order the editor lists them: { key, slot, label, default, choices = { {id, label} } }.
+-- Items, in the order the editor lists them: { key, slot, label, default, choices = { {id, label, jbeam} } }.
 -- `default` is the choice used when the player has not picked one; each choice is one part
--- named pog_<key>_<id>. Empty until the first item is modeled.
-M.ITEMS = {}
+-- named pog_<key>_<id>, with its extra jbeam sections in `jbeam` (written verbatim).
+
+local GAPCAM_CATEGORY = "POG gap camera"
+
+-- Tuning sliders (Vehicle Config > Tuning). Columns follow vanilla jbeam "variables" sections.
+local GAPCAM_VARIABLES = {
+  { "name", "type", "unit", "category", "default", "min", "max", "title", "description" },
+  { "$pog_gc_len", "range", "m", GAPCAM_CATEGORY, 1.6, 0.6, 2.6, "Pole length", "Length of the camera pole" },
+  { "$pog_gc_tilt", "range", "deg", GAPCAM_CATEGORY, 35, 0, 85, "Pole angle",
+    "How steeply the pole rises behind the car (0 = level)" },
+  { "$pog_gc_yaw", "range", "deg", GAPCAM_CATEGORY, 0, -90, 90, "Pole turn", "Turns the pole left or right" },
+  { "$pog_gc_dx", "range", "m", GAPCAM_CATEGORY, 0, -0.6, 0.6, "Mount side offset", "Moves the mount sideways" },
+  { "$pog_gc_dy", "range", "m", GAPCAM_CATEGORY, 0.05, -0.6, 0.6, "Mount front/back offset",
+    "Moves the mount back (+) down the rear glass or forward (-) onto the roof" },
+  { "$pog_gc_dz", "range", "m", GAPCAM_CATEGORY, -0.04, -0.6, 0.3, "Mount height offset",
+    "Moves the mount up or down so the suction cups sit on the glass" },
+}
+
+local GAPCAM_JBEAM = {
+  variables = GAPCAM_VARIABLES,
+  pogMounts = { gapcam = { kind = "gapcam", length = "$pog_gc_len", tilt = "$pog_gc_tilt", yaw = "$pog_gc_yaw",
+    dx = "$pog_gc_dx", dy = "$pog_gc_dy", dz = "$pog_gc_dz" } },
+  flexbodies = {
+    { "mesh", "[group]:", "nonFlexMaterials" },
+    { "pog_gapcam_mount", { "pog_gapcam_mount" } },
+    { "pog_gapcam_pole", { "pog_gapcam_pole" } },
+    { "pog_gapcam_head", { "pog_gapcam_head" } },
+  },
+}
+
+M.ITEMS = {
+  { key = "gapcam", slot = "pog_gapcam", label = "Gap camera", default = "none",
+    choices = { { id = "none", label = "No gap camera" },
+      { id = "pole", label = "Gap camera (360 cam on a suction pole)", jbeam = GAPCAM_JBEAM } } },
+}
 
 function M.items()
   return M.ITEMS
@@ -152,32 +185,68 @@ function M.signature(loadout, items)
   return table.concat(parts, ";")
 end
 
+-- Strict JSON for jbeam: arrays for sequences, objects with sorted keys, numbers without noise.
+local function encode(v)
+  local tv = type(v)
+  if tv == "string" then
+    return '"' .. v:gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
+  elseif tv == "number" then
+    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format("%d", v) end
+    return (string.format("%.6f", v):gsub("0+$", ""))
+  elseif tv == "boolean" then
+    return tostring(v)
+  elseif tv == "table" then
+    if next(v) == nil then return "[]" end
+    if #v > 0 then
+      local out = {}
+      for i = 1, #v do out[i] = encode(v[i]) end
+      return "[" .. table.concat(out, ", ") .. "]"
+    end
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+    table.sort(keys)
+    local out = {}
+    for _, k in ipairs(keys) do out[#out + 1] = encode(k) .. ": " .. encode(v[k]) end
+    return "{" .. table.concat(out, ", ") .. "}"
+  end
+  error("cannot encode " .. tv)
+end
+M.encode = encode
+
 -- The jbeam text for vehicles/common/pog/pog_kit.jbeam (strict JSON, parts in a fixed order).
 function M.jbeamText(items)
-  local function q(s)
-    return '"' .. tostring(s):gsub('\\', '\\\\'):gsub('"', '\\"') .. '"'
-  end
   local function info(label)
-    return '"information": {"authors": ' .. q(M.AUTHORS) .. ', "name": ' .. q(label) .. '}'
+    return '"information": {"authors": ' .. encode(M.AUTHORS) .. ', "name": ' .. encode(label) .. '}'
   end
-  local lines = { "{" }
-  local entries = {}
   local slotRows = { '      ["name", "allowTypes", "denyTypes", "default", "description"]' }
   for _, item in ipairs(items) do
-    slotRows[#slotRows + 1] = "      [" .. q(item.slot) .. ", [" .. q(item.slot) .. "], [], "
-      .. q(M.partName(item.key, item.default)) .. ", " .. q(item.label) .. "]"
+    slotRows[#slotRows + 1] = "      " .. encode({ item.slot, { item.slot }, {}, M.partName(item.key, item.default),
+      item.label })
   end
-  entries[#entries + 1] = "  " .. q(M.KIT_PART) .. ": {\n    " .. info(M.KIT_LABEL) .. ",\n    \"slotType\": "
-    .. q(M.KIT_TYPE) .. ",\n    \"slots2\": [\n" .. table.concat(slotRows, ",\n") .. "\n    ]\n  }"
+  local entries = {}
+  entries[#entries + 1] = "  " .. encode(M.KIT_PART) .. ": {\n    " .. info(M.KIT_LABEL) .. ",\n    \"slotType\": "
+    .. encode(M.KIT_TYPE) .. ",\n    \"slots2\": [\n" .. table.concat(slotRows, ",\n") .. "\n    ]\n  }"
   for _, item in ipairs(items) do
     for _, c in ipairs(item.choices) do
-      entries[#entries + 1] = "  " .. q(M.partName(item.key, c.id)) .. ": {\n    " .. info(c.label)
-        .. ",\n    \"slotType\": " .. q(item.slot) .. "\n  }"
+      local body = { "    " .. info(c.label), '    "slotType": ' .. encode(item.slot) }
+      local sections = {}
+      for name in pairs(type(c.jbeam) == "table" and c.jbeam or {}) do sections[#sections + 1] = name end
+      table.sort(sections)
+      for _, name in ipairs(sections) do
+        local value = c.jbeam[name]
+        if type(value) == "table" and #value > 0 then
+          local rows = {}
+          for i, row in ipairs(value) do rows[i] = "      " .. encode(row) end
+          body[#body + 1] = "    " .. encode(name) .. ": [\n" .. table.concat(rows, ",\n") .. "\n    ]"
+        else
+          body[#body + 1] = "    " .. encode(name) .. ": " .. encode(value)
+        end
+      end
+      entries[#entries + 1] = "  " .. encode(M.partName(item.key, c.id)) .. ": {\n" .. table.concat(body, ",\n")
+        .. "\n  }"
     end
   end
-  lines[#lines + 1] = table.concat(entries, ",\n")
-  lines[#lines + 1] = "}"
-  return table.concat(lines, "\n") .. "\n"
+  return "{\n" .. table.concat(entries, ",\n") .. "\n}\n"
 end
 
 return M

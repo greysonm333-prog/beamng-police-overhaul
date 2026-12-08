@@ -1,0 +1,271 @@
+-- pog_parts_mount: universal mounts for POG items (gap camera first). Pure logic, no engine calls.
+--
+-- A POG item part cannot know the car it is fitted to, and jbeam node names differ per car. So the
+-- item's part only declares a "pogMounts" section; while the car loads, pog_adapter's jbeam table
+-- hook hands the unified vehicle table to apply() right after jbeam/tableSchema.process, i.e. after
+-- variables are resolved and every node is a named row, and before CIDs are assigned (vanilla
+-- 0.40.6 jbeam/loader.lua: "Items cannot be added or deleted afterwards"). apply() then:
+--   1. finds the mount spot from the car's own nodes (e.g. the top of the rear glass),
+--   2. adds the item's nodes and beams there, with breakable beams to the nearest car nodes,
+--   3. places the item's flexbodies (pos / rot / scale) to match the nodes.
+-- Unverified in game: the hook point, the jbeam axis convention (-Y forward, +Z up), the flexbody
+-- rotation order (vanilla meshs.lua: euler +Z +X +Y intrinsic, degrees) and the beam numbers.
+--
+--   local report = pog_parts_mount.apply(vehicle)   -- nil if the vehicle has no pogMounts section
+--
+-- Section format (from the part, variables already resolved by the loader):
+--   "pogMounts": { "gapcam": { "kind": "gapcam", "length": 1.6, "tilt": 35, "yaw": 0,
+--                              "dx": 0, "dy": 0, "dz": 0 } }
+
+local M = {}
+
+M.PREFIX = "pog_"              -- our node names; never used as attachment points
+M.ATTACH_MAX_DIST = 0.6        -- m, car nodes further than this from a mount node are not used
+M.ATTACH_MIN_DIST = 0.01       -- m, skip coincident nodes (a zero-length beam breaks the solver)
+M.ATTACH_COUNT = 3             -- car nodes each mount node is tied to
+M.CENTER_BAND = 0.25           -- fraction of the car's half width counted as "on the centre line"
+M.ROOF_BAND = 0.12             -- m below the highest node still counted as roof
+
+-- Beam numbers. Nodes are light (0.1-0.4 kg), so springs stay well under the solver limit
+-- (k < m * (2 / dt)^2 with dt = 1/2000 s gives ~1.6e6 N/m for 0.1 kg).
+M.BEAM = {
+  pole = { beamSpring = 400000, beamDamp = 15, beamDeform = 12000, beamStrength = 18000 },
+  attach = { beamSpring = 300000, beamDamp = 12, beamDeform = 4000, beamStrength = 2500 },
+}
+
+-- Gap camera geometry (metres, degrees) and node weights (kg).
+M.GAPCAM = {
+  cupHalfSpacing = 0.11, knuckleUp = 0.09, knuckleBack = 0.03,
+  minLength = 0.6, maxLength = 2.6, minTilt = 0, maxTilt = 85, maxYaw = 90,
+  weights = { cup = 0.25, knuckle = 0.2, mid = 0.15, tip = 0.3 },
+  meshes = { mount = "pog_gapcam_mount", pole = "pog_gapcam_pole", head = "pog_gapcam_head" },
+}
+
+local function num(v, default)
+  v = tonumber(v)
+  if v == nil or v ~= v then return default end
+  return v
+end
+
+local function clamp(v, lo, hi)
+  if v < lo then return lo end
+  if v > hi then return hi end
+  return v
+end
+
+local function nodePos(row)
+  local x, y, z = tonumber(row.posX), tonumber(row.posY), tonumber(row.posZ)
+  if x and y and z then return x, y, z end
+  return nil
+end
+
+-- Car nodes as a list { name, x, y, z }, ours excluded.
+function M.carNodes(nodes)
+  local out = {}
+  for name, row in pairs(type(nodes) == "table" and nodes or {}) do
+    if type(name) == "string" and name:sub(1, #M.PREFIX) ~= M.PREFIX and type(row) == "table" then
+      local x, y, z = nodePos(row)
+      if x then out[#out + 1] = { name = name, x = x, y = y, z = z } end
+    end
+  end
+  table.sort(out, function(a, b) return a.name < b.name end) -- deterministic
+  return out
+end
+
+local function bounds(list)
+  local b = { minX = math.huge, maxX = -math.huge, minY = math.huge, maxY = -math.huge, minZ = math.huge,
+    maxZ = -math.huge }
+  for _, n in ipairs(list) do
+    b.minX, b.maxX = math.min(b.minX, n.x), math.max(b.maxX, n.x)
+    b.minY, b.maxY = math.min(b.minY, n.y), math.max(b.maxY, n.y)
+    b.minZ, b.maxZ = math.min(b.minZ, n.z), math.max(b.maxZ, n.z)
+  end
+  return b
+end
+
+-- Top of the rear glass: the rearmost roof-level node near the centre line. Jbeam cars face -Y,
+-- so "rear" is +Y. Returns { x, y, z } or nil.
+function M.rearGlassTop(list)
+  if #list == 0 then return nil end
+  local b = bounds(list)
+  local halfWidth = math.max((b.maxX - b.minX) / 2, 0.1)
+  local midX = (b.maxX + b.minX) / 2
+  local band = halfWidth * M.CENTER_BAND
+  local best
+  for _, n in ipairs(list) do
+    if math.abs(n.x - midX) <= band and n.z >= b.maxZ - M.ROOF_BAND then
+      if not best or n.y > best.y then best = n end
+    end
+  end
+  if not best then return nil end
+  return { x = midX, y = best.y, z = best.z }
+end
+
+-- The `count` nearest car nodes to a point within [ATTACH_MIN_DIST, ATTACH_MAX_DIST]; if none
+-- is that close, the single nearest node (the mount must hang on something).
+function M.nearest(list, p, count)
+  local found = {}
+  for _, n in ipairs(list) do
+    local d = math.sqrt((n.x - p.x) ^ 2 + (n.y - p.y) ^ 2 + (n.z - p.z) ^ 2)
+    if d >= M.ATTACH_MIN_DIST then found[#found + 1] = { name = n.name, d = d } end
+  end
+  table.sort(found, function(a, b)
+    if a.d == b.d then return a.name < b.name end
+    return a.d < b.d
+  end)
+  local out = {}
+  for _, f in ipairs(found) do
+    if #out >= count or f.d > M.ATTACH_MAX_DIST then break end
+    out[#out + 1] = f.name
+  end
+  if #out == 0 and found[1] then out[1] = found[1].name end
+  return out
+end
+
+-- Unit direction for a pole that leans back (+Y) and up (+Z) by `tilt` degrees, turned `yaw`
+-- degrees about +Z. Must match the flexbody rotation in gapcamFlex().
+function M.poleDir(tiltDeg, yawDeg)
+  local t, w = math.rad(tiltDeg), math.rad(yawDeg)
+  return { x = -math.sin(w) * math.cos(t), y = math.cos(w) * math.cos(t), z = math.sin(t) }
+end
+
+local function add(a, b, s)
+  s = s or 1
+  return { x = a.x + b.x * s, y = a.y + b.y * s, z = a.z + b.z * s }
+end
+
+-- Nodes, beams and flexbody transforms of a gap camera mounted at `base`. Meshes are authored with
+-- the knuckle (top of the suction mount) at the origin; the pole mesh is 1 m long along +Y.
+function M.gapcam(spec, base)
+  local G = M.GAPCAM
+  local length = clamp(num(spec.length, 1.6), G.minLength, G.maxLength)
+  local tilt = clamp(num(spec.tilt, 35), G.minTilt, G.maxTilt)
+  local yaw = clamp(num(spec.yaw, 0), -G.maxYaw, G.maxYaw)
+  local b = { x = base.x + num(spec.dx, 0), y = base.y + num(spec.dy, 0), z = base.z + num(spec.dz, 0) }
+  local dir = M.poleDir(tilt, yaw)
+  local knuckle = add(b, { x = 0, y = G.knuckleBack, z = G.knuckleUp })
+  local P = M.PREFIX .. "gc_"
+  local nodes = {
+    { name = P .. "c1", pos = add(b, { x = -G.cupHalfSpacing, y = 0, z = 0 }), weight = G.weights.cup,
+      groups = { "pog_gapcam_mount" }, attach = true },
+    { name = P .. "c2", pos = add(b, { x = G.cupHalfSpacing, y = 0, z = 0 }), weight = G.weights.cup,
+      groups = { "pog_gapcam_mount" }, attach = true },
+    { name = P .. "k", pos = knuckle, weight = G.weights.knuckle,
+      groups = { "pog_gapcam_mount", "pog_gapcam_pole" }, attach = true },
+    { name = P .. "m", pos = add(knuckle, dir, length / 2), weight = G.weights.mid, groups = { "pog_gapcam_pole" } },
+    { name = P .. "t", pos = add(knuckle, dir, length), weight = G.weights.tip,
+      groups = { "pog_gapcam_pole", "pog_gapcam_head" } },
+  }
+  local pairsList = {
+    { "c1", "c2" }, { "c1", "k" }, { "c2", "k" }, { "k", "m" }, { "c1", "m" }, { "c2", "m" },
+    { "m", "t" }, { "k", "t" }, { "c1", "t" }, { "c2", "t" },
+  }
+  local beams = {}
+  for _, p in ipairs(pairsList) do
+    beams[#beams + 1] = { id1 = P .. p[1], id2 = P .. p[2], kind = "pole" }
+  end
+  local flex = {
+    [M.GAPCAM.meshes.mount] = { pos = knuckle, rot = { x = 0, y = 0, z = yaw }, scale = { x = 1, y = 1, z = 1 } },
+    [M.GAPCAM.meshes.pole] = { pos = knuckle, rot = { x = tilt, y = 0, z = yaw },
+      scale = { x = 1, y = length, z = 1 } },
+    [M.GAPCAM.meshes.head] = { pos = add(knuckle, dir, length), rot = { x = 0, y = 0, z = yaw },
+      scale = { x = 1, y = 1, z = 1 } },
+  }
+  return { nodes = nodes, beams = beams, flex = flex, length = length, tilt = tilt, yaw = yaw, base = b,
+    tip = add(knuckle, dir, length) }
+end
+
+M.KINDS = {
+  gapcam = { spot = M.rearGlassTop, build = M.gapcam },
+}
+
+-- Rows start from the vehicle's global options, like vanilla jbeam/utils addNodeWithOptions /
+-- addBeamWithOptions and like every table row (tableSchema copies the options into each row).
+local function fromOptions(options)
+  local row = {}
+  for k, v in pairs(type(options) == "table" and options or {}) do
+    if type(v) ~= "table" then row[k] = v end
+  end
+  return row
+end
+
+local function nodeRow(options, n)
+  local row = fromOptions(options)
+  row.name, row.posX, row.posY, row.posZ = n.name, n.pos.x, n.pos.y, n.pos.z
+  row.nodeWeight, row.group = n.weight, n.groups
+  row.collision, row.selfCollision = false, false
+  row.partOrigin = "pog_mount"
+  return row
+end
+
+local function beamRow(options, id1, id2, numbers)
+  local row = fromOptions(options)
+  row.id1, row.id2, row.partOrigin = id1, id2, "pog_mount"
+  for k, v in pairs(numbers) do row[k] = v end
+  return row
+end
+
+local applied = setmetatable({}, { __mode = "k" })
+
+local function nextIndex(t)
+  local n = 0
+  for k in pairs(t) do
+    if type(k) == "number" and k > n then n = k end
+  end
+  return n + 1
+end
+
+-- Apply every pogMounts entry to a unified vehicle table (after tableSchema.process). Returns a
+-- report { mounts = { key = {spot, tip, attached = {...}} }, errors = {...} } or nil.
+function M.apply(vehicle)
+  if type(vehicle) ~= "table" or type(vehicle.pogMounts) ~= "table" or applied[vehicle] then
+    return nil
+  end
+  applied[vehicle] = true -- no flag on the vehicle table: later loader stages walk its keys
+  vehicle.nodes = type(vehicle.nodes) == "table" and vehicle.nodes or {}
+  vehicle.beams = type(vehicle.beams) == "table" and vehicle.beams or {}
+  local report = { mounts = {}, errors = {} }
+  local list = M.carNodes(vehicle.nodes)
+  local keys = {}
+  for key, spec in pairs(vehicle.pogMounts) do
+    if type(spec) == "table" then keys[#keys + 1] = key end
+  end
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local spec = vehicle.pogMounts[key]
+    local kind = type(spec) == "table" and M.KINDS[spec.kind] or nil
+    if not kind then
+      report.errors[#report.errors + 1] = tostring(key) .. ": unknown kind " .. tostring(spec and spec.kind)
+    else
+      local spot = kind.spot(list)
+      if not spot then
+        report.errors[#report.errors + 1] = tostring(key) .. ": no mount spot on this car"
+      else
+        local built = kind.build(spec, spot)
+        local attached = {}
+        for _, n in ipairs(built.nodes) do
+          vehicle.nodes[n.name] = nodeRow(vehicle.options, n)
+          if n.attach then
+            for _, carNode in ipairs(M.nearest(list, n.pos, M.ATTACH_COUNT)) do
+              built.beams[#built.beams + 1] = { id1 = n.name, id2 = carNode, kind = "attach" }
+              attached[#attached + 1] = carNode
+            end
+          end
+        end
+        local idx = nextIndex(vehicle.beams)
+        for _, bm in ipairs(built.beams) do
+          vehicle.beams[idx] = beamRow(vehicle.options, bm.id1, bm.id2, M.BEAM[bm.kind])
+          idx = idx + 1
+        end
+        for _, fb in pairs(type(vehicle.flexbodies) == "table" and vehicle.flexbodies or {}) do
+          local t = type(fb) == "table" and built.flex[fb.mesh] or nil
+          if t then fb.pos, fb.rot, fb.scale = t.pos, t.rot, t.scale end
+        end
+        report.mounts[key] = { spot = spot, tip = built.tip, attached = attached, length = built.length }
+      end
+    end
+  end
+  return report
+end
+
+return M

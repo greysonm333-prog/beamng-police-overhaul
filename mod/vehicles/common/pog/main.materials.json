@@ -1,0 +1,117 @@
+{
+  "pog_black_plastic": {
+    "name": "pog_black_plastic",
+    "mapTo": "pog_black_plastic",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.025,
+          0.025,
+          0.025,
+          1.0
+        ],
+        "roughnessFactor": 0.55,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_carbon": {
+    "name": "pog_carbon",
+    "mapTo": "pog_carbon",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.04,
+          0.04,
+          0.045,
+          1.0
+        ],
+        "roughnessFactor": 0.35,
+        "metallicFactor": 0.3
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_rubber": {
+    "name": "pog_rubber",
+    "mapTo": "pog_rubber",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.015,
+          0.015,
+          0.015,
+          1.0
+        ],
+        "roughnessFactor": 0.9,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_lens": {
+    "name": "pog_lens",
+    "mapTo": "pog_lens",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.02,
+          0.03,
+          0.05,
+          1.0
+        ],
+        "roughnessFactor": 0.05,
+        "metallicFactor": 0.6
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_metal": {
+    "name": "pog_metal",
+    "mapTo": "pog_metal",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.55,
+          0.55,
+          0.57,
+          1.0
+        ],
+        "roughnessFactor": 0.3,
+        "metallicFactor": 1.0
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

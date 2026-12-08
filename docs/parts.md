@@ -3,7 +3,7 @@
 Every car gets a **POG** slot in the vanilla parts editor (Vehicle Config > Parts), with one dropdown per POG
 item. Works on vanilla cars, mods built on them and custom mod cars, because no car file is touched.
 
-Status: the empty slot is built and unit-tested (2026-12-08). **Not run in game yet**
+Status: slot + gap camera (universal mount, sliders, breakable, model) built and unit-tested (2026-12-08). **Not run in game yet**
 (`docs/parts/RUN_SHEET.md`). The gun is picked in the HUD, not here: swapping a part respawns the car and
 resets its motion (Greyson, 2026-12-08).
 
@@ -41,7 +41,7 @@ Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reaso
 
 | Item | Notes |
 | --- | --- |
-| Gap camera | Insta360 on a pole, suction-cupped to the rear glass. Flush on every car, adjustable (sliders), breakable; linked wide camera view. Needs the universal mount (below). |
+| Gap camera | Built (unit-tested): `pog_gapcam_pole` part, 6 Tuning sliders, nodes/beams added by `pog_parts_mount`, meshes from `tools/make_pog_meshes.py`. Linked wide camera view still to do. |
 | Dash cam + rear dash cam | Small models; split-screen view: front dashcam (hood visible) on top fading into the rear camera at the bottom. Live second view via RenderView (a 0.40 mod already shows live RenderView feeds in its UI). |
 | Radar detector | Windshield unit (reference: modern colour-screen detector, unbranded). |
 | Laser jammer, police scanner, Dragy box | Pictures still to come. |
@@ -62,6 +62,12 @@ after `unifyPartJournal` + `tableSchema.process` (nodes known by name and positi
 too late for that. Plan: wrap `jbeam/tableSchema.process` the same way as `jbeam/io.getPart`, find the mount spot
 from the car's nodes (e.g. top of the rear glass), add nodes + breakable beams to the nearest structural nodes,
 and set the flexbody `pos` / `rot`. Tuning sliders come from jbeam variables. R&D, unverified.
+
+Built as `pog_parts_mount` + `pog_adapter.installJbeamPartHook({ table = ... })`. The item part declares a
+`pogMounts` section (variables resolved by the loader); new node and beam rows start from `vehicle.options` like
+vanilla `addNodeWithOptions`. Gap cam: cups 22 cm apart, knuckle, pole mid and tip nodes (10 pole beams, 18 kN), each
+cup and the knuckle tied to up to 3 car nodes within 0.6 m (2.5 kN, so the pole snaps off in a crash). Assumptions
+to check in game: -Y forward, flexbody rotation order, nodes this light being stable.
 
 Event: `parts.loadoutChanged` `{ vehId, loadout = { kit = bool, <item> = choice } }`. Setting: `parts.slot`.
 

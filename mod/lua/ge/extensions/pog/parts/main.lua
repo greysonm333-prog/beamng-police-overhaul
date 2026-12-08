@@ -13,7 +13,7 @@
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
-  "pog_parts_kit" }
+  "pog_parts_kit", "pog_parts_mount" }
 
 M.SETTINGS = {
   ["parts.slot"] = { type = "boolean", default = true,
@@ -65,9 +65,22 @@ local function availableHook(result, mainName)
   return kit().addSlotInfo(result, mainName)
 end
 
+-- Runs inside the vehicle loader for every car; only cars with a POG item that needs a mount
+-- (a pogMounts section) are touched. Keeps the last report for status / the run sheet.
+local function tableHook(vehicle)
+  local report = rawget(_G, "pog_parts_mount").apply(vehicle)
+  if not report then return end
+  state.mountsApplied = (state.mountsApplied or 0) + 1
+  state.lastMount = report
+  for key, m in pairs(report.mounts) do
+    logInfo("mount %s at (%.2f, %.2f, %.2f), tied to %d car nodes", key, m.spot.x, m.spot.y, m.spot.z, #m.attached)
+  end
+  for _, e in ipairs(report.errors) do logWarn("mount: %s", e) end
+end
+
 local function installHook()
   if state.hooked then return true end
-  local ok, err = adapter().installJbeamPartHook({ part = partHook, available = availableHook })
+  local ok, err = adapter().installJbeamPartHook({ part = partHook, available = availableHook, table = tableHook })
   if not ok then
     state.hookError = tostring(err)
     logWarn("POG slot not added to cars: %s", state.hookError)
@@ -153,7 +166,8 @@ function M.pogStatus()
   local hook = adapter() and adapter().jbeamPartHookStatus() or {}
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
-    slotsAdded = state.slotsAdded, vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
+    slotsAdded = state.slotsAdded, mountsApplied = state.mountsApplied or 0, lastMount = state.lastMount,
+    vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
     lastError = state.lastError,
   }
 end
