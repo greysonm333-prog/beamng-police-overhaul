@@ -55,6 +55,10 @@ M.TEMPLATES = {
   surrender = "{unit}, driver has stopped and is complying.",
   ack = "Dispatch copies, {unit}.",
   disabled = "{unit}, I'm stuck, out of the pursuit.",
+  pitAttempt = "{unit}, I have a clear road, attempting a PIT.",
+  pitSpun = "{unit}, PIT successful, vehicle is spun out.",
+  pitMissed = "{unit}, PIT unsuccessful, still in pursuit.",
+  offroad = "{unit}, suspect is off-road, I'm following.",
 }
 
 --- Fill a template. Returns the text.

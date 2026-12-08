@@ -71,3 +71,21 @@ describe("spawn spots", function()
     expect(select(2, R.sampleSpawn(idx, { x = 5000, y = 0 }, 10, 20, Rng.new(3)))).toBe("no road in range")
   end)
 end)
+
+describe("off-road distance", function()
+  it("measures from the road edge along the segment, zero on the road", function()
+    local idx = built() -- a (0,0) - b (200,0), radius 4 (default)
+    expect(R.offRoadDistance(idx, "a", "b", { x = 100, y = 3 })).toBe(0)
+    expect(R.offRoadDistance(idx, "a", "b", { x = 100, y = -14 })).toBeNear(10, 1e-9)
+    expect(R.offRoadDistance(idx, "a", "b", { x = -10, y = 0 })).toBeNear(6, 1e-9) -- past the end: to node a
+    expect(R.offRoadDistance(idx, "a", nil, { x = 0, y = 9 })).toBeNear(5, 1e-9)
+    expect(R.offRoadDistance(idx, "zz", "b", { x = 0, y = 0 })).toBeNil()
+  end)
+
+  it("interpolates the road width between nodes", function()
+    local idx = R.newIndex()
+    R.indexStep(idx, { p = { pos = { x = 0, y = 0, z = 0 }, radius = 2, links = {} },
+      q = { pos = { x = 100, y = 0, z = 0 }, radius = 10, links = {} } })
+    expect(R.offRoadDistance(idx, "p", "q", { x = 50, y = 10 })).toBeNear(4, 1e-9)
+  end)
+end)

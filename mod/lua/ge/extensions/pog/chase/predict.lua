@@ -50,6 +50,17 @@ function M.path(index, pos, vel, n1, n2, opts)
   local function ahead(n) return n and ((n.x - pos.x) * dx + (n.y - pos.y) * dy) or -math.huge end
   local cur, prev = a, b
   if ahead(b) > ahead(a) then cur, prev = b, a end
+  if ahead(cur) <= 0 then
+    -- The closest edge lies behind the suspect (just past a node): start from the node ahead of it.
+    local best, bestAhead = nil, 0
+    for _, l in ipairs(cur.links) do
+      local nxt = index.byName[l.to]
+      if nxt and nxt ~= prev and allowed(l, cur.name) and ahead(nxt) > bestAhead then
+        best, bestAhead = nxt, ahead(nxt)
+      end
+    end
+    if best then prev, cur = cur, best end
+  end
   local horizon = math.max(M.MIN_HORIZON_M, math.min(M.MAX_HORIZON_M, speed * (opts.horizonS or 8)))
   local turn = opts.yawRate or 0
   local hx, hy = dx, dy

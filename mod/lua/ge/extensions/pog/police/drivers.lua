@@ -287,6 +287,15 @@ function M.onTelemetry(vehId, t)
   end
 end
 
+--- Latest telemetry of a car and when it arrived (scheduler time), or nil.
+function M.telemetry(vehId)
+  local unit = state.units[vehId]
+  if not unit or not unit.telemetry then
+    return nil
+  end
+  return unit.telemetry, unit.telemetryAt
+end
+
 function M.isAttached(vehId)
   return state.units[vehId] ~= nil
 end
