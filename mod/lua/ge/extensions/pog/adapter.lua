@@ -567,6 +567,16 @@ function M.camera()
   return { pos = pos, fwd = fwd, fovDeg = okV and tonumber(fov) or 60 }
 end
 
+--- Fade one mesh of a car: obj:setMeshAlpha(alpha, meshName) ('' = whole car), the call vanilla
+-- gameplay/traffic.lua and core/vehicleActivePooling.lua make. [verified in game Lua 0.40.6; per-mesh
+-- names unverified in game]
+function M.setMeshAlpha(id, alpha, mesh)
+  local veh = M.getVehicle(id)
+  if not veh then return false, "no vehicle " .. tostring(id) end
+  local ok, err = pcall(function() veh:setMeshAlpha(alpha, mesh or "") end)
+  return ok, ok and nil or tostring(err)
+end
+
 -- Vanilla police and traffic -------------------------------------------------------------------
 
 -- [verified] gameplay_police.enabled; returns nil if the module is missing.

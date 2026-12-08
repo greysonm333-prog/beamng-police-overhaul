@@ -198,18 +198,16 @@ local function dent(e)
   stats.dentNodes = (stats.dentNodes or 0) + #e.nodes
 end
 
--- Splinter: nothing breaks yet (the GE side draws the crack mark). Shatter: side glass breaks its brittle
--- beams (vanilla beamBroken then switches the pane to its broken material and throws glass particles,
--- as when a car crashes); a windshield only switches to its cracked material and stays.
-local function glassShatter(e)
-  if e.beams then
-    for _, cid in ipairs(e.beams) do guard("breakBeam", function() obj:breakBeam(cid) end) end
-  end
-  if e.pane and beamstate and beamstate.triggerDeformGroup then
-    guard("triggerDeformGroup", beamstate.triggerDeformGroup, e.pane)
-  end
-  if not e.beams and not e.pane and e.breakGroup then
-    guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
+-- Glass never breaks beams (in-game run 3: on the ETK 800 that tore the doors apart). Splinter: the pane
+-- switches to its vanilla damaged material (crazed glass) with beamstate.triggerDeformGroup, once.
+-- Shatter: the same, plus the GE side hides side-glass meshes (setMeshAlpha) so the opening is empty.
+-- Lights with no beams of their own (trunk/tailgate lights) break the same way: their deformGroup.
+local triggered = {}       -- deformGroup -> true once switched (until repair)
+local function triggerOnce(group)
+  if not group or triggered[group] then return end
+  triggered[group] = true
+  if beamstate and beamstate.triggerDeformGroup then
+    guard("triggerDeformGroup", beamstate.triggerDeformGroup, group)
   end
 end
 
@@ -240,8 +238,13 @@ local function apply(e, settings)
     engineDamage(e)
   elseif e.type == "dent" then
     dent(e)
-  elseif e.type == "glassShatter" then
-    glassShatter(e)
+  elseif e.type == "glassCrack" or e.type == "glassShatter" then
+    triggerOnce(e.pane)
+    if e.type == "glassShatter" and e.breakGroup and not e.pane then
+      guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
+    end
+  elseif e.type == "deformGroup" then
+    triggerOnce(e.group)
   end
 end
 
@@ -375,7 +378,8 @@ hitImpl = function(req)
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do
-      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device,
+        meshes = e.meshes }
     end
     -- positions relative to the car so GE can place them on the car as it is when the reply lands
     reply.carPos = p
@@ -395,6 +399,7 @@ end
 
 function M.repair()
   glassDamage = {}
+  triggered = {}
   leaks = {}
   model = nil
 end

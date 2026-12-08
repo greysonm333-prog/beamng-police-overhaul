@@ -158,6 +158,29 @@ Greyson's video + screenshot (West Coast, pistol/rifle at the patrol car and his
 - Log: "Couldn't find action pog_weapons_fire_mouse" comes from the early binding pass before mod actions load
   (BeamMP's `playernametags` shows the same); to confirm the key works.
 
+## Third in-game run (2026-12-08, PR 15 build) and fixes (unit-tested only)
+
+Greyson on the ETK 800 and the patrol car:
+
+- **Works:** small dents (`smallDents`) look good; world holes, sounds, lights breaking.
+- **Car decal test: nothing on the car.** `DynamicDecalMgr` decals draw on the world but not on vehicle meshes.
+  Car bullet holes need another way (livery bake via `editor_api_dynamicDecals`, or the vehicle's `addDecal`);
+  next research item. The hit model still records every hole, so only the drawing changes.
+- **Doors and roof rails shattered like glass; windows never spiderwebbed.** On the ETK 800 the door structure
+  beams also carry the window's `*glass*_break` deformGroup, so the pane grew to the whole door, and the shatter
+  broke all those beams (door torn apart). Fix: a pane is built only from brittle glass beams (glass breakGroup or
+  a glass-material node); a car without them falls back to its other glass-group beams only while the pane has at
+  most `PANE_MAX_NODES` (16) nodes. Glass never breaks beams any more: the first hit switches the pane to its
+  vanilla damaged material (`beamstate.triggerDeformGroup`, the crazed look plus the vanilla glass sound), and a
+  shatter hides the side window's meshes from GE (`obj:setMeshAlpha(0, mesh)`, meshes from the beams'
+  `deformSwitches`; per-mesh name unverified in game). A car reset shows them again. Glass with its own triangles
+  and a glass-only breakGroup still breaks the vanilla way.
+- **Inner trunk taillights indestructible.** Lights on a trunk or tailgate have no beams of their own (roamer
+  facelift tailgate lights, game jbeam): the tailgate's beams carry `tailgatelight_L_break`, and the lens switches
+  to its damaged material when they deform. Those deformGroups are now light components (a sphere around the
+  beams' nodes); a hit triggers the deformGroup once.
+- The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
+
 ## Performance design
 
 - Nothing runs while nothing is in flight: the step task starts on the first shot and stops when the last round

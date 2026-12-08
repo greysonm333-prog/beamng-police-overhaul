@@ -26,7 +26,8 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack and impact thuds (placeholder sounds), small concrete holes (~3 cm) on the wall, a dust puff that is gone after a second; shots skipping off the road with a ricochet ping and a quick spark flash (no lasting orange glow, no dust cloud that stays) |
 | 2 | Debug view | Fire tab: **Debug view** on. Fire a few shots | Coloured trajectories (colour = speed), labels at hits |
 | 3 | Door | Pistol, 3 shots into the target car's front door | Small dents (about 1-2 cm) and, if run 0a showed a decal, small metal holes; Hits tab shows `steel:penetrate` crossings |
-| 4 | Side window | Pistol, 1 shot into a side window, then a 2nd shot | 1st: a crack sound and a crack mark (glass stays); 2nd: the window shatters with a glass-break sound and glass bits |
+| 4 | Side window | Pistol, 1 shot into a side window, then a 2nd shot (try the ETK 800 and the patrol car) | 1st: the whole window turns to crazed (cracked) glass with a glass sound; 2nd: the window glass disappears with a glass-break sound. The door and roof around it must stay metal (dent, no shatter) |
+| 4c | Trunk lights | Pistol, 1 shot into each inner taillight on the trunk lid | The lens shows the broken look (and the bulb goes dark if the car does that on a crash) |
 | 4b | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter at once, round exits the far side (debug trail continues) |
 | 5 | Tyre | Pistol, 1 shot into a front tyre | Tyre goes flat over about 20-40 s (slow leak), not instantly |
 | 6 | Windshield | Pistol, 5 shots into the windshield | Crack marks, glass-impact sound; around the 4th hit the whole windshield shows the cracked look and stays in place |

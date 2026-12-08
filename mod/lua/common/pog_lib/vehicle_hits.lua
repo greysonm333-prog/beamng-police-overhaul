@@ -42,6 +42,7 @@ M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force
 -- buckshot (9 pellets), rifles, slugs and .50 shatter it at once. Laminated windshield: ~4 pistol hits
 -- or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
 M.SIDE_GLASS_SHATTER_J = 900
+M.PANE_MAX_NODES = 16           -- a pane without a glass-material node larger than this is not trusted
 M.WINDSHIELD_BREAK_J = 2000
 
 -- Small dents (optional): a dent is a short velocity kick of the hit nodes, sized so a 9 mm round
@@ -144,6 +145,7 @@ function M.build(src)
   local deformBeams = {}      -- component kind -> { beamCid = first beam, nodes = {cid...} }
   local beamByName = {}
   local glassPanes = {}       -- glass deformGroup -> { name, kind, nodes (set), beams, breakGroup, hasGlassNode }
+  local lightDeform = {}      -- light deformGroup -> set of node cids of the beams that trigger it
   for _, b in pairs(beams) do
     if type(b) == "table" and b.cid then
       local c1, c2 = cidOf[b.id1], cidOf[b.id2]
@@ -158,18 +160,46 @@ function M.build(src)
         if c2 then set[c2] = true end
         groupNodes[g] = set
       end
+      -- Only brittle glass beams define a pane: a glass breakGroup (roamer "doorglass_FR") or a beam on a
+      -- glass-material node (windshield centre). In-game run 3 (ETK 800): trusting every beam of a
+      -- "*glass*_break" deformGroup pulled whole doors and roof rails into the panes.
+      -- A car whose glass beams carry no glass breakGroup falls back to the pane's other beams, but only
+      -- while that set stays small (PANE_MAX_NODES, checked in paneOf).
+      local bk = M.groupKind(list(b.breakGroup)[1])
+      local brittle = bk == "glass" or bk == "windshield" or nodeMat[c1] == 5 or nodeMat[c2] == 5
       for _, g in ipairs(list(b.deformGroup)) do
         local gk = M.groupKind(g)
+        if gk == "light" then
+          -- lights without breakable beams of their own (roamer tailgate lights, ETK 800 trunk lights):
+          -- the lens flexbody switches to its damaged material when these body beams deform
+          local set = lightDeform[g] or {}
+          if c1 then set[c1] = true end
+          if c2 then set[c2] = true end
+          lightDeform[g] = set
+        end
         if gk == "glass" or gk == "windshield" then
           -- vanilla windows: brittle beams between body/door nodes in a "<pane>_break" deformGroup;
           -- side glass has no own triangles (the door's triangles cover the opening), see docs/weapons.md
-          local pane = glassPanes[g] or { name = g, kind = gk, nodes = {}, beams = {}, hasGlassNode = false }
-          pane.beams[#pane.beams + 1] = b.cid
-          for _, c in ipairs({ c1, c2 }) do
-            pane.nodes[c] = true
-            if nodeMat[c] == 5 then pane.hasGlassNode = true end
+          local pane = glassPanes[g] or { name = g, kind = gk, nodes = {}, beams = {}, hasGlassNode = false,
+            meshes = {}, looseNodes = {}, looseBeams = {} }
+          -- the pane's visible meshes: vanilla material.lua switches beam.deformSwitches[*].mesh per deformGroup
+          for _, sw in pairs(type(b.deformSwitches) == "table" and b.deformSwitches or {}) do
+            if type(sw) == "table" and sw.mesh and (sw.deformGroup == nil or sw.deformGroup == g) then
+              pane.meshes[sw.mesh] = true
+            end
           end
-          if pane.breakGroup == nil then pane.breakGroup = list(b.breakGroup)[1] end
+          if brittle then
+            pane.beams[#pane.beams + 1] = b.cid
+            for _, c in ipairs({ c1, c2 }) do
+              pane.nodes[c] = true
+              if nodeMat[c] == 5 then pane.hasGlassNode = true end
+            end
+            if pane.breakGroup == nil then pane.breakGroup = list(b.breakGroup)[1] end
+          else
+            pane.looseBeams[#pane.looseBeams + 1] = b.cid
+            if c1 then pane.looseNodes[c1] = true end
+            if c2 then pane.looseNodes[c2] = true end
+          end
           glassPanes[g] = pane
         end
         local kind = RADIATOR_GROUPS[lower(g)]
@@ -190,13 +220,26 @@ function M.build(src)
   local function count(kind) model.counts[kind] = (model.counts[kind] or 0) + 1 end
 
   local paneNames = {}
-  for g in pairs(glassPanes) do paneNames[#paneNames + 1] = g end
+  for g, pane in pairs(glassPanes) do
+    paneNames[#paneNames + 1] = g
+    pane.brittle = next(pane.nodes) ~= nil
+    if not pane.brittle then pane.nodes, pane.beams = pane.looseNodes, pane.looseBeams end
+    local n = 0
+    for _ in pairs(pane.nodes) do n = n + 1 end
+    pane.nodeCount = n
+  end
   table.sort(paneNames)
   model.glass = {}
   for _, g in ipairs(paneNames) do
     local pane = glassPanes[g]
     table.sort(pane.beams)
-    model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup }
+    local meshes, cids = {}, {}
+    for m in pairs(pane.meshes) do meshes[#meshes + 1] = m end
+    for c in pairs(pane.nodes) do cids[#cids + 1] = c end
+    table.sort(meshes)
+    table.sort(cids)
+    model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup, meshes = meshes,
+      nodes = cids, brittle = pane.brittle, used = pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES }
   end
   -- A triangle is part of a pane when all three nodes are on the pane's glass beams (and, for panes
   -- with a glass-material centre node like a windshield's, one of them is that node: keeps the roof
@@ -205,7 +248,7 @@ function M.build(src)
     for _, g in ipairs(paneNames) do
       local pane = glassPanes[g]
       local set = pane.nodes
-      if set[a] and set[b] and set[c] then
+      if set[a] and set[b] and set[c] and (pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES) then
         if not pane.hasGlassNode or nodeMat[a] == 5 or nodeMat[b] == 5 or nodeMat[c] == 5 then
           return pane
         end
@@ -287,6 +330,25 @@ function M.build(src)
       end
     end
     if trigger then addComponent("fuelTank", cids, { beamCid = trigger, storage = s.name }) end
+  end
+  local lightNodes = {}       -- nodes already in a breakGroup light/mirror component
+  for g, set in pairs(groupNodes) do
+    local gk = M.groupKind(g)
+    if gk == "light" or gk == "mirror" then
+      for cid in pairs(set) do lightNodes[cid] = true end
+    end
+  end
+  local lightNames = {}
+  for g in pairs(lightDeform) do lightNames[#lightNames + 1] = g end
+  table.sort(lightNames)
+  for _, g in ipairs(lightNames) do
+    local cids, covered = {}, 0
+    for cid in pairs(lightDeform[g]) do
+      cids[#cids + 1] = cid
+      if lightNodes[cid] then covered = covered + 1 end
+    end
+    table.sort(cids)
+    if covered * 2 < #cids then addComponent("light", cids, { deformGroup = g }) end
   end
   local groupNames = {}
   for g in pairs(groupNodes) do groupNames[#groupNames + 1] = g end
@@ -454,17 +516,23 @@ function M.trace(model, posOf, ray, round, speed, opts)
         local after = before + 0.5 * round.mass * speed * speed / threshold
         glassDmg[key] = after
         crossing.glassDamage = after
+        -- No beams are broken (run 3: on some cars that tore doors apart). Splinter = the pane's vanilla
+        -- damaged material (crazed glass); shatter = side glass meshes hidden on the GE side.
+        local pane = bestTri.pane and model.glass and model.glass[bestTri.pane]
         if after >= 1 then
-          local pane = bestTri.pane and model.glass and model.glass[bestTri.pane]
           crossing.shattered = true
           out.shatterNodes = out.shatterNodes or nodes
+          -- glass with its own triangles and a glass-only breakGroup (no pane) breaks the vanilla way
           effect({ type = "glassShatter", kind = kind, pane = bestTri.pane, group = key,
-            breakGroup = (pane and pane.breakGroup) or bestTri.group,
-            beams = (kind == "glass" and pane) and pane.beams or nil })
+            meshes = (kind == "glass" and pane) and pane.meshes or nil,
+            breakGroup = (kind == "glass" and not bestTri.pane) and bestTri.group or nil })
         else
           effect({ type = "glassCrack", kind = kind, pane = bestTri.pane, group = key, damage = after })
         end
       end
+    elseif kind == "light" and comp and comp.deformGroup then
+      crossing.group = comp.deformGroup
+      effect({ type = "deformGroup", group = comp.deformGroup, kind = "light" })
     elseif (kind == "light" or kind == "mirror") and crossing.group then
       effect({ type = "breakGroup", group = crossing.group, kind = kind })
     elseif kind == "fuelTank" and comp then

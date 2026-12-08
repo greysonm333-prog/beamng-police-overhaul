@@ -13,7 +13,7 @@ local vm, ext
 local function install()
   for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
   vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
-    deformed = {}, deflated = {}, damage = 0, sounds = 0, particles = 0, engineDamage = {} }
+    deformed = {}, deflated = {}, deformGroups = {}, damage = 0, sounds = 0, particles = 0, engineDamage = {} }
   local nodes, tris, rel = {}, {}, {}
   local function node(p)
     local key = #nodes + 1
@@ -28,12 +28,26 @@ local function install()
       for k, val in pairs(extra or {}) do tri[k] = val end
       tris[#tris + 1] = tri
     end
+    return { a, b, c, d }
+  end
+  local beams = {}
+  local function beam(k1, k2, extra)
+    local b = { cid = #beams, id1 = k1, id2 = k2 }
+    for k, val in pairs(extra or {}) do b[k] = val end
+    beams[#beams + 1] = b
   end
   quad(-0.9, -0.5, 0.5, 0, 1)
   quad(-0.95, 1.0, 1.6, 0, 0.6, { pressureGroup = "tireFL" })
   quad(-0.85, -0.5, 0.5, 1.05, 1.5, { breakGroup = "door_glass" })
+  -- vanilla-style rear window (brittle beams, no own triangles) and a tailgate light (deformGroup only)
+  local rw = quad(-0.85, 3.0, 4.0, 1.05, 1.5)
+  beam(rw[1], rw[3], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break",
+    deformSwitches = { m = { mesh = "car_doorglass_RL", deformGroup = "doorglass_RL_break" } } })
+  beam(rw[2], rw[4], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break" })
+  local tg = quad(-0.85, 6.0, 6.3, 0.8, 1.0)
+  beam(tg[1], tg[3], { deformGroup = "tailgatelight_L_break" })
   _G.vec3 = v3
-  _G.v = { data = { nodes = nodes, beams = {}, triangles = tris, wheels = { [0] = { pressureGroup = "tireFL",
+  _G.v = { data = { nodes = nodes, beams = beams, triangles = tris, wheels = { [0] = { pressureGroup = "tireFL",
     name = "FL" } }, pressureGroups = { tireFL = 7 } } }
   _G.obj = {
     getID = function() return 42 end,
@@ -48,6 +62,7 @@ local function install()
   }
   _G.beamstate = {
     breakBreakGroup = function(g) vm.groups[#vm.groups + 1] = g end,
+    triggerDeformGroup = function(g) vm.deformGroups[#vm.deformGroups + 1] = g end,
     deflateTire = function(w) vm.deflated[#vm.deflated + 1] = w end,
     isTriangleBroken = function() return false end,
     addDamage = function(d) vm.damage = vm.damage + d end,
@@ -154,6 +169,26 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(second.crossings[1].shattered).toBe(true)
   end)
 
+  it("crazes a beam-built window once, then shatters it without breaking any beam or group", function()
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    expect(vm.deformGroups[1]).toBe("doorglass_RL_break")
+    ext.hit(req(v3(103.6, -2, 1.3)))
+    local second = lastReply()
+    uninstall()
+    expect(#vm.deformGroups).toBe(1) -- the damaged material is switched once
+    expect(#vm.groups).toBe(0)
+    expect(#vm.broken).toBe(0)
+    local sh
+    for _, e in ipairs(second.effects) do if e.type == "glassShatter" then sh = e end end
+    expect(sh.meshes[1]).toBe("car_doorglass_RL")
+  end)
+
+  it("breaks a tailgate light through its deform group", function()
+    ext.hit(req(v3(106.15, -2, 0.9)))
+    uninstall()
+    expect(vm.deformGroups[1]).toBe("tailgatelight_L_break")
+  end)
+
   it("forgets glass damage after a repair", function()
     ext.hit(req(v3(100, -2, 1.3)))
     ext.repair()
@@ -183,7 +218,7 @@ describe("pog_ballistics (vehicle glue)", function()
   it("describes its hit model and tells GE about a reset", function()
     ext.describe()
     local info = lastReply()
-    expect(info.tris).toBe(6)
+    expect(info.tris).toBe(10)
     expect(info.counts.tire).toBe(2)
     ext.onReset()
     local reset = lastReply()
