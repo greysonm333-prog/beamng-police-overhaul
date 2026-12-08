@@ -26,7 +26,7 @@ local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_eve
   "pog_police_pool", "pog_police_drivers", "pog_dragy_main", "pog_dragy_meter", "pog_dragy_store",
   "pog_ui_panel", "pog_debug_overlay", "pog_chase_main", "pog_chase_knowledge", "pog_chase_heat",
   "pog_chase_perception", "pog_chase_radio", "pog_chase_brain", "pog_chase_roads",
-  "pog_weapons_main", "pog_weapons_holes" }
+  "pog_weapons_main", "pog_weapons_holes", "pog_parts_main", "pog_parts_kit" }
 local function boot()
   Fake.uninstall()
   for _, n in ipairs(NAMES) do _G[n] = nil end -- other specs leave stubs behind

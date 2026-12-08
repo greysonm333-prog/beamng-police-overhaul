@@ -24,6 +24,7 @@ local GLOBALS = {
 }
 
 local saved
+local savedPackages
 
 local function v3(x, y, z)
   return { x = x or 0, y = y or 0, z = z or 0 }
@@ -212,7 +213,8 @@ function M.install(opts)
       if not veh then return nil end
       return { model = veh.model, config = {
         partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",
-        parts = veh.parts or { engine = "stock_engine" }, vars = veh.vars or { ["$boost"] = 1 },
+        parts = (not veh.partsTree) and (veh.parts or { engine = "stock_engine" }) or nil,
+        partsTree = veh.partsTree, vars = veh.vars or { ["$boost"] = 1 },
       } }
     end,
   }
@@ -342,11 +344,53 @@ function M.install(opts)
   _G.ColorI = callable(function(r, g, b, a) return { r, g, b, a } end)
   _G.String = callable(function(s) return s end)
 
+  -- jbeam/io and jbeam/loader as require()d modules (vanilla 0.40.6 shapes): getPart hands out a
+  -- fresh copy of a part each call; getAvailableParts returns the cached descriptions by reference.
+  local function deep(t)
+    if type(t) ~= "table" then return t end
+    local out = {}
+    for k, v in pairs(t) do out[k] = deep(v) end
+    return out
+  end
+  engine.jbeam = {
+    parts = opts.jbeamParts or {
+      pickup = { slotType = "main", slots2 = { { name = "pickup_engine", allowTypes = { "pickup_engine" },
+        denyTypes = {}, default = "pickup_engine_v8", description = "Engine" } } },
+      pickup_engine_v8 = { slotType = "pickup_engine" },
+    },
+    descs = {}, mainName = opts.jbeamMain or "pickup", cacheClears = 0, getPartCalls = 0,
+  }
+  for name in pairs(engine.jbeam.parts) do
+    engine.jbeam.descs[name] = { description = name, slotInfoUi = { pickup_engine = { name = "pickup_engine" } } }
+  end
+  engine.jbeamIO = {
+    getPart = function(_, name)
+      engine.jbeam.getPartCalls = engine.jbeam.getPartCalls + 1
+      local p = engine.jbeam.parts[name]
+      if not p then return nil end
+      local copy = deep(p)
+      copy.partName = name
+      return copy, "/vehicles/fake/" .. name .. ".jbeam"
+    end,
+    getAvailableParts = function() return engine.jbeam.descs end,
+    getMainPartName = function() return engine.jbeam.mainName end,
+  }
+  engine.jbeamLoader = { onFileChanged = function() engine.jbeam.cacheClears = engine.jbeam.cacheClears + 1 end }
+  savedPackages = { io = package.loaded["jbeam/io"], loader = package.loaded["jbeam/loader"] }
+  if not opts.noJbeam then
+    package.loaded["jbeam/io"] = engine.jbeamIO
+    package.loaded["jbeam/loader"] = engine.jbeamLoader
+  end
+
   M.engine = engine
   return engine
 end
 
 function M.uninstall()
+  if savedPackages then
+    package.loaded["jbeam/io"], package.loaded["jbeam/loader"] = savedPackages.io, savedPackages.loader
+    savedPackages = nil
+  end
   if not saved then return end
   for _, name in ipairs(GLOBALS) do
     _G[name] = saved[name]

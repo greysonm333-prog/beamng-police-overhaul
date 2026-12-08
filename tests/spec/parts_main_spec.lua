@@ -1,0 +1,179 @@
+local Fake = require("fake_engine")
+local load = require("modfile")
+
+local engine, core, main, ctx, car
+
+local function tree(gunPart, kitPart)
+  return { children = {
+    pickup_engine = { id = "pickup_engine", chosenPartName = "pickup_engine_v8" },
+    pog = { id = "pog", chosenPartName = kitPart or "pog_kit", children = {
+      pog_gun = { id = "pog_gun", chosenPartName = gunPart or "pog_gun_default" } } },
+  } }
+end
+
+local function tick(seconds)
+  for _ = 1, math.floor((seconds or 1) * 60) do core.scheduler.update(1 / 60) end
+end
+
+local function emitted()
+  local out = {}
+  core.events.on("parts.loadoutChanged", function(e) out[#out + 1] = e end, "spec")
+  return out
+end
+
+before_each(function()
+  if main and ctx then main.pogStop(ctx) end -- the runner has no after_each
+  Fake.uninstall()
+  engine = Fake.install()
+  core = Fake.loadCore()
+  _G.pog_parts_kit = load("lua/ge/extensions/pog/parts/kit.lua")
+  main = load("lua/ge/extensions/pog/parts/main.lua")
+  core.config.defineAll(main.SETTINGS)
+  core.config.define("gun.weapon", { type = "enum", values = { "glock", "ak", "smg" }, default = "glock" })
+  local id, veh = engine.addVehicle({ model = "pickup", pos = { x = 0, y = 0, z = 0 } })
+  car = veh
+  car.partsTree = tree()
+  engine.playerId = id
+  ctx = Fake.context(core)
+end)
+
+describe("parts main: slot hook", function()
+  it("adds the POG slot to the main part handed out by jbeam/io", function()
+    engine.jbeam.parts.pog_kit = { slotType = "pog_kit" }
+    main.pogStart(ctx)
+    local part = engine.jbeamIO.getPart({}, "pickup")
+    expect(part.slots2[#part.slots2].name).toBe("pog")
+    local engPart = engine.jbeamIO.getPart({}, "pickup_engine_v8")
+    expect(engPart.slots2).toBeNil()
+    expect(engine.jbeam.parts.pickup.slots2[2]).toBeNil() -- the cached original is untouched
+    expect(engine.jbeam.cacheClears).toBe(1)
+    expect(main.pogStatus().hooked).toBe(true)
+  end)
+
+  it("adds the slot only where the kit part exists", function()
+    main.pogStart(ctx)
+    local part = engine.jbeamIO.getPart({}, "pickup")
+    expect(#part.slots2).toBe(1) -- the fake has no pog_kit part
+    engine.jbeam.parts.pog_kit = { slotType = "pog_kit" }
+    part = engine.jbeamIO.getPart({}, "pickup") -- a new io context
+    expect(#part.slots2).toBe(2)
+  end)
+
+  it("labels the slot in the available parts list", function()
+    main.pogStart(ctx)
+    local available = engine.jbeamIO.getAvailableParts({})
+    expect(available.pickup.slotInfoUi.pog.description).toBe("POG")
+    expect(engine.jbeam.descs.pickup.slotInfoUi.pog).toBeNil()
+  end)
+
+  it("restores jbeam/io on stop and clears the bundle cache again", function()
+    local origGet, origAvail = engine.jbeamIO.getPart, engine.jbeamIO.getAvailableParts
+    engine.jbeam.parts.pog_kit = { slotType = "pog_kit" }
+    main.pogStart(ctx)
+    expect(engine.jbeamIO.getPart ~= origGet).toBe(true)
+    main.pogStop(ctx)
+    expect(engine.jbeamIO.getPart).toBe(origGet)
+    expect(engine.jbeamIO.getAvailableParts).toBe(origAvail)
+    expect(#engine.jbeamIO.getPart({}, "pickup").slots2).toBe(1)
+    expect(engine.jbeam.cacheClears).toBe(2)
+  end)
+
+  it("passes through if another mod wrapped jbeam/io after us", function()
+    engine.jbeam.parts.pog_kit = { slotType = "pog_kit" }
+    main.pogStart(ctx)
+    local ours = engine.jbeamIO.getPart
+    engine.jbeamIO.getPart = function(c, n) return ours(c, n) end -- someone else's wrapper
+    main.pogStop(ctx)
+    expect(#engine.jbeamIO.getPart({}, "pickup").slots2).toBe(1)
+    main.pogStart(ctx) -- and works again when turned back on
+    expect(#engine.jbeamIO.getPart({}, "pickup").slots2).toBe(2)
+  end)
+
+  it("keeps the part when a hook errors", function()
+    engine.jbeam.parts.pog_kit = { slotType = "pog_kit" }
+    main.pogStart(ctx)
+    _G.pog_parts_kit.addSlot = function() error("boom") end
+    local part = engine.jbeamIO.getPart({}, "pickup")
+    expect(part.slotType).toBe("main")
+    expect(core.adapter.jbeamPartHookStatus().errors >= 1).toBe(true)
+  end)
+
+  it("reports a missing jbeam/io instead of failing", function()
+    Fake.uninstall()
+    engine = Fake.install({ noJbeam = true })
+    core = Fake.loadCore()
+    core.config.defineAll(main.SETTINGS)
+    ctx = Fake.context(core)
+    package.loaded["jbeam/io"] = nil
+    main.pogStart(ctx)
+    expect(main.pogStatus().hooked).toBe(false)
+    expect(main.pogStatus().hookError).toContain("jbeam/io")
+  end)
+
+  it("follows the parts.slot setting", function()
+    main.pogStart(ctx)
+    core.config.set("parts.slot", false)
+    expect(main.pogStatus().hooked).toBe(false)
+    core.config.set("parts.slot", true)
+    expect(main.pogStatus().hooked).toBe(true)
+  end)
+end)
+
+describe("parts main: loadout", function()
+  it("selects the gun picked in the parts menu", function()
+    local events = emitted()
+    car.partsTree = tree("pog_gun_ak")
+    main.pogStart(ctx)
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("ak")
+    expect(#events).toBe(1)
+    expect(events[1].loadout).toEqual({ kit = true, gun = "ak" })
+    expect(main.loadout().gun).toBe("ak")
+  end)
+
+  it("leaves the in-game gun menu in charge after applying a pick", function()
+    car.partsTree = tree("pog_gun_ak")
+    main.pogStart(ctx)
+    tick(1)
+    core.config.set("gun.weapon", "smg") -- next/previous weapon key
+    tick(2)
+    expect(core.config.get("gun.weapon")).toBe("smg")
+  end)
+
+  it("re-applies when the part changes and ignores the default part", function()
+    local events = emitted()
+    main.pogStart(ctx)
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("glock")
+    expect(events[1].loadout).toEqual({ kit = true })
+    car.partsTree = tree("pog_gun_smg")
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("smg")
+    expect(#events).toBe(2)
+  end)
+
+  it("ignores a gun the gun setting does not accept", function()
+    car.partsTree = tree("pog_gun_revolver")
+    main.pogStart(ctx)
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("glock")
+    expect(main.pogStatus().lastError).toContain("gun.weapon")
+  end)
+
+  it("reads old-style flat parts when there is no tree", function()
+    car.partsTree = nil
+    car.parts = { pog = "pog_kit", pog_gun = "pog_gun_smg" }
+    main.pogStart(ctx)
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("smg")
+  end)
+
+  it("stops polling after stop", function()
+    main.pogStart(ctx)
+    tick(1)
+    main.pogStop(ctx)
+    car.partsTree = tree("pog_gun_ak")
+    tick(1)
+    expect(core.config.get("gun.weapon")).toBe("glock")
+  end)
+end)

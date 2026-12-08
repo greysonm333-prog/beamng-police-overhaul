@@ -449,11 +449,158 @@ function M.vehicleSetup(id)
     end
     return out
   end
+  local parts = copyFlat(config.parts)
+  if next(parts) == nil then
+    parts = M.flattenPartsTree(config.partsTree)
+  end
   return {
     model = data.model or config.model or data.mainPartName,
     configFile = type(config.partConfigFilename) == "string" and config.partConfigFilename or nil,
-    parts = copyFlat(config.parts), vars = copyFlat(config.vars),
+    parts = parts, vars = copyFlat(config.vars),
   }
+end
+
+-- partsTree ({ children = { slotId = { id, chosenPartName, children } } }) -> slotId -> part name.
+-- The 0.40.6 loader replaces config.parts with config.partsTree (jbeam/loader.lua sets
+-- vehicleConfig.parts = nil), so loaded cars only carry the tree. Pure data, no engine call.
+function M.flattenPartsTree(tree)
+  local out = {}
+  local function walk(node, depth)
+    if type(node) ~= "table" or depth > 60 or type(node.children) ~= "table" then return end
+    for slotId, child in pairs(node.children) do
+      if type(child) == "table" then
+        if type(child.chosenPartName) == "string" then out[tostring(child.id or slotId)] = child.chosenPartName end
+        walk(child, depth + 1)
+      end
+    end
+  end
+  walk(tree, 0)
+  return out
+end
+
+-- Chosen parts of a car: slotId -> part name ("" = empty slot).
+-- [unverified: core_vehicle_manager.getVehicleData(id).config.partsTree, vanilla 0.40.6 partmgmt.lua]
+function M.vehicleParts(id)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" or type(data.config) ~= "table" then
+    return nil, "getVehicleData: " .. tostring(data)
+  end
+  local parts = M.flattenPartsTree(data.config.partsTree)
+  if next(parts) == nil and type(data.config.parts) == "table" then
+    for k, v in pairs(data.config.parts) do
+      if type(v) == "string" then parts[tostring(k)] = v end
+    end
+  end
+  return parts
+end
+
+-- Jbeam part hook: lets pog_parts_main add its slot to every car without overwriting files.
+-- Wraps jbeam/io.getPart and jbeam/io.getAvailableParts, which jbeam/slotSystem, jbeam/loader
+-- and core/vehicle/partmgmt call through the module table (vanilla 0.40.6 Lua: every caller
+-- does `local jbeamIO = require('jbeam/io')` then `jbeamIO.getPart(...)`). The wrappers only
+-- run the hooks while installed; uninstalling restores the originals if nobody wrapped them
+-- after us, otherwise the wrappers stay but pass straight through.
+-- hooks.part(part, ioCtx, getPart) edits a fresh decoded part copy in place;
+-- hooks.available(result, mainPartName) returns the (copied) getAvailableParts result.
+-- [unverified: require("jbeam/io") in GE and the wrap taking effect, read from vanilla 0.40.6 Lua]
+local jbeamHook = { jio = nil, hooks = nil, origGetPart = nil, origAvailable = nil, wrapGetPart = nil,
+  wrapAvailable = nil, errors = 0, lastError = nil }
+
+local function hookError(err)
+  jbeamHook.errors = jbeamHook.errors + 1
+  if jbeamHook.lastError == nil or jbeamHook.errors % 100 == 1 then
+    warn("jbeam part hook failed (%d): %s", jbeamHook.errors, tostring(err))
+  end
+  jbeamHook.lastError = tostring(err)
+end
+
+function M.installJbeamPartHook(hooks)
+  if type(hooks) ~= "table" or type(hooks.part) ~= "function" then
+    return false, "hooks.part must be a function"
+  end
+  if jbeamHook.hooks then
+    jbeamHook.hooks = hooks
+    return true
+  end
+  local ok, jio = pcall(require, "jbeam/io")
+  if not ok or type(jio) ~= "table" or type(jio.getPart) ~= "function" then
+    return false, "jbeam/io unavailable: " .. tostring(jio)
+  end
+  -- Reuse our own wrappers if they are still in place from an earlier install.
+  if jio.getPart ~= jbeamHook.wrapGetPart then
+    local orig = jio.getPart
+    jbeamHook.origGetPart = orig
+    jbeamHook.wrapGetPart = function(ioCtx, partName)
+      local part, filename = orig(ioCtx, partName)
+      local h = jbeamHook.hooks
+      if h and type(part) == "table" then
+        local hookOk, err = pcall(h.part, part, ioCtx, orig)
+        if not hookOk then hookError(err) end
+      end
+      return part, filename
+    end
+    jio.getPart = jbeamHook.wrapGetPart
+  end
+  if type(jio.getAvailableParts) == "function" and jio.getAvailableParts ~= jbeamHook.wrapAvailable then
+    local orig = jio.getAvailableParts
+    jbeamHook.origAvailable = orig
+    jbeamHook.wrapAvailable = function(ioCtx)
+      local res = orig(ioCtx)
+      local h = jbeamHook.hooks
+      if h and type(h.available) == "function" and type(res) == "table" then
+        local nameOk, mainName = pcall(jio.getMainPartName, ioCtx)
+        local hookOk, out = pcall(h.available, res, nameOk and mainName or nil)
+        if hookOk and type(out) == "table" then return out end
+        if not hookOk then hookError(out) end
+      end
+      return res
+    end
+    jio.getAvailableParts = jbeamHook.wrapAvailable
+  end
+  jbeamHook.jio = jio
+  jbeamHook.hooks = hooks
+  return true
+end
+
+function M.uninstallJbeamPartHook()
+  jbeamHook.hooks = nil
+  local jio = jbeamHook.jio
+  if not jio then return true end
+  if jio.getPart == jbeamHook.wrapGetPart and jbeamHook.origGetPart then
+    jio.getPart = jbeamHook.origGetPart
+    jbeamHook.wrapGetPart, jbeamHook.origGetPart = nil, nil
+  end
+  if jio.getAvailableParts == jbeamHook.wrapAvailable and jbeamHook.origAvailable then
+    jio.getAvailableParts = jbeamHook.origAvailable
+    jbeamHook.wrapAvailable, jbeamHook.origAvailable = nil, nil
+  end
+  jbeamHook.jio = nil
+  return true
+end
+
+function M.jbeamPartHookStatus()
+  local jio = jbeamHook.jio
+  return {
+    installed = jbeamHook.hooks ~= nil,
+    wrapped = jio ~= nil and jio.getPart == jbeamHook.wrapGetPart,
+    errors = jbeamHook.errors, lastError = jbeamHook.lastError,
+  }
+end
+
+-- Empty the jbeam loader's in-memory bundle cache so the next spawn or reload of an
+-- unchanged config is rebuilt with (or without) our slot. loader.onFileChanged ignores its
+-- arguments and only clears the caches.
+-- [unverified: require("jbeam/loader").onFileChanged, vanilla 0.40.6 jbeam/loader.lua]
+function M.clearVehicleBundleCache()
+  local ok, loader = pcall(require, "jbeam/loader")
+  if not ok or type(loader) ~= "table" or type(loader.onFileChanged) ~= "function" then
+    return false, "jbeam/loader unavailable: " .. tostring(loader)
+  end
+  local callOk, err = pcall(loader.onFileChanged, "", "")
+  if not callOk then
+    return false, tostring(err)
+  end
+  return true
 end
 
 -- Serialise a plain Lua value (numbers, strings, booleans, nil, nested tables

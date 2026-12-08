@@ -1,0 +1,46 @@
+{
+  "pog_kit": {
+    "information": {"authors": "POG", "name": "POG items"},
+    "slotType": "pog_kit",
+    "slots2": [
+      ["name", "allowTypes", "denyTypes", "default", "description"],
+      ["pog_gun", ["pog_gun"], [], "pog_gun_default", "Gun"]
+    ]
+  },
+  "pog_gun_default": {
+    "information": {"authors": "POG", "name": "Use the in-game gun menu"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_glock": {
+    "information": {"authors": "POG", "name": "Glock 19 (9 mm)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_glockauto": {
+    "information": {"authors": "POG", "name": "Glock, auto switch (9 mm)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_revolver": {
+    "information": {"authors": "POG", "name": ".38 snub revolver"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_smg": {
+    "information": {"authors": "POG", "name": "Micro SMG (9 mm)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_draco": {
+    "information": {"authors": "POG", "name": "AK pistol (7.62x39)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_ak": {
+    "information": {"authors": "POG", "name": "AK-47 (7.62x39)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_ar15": {
+    "information": {"authors": "POG", "name": "AR-15 (5.56)"},
+    "slotType": "pog_gun"
+  },
+  "pog_gun_sawedoff": {
+    "information": {"authors": "POG", "name": "Sawed-off shotgun"},
+    "slotType": "pog_gun"
+  }
+}
