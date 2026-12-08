@@ -70,6 +70,9 @@ M.SETTINGS = {
     description = "Bullet holes kept on walls and roads." },
   ["weapons.holeDrawDistance"] = { type = "number", default = 70, min = 5, max = 500,
     description = "Holes further than this from the camera are not drawn, m." },
+  ["weapons.carHoleDecals"] = { type = "boolean", default = false,
+    description = "Draw bullet-hole decals on cars (experimental: the decal manager does not show them on cars "
+      .. "in 0.40.6, and drawing them cost ~2 ms per frame in run 4). Holes are still recorded." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
   ["weapons.tracers"] = { type = "boolean", default = false,
@@ -845,7 +848,8 @@ local function drawHoles(camPos)
   local a, H = adapter(), holesMod()
   local maxD2 = cfg("weapons.holeDrawDistance") ^ 2
   local drawn = 0
-  for vehId, list in pairs(state.holes.cars) do
+  local cars = cfg("weapons.carHoleDecals") and state.holes.cars or {}
+  for vehId, list in pairs(cars) do
     local box = camPos and a.objectBox(vehId)
     if box == nil and camPos then
       state.holes:clearCar(vehId) -- the car is gone
@@ -1042,7 +1046,8 @@ function M.draw()
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
-  if c.carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
+  local carHoles = cfg("weapons.carHoleDecals") and c.carHoles or 0
+  if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
       and not state.decalTest and #state.sparks == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil

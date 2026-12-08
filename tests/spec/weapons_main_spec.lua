@@ -236,7 +236,22 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().pending).toBe(1)
   end)
 
+  it("records car holes but draws no car decals by default (invisible on cars in 0.40.6, ~2 ms)", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
+        speedOut = 0 } },
+      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 } } })
+    engine.decals = {}
+    frames(2)
+    expect(main.pogStatus().holes.carHoles).toBe(1)
+    expect(#engine.decals).toBe(0)
+  end)
+
   it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
+    core.config.set("weapons.carHoleDecals", true)
     main.fireFromCamera()
     frames(3)
     local r = requestsTo(car)[1]
