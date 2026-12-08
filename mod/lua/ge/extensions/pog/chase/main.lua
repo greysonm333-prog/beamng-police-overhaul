@@ -60,6 +60,11 @@ M.SETTINGS = {
   ["chase.gunfireReactions"] = { type = "boolean", default = true,
     description = "Police react to your gunfire: units that see or hear it respond, heat jumps, more backup, "
       .. "and the pursuit of an armed suspect is never called off." },
+  ["chase.shotUnitsDropOut"] = { type = "boolean", default = true,
+    description = "A police car you shoot up badly enough pulls over and drops out; another unit replaces it." },
+  ["chase.unitToughness"] = { type = "number", default = 1, min = 0.25, max = 4,
+    description = "How much it takes to shoot a unit out (1: about four rounds in the engine bay, never tyres "
+      .. "alone; 2: twice that)." },
   ["chase.radioToasts"] = { type = "boolean", default = true,
     description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
 }
@@ -114,6 +119,8 @@ local PARK_RESUME_SPEED = 4.0      -- m/s: ... until it is faster than this agai
 local PARK_RANGE_M = 60            -- m: the unit pulls in behind when this close
 local PARK_GAP_M = 7.0             -- m behind the stopped car
 local PARK_OFFSET_M = 1.0          -- m to the left of its centre line (officer safety, US practice)
+local WRECK_HIDE_M = 80            -- m: a shot-up unit this far away and out of view goes back to the pool ...
+local WRECK_MAX_S = 180            -- s: ... or after this long anyway (a pool car is too precious to keep)
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
 local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
 local DISPATCH = "Dispatch"
@@ -135,6 +142,7 @@ local state = {
   squad = nil, boxState = nil, boxAbort = false, parking = false, lastBackupTry = -math.huge,
   backupCalled = false, unitSeen = {},
   gunfire = nil, pendingAlert = nil, unitSeesPlayer = false,
+  wrecks = {},         -- shot-up units pulled over: { vehId, since, callsign }
 }
 
 local function g(name) return rawget(_G, name) end
@@ -286,12 +294,21 @@ local function spawnNear(center, minR, maxR, purpose)
   return true
 end
 
+-- Back to the pool; a car our rounds hit is reset first so it comes back undamaged.
+-- [unverified in game: reset right before parking, the same order as the self-test]
+local function returnToPool(vehId)
+  if state.gunfire and state.gunfire.damage[vehId] then
+    adapter().resetVehicle(vehId)
+  end
+  if pool() then pool().dematerialize(vehId) end
+end
+
 local function releaseUnit()
   local u = state.unit
   state.unit, state.lastLights = nil, nil
   state.lastHeadlights = nil
-  if u and pool() then
-    pool().dematerialize(u.vehId)
+  if u then
+    returnToPool(u.vehId)
   end
 end
 
@@ -327,6 +344,10 @@ local function onDematerialized(p)
   for i = #state.backups, 1, -1 do
     if state.backups[i].vehId == p.vehId then table.remove(state.backups, i) end
   end
+  for i = #state.wrecks, 1, -1 do
+    if state.wrecks[i].vehId == p.vehId then table.remove(state.wrecks, i) end
+  end
+  if state.gunfire then G().forgetUnit(state.gunfire, p.vehId) end
   if state.unit and p.vehId == state.unit.vehId then
     state.unit, state.lastLights = nil, nil
     state.lastHeadlights = nil
@@ -692,7 +713,7 @@ local CONTROLLER_MODES = { follow = true, pit = true, boxLead = true, holdBeside
 
 local function releaseBackup(i)
   local b = table.remove(state.backups, i)
-  if b and pool() then pool().dematerialize(b.vehId) end
+  if b then returnToPool(b.vehId) end
 end
 
 local function releaseAllBackups()
@@ -896,6 +917,54 @@ local function callsignOf(vehId)
   return b and b.callsign or nil
 end
 
+-- A unit shot out of the pursuit: it pulls over, lights on, and stays until the player cannot see it go;
+-- the chase goes on and a replacement comes (the primary's brain gets a new car and a new callsign,
+-- a backup slot is refilled by dispatch).
+local function disableUnit(vehId)
+  local callsign
+  if state.unit and state.unit.vehId == vehId then
+    callsign = state.brain.callsign
+    state.unit, state.lastLights, state.lastHeadlights = nil, nil, nil
+    state.brain.callsign = newCallsign()
+  else
+    for i, b in ipairs(state.backups) do
+      if b.vehId == vehId then
+        callsign = b.callsign
+        table.remove(state.backups, i)
+        break
+      end
+    end
+  end
+  if not callsign then return end
+  drivers().command(vehId, { mode = "stop" })
+  drivers().setLights(vehId, 1)
+  state.wrecks[#state.wrecks + 1] = { vehId = vehId, since = now(), callsign = callsign }
+  say(DISPATCH, "unitReplaced", { unit = callsign }, 3)
+  log().info("chase", "%s shot out of the pursuit (%d damage points)", callsign,
+    state.gunfire.damage[vehId] or 0)
+end
+
+local function updateWrecks(pp)
+  for i = #state.wrecks, 1, -1 do
+    local w = state.wrecks[i]
+    local wp = adapter().exists(w.vehId) and adapter().pose(w.vehId) or nil
+    local release = not wp or now() - w.since > WRECK_MAX_S
+      or (dist2d(wp.pos, pp.pos) > WRECK_HIDE_M and hiddenFromPlayer(wp.pos))
+    if release then
+      table.remove(state.wrecks, i)
+      if wp then returnToPool(w.vehId) end
+      if state.gunfire then G().forgetUnit(state.gunfire, w.vehId) end
+    end
+  end
+end
+
+local function releaseAllWrecks()
+  for i = #state.wrecks, 1, -1 do
+    local w = table.remove(state.wrecks, i)
+    if adapter().exists(w.vehId) then returnToPool(w.vehId) end
+  end
+end
+
 -- What the police learned from a shot or hit: book it, put the position in the picture, say it.
 local function applyGunfire(r, what)
   if not r then return end
@@ -918,6 +987,7 @@ local function applyGunfire(r, what)
   for _, m in ipairs(r.radio) do
     say(m.speaker, m.key, { unit = m.speaker, vehicle = state.vehicleLabel or "the vehicle", dir = dir }, m.priority)
   end
+  if r.disabled then disableUnit(r.hitUnit) end
   log().info("chase", "%s: seen by %d unit(s), heard by %d; level %d%s", what, #r.sawBy, #r.heardBy,
     H().level(state.heat), state.heat.violent and ", armed suspect" or "")
   events().emit("chase.gunfire", { what = what, sawBy = r.sawBy, heardBy = r.heardBy, hitUnit = r.hitUnit,
@@ -943,8 +1013,8 @@ local function onHit(hit)
   local playerId = adapter().playerVehicleId()
   if not G().counts(hit, playerId) then return end
   local pp = adapter().pose(playerId)
-  applyGunfire(G().hit(state.gunfire, now(), hit, policeUnits(), { shooterPos = pp and pp.pos }),
-    "shots at police")
+  applyGunfire(G().hit(state.gunfire, now(), hit, policeUnits(), { shooterPos = pp and pp.pos,
+    toughness = cfg("chase.unitToughness"), dropOut = cfg("chase.shotUnitsDropOut") }), "shots at police")
 end
 
 -- Tick -----------------------------------------------------------------------------------------
@@ -1019,6 +1089,7 @@ local function tick(dt)
     return
   end
   maintainUnit(pp)
+  updateWrecks(pp)
   pumpRadio()
   local u = state.unit
   local up = u and a.pose(u.vehId)
@@ -1208,6 +1279,7 @@ end
 function M.reset()
   if not state.ctx then return false end
   releaseAllBackups()
+  releaseAllWrecks()
   resetChase()
   if state.unit then state.unit.applied = {} end
   state.lastLights = nil
@@ -1298,12 +1370,13 @@ function M.pogLevelEnd(ctx)
   state.unit, state.pending, state.lastLights, state.playerId, state.vehicleLabel = nil, nil, nil, nil, nil
   state.lastHeadlights = nil
   state.index, state.graphNodes = nil, nil
-  state.backups = {}
+  state.backups, state.wrecks = {}, {}
   resetChase()
 end
 
 function M.pogStop(ctx)
   releaseAllBackups()
+  releaseAllWrecks()
   releaseUnit()
   M.pogLevelEnd(ctx)
   ctx.scheduler.cancelOwner(OWNER)
@@ -1339,6 +1412,7 @@ function M.pogStatus()
   s.squad = state.squad and S().status(state.squad) or nil
   s.gunfire = state.gunfire and G().status(state.gunfire) or nil
   s.armedSuspect = state.heat and state.heat.violent == true or false
+  s.wrecks = #state.wrecks
   s.backupUnits = {}
   for _, bu in ipairs(state.backups) do
     local role = state.squad and S().roleOf(state.squad, bu.vehId)

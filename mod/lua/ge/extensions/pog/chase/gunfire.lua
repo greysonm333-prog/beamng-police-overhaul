@@ -10,6 +10,12 @@
 --   * a round that hits a police car is shooting at officers; that unit knows the shooter's position
 --     roughly (it can tell where the fire came from).
 -- Shots no unit perceived change nothing here (witnesses calling it in come separately).
+--
+-- Shot-up units (Greyson's pick 2, "don't make it too easy to kill cops"): every round in a police car
+-- adds damage points by what it broke (engine 40, radiator 30, fuel tank 30, tyre 30, glass 4, anything
+-- else 3). At DISABLE_AT x toughness the unit is out of the pursuit: about four rounds into the engine bay,
+-- tyres alone never (a car has four), bodywork only after some fifty rounds. The physical damage the
+-- rounds do (pog_ballistics) comes on top and can stop a car earlier by itself.
 -- Only the player's own rounds count: self-test rounds (tag "selftest:...") and the camera test bench
 -- (no shooter) are ignored.
 --
@@ -23,7 +29,9 @@
 --   offenses = { name ... },                     -- for pog_chase_heat.offense
 --   alert = { pos, confidence, source, saw },    -- the shooter's position as the police now know it
 --   radio = { { speaker (callsign or "Dispatch"), key, priority } ... },
---   sawBy = { id ... }, heardBy = { id ... }, hitUnit = id (G.hit only),
+--   sawBy = { id ... }, heardBy = { id ... },
+--   hitUnit = id, damage = points this round, unitDamage = the unit's total, disabled = true when this
+--   round put it out (G.hit only),
 -- }
 
 local M = {}
@@ -54,9 +62,15 @@ M.UNIT_RADIO_REPEAT_S = 12     -- s: one unit repeats the same call at most this
 M.DISPATCH_REPEAT_S = 60       -- s: dispatch's "armed suspect" broadcast at most this often
 M.SELFTEST_TAG = "selftest:"
 
+-- Damage points of one round in a police car, by what it broke (effect kinds from pog_lib/vehicle_hits).
+M.DAMAGE = { engine = 40, radiator = 30, oilPan = 25, oilRadiator = 20, fuelTank = 30, tire = 30, glass = 4,
+  other = 3 }
+M.DISABLE_AT = 150             -- points that put a unit out of the pursuit (x chase.unitToughness)
+
 --- A new gunfire record.
 function M.new()
-  return { shots = 0, perceived = 0, unitHits = 0, lastSaid = {}, lastDispatch = -math.huge, lastShotT = nil }
+  return { shots = 0, perceived = 0, unitHits = 0, lastSaid = {}, lastDispatch = -math.huge, lastShotT = nil,
+    damage = {}, disabled = 0 }
 end
 
 --- Does this shot (or hit) count as the player's gunfire? shot = { shooterId, tag }.
@@ -155,8 +169,30 @@ function M.shot(gf, t, shot, units, ctx)
   return out
 end
 
+--- Damage points of one round, from the effects the car reported.
+function M.roundDamage(effects)
+  local d = 0
+  for _, e in ipairs(effects or {}) do
+    local key
+    if e.type == "engineDamage" then key = "engine"
+    elseif e.type == "puncture" then key = "tire"
+    elseif e.type == "glassCrack" or e.type == "glassShatter" then key = "glass"
+    elseif e.kind == "fuelTank" or e.kind == "radiator" or e.kind == "oilPan" or e.kind == "oilRadiator" then
+      key = e.kind
+    end
+    if key then d = d + M.DAMAGE[key] end
+  end
+  return d > 0 and d or M.DAMAGE.other
+end
+
+--- Forget a unit's damage (its car went back to the pool, repaired).
+function M.forgetUnit(gf, id)
+  gf.damage[id] = nil
+end
+
 --- A round of the player's that reached something. hit = weapons.hit payload ({ kind, vehId, shooterId,
--- tag }); call M.counts first. Only hits on a police car count here. ctx = { shooterPos }.
+-- tag, effects }); call M.counts first. Only hits on a police car count here.
+-- ctx = { shooterPos, toughness (default 1), dropOut (default true) }.
 function M.hit(gf, t, hit, units, ctx)
   if type(hit) ~= "table" or hit.kind ~= "vehicle" or hit.vehId == nil then
     return nil
@@ -179,14 +215,26 @@ function M.hit(gf, t, hit, units, ctx)
       source = unit.callsign, saw = unit.seesShooter == true }
   end
   if unit.seesShooter then out.sawBy[1] = unit.id else out.heardBy[1] = unit.id end
-  call(gf, out, t, unit.callsign, "takingFire", 4, M.UNIT_RADIO_REPEAT_S)
+  local before = gf.damage[unit.id] or 0
+  out.damage = M.roundDamage(hit.effects)
+  out.unitDamage = before + out.damage
+  gf.damage[unit.id] = out.unitDamage
+  local limit = M.DISABLE_AT * ((ctx and ctx.toughness) or 1)
+  if (ctx == nil or ctx.dropOut ~= false) and before < limit and out.unitDamage >= limit then
+    out.disabled = true
+    gf.disabled = gf.disabled + 1
+    out.radio[#out.radio + 1] = { speaker = unit.callsign, key = "unitDown", priority = 4 }
+  else
+    call(gf, out, t, unit.callsign, "takingFire", 4, M.UNIT_RADIO_REPEAT_S)
+  end
   dispatchCall(gf, out, t)
   return out
 end
 
 --- Counters for the status page.
 function M.status(gf)
-  return { shots = gf.shots, perceived = gf.perceived, unitHits = gf.unitHits, lastShotT = gf.lastShotT }
+  return { shots = gf.shots, perceived = gf.perceived, unitHits = gf.unitHits, lastShotT = gf.lastShotT,
+    disabled = gf.disabled }
 end
 
 return M

@@ -113,3 +113,55 @@ describe("chase gunfire", function()
     expect(G.status(gf).unitHits).toBe(0)
   end)
 end)
+
+describe("chase gunfire: shot-up units", function()
+  local ENGINE = { { type = "engineDamage", device = "mainEngine" } }
+  local function hitUnit(gf, t, effects, ctx)
+    return G.hit(gf, t, { kind = "vehicle", vehId = 1, shooterId = PLAYER, effects = effects }, { unit(1, 30) },
+      ctx or {})
+  end
+
+  it("scores a round by what it broke", function()
+    expect(G.roundDamage(ENGINE)).toBe(40)
+    expect(G.roundDamage({ { type = "puncture" } })).toBe(30)
+    expect(G.roundDamage({ { type = "deformBeam", kind = "radiator" } })).toBe(30)
+    expect(G.roundDamage({ { type = "breakBeam", kind = "fuelTank" } })).toBe(30)
+    expect(G.roundDamage({ { type = "glassShatter", kind = "glass" } })).toBe(4)
+    expect(G.roundDamage({ { type = "dent" } })).toBe(3)
+    expect(G.roundDamage(nil)).toBe(3)
+    expect(G.roundDamage({ { type = "glassCrack" }, { type = "engineDamage" } })).toBe(44) -- through glass
+  end)
+
+  it("puts a unit out after about four rounds in the engine bay, once", function()
+    local gf = G.new()
+    for i = 1, 3 do
+      local r = hitUnit(gf, i * 20, ENGINE)
+      expect(r.disabled).toBeNil()
+      expect(r.unitDamage).toBe(40 * i)
+    end
+    local r = hitUnit(gf, 80, ENGINE)
+    expect(r.disabled).toBe(true)
+    expect(r.radio[1].key).toBe("unitDown")
+    expect(hitUnit(gf, 100, ENGINE).disabled).toBeNil() -- already out
+    expect(G.status(gf).disabled).toBe(1)
+  end)
+
+  it("never drops a unit for flat tyres alone, and takes many body hits", function()
+    local gf = G.new()
+    for i = 1, 4 do expect(hitUnit(gf, i, { { type = "puncture" } }).disabled).toBeNil() end
+    local body = G.new()
+    local hits = 0
+    repeat hits = hits + 1 until hitUnit(body, hits, { { type = "dent" } }).disabled
+    expect(hits).toBe(50)
+  end)
+
+  it("follows the toughness setting and the drop-out switch, and forgets a repaired car", function()
+    local gf = G.new()
+    for i = 1, 7 do expect(hitUnit(gf, i, ENGINE, { toughness = 2 }).disabled).toBeNil() end
+    expect(hitUnit(gf, 8, ENGINE, { toughness = 2 }).disabled).toBe(true)
+    local off = G.new()
+    for i = 1, 10 do expect(hitUnit(off, i, ENGINE, { dropOut = false }).disabled).toBeNil() end
+    G.forgetUnit(off, 1)
+    expect(hitUnit(off, 11, ENGINE).unitDamage).toBe(40)
+  end)
+end)

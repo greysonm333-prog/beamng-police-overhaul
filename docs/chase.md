@@ -104,12 +104,23 @@ the supervisor never terminates that pursuit, backup comes at once with one car 
 searching unit responds; a unit in pursuit or lost just gets the better picture. Unheard shots change nothing
 (witnesses calling it in come next). Setting `chase.gunfireReactions`.
 
+**Shot-up units drop out** (Greyson: "don't make it too easy to kill cops"). Each of the player's rounds in a
+police car adds damage points by what it broke: engine 40, radiator 30, fuel tank 30, tyre 30, oil pan 25,
+glass 4, anything else 3. At 150 x `chase.unitToughness` the unit radios "I'm hit, my vehicle is disabled",
+stops with its lights on (no siren) and stays there while the player can see it; once out of view and 80 m
+away (or after 180 s) the car is reset and parked back in the pool. That is about four rounds in the engine
+bay; tyres alone never do it, bodywork only after ~50 rounds. The chase goes on: a shot-out primary is
+replaced near the last known position under a new callsign, a backup slot is refilled. The physical damage
+of the rounds comes on top and can stop a car earlier (then the usual "stuck" replacement applies). Any pool
+car our rounds hit is reset before it is parked, so it comes back undamaged. Settings
+`chase.shotUnitsDropOut`, `chase.unitToughness`.
+
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
-`chase.radioToasts`, `chase.gunfireReactions`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
@@ -120,6 +131,8 @@ searching unit responds; a unit in pursuit or lost just gets the better picture.
   follow at aggression 0.9 takes good lines; our PIT and box modes against a real car (contact physics, tuning of
   `pitPush`, `boxSqueezeSpeed`); `core_environment.getLightState`; `electrics.setLightsState`; node radius as half
   road width (off-road detection).
+- Shot-up units: `pog_adapter.resetVehicle` right before the pool parks the car (same order as the
+  self-test); whether the damage points match how fast a car really dies from our rounds.
 - `ui_message` toasts for radio calls. No night, weather or lights-off detection yet; traffic does not block
   line of sight (static rays only). The chase clock is the scheduler's real time, so a paused game keeps
   counting search time.

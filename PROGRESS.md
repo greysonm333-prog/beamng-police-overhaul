@@ -75,6 +75,9 @@
   shooter pursue, units that hear it (by weapon, less with siren) drive hot to a rough position and search, a
   round in a police car is shooting at police; violent offenses (level 3+/5), no call-off, +1 backup at once,
   radio calls. Setting `chase.gunfireReactions`. See `docs/chase.md` "Gunfire".
+- **Shot-up cop cars drop out (2026-12-08, unit-tested only, 960 tests):** damage points per round by what it
+  broke; at 150 (about four rounds in the engine bay, never tyres alone) the unit pulls over and is replaced;
+  hit pool cars are reset before parking. Settings `chase.shotUnitsDropOut`, `chase.unitToughness`.
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.

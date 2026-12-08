@@ -713,3 +713,59 @@ describe("gunfire", function()
     expect(#chase.pogStatus().backupUnits).toBe(3)
   end)
 end)
+
+describe("shot-up units", function()
+  local ENGINE = { { type = "engineDamage", device = "mainEngine" } }
+  local function shootUnit(id, rounds)
+    for _ = 1, rounds do
+      core.events.emit("weapons.hit", { kind = "vehicle", vehId = id, shooterId = player, effects = ENGINE })
+    end
+  end
+
+  it("pulls a shot-out unit over, replaces it, and repairs the car before it goes back", function()
+    start({ poolSize = 3 })
+    step(3)
+    local cop = stage(200, 0)
+    engine.walls = { { 200, -20, 200, 20 } }
+    cop.vel = { x = 5, y = 0, z = 0 }
+    step(2)
+    local first, callsign = unitId(), chase.pogStatus().callsign
+    shootUnit(first, 3)
+    step(0.2)
+    expect(unitId()).toBe(first) -- three rounds: still in it
+    engine.camera.fov = 360 -- the player can see the wreck: it stays pulled over
+    shootUnit(first, 1)
+    step(0.2)
+    local s = chase.pogStatus()
+    expect(s.wrecks).toBe(1)
+    expect(s.gunfire.disabled).toBe(1)
+    expect(s.callsign ~= callsign).toBe(true) -- the replacement has its own callsign
+    expect(lastCommand(first)).toContain('mode="stop"')
+    expect(anyLua(first, "pog_driver.setLights(1)")).toBe(true)
+    step(4)
+    expect(unitId() ~= nil and unitId() ~= first).toBe(true) -- a replacement is on the map
+    expect(chase.pogStatus().state ~= "patrol").toBe(true) -- the chase goes on
+    step(10) -- four calls back to back take about 14 s of air time
+    expect(messages("I'm hit, my vehicle is disabled")).toBe(1)
+    expect(messages("Sending another unit")).toBe(1)
+    expect(chase.pogStatus().wrecks).toBe(1)
+    engine.camera.fov = 65 -- out of view and 200 m away: back to the pool, repaired first
+    step(0.3)
+    expect(chase.pogStatus().wrecks).toBe(0)
+    expect(engine.vehicle(first).resets >= 1).toBe(true)
+  end)
+
+  it("keeps a shot-up unit in the chase when dropping out is switched off", function()
+    start({ config = { ["chase.shotUnitsDropOut"] = false } })
+    step(3)
+    local cop = stage(200, 0)
+    engine.walls = { { 200, -20, 200, 20 } }
+    cop.vel = { x = 5, y = 0, z = 0 }
+    step(2)
+    local first = unitId()
+    shootUnit(first, 10)
+    step(1)
+    expect(unitId()).toBe(first)
+    expect(chase.pogStatus().wrecks).toBe(0)
+  end)
+end)
