@@ -108,3 +108,10 @@
   Centre aim with a dynamic reticle (recoil moves the reticle), own-car line-of-fire colours, window fade
   buttons, ammo/reloads, muzzle flash, quiet brass. Not built: camera kick, ear ringing (both off per Greyson),
   police heat jump (chase can use `weapons.shot` with the player's `shooterId`). Run sheet: "Gun from your car".
+- Bullet run 4 (2026-12-08, in game, PR 16 build): doors fixed, side glass breaks, per-mesh `setMeshAlpha` and
+  `cameraMouseRayCast` work in game. Reworked (unit-tested only, 803 tests): vanilla-looking glass (windshield
+  spiderweb material on the first hit, `breakBreakGroup` shards on the second), line-of-fire rules in both views
+  (windshield = grey, no shot), gun out/away key with left-click fire, one fire path with ammo and rpm limit, car-owned
+  window state, third-person cursor aim from lean positions out of the driver window, path tracers fading in with
+  distance (off by default), snappier reticle, synthesized gun sounds (inside/outside, `tools/make_gun_sounds.py`),
+  car hole decals off by default. Open: Battlehawk rear quarter windows. Run sheet: "Gun from your car (run 5)".

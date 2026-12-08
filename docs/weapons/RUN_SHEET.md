@@ -41,23 +41,34 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
 | 14 | Report | The report now saves itself every 30 s. Fire tab: **Save report** anyway. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
 
-## Gun from your car
+## Gun from your car (run 5: reworked after run 4)
 
-Add the **POG Gun** app and bind "POG gun: aim", "fire", "reload", "driver window", "passenger window" in
-Options > Controls > Gameplay (suggested: right mouse = aim, left mouse = fire, any free key = reload, two free
-keys for the windows). Park next to the target car, driver camera (first person).
+Add the **POG Gun** app. In **Options > Controls > Gameplay** bind the entries starting with "POG gun:":
+**gun out / put away** (a free key, e.g. `G`), **fire** = **left mouse**, **reload** (e.g. `R` if free, or any
+key), **driver window** and **passenger window** (two free keys). Unbind the old "POG: fire" keys if you bound them
+in run 4 (they still work and now count ammo, but one fire key is enough). Left click only shoots while the gun is
+out, so it does not get in the way of clicking things otherwise.
+
+Use two cars: yours (try the Battlehawk and one other) and the target car parked 10-15 m to your side.
 
 | # | What | How | Look for |
 |---|---|---|---|
-| G1 | Reticle | Aim on. Look ahead through the windshield, then at the A-pillar, then out of the closed side window | A small ring in the centre: amber through glass, grey on the pillar/dash, green out of an open window or when you lean out |
-| G2 | Lean out | Look far left (past the mirror) | The camera moves towards the window (vanilla) and the reticle turns green once the door frame is out of the way |
-| G3 | Driver window | Press the driver window key, then again | The glass fades out in about 0.3 s and back in; the app shows it; shots go through without breaking it while open |
-| G4 | Passenger window | Same with the passenger key | The front passenger window fades |
-| G5 | Shoot | Pistol, shoot the target car's tyre through the open window | The round hits where the reticle was; muzzle flash, quiet brass a moment later |
-| G6 | Recoil | Rifle, hold fire for 2 s at a wall | The reticle climbs and wanders while the camera stays still; pull it back down with the mouse |
-| G7 | Ammo | Keep firing until empty | Click when empty, short reload sound, ammo count refills in the app |
-| G8 | Own glass | Window closed, shoot through it | Your own window crazes or breaks and the round still goes out |
-| G9 | Third person | Switch to the chase camera and fire | Shots leave from your roof line towards the reticle |
+| G1 | Gun out | Driver camera (first person). Press the gun out key, then left click once, then put it away and click again | Reticle appears; one shot; with the gun away a click does nothing |
+| G2 | Windshield | Gun out, look straight ahead through the windshield | Reticle **grey**, left click does nothing (no shot) |
+| G3 | Side glass | Look out of the closed driver window | Reticle **yellow**: a shot breaks your window and the round goes out |
+| G4 | Clear | Lean out (look far left past the mirror) or roll the window down | Reticle **green** |
+| G5 | Reticle feel | Turn the view quickly left and right | The reticle keeps up closely (less drag than run 4) |
+| G6 | Fire rate | Pistol: hold the fire key, then tap as fast as you can. Marksman rifle: same | Holding fires once; tapping never goes faster than the gun can cycle |
+| G7 | Ammo | Fire the pistol until empty, then press reload once mid-magazine | Ammo count goes down in the app; empty = click + reload sound and it refills; the reload key works |
+| G8 | Windows | Press the driver window key, then again; then the passenger key twice; also try the app buttons | Glass fades out and back each time, no double toggles; the button turns green "Driver down" while open |
+| G9 | Own glass breaking | Window closed, shoot through it (yellow) | 1st round: your window shows the cracked spiderweb (like a windshield hit). Shoot it again: it breaks the vanilla way with shards left in the frame |
+| G10 | Target glass | Shoot the target car's side window twice, then a rear quarter window on a Battlehawk | Same spiderweb then shards. Tell me if the Battlehawk quarter window still does nothing |
+| G11 | Third person aim | Chase camera. Gun out. Hold right mouse to swing the camera towards the target car, release, move the cursor onto it, left click | The round hits where the cursor ring is. No muzzle flash. Turn on Debug view in POG Weapons to see where shots leave (about a foot out of the driver window) |
+| G12 | Third person colours | Third person, aim at a target on the passenger side, across your own car | Ring **yellow**: firing breaks your passenger window and hits the target |
+| G12b | Third person blocked | Aim at a spot low on the far side that only your own roof or bonnet would hide | Ring **grey**, no shot |
+| G13 | Third person grace | Keep aiming around the car in third person, near the colour edges, while driving slowly | The colour should not flicker between grey and green; a grey ring that you think should shoot: tell me where you aimed |
+| G14 | Sounds | Fire each weapon once from the driver camera, then once in third person, then from 30 m away (free camera) | New gunshots: inside the car muffled and boomy, outside sharper with an echo tail. If you hear the old backfire crack or nothing, say so (setting below) |
+| G15 | Tracers | Debug view off. Rifle, hold fire for 2 s at a far wall | No orange fragments. Every 4th round shows a faint streak that only appears some way from you |
 
 ## Tuning to try if you like
 
@@ -69,8 +80,10 @@ All in the **Tune** tab, saved automatically:
 - `weapons.sideGlassJ` / `weapons.windshieldJ`: how much round energy the glass takes before it gives way
   (lower = breaks sooner; 500 makes a pistol shatter side glass at once).
 - `weapons.penetrationScale`: above 1 makes panels thicker (fewer rounds get through).
-- `weapons.tracers`: tracer streaks for every round (on by default); off shows only real tracer rounds.
-- `weapons.shotVolume`: gunshot volume (the sound is a placeholder until we add a real gunshot).
+- `weapons.tracers`: tracer streaks for every round (off by default: only every 4th round of the rifles glows).
+- `weapons.shotVolume`: gunshot volume. `weapons.gunSoundFiles` off goes back to the old placeholder crack.
+- `gun.aimLag`: reticle drag (1 = default; lower = snappier, down to 0.25).
+- `weapons.carHoleDecals`: off by default (decals do not show on cars yet and cost frame time).
 - `weapons.fxVolume`: impact, ricochet and near-miss volume; `weapons.recoilBloom` off keeps every shot accurate.
 
 ## If something goes wrong
