@@ -28,6 +28,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_weapons_main" }
 
 M.UI_EVENT = "PogGun"
+M.CARS_FILE = "settings/pog/gun/cars.json" -- gun per car (model and config file)
 M.AIM_EVENT = "PogGunAim"
 
 M.SETTINGS = {
@@ -45,6 +46,8 @@ M.SETTINGS = {
     description = "Short muzzle flash just outside the window (first person only)." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
+  ["gun.perCar"] = { type = "boolean", default = true,
+    description = "Each car keeps its own gun: switching to a car brings back the gun you last picked in it." },
   ["gun.windowFadeS"] = { type = "number", default = 0.3, min = 0, max = 3,
     description = "Seconds a window takes to go down or up (it fades; 0 = instant)." },
 }
@@ -67,6 +70,7 @@ local state = {
   windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }, fades = {},
   hits = 0, stats = nil, rngState = 1,
   steady = S.new(), steadyFor = nil, steadyAt = nil, -- the car's speed and jolts (pog_lib/gun_steadiness)
+  cars = nil, carFor = nil, carKey = nil,           -- gun per car: { [key] = weaponId }, the car it was read for
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
@@ -370,8 +374,66 @@ end
 
 function M.toggleOut() return M.setOut(not state.out) end
 
---- Switch to the next (step 1) or previous (step -1) weapon of the player pool. Stops a held trigger and a
--- reload in progress; each weapon keeps its own magazine. Returns the new weapon id.
+local function inPool(id)
+  for _, p in ipairs(D.POOLS.player) do
+    if p == id then return true end
+  end
+  return false
+end
+
+-- The key a car's gun is kept under: model and config file (vehicle ids change between sessions).
+local function carKey(vehId)
+  local setup = vehId and adapter().vehicleSetup(vehId)
+  if not setup or type(setup.model) ~= "string" then return nil end
+  return setup.model .. "|" .. tostring(setup.configFile or "")
+end
+
+local function loadCars()
+  if state.cars == nil then
+    local data = adapter().readJson(M.CARS_FILE)
+    state.cars = (type(data) == "table" and type(data.cars) == "table") and data.cars or {}
+  end
+  return state.cars
+end
+
+local function saveCar(id)
+  if not cfg("gun.perCar") then return end
+  local vehId = playerId()
+  if vehId ~= state.carFor then -- picked before the HUD task saw this car
+    state.carFor, state.carKey = vehId, carKey(vehId)
+  end
+  if not state.carKey then return end
+  loadCars()[state.carKey] = id
+  local ok, err = adapter().writeJson(M.CARS_FILE, { version = 1, cars = state.cars })
+  if not ok then state.ctx.log.warn(OWNER, "could not save %s: %s", M.CARS_FILE, tostring(err)) end
+end
+
+-- Switching takes effect at once: no part change, so the car is not respawned. Stops a held trigger and a
+-- reload in progress; each weapon keeps its own magazine.
+local function switchTo(id, quiet)
+  M.triggerUp()
+  if state.reloading and state.reloading.task then state.ctx.scheduler.cancel(state.reloading.task) end
+  state.reloading = nil
+  state.ctx.config.set("gun.weapon", id)
+  state.stats.switches = state.stats.switches + 1
+  if not quiet then
+    adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME * 0.6, 1.3)
+    adapter().uiMessage(D.weapon(id).label, 1.5, "pogGun")
+  end
+end
+
+--- Pick a weapon of the player pool by id (the HUD dropdown). The car remembers it (gun.perCar).
+-- Returns the weapon id, or nil and an error.
+function M.selectWeapon(id)
+  if not state.ctx then return nil, "gun not running" end
+  if not inPool(id) then return nil, "not a player weapon: " .. tostring(id) end
+  if id ~= currentWeapon().id then switchTo(id) end
+  saveCar(id)
+  M.pushUi()
+  return id
+end
+
+--- Switch to the next (step 1) or previous (step -1) weapon of the player pool. Returns the new weapon id.
 function M.nextWeapon(step)
   if not state.ctx then return nil end
   local pool = D.POOLS.player
@@ -380,16 +442,29 @@ function M.nextWeapon(step)
   for i, id in ipairs(pool) do
     if id == cur then at = i end
   end
-  local id = pool[(at - 1 + (step or 1)) % #pool + 1]
-  M.triggerUp()
-  if state.reloading and state.reloading.task then state.ctx.scheduler.cancel(state.reloading.task) end
-  state.reloading = nil
-  state.ctx.config.set("gun.weapon", id)
-  state.stats.switches = state.stats.switches + 1
-  adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME * 0.6, 1.3)
-  adapter().uiMessage(D.weapon(id).label, 1.5, "pogGun")
-  M.pushUi()
-  return id
+  return M.selectWeapon(pool[(at - 1 + (step or 1)) % #pool + 1])
+end
+
+--- The player got into another car: bring back the gun that car had (once per car change).
+function M.checkCar()
+  if not state.ctx then return end
+  local id = playerId()
+  if id == state.carFor then return end
+  state.carFor = id
+  state.carKey = carKey(id)
+  if not cfg("gun.perCar") or not state.carKey then return end
+  local remembered = loadCars()[state.carKey]
+  if inPool(remembered) and remembered ~= currentWeapon().id then
+    switchTo(remembered, true)
+    adapter().uiMessage(D.weapon(remembered).label .. " (this car's gun)", 2, "pogGun")
+  end
+end
+
+-- The police's view of the player for the HUD, when the chase runs: { level 0..5, armed, state }.
+local function wanted()
+  local chase = rawget(_G, "pog_chase_main")
+  local w = chase and chase.wanted and chase.wanted() or nil
+  return w
 end
 -- older names (keys bound in the first gun build)
 M.setAim, M.toggleAim = M.setOut, M.toggleOut
@@ -523,7 +598,8 @@ function M.uiState()
     magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     lineOfFire = aim.status or "clear", range = aim.dist, driverOpen = open.driver ~= nil,
-    passengerOpen = open.passenger ~= nil, stats = state.stats,
+    passengerOpen = open.passenger ~= nil, stats = state.stats, weapons = state.weaponList,
+    perCar = cfg("gun.perCar"), wanted = wanted(),
   }
 end
 
@@ -539,6 +615,7 @@ function M.uiAction(action, arg)
   elseif action == "window" then M.window(arg)
   elseif action == "nextWeapon" then M.nextWeapon(1)
   elseif action == "prevWeapon" then M.nextWeapon(-1)
+  elseif action == "selectWeapon" then M.selectWeapon(arg)
   else return false end
   M.pushUi()
   return true
@@ -555,7 +632,15 @@ function M.pogStart(ctx)
   state.steadyFor, state.steadyAt = nil, nil
   state.hitToken = ctx.events.on("weapons.hit", onHit, OWNER)
   state.rngState = (ctx.seed or 1) % 2147483648
-  state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, M.pushUi, { owner = OWNER })
+  state.cars, state.carFor, state.carKey = nil, nil, nil
+  state.weaponList = {}
+  for _, id in ipairs(D.POOLS.player) do
+    state.weaponList[#state.weaponList + 1] = { id = id, label = D.weapon(id).label }
+  end
+  state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
+    M.checkCar()
+    M.pushUi()
+  end, { owner = OWNER })
 end
 
 function M.pogLevelReady() end

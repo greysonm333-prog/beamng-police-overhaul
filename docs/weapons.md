@@ -283,6 +283,23 @@ has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (
   keeps its magazine, switching stops a burst or reload. The weapons test bench still lists every weapon.
 - Fixed on the way: the gun first asked the car for the driver's eye only after 1 s (start value of the retry timer).
 
+## Gun picker, one gun per car, wanted level in the POG Gun app (2026-12-08, unit-tested only)
+
+Greyson: "One gun per car but you can switch guns without resetting ur car (maybe don't put it in parts menu
+then ...). Maybe a mini drop down in the hud app showing wanted level, ammo, gun drop downs?" So the gun stays
+out of the parts menu (a part change respawns the car and drops its speed).
+
+- **Dropdown** in the POG Gun app lists the player pool (`uiState().weapons` = `{ id, label }`); picking calls
+  `uiAction("selectWeapon", id)` -> `pog_weapons_gun.selectWeapon(id)`. The arrows and keys still cycle. A
+  switch only changes the setting `gun.weapon`: nothing is sent to the car, so speed and damage are untouched.
+- **One gun per car** (setting `gun.perCar`, default on): the pick is saved under the car's model and config
+  file in `settings/pog/gun/cars.json` (`{ version = 1, cars = { ["model|configFile"] = weaponId } }`). When the
+  player gets into another car, the HUD task (8 per second) brings back that car's gun with a short toast; a car
+  with nothing saved keeps the current gun. Off = one gun for every car.
+- **Wanted row** (only while the chase runs): stars 0-5 from the heat level (`pog_chase_main.wanted()`), a red
+  ARMED tag once the police know you shoot (`heat.violent`), and what the primary unit is doing (in pursuit,
+  lost sight of you, searching, ...). Ammo / reload stays on the same app as before.
+
 ## Shooting from a moving car (2026-12-08, unit-tested only)
 
 - `pog_lib/gun_steadiness` turns the shooter car's motion into one spread factor (1 = parked, capped at 4.5):

@@ -1,4 +1,4 @@
-# Run sheet: weapons and polish picks (P1-P12)
+# Run sheet: weapons and polish picks (P1-P13)
 
 Build: branch `claude/project-thread-df3phd` (main + PR 19 pursuit AI + these picks). Everything here is
 **unit-tested only**; this sheet is the first in-game run. West Coast USA, daytime, traffic on (the default
@@ -24,6 +24,13 @@ second. Setting `gun.movingAccuracy` (0 = off, up to 3).
 dark holes with a light ring (glass: a wider pale halo) that stay on the panel as you walk around it and
 move with the car when it is pushed. Tell me if they are hidden inside the body (raise
 `weapons.carHoleOffset`, 0.02 now) or float off it (lower it), and which car you used.
+
+**P13 Gun picker and one gun per car.** In the POG Gun app (it is a little taller now; drag it bigger if
+the buttons are cut off) open the gun dropdown while driving at ~50 mph and pick another gun. Expect: the gun
+changes at once, the car keeps its speed (no reset). Pick the AK in car A, switch to car B (another model or
+config) and pick the SMG, go back to car A: a toast says "AK-47 (7.62x39) (this car's gun)". During a chase the top row
+shows the stars, ARMED after you shoot, and what the police are doing. Setting `gun.perCar` off = one gun
+for all cars.
 
 ## Cops and gunfire (needs `chase.enabled`, a patrol unit on the map)
 

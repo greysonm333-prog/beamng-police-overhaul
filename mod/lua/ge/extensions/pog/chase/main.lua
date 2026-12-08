@@ -1430,6 +1430,13 @@ end
 
 -- Console helpers ------------------------------------------------------------------------------
 
+--- What the HUD shows of the police's view of the player: { level 0..5, armed, state, seen }, or nil.
+function M.wanted()
+  if not state.ctx or not state.heat or not cfg("chase.enabled") then return nil end
+  return { level = H().level(state.heat), armed = state.heat.violent == true,
+    state = state.brain and state.brain.state or "patrol", seen = state.seen == true }
+end
+
 --- Put the unit on a road near the player now (replaces the current one).
 function M.spawn()
   if not state.ctx then return false, "chase not started" end

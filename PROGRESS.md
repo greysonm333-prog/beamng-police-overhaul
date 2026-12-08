@@ -88,11 +88,15 @@
 - **Bullet holes on cars (2026-12-08, unit-tested only, 988 tests):** drawn as small shapes (dark hole, chipped
   ring / glass crack halo) with `utils/debugDraw.drawTriSolid`, node-anchored; settings `weapons.carHoleShapes`,
   `weapons.carHoleOffset`. Research notes in `docs/weapons.md`.
+- **Gun picker, one gun per car, wanted row (2026-12-08, unit-tested only, 994 tests):** POG Gun app dropdown
+  (`pog_weapons_gun.selectWeapon`, no car reset), per-car gun memory `settings/pog/gun/cars.json` (setting
+  `gun.perCar`), wanted stars / ARMED / police state from `pog_chase_main.wanted()`. Run sheet step P13.
+
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
-  shot-up units, police return fire, bystanders/911); tune from the log. Later: felony-stop distance (units
+  shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
   keep back from an armed suspect), player injury (idea 4, not picked yet).
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and
   off-road driving (speeding exists).

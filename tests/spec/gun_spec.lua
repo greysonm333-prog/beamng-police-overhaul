@@ -255,6 +255,81 @@ describe("player gun: weapon pool", function()
   end)
 end)
 
+describe("player gun: HUD picker and one gun per car", function()
+  it("picks a weapon by id from the HUD list without touching the car", function()
+    local list = gun.uiState().weapons
+    expect(#list).toBe(#D.POOLS.player)
+    expect(list[1].id).toBe("glock")
+    expect(list[1].label).toBe(D.weapon("glock").label)
+    local spawns = engine.spawnCalls
+    gun.uiAction("selectWeapon", "ak")
+    expect(gun.uiState().weaponId).toBe("ak")
+    expect(engine.spawnCalls).toBe(spawns)
+    expect(#(engine.lua[car] or {})).toBe(0) -- no part change or respawn queued to the car
+  end)
+
+  it("refuses ids outside the player pool", function()
+    local id, err = gun.selectWeapon("rifle")
+    expect(id).toBe(nil)
+    expect(err).toContain("not a player weapon")
+    expect(gun.uiState().weaponId).toBe("glock")
+  end)
+
+  it("remembers the gun per car and brings it back when the player gets in again", function()
+    gun.selectWeapon("smg")
+    local saved = engine.files[gun.CARS_FILE]
+    expect(saved.version).toBe(1)
+    local key
+    for k, v in pairs(saved.cars) do key = k; expect(v).toBe("smg") end
+    expect(key).toContain("car|")
+
+    local other = engine.addVehicle({ model = "pickup", pos = { x = 20, y = 0, z = 0 } })
+    engine.playerId = other
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("smg") -- nothing remembered for this car: keep the current gun
+    gun.selectWeapon("ar15")
+
+    engine.playerId = car
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("smg")
+    expect(engine.messages[#engine.messages]).toContain("this car's gun")
+    engine.playerId = other
+    frames(30) -- the HUD task checks the car by itself
+    expect(gun.uiState().weaponId).toBe("ar15")
+  end)
+
+  it("reads the remembered guns from the file in a new session", function()
+    gun.pogStop()
+    local setup = require("modfile")("lua/ge/extensions/pog/adapter.lua").vehicleSetup(car)
+    local key = setup.model .. "|" .. tostring(setup.configFile or "")
+    engine.files[gun.CARS_FILE] = { version = 1, cars = { [key] = "draco" } }
+    gun.pogStart(ctx)
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("draco")
+  end)
+
+  it("keeps one gun for every car when gun.perCar is off", function()
+    core.config.set("gun.perCar", false)
+    gun.selectWeapon("revolver")
+    expect(engine.files[gun.CARS_FILE]).toBe(nil)
+    local other = engine.addVehicle({ model = "pickup", pos = { x = 20, y = 0, z = 0 } })
+    engine.playerId = other
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("revolver")
+    expect(gun.uiState().perCar).toBe(false)
+  end)
+
+  it("shows the wanted level from the chase when it runs, nothing otherwise", function()
+    expect(gun.uiState().wanted).toBe(nil)
+    _G.pog_chase_main = { wanted = function() return { level = 3, armed = true, state = "pursuit", seen = true } end }
+    local w = gun.uiState().wanted
+    _G.pog_chase_main = nil
+    expect(w.level).toBe(3)
+    expect(w.armed).toBe(true)
+    expect(w.state).toBe("pursuit")
+  end)
+end)
+
 describe("player gun: aim (first person)", function()
   it("aims where the camera looks: the round leaves just outside the driver window and lands on the crosshair",
     function()
