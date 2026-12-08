@@ -104,8 +104,25 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 `weapons.weapon`, `applyDamage`, `dentScale` (1), `penetrationScale` (1, higher = thicker panels), `tireLeak`
 (slow/instant), `tireLeakScale`, `windshieldHits` (6), `maxBullets` (64), `maxRange` (1500 m), `holes`,
 `maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
-`shotSound`, `shotVolume`, `debug`,
-`debugTrails`, `vehicleMargin` (0.25 m).
+`shotSound`, `shotVolume`, `impactSounds`, `nearMissSounds`, `fxVolume`, `recoilBloom`, `debug`, `debugTrails`,
+`vehicleMargin` (0.25 m).
+
+## Refinements after the first run (2026-12-08, unit-tested only)
+
+- **Pooled world FX:** a few hidden emitters per kind are created at level load and then only moved and shown
+  (`obj.hidden` / `setPosition`, as vanilla flowgraph does). The first run created one per hit: 3-40 ms spikes.
+- **Impact, ricochet and near-miss sounds:** `Engine.Audio.playOnce('AudioGui', event, {volume, pitch})` (the
+  call vanilla drift sounds make). It is not positional, so the volume falls as 1/distance from the camera
+  (-6 dB per doubling), silent past 150 m. A supersonic round passing within 4 m of the camera cracks once.
+  Rounds the player fires from the camera are excluded. All events are vanilla placeholders.
+- **Recoil bloom:** each shot adds heat per shooter and weapon, decaying in 0.3-0.8 s. The spread is
+  base x (1 + heat x factor), so the first shot is accurate and held automatic fire opens up (table `D.BLOOM`).
+- **Glass and light holes:** when a pane or light breaks, its holes go with it, and the round that broke it adds
+  none.
+- **Calibration:** `tests/spec/weapons_calibration_spec.lua` locks the penetration model to real-world car tests.
+  Every duty round gets through one door. Buckshot gets through at most one door. The .40 stops in the far door,
+  and 9 mm barely exits it. Rifle rounds and slugs pass both doors. Only .50 BMG gets through an engine block.
+  Windshields slow pistol rounds, and wheel rims stop them.
 
 ## Performance design
 
@@ -129,5 +146,5 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 - Interior parts (seats, occupants) have no triangles in most cars; rounds cross the cabin freely.
 - Sounds: the gunshot is a placeholder (vanilla `event:>Vehicle>Afterfire>01_Single_EQ1`, pitched per weapon,
   played at the shooter's car through `sounds.playSoundOnceAtNode`). Vanilla has no gun sounds; a real one needs our
-  own audio. World impacts have no sound yet (no verified GE call to play a one-shot sound at a position); car hits
-  play the vanilla part-impact sound at the hit node.
+  own audio. World impact and near-miss sounds are non-positional with distance-scaled volume (see above);
+  car hits play the vanilla part-impact sound at the hit node (positional).
