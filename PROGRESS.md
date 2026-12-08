@@ -91,6 +91,9 @@
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
+- Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
+  shot-up units, police return fire, bystanders/911); tune from the log. Later: felony-stop distance (units
+  keep back from an armed suspect), player injury (idea 4, not picked yet).
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and
   off-road driving (speeding exists).
 - Later: roaming simulated units, rolling roadblocks and spike strips deployed ahead, radio HUD app, chase
