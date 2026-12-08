@@ -158,6 +158,56 @@ Greyson's video + screenshot (West Coast, pistol/rifle at the patrol car and his
 - Log: "Couldn't find action pog_weapons_fire_mouse" comes from the early binding pass before mod actions load
   (BeamMP's `playernametags` shows the same); to confirm the key works.
 
+## Third in-game run (2026-12-08, PR 15 build) and fixes (unit-tested only)
+
+Greyson on the ETK 800 and the patrol car:
+
+- **Works:** small dents (`smallDents`) look good; world holes, sounds, lights breaking.
+- **Car decal test: nothing on the car.** `DynamicDecalMgr` decals draw on the world but not on vehicle meshes.
+  Car bullet holes need another way (livery bake via `editor_api_dynamicDecals`, or the vehicle's `addDecal`);
+  next research item. The hit model still records every hole, so only the drawing changes.
+- **Doors and roof rails shattered like glass; windows never spiderwebbed.** On the ETK 800 the door structure
+  beams also carry the window's `*glass*_break` deformGroup, so the pane grew to the whole door, and the shatter
+  broke all those beams (door torn apart). Fix: a pane is built only from brittle glass beams (glass breakGroup or
+  a glass-material node); a car without them falls back to its other glass-group beams only while the pane has at
+  most `PANE_MAX_NODES` (16) nodes. Glass never breaks beams any more: the first hit switches the pane to its
+  vanilla damaged material (`beamstate.triggerDeformGroup`, the crazed look plus the vanilla glass sound), and a
+  shatter hides the side window's meshes from GE (`obj:setMeshAlpha(0, mesh)`, meshes from the beams'
+  `deformSwitches`; per-mesh name unverified in game). A car reset shows them again. Glass with its own triangles
+  and a glass-only breakGroup still breaks the vanilla way.
+- **Inner trunk taillights indestructible.** Lights on a trunk or tailgate have no beams of their own (roamer
+  facelift tailgate lights, game jbeam): the tailgate's beams carry `tailgatelight_L_break`, and the lens switches
+  to its damaged material when they deform. Those deformGroups are now light components (a sphere around the
+  beams' nodes); a hit triggers the deformGroup once.
+- The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
+
+## Player gun from the car (R&D, unit-tested only)
+
+`pog_weapons_gun` + HUD app **POG Gun** + keys "POG gun: ..." (Greyson's direction, 2026-12-08): no gun model, no
+animations, immersive.
+
+- **Where the shot comes from.** First person: the camera. The vanilla driver camera already moves the head up to
+  0.6 m towards the side window when you look past ~70 degrees (`core/cameraModes/occupant.lua`), so leaning out
+  clears the pillar for real. Third person: from the car's roof line towards the point under the reticle.
+- **Aim: centre of the view, not the mouse cursor.** The mouse already turns the camera in the driver view, a free
+  cursor would fight it, and centre aim works the same on a controller. The reticle is dynamic
+  (`pog_lib/aim`, a damped spring): it trails fast camera turns, sways with the car's acceleration, and recoil
+  pushes it up and sideways while the camera stays still; it drifts back and you pull it onto the target, like
+  Star Citizen's first-person reticle. Rounds go where the reticle is, not the screen centre.
+- **Reticle colour** (first person, `gun.reticleColours`): the player's car traces the aim ray against its own
+  triangles 15 times a second (`pog_ballistics.probe`): grey = your car blocks it, amber = only your own glass
+  (the round will break it), green = clear. Third person is always the plain colour.
+- **Windows.** Driver / passenger keys and HUD buttons. There is no real roll-down without per-car jbeam edits, so
+  the pane's glass meshes fade out in `gun.windowFadeS` (0.3 s) with `obj:setMeshAlpha` and the car is told the
+  pane is open, so rounds pass. The driver side is the side the camera sits on in first person.
+- **Ammo and reloads** per weapon (`HANDLING` in `ballistics_data`: magazine, short reload time); reload is heard
+  (mag out / mag in), an empty trigger clicks and reloads. `gun.ammo` off = endless.
+- **Feel:** short muzzle flash just outside the window, quiet brass on seats/carpet 0.35-0.7 s after a shot
+  (placeholder sound, low volume and high pitch, no metal tinkle). Camera kick and ear ringing are not built:
+  Greyson wants both off by default, and there is no verified camera-shake or audio-filter call yet.
+- **Police reaction** comes when the chase integrates it: every shot already emits `weapons.shot` with
+  `shooterId` = the player's car, which the chase can turn into a big heat jump.
+
 ## Performance design
 
 - Nothing runs while nothing is in flight: the step task starts on the first shot and stops when the last round

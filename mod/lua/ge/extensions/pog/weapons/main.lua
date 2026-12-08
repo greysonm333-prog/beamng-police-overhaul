@@ -143,6 +143,7 @@ local state = {
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
   stepTask = nil, drawTask = nil, uiTask = nil, vehicleTask = nil, triggerTask = nil, turrets = {},
   vehicles = {}, holes = nil, trails = {}, hits = {}, carInfo = {}, fx = {}, sparks = {}, fxFailed = false,
+  hiddenMeshes = {}, -- [vehId] = {mesh=true}: side windows a round shattered
   stats = nil, realTime = 0,
 }
 
@@ -238,7 +239,8 @@ local function addTrail(b)
 end
 
 --- Fire one shot (one round, or several pellets for buckshot).
--- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale }
+-- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale,
+--          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin) }
 -- Returns the shot id, or nil and an error.
 function M.fire(spec)
   if not state.ctx then return nil, "weapons not running" end
@@ -274,7 +276,8 @@ function M.fire(spec)
       travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tracer = w.tracer,
       seed = state.seedBase + state.nextId * 7919 + p,
     }
-    if spec.shooterId then b.ignore[spec.shooterId] = math.huge end
+    -- the player's gun fires from inside its own car: that car stays in play (own glass breaks, a door blocks)
+    if spec.shooterId and not spec.hitOwnCar then b.ignore[spec.shooterId] = math.huge end
     state.bullets[#state.bullets + 1] = b
     addTrail(b)
     state.stats.rounds = state.stats.rounds + 1
@@ -600,6 +603,33 @@ local function sendToVehicle(b, box, entryPos, dir, length, speed)
   return true
 end
 
+--- A shattered side window falls out: hide its meshes (the vanilla damaged material stays for cracks).
+-- Done whether or not holes are drawn: it is the glass breaking, not a decal.
+local function hideMeshes(vehId, effects)
+  for _, e in ipairs(effects or {}) do
+    if e.type == "glassShatter" and e.kind == "glass" and type(e.meshes) == "table" then
+      local hidden = state.hiddenMeshes[vehId] or {}
+      state.hiddenMeshes[vehId] = hidden
+      for _, mesh in ipairs(e.meshes) do
+        if not hidden[mesh] then
+          local ok, err = adapter().setMeshAlpha(vehId, 0, mesh)
+          if ok then hidden[mesh] = true else state.stats.lastVehicleError = err end
+        end
+      end
+    end
+  end
+end
+
+--- Show every window this module hid on one car (vehId) or on all cars (nil).
+local function restoreMeshes(vehId)
+  for id, hidden in pairs(state.hiddenMeshes) do
+    if vehId == nil or id == vehId then
+      for mesh in pairs(hidden) do adapter().setMeshAlpha(id, 1, mesh) end
+      state.hiddenMeshes[id] = nil
+    end
+  end
+end
+
 local function removeBullet(b)
   for i, x in ipairs(state.bullets) do
     if x == b then
@@ -645,6 +675,7 @@ function M.onVehicleResult(r)
     return
   end
   local crossings = r.crossings or {}
+  hideMeshes(r.vehId or p.vehId, r.effects)
   if #crossings > 0 then
     s.vehicleHits = s.vehicleHits + 1
     for _, c in ipairs(crossings) do
@@ -688,6 +719,9 @@ end
 --- A car was reset or repaired: its holes go (called by pog_ballistics.onReset).
 function M.onVehicleReset(vehId)
   if state.holes then state.holes:clearCar(vehId) end
+  restoreMeshes(vehId)
+  local gun = rawget(_G, "pog_weapons_gun") -- windows are back up after a reset
+  if gun and gun.onVehicleReset then gun.onVehicleReset(vehId) end
 end
 
 --- Hit model summary from a car (debug panel), see pog_ballistics.describe.
@@ -1197,6 +1231,7 @@ function M.pogLevelEnd()
   for _, h in ipairs(state.fxAll) do adapter().deleteEmitter(h) end
   state.fx, state.fxPool, state.fxAll, state.fxCount = {}, {}, {}, {}
   M.clearHoles()
+  restoreMeshes(nil)
   state.vehicles = {}
 end
 

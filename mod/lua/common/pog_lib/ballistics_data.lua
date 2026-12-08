@@ -58,6 +58,17 @@ M.BLOOM = {
   heavy = { perShot = 0.15, maxFactor = 6, recoverS = 0.40 },
 }
 
+-- Player gun: magazine, reload (Greyson: "kinda short"), reticle recoil (deg up, +- deg sideways).
+M.HANDLING = {
+  pistol = { magazine = 17, reloadS = 1.2, recoil = { pitch = 1.6, yaw = 0.6 } },
+  pistol40 = { magazine = 15, reloadS = 1.2, recoil = { pitch = 2.0, yaw = 0.7 } },
+  rifle = { magazine = 30, reloadS = 1.7, recoil = { pitch = 0.9, yaw = 0.45 } },
+  shotgun = { magazine = 6, reloadS = 2.0, recoil = { pitch = 4.0, yaw = 1.0 } },
+  slug = { magazine = 6, reloadS = 2.0, recoil = { pitch = 4.5, yaw = 1.0 } },
+  marksman = { magazine = 10, reloadS = 1.8, recoil = { pitch = 2.5, yaw = 0.6 } },
+  heavy = { magazine = 10, reloadS = 2.4, recoil = { pitch = 5.0, yaw = 1.2 } },
+}
+
 -- Materials ------------------------------------------------------------------------------------------
 M.MATERIALS = {
   -- vehicle
@@ -108,6 +119,13 @@ M.SOUNDS = {
   lightBreak = "event:>Destruction>Vehicle>Glass>extglassbreaksound2",
   -- Tyre: no bullet-into-rubber sound in vanilla; a low-pitched plastic part impact reads as a dull thud.
   tire = "event:>Destruction>Vehicle>vehicle_part_impact_plastic",
+  -- Player gun placeholders (vanilla has no gun sounds). Interior clicks named in the game's jbeam: magazine
+  -- out/in for reloads; a soft, high-pitched click, very quiet, for brass landing on seats/carpet (Greyson:
+  -- muted, no metal-on-metal tinkle).
+  magOut = "event:>Vehicle>Interior>Indicator>FIPA_Click",
+  magIn = "event:>Vehicle>Interior>Indicator>FIPA_Clack",
+  brass = "event:>Vehicle>Interior>Indicator>FIPA_Click",
+  dryFire = "event:>Vehicle>Interior>Indicator>FIPA_Click",
 }
 
 --- Pitch for the car impact sound of a surface kind (pairs with M.impactSoundFor).
@@ -148,6 +166,8 @@ function M.weapon(id)
   out.label = w.label
   out.pellets = r.pellets or 1
   out.bloom = M.BLOOM[id]
+  local hd = M.HANDLING[id] or M.HANDLING.pistol
+  out.magazine, out.reloadS, out.recoil = hd.magazine, hd.reloadS, hd.recoil
   return out
 end
 

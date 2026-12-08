@@ -99,3 +99,12 @@
   (autosave 30 s). Open: whether decals draw on cars at all (Car decal test button, run sheet step 0a).
   Decisions: tyres keep the realistic slow leak; player shooting/police integration is brainstorm only.
   Next: Greyson's retest of `docs/weapons/RUN_SHEET.md` (step 0a first).
+- Bullet run 3 (2026-12-08, in game, PR 15 build): small dents work; decals do not draw on cars (car holes need
+  another approach: livery bake or vehicle `addDecal`, open). ETK 800 doors/roof rails acted as glass and tore
+  apart, windows never crazed, trunk taillights indestructible. Fixed (unit-tested only): panes from brittle glass
+  beams only (node cap fallback), no beam breaking for glass (crazed material via `triggerDeformGroup`, shatter =
+  meshes hidden with `setMeshAlpha`), deformGroup-only lights are components. See `docs/weapons.md`.
+- Player gun from the car (2026-12-08, unit-tested only): `pog_weapons_gun`, `pog_lib/aim`, POG Gun app, keys.
+  Centre aim with a dynamic reticle (recoil moves the reticle), own-car line-of-fire colours, window fade
+  buttons, ammo/reloads, muzzle flash, quiet brass. Not built: camera kick, ear ringing (both off per Greyson),
+  police heat jump (chase can use `weapons.shot` with the player's `shooterId`). Run sheet: "Gun from your car".

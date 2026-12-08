@@ -1,0 +1,13 @@
+{
+  "name": "POG Gun",
+  "description": "Your gun from the car: ammo, reload, line of fire, aim on/off and driver/passenger window buttons",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogGun",
+  "domElement": "<pog-gun></pog-gun>",
+  "vue": true,
+  "types": ["ui.apps.categories.utility"],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": { "bottom": "140px", "right": "20px", "width": "240px", "height": "150px", "min-width": "180px", "min-height": "110px" }
+}

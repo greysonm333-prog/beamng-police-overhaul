@@ -57,8 +57,28 @@ local function toyCar()
   -- opening; the glass is only brittle beams between those nodes (breakGroup + "<pane>_break" deformGroup)
   local w = quad(-0.85, 8.0, 9.0, 1.05, 1.5)
   for _, pr in ipairs({ { w[1], w[3] }, { w[2], w[4] }, { w[1], w[2] } }) do
-    beam(pr[1], pr[2], { breakGroup = "doorglass_RR", deformGroup = "doorglass_RR_break" })
+    beam(pr[1], pr[2], { breakGroup = "doorglass_RR", deformGroup = "doorglass_RR_break",
+      deformSwitches = { msc1 = { mesh = "toy_doorglass_RR", deformGroup = "doorglass_RR_break" } } })
   end
+  -- ETK 800-style front door (in-game run 3): door structure beams also carry the window's deformGroup
+  -- but no glass breakGroup; only the brittle glass beams may define the pane
+  local skin = quad(-0.85, 14.0, 15.0, 0, 1)
+  local fw = quad(-0.85, 14.0, 15.0, 1.05, 1.5)
+  for _, pr in ipairs({ { fw[1], fw[3] }, { fw[2], fw[4] } }) do
+    beam(pr[1], pr[2], { breakGroup = "doorglass_FL", deformGroup = "doorglass_FL_break" })
+  end
+  for _, pr in ipairs({ { skin[1], fw[1] }, { skin[2], fw[2] }, { skin[1], skin[3] }, { skin[3], fw[4] } }) do
+    beam(pr[1], pr[2], { deformGroup = "doorglass_FL_break" })
+  end
+  -- a small window whose glass beams have no breakGroup at all: the pane falls back to those beams
+  local qw = quad(-0.85, 17.0, 18.0, 1.05, 1.5)
+  beam(qw[1], qw[3], { deformGroup = "quarterglass_R_break" })
+  beam(qw[2], qw[4], { deformGroup = "quarterglass_R_break" })
+  -- tailgate light (roamer facelift, ETK 800 trunk): no beams of its own, the tailgate's beams carry
+  -- its deformGroup and the lens flexbody switches material when they deform
+  local tg = quad(-0.85, 20.0, 20.3, 0.8, 1.0)
+  beam(tg[1], tg[3], { deformGroup = "tailgatelight_L_break" })
+  beam(tg[2], tg[4], { deformGroup = "tailgatelight_L_break" })
   -- vanilla-style windshield: one glass-material centre node, beams to the frame (deformGroup only,
   -- unbreakable), triangles fan around the centre; a roof triangle shares two frame nodes
   local c1, c2 = node(v(11, -0.85, 1.05)), node(v(12, -0.85, 1.05))
@@ -114,8 +134,8 @@ describe("vehicle hits: model", function()
   local model = H.build(src)
 
   it("classifies triangles", function()
-    expect(model.counts.steel).toBe(5) -- door skins + the roof triangle by the windshield
-    expect(model.counts.glass).toBe(4) -- breakGroup window + vanilla-style door window
+    expect(model.counts.steel).toBe(9) -- door skins, the roof triangle by the windshield, ETK door, tailgate
+    expect(model.counts.glass).toBe(8) -- breakGroup window, vanilla door window, ETK door window, quarter
     expect(model.counts.windshield).toBe(6)
     expect(model.counts.plastic).toBe(2)
     expect(model.counts.tire).toBe(2)
@@ -221,9 +241,51 @@ describe("vehicle hits: trace", function()
     expect(r.crossings[1].kind).toBe("glass")
     local sh = effectsOf(r, "glassShatter")[1]
     expect(sh.pane).toBe("doorglass_RR_break")
-    expect(sh.breakGroup).toBe("doorglass_RR")
-    expect(#sh.beams).toBe(3)
+    -- no beams and no breakGroup: breaking them tore ETK 800 doors apart (run 3); GE hides the meshes
+    expect(sh.breakGroup).toBe(nil)
+    expect(sh.beams).toBe(nil)
+    expect(sh.meshes[1]).toBe("toy_doorglass_RR")
     expect(model.glass.doorglass_RR_break.kind).toBe("glass")
+  end)
+
+  it("splinters side glass on the first pistol round instead of shattering it", function()
+    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = {} })
+    local cr = effectsOf(r, "glassCrack")[1]
+    expect(cr.pane).toBe("doorglass_RR_break")
+    expect(#effectsOf(r, "glassShatter")).toBe(0)
+  end)
+
+  it("keeps a door whose structure beams share the window's deform group as steel", function()
+    local door = trace(model, posOf, v(14.5, -2, 0.5), v(0, 1, 0), 1.5)
+    expect(door.crossings[1].kind).toBe("steel")
+    local win = trace(model, posOf, v(14.5, -2, 1.3), v(0, 1, 0), 1.5)
+    expect(win.crossings[1].kind).toBe("glass")
+    expect(model.glass.doorglass_FL_break.brittle).toBe(true)
+  end)
+
+  it("falls back to a small window's own beams when they carry no breakGroup", function()
+    local r = trace(model, posOf, v(17.5, -2, 1.3), v(0, 1, 0), 1.5)
+    expect(r.crossings[1].kind).toBe("glass")
+    expect(model.glass.quarterglass_R_break.brittle).toBe(false)
+  end)
+
+  it("does not trust a fallback pane with more nodes than PANE_MAX_NODES", function()
+    local keep = H.PANE_MAX_NODES
+    H.PANE_MAX_NODES = 3
+    local car, pos = toyCar()
+    local m = H.build(car)
+    H.PANE_MAX_NODES = keep
+    local r = trace(m, pos, v(17.5, -2, 1.3), v(0, 1, 0), 1.5)
+    expect(r.crossings[1].kind).toBe("steel")
+    expect(m.glass.quarterglass_R_break.used).toBe(false)
+  end)
+
+  it("breaks a tailgate light that only has a deform group on the tailgate beams", function()
+    local r = trace(model, posOf, v(20.15, -2, 0.9), v(0, 1, 0), 1.5)
+    expect(r.crossings[1].kind).toBe("light")
+    local e = effectsOf(r, "deformGroup")[1]
+    expect(e.group).toBe("tailgatelight_L_break")
+    expect(e.kind).toBe("light")
   end)
 
   it("cracks a vanilla windshield fully only after about four pistol rounds and keeps it in place", function()
@@ -241,6 +303,25 @@ describe("vehicle hits: trace", function()
       end
     end
     expect(shattered).toBe(4)
+  end)
+
+  it("lets rounds through a rolled-down window", function()
+    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5,
+      { glassDamage = {}, openPanes = { doorglass_RR_break = true } })
+    expect(#r.crossings).toBe(0)
+  end)
+
+  it("probes the line of fire: clear, own glass only, or blocked, without touching the glass", function()
+    local dmg = {}
+    local st, first = H.probe(model, posOf, { origin = v(8.5, -2, 1.3), dir = v(0, 1, 0), length = 1.5 },
+      { glassDamage = dmg })
+    expect(st).toBe("glass")
+    expect(first).toBe("glass")
+    expect(next(dmg)).toBe(nil)
+    expect(H.probe(model, posOf, { origin = v(8.5, -2, 1.3), dir = v(0, 1, 0), length = 1.5 },
+      { openPanes = { doorglass_RR_break = true } })).toBe("clear")
+    expect(H.probe(model, posOf, { origin = v(0, -2, 0.5), dir = v(0, 1, 0), length = 1.5 })).toBe("blocked")
+    expect(H.probe(model, posOf, { origin = v(30, -2, 0.5), dir = v(0, 1, 0), length = 1.5 })).toBe("clear")
   end)
 
   it("keeps the roof triangle next to the windshield as steel", function()

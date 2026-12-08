@@ -347,6 +347,23 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().holes.carHoles).toBe(0)
   end)
 
+  it("hides a shattered side window's meshes and shows them again when the car resets", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = false,
+      crossings = { { pos = { x = 0, y = 8, z = 1.3 }, kind = "glass", result = "penetrate", speedIn = 350,
+        speedOut = 330, shattered = true } },
+      holes = {}, exit = { pos = { x = 0, y = 12.6, z = 1.3 }, dir = { x = 0, y = 1, z = 0 }, speed = 330 },
+      effects = { { type = "glassShatter", kind = "glass", group = "doorglass_RR_break",
+        meshes = { "car_doorglass_RR", "car_doorglass_RR_trim" } } } })
+    local veh = engine.vehicle(car)
+    expect(veh.meshAlpha.car_doorglass_RR).toBe(0)
+    expect(veh.meshAlpha.car_doorglass_RR_trim).toBe(0)
+    main.onVehicleReset(car)
+    expect(veh.meshAlpha.car_doorglass_RR).toBe(1)
+  end)
+
   it("treats an error reply as a miss", function()
     main.fireFromCamera()
     frames(3)

@@ -26,7 +26,8 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack and impact thuds (placeholder sounds), small concrete holes (~3 cm) on the wall, a dust puff that is gone after a second; shots skipping off the road with a ricochet ping and a quick spark flash (no lasting orange glow, no dust cloud that stays) |
 | 2 | Debug view | Fire tab: **Debug view** on. Fire a few shots | Coloured trajectories (colour = speed), labels at hits |
 | 3 | Door | Pistol, 3 shots into the target car's front door | Small dents (about 1-2 cm) and, if run 0a showed a decal, small metal holes; Hits tab shows `steel:penetrate` crossings |
-| 4 | Side window | Pistol, 1 shot into a side window, then a 2nd shot | 1st: a crack sound and a crack mark (glass stays); 2nd: the window shatters with a glass-break sound and glass bits |
+| 4 | Side window | Pistol, 1 shot into a side window, then a 2nd shot (try the ETK 800 and the patrol car) | 1st: the whole window turns to crazed (cracked) glass with a glass sound; 2nd: the window glass disappears with a glass-break sound. The door and roof around it must stay metal (dent, no shatter) |
+| 4c | Trunk lights | Pistol, 1 shot into each inner taillight on the trunk lid | The lens shows the broken look (and the bulb goes dark if the car does that on a crash) |
 | 4b | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter at once, round exits the far side (debug trail continues) |
 | 5 | Tyre | Pistol, 1 shot into a front tyre | Tyre goes flat over about 20-40 s (slow leak), not instantly |
 | 6 | Windshield | Pistol, 5 shots into the windshield | Crack marks, glass-impact sound; around the 4th hit the whole windshield shows the cracked look and stays in place |
@@ -39,6 +40,24 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 13 | Rapid fire | Rifle, hold fire for 3 s at the target car, then open the Perf tab | The group opens up the longer you hold (recoil). Note the numbers: step ms, draw ms, VM ms, reply frames, last shot spread |
 | 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
 | 14 | Report | The report now saves itself every 30 s. Fire tab: **Save report** anyway. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
+
+## Gun from your car
+
+Add the **POG Gun** app and bind "POG gun: aim", "fire", "reload", "driver window", "passenger window" in
+Options > Controls > Gameplay (suggested: right mouse = aim, left mouse = fire, any free key = reload, two free
+keys for the windows). Park next to the target car, driver camera (first person).
+
+| # | What | How | Look for |
+|---|---|---|---|
+| G1 | Reticle | Aim on. Look ahead through the windshield, then at the A-pillar, then out of the closed side window | A small ring in the centre: amber through glass, grey on the pillar/dash, green out of an open window or when you lean out |
+| G2 | Lean out | Look far left (past the mirror) | The camera moves towards the window (vanilla) and the reticle turns green once the door frame is out of the way |
+| G3 | Driver window | Press the driver window key, then again | The glass fades out in about 0.3 s and back in; the app shows it; shots go through without breaking it while open |
+| G4 | Passenger window | Same with the passenger key | The front passenger window fades |
+| G5 | Shoot | Pistol, shoot the target car's tyre through the open window | The round hits where the reticle was; muzzle flash, quiet brass a moment later |
+| G6 | Recoil | Rifle, hold fire for 2 s at a wall | The reticle climbs and wanders while the camera stays still; pull it back down with the mouse |
+| G7 | Ammo | Keep firing until empty | Click when empty, short reload sound, ammo count refills in the app |
+| G8 | Own glass | Window closed, shoot through it | Your own window crazes or breaks and the round still goes out |
+| G9 | Third person | Switch to the chase camera and fire | Shots leave from your roof line towards the reticle |
 
 ## Tuning to try if you like
 
