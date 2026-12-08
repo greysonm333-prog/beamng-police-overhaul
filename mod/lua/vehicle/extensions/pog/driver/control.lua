@@ -30,7 +30,7 @@
 --     a one-time steering probe still confirms it per car (see "steering probe").
 --   * Pedals: one signed "pedal" value, + = throttle, - = brake, both 0..1.
 --
--- Modes (M.MODES; PIT and boxing will be added as new entries in M3+):
+-- Modes (M.MODES; boxing will be added as a new entry):
 --   idle        released: no inputs from us, vanilla AI off
 --   stop        brake in a straight line to a standstill, then parking brake
 --   follow      hold `gap` behind the target, centred on it
@@ -40,6 +40,11 @@
 --   aiTraffic   hand the car to vanilla AI traffic mode (the glue calls ai.setMode)
 --   aiGoto      vanilla AI drives to a road-graph node (`node`), at `speedCap` or the limit
 --   aiFollow    vanilla AI follows the vehicle `targetId` (pursuit at a distance)
+--   pit         PIT manoeuvre on the target from `side`: align at its rear quarter, push, break off
+--   boxLead     rolling box, lead car: get in front of the target (`gap` between bumpers) and, with
+--               `squeeze`, drive slower than it to bring it to a stop
+-- Command flags: `box` (contact with the target is expected, no contact abort), `offset` (follow:
+-- lateral offset from the target's centre line, m, + = left; officers park offset to the left).
 --
 -- Smooth transitions: position setpoints are slewed and routed around the target
 -- (never through it), the relative speed demand is slewed, and both outputs (steering
@@ -135,6 +140,26 @@ M.DEFAULTS = {
   stuckSpeed = 1.0,             -- m/s: ...while moving slower than this...
   stuckThrottle = 0.3,          -- ...with at least this much throttle...
   stuckHold = 3.0,              -- s: ...for this long means the car is stuck (wall, barrier, kerb)
+
+  -- PIT (precision immobilisation technique). Phases: align -> contact -> clear (see pitStep).
+  pitAlong = 1.2,               -- m: police front bumper this far ahead of the target's rear bumper (front
+                                -- wheel at the target's rear wheel: the contact point real officers aim for)
+  pitLateralGap = 0.4,          -- m side clearance while aligning
+  pitAlignTol = 0.7,            -- m along-error accepted to start the push
+  pitAlignLatTol = 0.4,         -- m lateral error accepted to start the push
+  pitAlignHeading = 0.12,       -- rad heading difference accepted to start the push
+  pitAlignHold = 0.4,           -- s the alignment must hold
+  pitAlignTimeout = 10.0,       -- s to get aligned before giving up
+  pitPush = 1.0,                -- m: the lateral goal in the push lies this far inside the touching line
+  pitPushRate = 2.0,            -- m/s: lateral setpoint speed in the push (a firm, steady steer-in)
+  pitSpeedBoost = 1.0,          -- m/s faster than the target during the push (keeps the contact point)
+  pitContactTime = 1.2,         -- s of push before breaking off
+  pitSpinYawRate = 0.7,         -- rad/s target yaw rate that means it is rotating (success)
+  pitSpinHeading = 0.6,         -- rad heading difference to the target that also means it rotated
+  pitClearBack = 10.0,          -- m behind the target's rear bumper after breaking off
+  -- Rolling box (lead car).
+  boxLeadGap = 3.0,             -- m between the target's front bumper and the lead car's rear bumper
+  boxSqueezeSpeed = 1.5,        -- m/s slower than the target while squeezing (it closes up and must brake)
 }
 
 -- Not tunable: conventions and fallbacks.
@@ -626,7 +651,7 @@ M.MODES = {
     drives = true, ai = "disabled", target = true,
     goal = function(ctl, _)
       -- A gap shorter than longClearance would put the goal inside the passing range.
-      return -math.max(ctl.cmd.gap or ctl.cfg.followGap, ctl.cfg.longClearance), 0
+      return -math.max(ctl.cmd.gap or ctl.cfg.followGap, ctl.cfg.longClearance), ctl.cmd.offset or 0
     end,
   },
   holdBeside = {
@@ -638,6 +663,29 @@ M.MODES = {
     end,
   },
   matchSpeed = { drives = true, ai = "disabled", target = true },
+  -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
+  pit = {
+    drives = true, ai = "disabled", target = true, pit = true, contactOk = true,
+    goal = function(ctl, fr)
+      local side = ctl.cmd.side or DEFAULT_SIDE
+      local cfg = ctl.cfg
+      local touching = (fr.width + ctl.own.width) / 2
+      local phase = ctl.pit and ctl.pit.phase or "align"
+      if phase == "contact" then
+        return cfg.pitAlong, side * (touching - cfg.pitPush)
+      elseif phase == "clear" then
+        return -cfg.pitClearBack, side * (touching + cfg.pitLateralGap)
+      end
+      return cfg.pitAlong, side * (touching + cfg.pitLateralGap)
+    end,
+  },
+  -- Rolling box, lead car: in front of the target, centred; `squeeze` slows it down (see the speed loop).
+  boxLead = {
+    drives = true, ai = "disabled", target = true, contactOk = true, squeeze = true,
+    goal = function(ctl, fr)
+      return fr.length + ctl.own.length + (ctl.cmd.gap or ctl.cfg.boxLeadGap), 0
+    end,
+  },
 }
 
 --- Normalise a command table {mode, gap, side, along, speedCap}. side accepts "left",
@@ -651,7 +699,7 @@ function M.normalizeCommand(cmd)
     return nil, "unknown mode " .. tostring(cmd.mode)
   end
   local out = { mode = cmd.mode }
-  for _, key in ipairs({ "gap", "along", "speedCap" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "offset" }) do
     local v = cmd[key]
     if v ~= nil then
       if not M.isFinite(v) then
@@ -665,6 +713,24 @@ function M.normalizeCommand(cmd)
   end
   if out.speedCap and out.speedCap <= 0 then
     return nil, "speedCap must be > 0"
+  end
+  if cmd.aggression ~= nil then
+    if not M.isFinite(cmd.aggression) then
+      return nil, "aggression must be a finite number"
+    end
+    out.aggression = M.clamp(cmd.aggression, 0.1, 1.0)
+  end
+  if cmd.hot ~= nil then
+    out.hot = cmd.hot == true
+  end
+  if cmd.box ~= nil then
+    out.box = cmd.box == true
+  end
+  if cmd.squeeze ~= nil then
+    out.squeeze = cmd.squeeze == true
+  end
+  if out.offset and math.abs(out.offset) > 5 then
+    return nil, "offset must be within 5 m"
   end
   if cmd.mode == "aiGoto" then
     if type(cmd.node) ~= "string" or #cmd.node == 0 or #cmd.node > 128 then
@@ -811,6 +877,7 @@ function M.setMode(ctl, cmd)
   if norm.mode == "follow" and not wasFollow then
     ctl.trail, ctl.trailArc = M.newTrail(), nil
   end
+  ctl.pit = norm.mode == "pit" and { phase = "align", t = 0, hold = 0, result = nil } or nil
   ctl.aborted, ctl.abortReason, ctl.abortDetail = false, nil, nil
   ctl.staleTime, ctl.overspeedTime, ctl.lateralTime, ctl.stuckTime = 0, 0, 0, 0
   ctl.releasing, ctl.parked = false, false
@@ -1015,6 +1082,31 @@ local function finish(ctl, out)
   return out
 end
 
+-- PIT phases. align: hold the slot beside the rear quarter until it is lined up (pitAlign*), or
+-- give up after pitAlignTimeout ("alignTimeout"). contact: push in for pitContactTime; a target that
+-- starts rotating ends it early ("spun", the success case), else "pushed". clear: drop back behind.
+-- The GE side reads the result from telemetry (pitPhase, pitResult) and decides what comes next.
+local function pitStep(ctl, fr, dt, gapErr, latErr)
+  local cfg, pit = ctl.cfg, ctl.pit
+  pit.t = pit.t + dt
+  if pit.phase == "align" then
+    local lined = math.abs(gapErr) < cfg.pitAlignTol and math.abs(latErr) < cfg.pitAlignLatTol
+      and math.abs(fr.relHeading) < cfg.pitAlignHeading
+    pit.hold = lined and pit.hold + dt or 0
+    if pit.hold >= cfg.pitAlignHold then
+      pit.phase, pit.t = "contact", 0
+    elseif ctl.modeTime > cfg.pitAlignTimeout then
+      pit.phase, pit.t, pit.result = "clear", 0, "alignTimeout"
+    end
+  elseif pit.phase == "contact" then
+    if math.abs(fr.yawRate) > cfg.pitSpinYawRate or math.abs(fr.relHeading) > cfg.pitSpinHeading then
+      pit.phase, pit.t, pit.result = "clear", 0, "spun"
+    elseif pit.t >= cfg.pitContactTime then
+      pit.phase, pit.t, pit.result = "clear", 0, "pushed"
+    end
+  end
+end
+
 --- One control step.
 -- inp = {
 --   police = { x, y (front bumper), fx, fy (unit heading), vx, vy, speed, yawRate },
@@ -1069,7 +1161,7 @@ function M.update(ctl, inp, dt)
         ctl.preload = true
       end
       fr = targetView(inp.target, p)
-      if bodiesOverlap(cfg, fr, ctl.own) then
+      if bodiesOverlap(cfg, fr, ctl.own) and not (M.MODES[ctl.mode].contactOk or ctl.cmd.box) then
         abort(ctl, "contact")
       end
       if ctl.mode == "follow" then
@@ -1105,6 +1197,11 @@ function M.update(ctl, inp, dt)
   local sGoal, yGoal
   local sDesRate = 0
   if spec.goal then
+    if ctl.pit then
+      local s0, y0 = spec.goal(ctl, fr)
+      pitStep(ctl, fr, dt, s0 - fr.s, y0 - fr.y)
+      out.pitPhase, out.pitResult = ctl.pit.phase, ctl.pit.result
+    end
     sGoal, yGoal = spec.goal(ctl, fr)
     if ctl.sDes == nil then
       local off = ctl.relatch or { s = 0, y = 0 }
@@ -1112,7 +1209,13 @@ function M.update(ctl, inp, dt)
       ctl.relatch = nil
     end
     local sPrev = ctl.sDes
-    ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
+    if ctl.pit and ctl.pit.phase == "contact" then
+      -- The push goes into the target on purpose: no routing around it, a steady lateral ramp.
+      ctl.sDes = M.slew(ctl.sDes, sGoal, cfg.longitudinalSlewRate, dt)
+      ctl.yDes = M.slew(ctl.yDes, yGoal, cfg.pitPushRate, dt)
+    else
+      ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
+    end
     sDesRate = (ctl.sDes - sPrev) / dt
     ctl.lastOffsetS, ctl.lastOffsetY = ctl.sDes - fr.s, ctl.yDes - fr.y
     out.gapError, out.lateralError = sGoal - fr.s, yGoal - fr.y
@@ -1124,6 +1227,9 @@ function M.update(ctl, inp, dt)
   local relGoal = 0
   if spec.goal then
     relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    if ctl.pit and ctl.pit.phase == "contact" then
+      relGoal = relGoal + cfg.pitSpeedBoost
+    end
   end
   ctl.relCmd = M.slew(ctl.relCmd, relGoal, cfg.relSpeedSlewRate, dt)
   local cap = math.min(ctl.cmd.speedCap or cfg.maxSpeed, cfg.maxSpeed)
@@ -1131,6 +1237,10 @@ function M.update(ctl, inp, dt)
     cap = math.min(cap, fr.curveSpeed) -- slow down for the trail's curves ahead
   end
   local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
+  if spec.squeeze and ctl.cmd.squeeze then
+    -- Squeeze: never faster than the target minus boxSqueezeSpeed, so it closes up behind us and has to brake.
+    vCmd = math.max(0, math.min(vCmd, fr.targetAlong - cfg.boxSqueezeSpeed))
+  end
   local speedErr = vCmd - fr.policeAlong
   -- The speed along the target's heading (or trail) is below the true speed whenever the car
   -- points across it, so a cap compared with it alone lets the car speed up in a curve.
@@ -1197,8 +1307,10 @@ function M.update(ctl, inp, dt)
       ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
     end
     wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff) + cfg.lateralKi * ctl.latI
-    -- Safety: lost the lateral position against the slewed setpoint.
-    if math.abs(eY) > cfg.lateralAbort then
+    -- Safety: lost the lateral position against the slewed setpoint (not during a PIT push or break-off,
+    -- where the target pushes back by design).
+    local pitBusy = ctl.pit and ctl.pit.phase ~= "align"
+    if math.abs(eY) > cfg.lateralAbort and not pitBusy then
       ctl.lateralTime = ctl.lateralTime + dt
       if ctl.lateralTime > cfg.lateralAbortHold then
         abort(ctl, "lateral", { err = eY, s = fr.s, y = fr.y, headingDeg = math.deg(fr.relHeading),

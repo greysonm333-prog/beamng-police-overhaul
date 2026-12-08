@@ -61,7 +61,8 @@ local function start(opts)
   pool = load("lua/ge/extensions/pog/police/pool.lua")
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
-  for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads" }) do
+  for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
+    "squad" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -70,6 +71,7 @@ local function start(opts)
   drivers.onExtensionLoaded()
   chase.onExtensionLoaded()
   core.config.set("pool.size", opts.poolSize or 2)
+  core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -285,6 +287,222 @@ describe("losing the suspect", function()
   end)
 end)
 
+describe("pro pursuit tactics", function()
+  -- Wanted (level 3) and forced into a pursuit with the cop `gap` m behind, both heading +x at `speed`.
+  local function chaseFrom(gap, speed, playerHeading)
+    start()
+    step(3)
+    local cop, p = stage(gap, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel = { x = speed, y = 0, z = 0 }
+    p.vel = { x = speed * (playerHeading or 1), y = 0, z = 0 }
+    p.dir = { x = playerHeading or 1, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("goes for the intercept point ahead of an oncoming suspect, driving hot", function()
+    chaseFrom(150, 20, -1) -- player at x = 250 coming towards the cop at x = 100
+    step(0.6)
+    local s = chase.pogStatus()
+    expect(s.state).toBe("pursuit")
+    expect(s.tactics.mode).toBe("intercept")
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="aiGoto"')
+    expect(cmd).toContain('node="n3"') -- x = 150: the first node it reaches before the suspect
+    expect(cmd).toContain("hot=true")
+    expect(cmd).toContain("aggression=0.9")
+  end)
+
+  it("follows at race aggression when close", function()
+    chaseFrom(20, 15)
+    step(0.6)
+    expect(chase.pogStatus().tactics.mode).toBe("follow")
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="aiFollow"')
+    expect(cmd).toContain("aggression=0.9")
+  end)
+
+  it("tracks an off-road suspect with our controller and hands over to AI when it gives up", function()
+    local _, p = chaseFrom(20, 15)
+    p.pos = { x = 130, y = 40, z = 0 } -- 36 m off the road
+    step(1.0)
+    expect(chase.pogStatus().tactics.mode).toBe("trail")
+    expect(lastCommand(unitId())).toContain('mode="follow"')
+    step(3)
+    expect(messages("suspect is off-road")).toBe(1)
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "lateral (error 4.0 m)" })
+    step(0.3)
+    local s = chase.pogStatus()
+    expect(s.state).toBe("pursuit")
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    -- a stuck car is still taken out
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck (at s 1.0 y 0.0, 0.0 m/s)" })
+    step(0.3)
+    expect(chase.pogStatus().state).toBe("disabled")
+  end)
+
+  it("PITs on a straight road in a serious chase and reads the result from telemetry", function()
+    chaseFrom(12, 15)
+    step(3.6)
+    local s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("pit")
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="pit"')
+    expect(cmd).toContain('side=')
+    step(2)
+    expect(messages("attempting a PIT")).toBe(1)
+    drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun" })
+    step(0.3)
+    s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("follow")
+    expect(s.tactics.pitLastResult).toBe("spun")
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    step(3)
+    expect(messages("PIT successful")).toBe(1)
+  end)
+
+  it("never PITs when it is switched off, and ignores telemetry older than the attempt", function()
+    start({ config = { ["chase.pitEnabled"] = false } })
+    step(3)
+    local cop, p = stage(12, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel, p.vel = { x = 15, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    step(6)
+    expect(chase.pogStatus().tactics.mode).toBe("follow")
+    expect(chase.pogStatus().tactics.pitAttempts).toBe(0)
+  end)
+
+  it("keeps the plain AI follow when the setting asks for it", function()
+    start({ config = { ["chase.pursuitDriver"] = "aiFollow" } })
+    step(3)
+    local cop, p = stage(150, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel, p.vel, p.dir = { x = 20, y = 0, z = 0 }, { x = -20, y = 0, z = 0 }, { x = -1, y = 0, z = 0 }
+    step(1)
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+  end)
+end)
+
+describe("backup, rolling box and pulling over", function()
+  local function wanted(opts)
+    start({ poolSize = 3, config = { ["chase.maxBackups"] = 2 } })
+    step(3)
+    local cop, p = stage(20, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel, p.vel = { x = 15, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    if opts and opts.noPit then core.config.set("chase.pitEnabled", false) end
+    return cop, p
+  end
+
+  it("calls backup into a serious pursuit, lights on, each with its own callsign", function()
+    wanted()
+    step(8)
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(2)
+    expect(s.backups).toBe(2)
+    expect(messages("requesting backup")).toBe(1)
+    expect(messages("responding")).toBe(2)
+    for _, b in ipairs(s.backupUnits) do
+      expect(b.leaving).toBe(false)
+      expect(b.callsign ~= s.callsign).toBe(true)
+      expect(anyLua(b.vehId, "pog_driver.setLights(2)")).toBe(true)
+      expect(b.tactic ~= nil).toBe(true)
+    end
+  end)
+
+  it("sends backup away when it is no longer needed and returns the cars to the pool", function()
+    wanted()
+    step(8)
+    expect(#chase.pogStatus().backupUnits).toBe(2)
+    core.config.set("chase.maxBackups", 0) -- same effect as the chase ending: no backup wanted
+    step(1)
+    for _, b in ipairs(chase.pogStatus().backupUnits) do
+      expect(b.leaving).toBe(true)
+      expect(lastCommand(b.vehId)).toContain('mode="aiTraffic"')
+      expect(anyLua(b.vehId, "pog_driver.setLights(0)")).toBe(true)
+    end
+    step(62)
+    expect(#chase.pogStatus().backupUnits).toBe(0)
+    expect(pool.counts().parked >= 2).toBe(true)
+  end)
+
+  it("boxes the suspect in with three units, squeezes, pins it and arrests", function()
+    local cop, p = wanted({ noPit = true })
+    step(8)
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(2)
+    -- Slots: backup 1 in front, backup 2 beside on the left, the primary behind.
+    p.pos = { x = 200, y = 0, z = 0 }
+    cop.pos = { x = 191, y = 0, z = 0 }
+    local b1, b2 = engine.vehicle(s.backupUnits[1].vehId), engine.vehicle(s.backupUnits[2].vehId)
+    b1.pos, b1.dir, b1.vel = { x = 209, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    b2.pos, b2.dir, b2.vel = { x = 201, y = 2.6, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    step(0.5)
+    s = chase.pogStatus()
+    expect(s.squad.phase).toBe("form")
+    expect(lastCommand(s.backupUnits[1].vehId)).toContain('mode="boxLead"')
+    expect(lastCommand(s.backupUnits[2].vehId)).toContain('mode="holdBeside"')
+    expect(lastCommand(s.backupUnits[2].vehId)).toContain('side="left"')
+    expect(lastCommand(unitId())).toContain("gap=5")
+    expect(lastCommand(unitId())).toContain("box=true")
+    step(1.5)
+    expect(chase.pogStatus().squad.phase).toBe("squeeze")
+    expect(lastCommand(s.backupUnits[1].vehId)).toContain("squeeze=true")
+    p.vel = { x = 0, y = 0, z = 0 }
+    step(1.5)
+    expect(chase.pogStatus().squad.phase).toBe("pinned")
+    step(6)
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("arrest")
+    expect(messages("boxed in and stopped")).toBe(1)
+  end)
+
+  it("breaks the box off when the suspect speeds away", function()
+    local cop, p = wanted({ noPit = true })
+    step(8)
+    local s = chase.pogStatus()
+    p.pos, cop.pos = { x = 200, y = 0, z = 0 }, { x = 191, y = 0, z = 0 }
+    local b1, b2 = engine.vehicle(s.backupUnits[1].vehId), engine.vehicle(s.backupUnits[2].vehId)
+    b1.pos, b1.dir = { x = 209, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }
+    b2.pos, b2.dir = { x = 201, y = 2.6, z = 0 }, { x = 1, y = 0, z = 0 }
+    step(0.5)
+    expect(chase.pogStatus().squad.phase).toBe("form")
+    p.vel = { x = 30, y = 0, z = 0 }
+    step(0.5)
+    s = chase.pogStatus()
+    expect(s.squad.phase).toBeNil()
+    expect(s.squad.lastResult).toBe("too fast")
+    expect(lastCommand(unitId()):find("box=true", 1, true)).toBeNil()
+  end)
+
+  it("pulls in behind a car that stops for it, offset to the left", function()
+    start()
+    step(3)
+    local _, p = stage(30, 30) -- speeding: traffic stop
+    step(1)
+    expect(chase.pogStatus().state).toBe("stop")
+    p.vel = { x = 0, y = 0, z = 0 }
+    step(0.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="follow"')
+    expect(cmd).toContain("offset=1")
+    expect(cmd).toContain("gap=7")
+    -- drives off again: back to following it
+    p.vel = { x = 20, y = 0, z = 0 }
+    step(0.5)
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+  end)
+end)
+
 describe("console helpers and status", function()
   it("books offenses, resets, and reports radio and history", function()
     start()
@@ -382,5 +600,26 @@ describe("no car available", function()
     expect(unitId() ~= nil).toBe(true)
     local pos = engine.vehicle(unitId()).pos
     expect(math.abs(pos.x) >= 150 and math.abs(pos.x) <= 300).toBe(true) -- the normal ring around the player
+  end)
+end)
+
+describe("headlights", function()
+  it("uses low beams on patrol at night, high beams in a chase, none by day", function()
+    start()
+    engine.night = true
+    step(3)
+    local id = unitId()
+    expect(anyLua(id, "pog_driver.setHeadlights(1)")).toBe(true)
+    stage(80, 30)
+    step(1)
+    expect(chase.pogStatus().state).toBe("stop")
+    expect(anyLua(id, "pog_driver.setHeadlights(2)")).toBe(true)
+  end)
+
+  it("leaves them off by day", function()
+    start()
+    engine.night = false
+    step(3)
+    expect(anyLua(unitId(), "pog_driver.setHeadlights(1)")).toBe(false)
   end)
 end)

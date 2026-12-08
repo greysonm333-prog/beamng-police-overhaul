@@ -53,15 +53,25 @@
   known position) and the chase froze in "lost" without a car. Fixed (branch `m2/respawn-fix`): the brain runs
   blind while no car is on the map, failed placements widen the ring, fall back to the player and are logged.
 
+- **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
+  interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at
+  night (high beams in a chase); road prediction and intercept points (`predict.lua`); per-unit tactics
+  (`tactics.lua`: intercept hot at aggression 0.9, race-aggression follow, off-road trail, realistic PIT with
+  telemetry results, fallback to vanilla AI when our controller gives up); backup dispatched by radio and placed
+  ahead (`squad.lua`), three-car rolling box (lead squeeze), pulling in behind a stopped car offset left;
+  driver modes `pit`, `boxLead`, `offset`/`box` flags. See `docs/chase.md`; run sheet `docs/m3/RUN_SHEET.md`.
+
 ## Next
-- Greyson runs `docs/m2/RUN_SHEET.md` (after PR 6 and the M2 PR merge); tune from the log.
-- M2 continued: more units called in by radio (dispatch), roaming simulated units, radio HUD app,
-  chase scorecard popup, near-miss/wrong-way risk, night and lights-off perception.
+- Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
+- Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and
+  off-road driving (speeding exists).
+- Later: roaming simulated units, rolling roadblocks and spike strips deployed ahead, radio HUD app, chase
+  scorecard popup, near-miss/wrong-way risk, lights-off perception, learned tuning (research).
 
 ## Greyson's notes from the first M2 run (2026-12-07, to finalize in the next planning thread)
-- Bug: the police car never showed lights during stop/pursuit (setLights was sent; light changes are now logged
-  and the car reports its light state in telemetry, to be checked next run).
-- At an arrest the car should pull over to the side of the road / position itself, not just stop.
+- Bug: the police car never showed lights during stop/pursuit. Fixed in PR 12 (wrong function name).
+- At an arrest the car should pull over to the side of the road / position itself, not just stop. (M3: pulls in
+  7 m behind, 1 m to the left; unit-tested only.)
 - Honking gets no reaction. Later: sound-based detection (noise makes nearby officers glance your way, then spot).
 - Stop triggers: not signalling should NOT trigger a stop. Speeding, running red lights, driving off the road
   (and similar serious offenses) should lead to a stop/chase.

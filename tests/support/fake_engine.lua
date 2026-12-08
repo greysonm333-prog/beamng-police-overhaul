@@ -20,6 +20,7 @@ local GLOBALS = {
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
+  "core_environment",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree",
 }
 
@@ -314,6 +315,8 @@ function M.install(opts)
     registerSpecialVehicleProvider = function(p) engine.trafficProviders[p.name] = p end,
     getState = function() return engine.trafficState end,
   }
+  -- engine.night: true/false for core_environment.getLightState().isNight (nil: no environment info).
+  _G.core_environment = { getLightState = function() return { isNight = engine.night } end }
   _G.guihooks = { trigger = function(name, data) table.insert(engine.uiEvents, { name = name, data = data }) end }
   _G.ui_message = function(text) table.insert(engine.messages, text) end
   _G.jsonReadFile = function(path) return engine.files[path] end
