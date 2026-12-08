@@ -44,6 +44,27 @@ describe("patrol and traffic stop", function()
     expect(collect(outs, "radio")[1].key).toBe("radarHit")
   end)
 
+  it("stops a car with no plates once a unit is close enough to notice, once per unit per 5 minutes", function()
+    local b = B.new()
+    run(b, 1, function() return { seen = true, dist = 60, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("patrol") -- too far to read a plate
+    run(b, 1, function() return { seen = true, dist = 25, suspectSpeed = 15, limit = LIMIT } end)
+    expect(b.state).toBe("patrol") -- plates on
+    local outs = run(b, 0.2, function()
+      return { seen = true, dist = 25, suspectSpeed = 15, limit = LIMIT, noPlates = true }
+    end)
+    expect(b.state).toBe("stop")
+    expect(collect(outs, "offenses")).toEqual({ "noPlates" })
+    expect(collect(outs, "radio")[1].key).toBe("noPlates")
+    -- driver pulls over, ticket, clear, back on patrol: not stopped again for the same plates at once
+    run(b, 6, function() return { seen = true, dist = 20, suspectSpeed = 0, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("clear")
+    run(b, 30, function() return { seen = true, dist = 20, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("patrol")
+    run(b, 270, function() return { seen = true, dist = 20, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("stop")
+  end)
+
   it("needs eyes on: a radar reading alone does not start a stop", function()
     local b = B.new()
     run(b, 1, function() return { seen = false, radar = { speed = 40 }, limit = LIMIT } end)

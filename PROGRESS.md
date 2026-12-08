@@ -91,6 +91,9 @@
 - **Gun picker, one gun per car, wanted row (2026-12-08, unit-tested only, 994 tests):** POG Gun app dropdown
   (`pog_weapons_gun.selectWeapon`, no car reset), per-car gun memory `settings/pog/gun/cars.json` (setting
   `gun.perCar`), wanted stars / ARMED / police state from `pog_chase_main.wanted()`. Run sheet step P13.
+- **No-plates stop (2026-12-08, unit-tested only, 997 tests):** a patrol unit within 35 m pulls over a car whose
+  POG plates are "No plates" (`pog_parts_main.loadout()`, PR 20; nothing happens without it). Setting
+  `chase.noPlateStops`. Run sheet step P14. Test runner failures now name the spec line.
 
 
 ## Next

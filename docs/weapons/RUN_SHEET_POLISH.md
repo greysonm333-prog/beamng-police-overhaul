@@ -1,4 +1,4 @@
-# Run sheet: weapons and polish picks (P1-P13)
+# Run sheet: weapons and polish picks (P1-P14)
 
 Build: branch `claude/project-thread-df3phd` (main + PR 19 pursuit AI + these picks). Everything here is
 **unit-tested only**; this sheet is the first in-game run. West Coast USA, daytime, traffic on (the default
@@ -56,6 +56,11 @@ after your last shot they hold fire again even if they can see you. Settings: `c
 
 **P8 Crossfire.** Same as P7 with a traffic car between you and the officer. Expect: no police fire until the
 line is clear.
+
+**P14 No plates.** Needs the combined build with the parts menu. Parts menu > License plates > No plates.
+Drive past a patrol car at legal speed, within about 35 m. Expect: radio "... with no plates, I'll be making a
+stop", lights on; pull over to get the ticket. Right after, the same unit leaves you alone for 5 minutes. With
+stock or QUIET plates nothing happens. Setting `chase.noPlateStops` off = no stops for it.
 
 ## Traffic and 911 calls
 

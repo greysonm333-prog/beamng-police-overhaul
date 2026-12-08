@@ -21,6 +21,7 @@ local M = {}
 -- Offense weights (points). Level thresholds below turn points into a response level.
 M.OFFENSES = {
   speeding = { points = 1, label = "speeding" },
+  noPlates = { points = 1, label = "no license plates" },
   reckless = { points = 3, label = "reckless driving" },
   failToYield = { points = 4, label = "failure to yield" },
   evading = { points = 6, label = "evading police" },

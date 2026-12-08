@@ -77,6 +77,9 @@ M.SETTINGS = {
       .. "less accurately the faster they go." },
   ["chase.policeAccuracy"] = { type = "number", default = 1, min = 0.25, max = 3,
     description = "How well officers shoot (1 default; 2 = half the spread, 0.5 = twice the spread)." },
+  ["chase.noPlateStops"] = { type = "boolean", default = true,
+    description = "Police who get within plate-reading distance of your car pull you over when it has no "
+      .. "license plates (POG parts: License plates > No plates)." },
   ["chase.witnesses"] = { type = "boolean", default = true,
     description = "Traffic reacts to your gunfire (flees, pulls over, honks) and witnesses may call 911: "
       .. "late and rough, but the police come even when no unit heard it." },
@@ -144,7 +147,8 @@ local RETURN_FIRE_CALL_S = 20      -- s between a unit's "returning fire" calls
 local WITNESS_CONFIDENCE = 0.3     -- a 911 caller's location in the police picture
 local WITNESS_EYE_M = 1.2          -- m: a driver's eye above the car position
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
-local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
+local ACK_KEYS = { radarHit = true, noPlates = true, failToYield = true, lostSight = true, searching = true,
+  disabled = true }
 local DISPATCH = "Dispatch"
 local OWNER = "chase"
 
@@ -229,6 +233,15 @@ local function resetChase()
   state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
   state.gunfire, state.pendingAlert = G().new(), nil
   state.witness = W().new()
+end
+
+-- The player's car has no license plates (pog_parts_main, POG parts kit; absent before that mod part is in).
+local function noPlates()
+  if not cfg("chase.noPlateStops") then return false end
+  local parts = rawget(_G, "pog_parts_main")
+  if type(parts) ~= "table" or type(parts.loadout) ~= "function" then return false end
+  local ok, loadout = pcall(parts.loadout)
+  return ok and type(loadout) == "table" and loadout.plate == "none"
 end
 
 local function vehicleLabel(id)
@@ -1319,7 +1332,7 @@ local function tick(dt)
       seen and pp.vel.y or (est.vel and est.vel.y) or 0),
     est = est, radar = u and bstate == "patrol" and P().radar(up, pp, { ray = ray }) or nil, limit = limit,
     heatLevel = H().level(state.heat), verdict = verdict, driverAbort = abort,
-    vehicle = state.vehicleLabel, alert = state.pendingAlert,
+    vehicle = state.vehicleLabel, alert = state.pendingAlert, noPlates = seen and noPlates() or nil,
   }
   state.pendingAlert = nil
   if seen and not state.vehicleLabel then

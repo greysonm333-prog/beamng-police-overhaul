@@ -16,6 +16,7 @@
 --   suspectDir,                   -- compass text of the suspect's travel ("northbound")
 --   est,                          -- pog_chase_knowledge.estimate(...)
 --   radar,                        -- nil or { speed, distance } this tick
+--   noPlates,                     -- the suspect's car has no license plates (POG parts kit, "No plates")
 --   limit,                        -- m/s speed limit at the suspect (best guess)
 --   heatLevel,                    -- pog_chase_heat.level
 --   verdict,                      -- nil or the supervisor's verdict this tick
@@ -46,6 +47,8 @@ M.STATES = { patrol = true, stop = true, pursuit = true, lost = true, search = t
 
 M.DEFAULTS = {
   speedingTolerance = 4.5,     -- m/s over the limit before a radar hit counts (~10 mph)
+  noPlatesSeeM = 35.0,         -- m: a unit with eyes on notices missing plates within this
+  noPlatesRepeatS = 300.0,     -- s after a no-plates stop before the same unit stops the car for it again
   stopGap = 15.0,              -- m: follow distance during a traffic stop
   pursuitGap = 18.0,           -- m: minimum follow distance in a pursuit
   pursuitGapPerSpeed = 0.8,    -- s: extra gap per m/s of suspect speed
@@ -74,7 +77,8 @@ function M.new(opts)
     if M.DEFAULTS[k] ~= nil and type(v) == "number" then cfg[k] = v end
   end
   return { cfg = cfg, callsign = opts.callsign or "Adam-12", state = "patrol", since = 0, t = 0,
-    stoppedFor = 0, lastCallout = -math.huge, evadingBooked = false, outcomes = 0, history = {} }
+    stoppedFor = 0, lastCallout = -math.huge, evadingBooked = false, outcomes = 0, history = {},
+    noPlatesStopAt = -math.huge }
 end
 
 local function enter(b, out, state, why)
@@ -137,6 +141,16 @@ function TICK.patrol(b, inp, out)
     out.offenses[#out.offenses + 1] = "speeding"
     radio(out, "radarHit", fields(b, inp), 2)
     enter(b, out, "stop", string.format("radar %.1f m/s, limit %.1f", r.speed, inp.limit))
+    return
+  end
+  -- No plates (Greyson: the only POG item that gives the police a reason to stop you). Once per unit per
+  -- noPlatesRepeatS, so a finished stop does not start the next one straight away.
+  if inp.noPlates and inp.seen and (inp.dist or math.huge) <= b.cfg.noPlatesSeeM
+    and b.t - b.noPlatesStopAt >= b.cfg.noPlatesRepeatS then
+    b.noPlatesStopAt = b.t
+    out.offenses[#out.offenses + 1] = "noPlates"
+    radio(out, "noPlates", fields(b, inp), 2)
+    enter(b, out, "stop", "no license plates")
   end
 end
 

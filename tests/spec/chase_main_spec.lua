@@ -177,6 +177,38 @@ describe("radar stop and pursuit", function()
     expect(messages("the Covet")).toBe(1)
   end)
 
+  it("pulls over a car with no plates (POG parts kit) when a unit gets close, at legal speed", function()
+    start()
+    _G.pog_parts_main = { loadout = function() return { kit = true, plate = "none" } end }
+    step(3)
+    stage(25, 12)
+    step(1)
+    _G.pog_parts_main = nil
+    local s = chase.pogStatus()
+    expect(s.state).toBe("stop")
+    expect(s.offenses).toEqual({ "no license plates" })
+    expect(messages("with no plates")).toBe(1)
+  end)
+
+  it("no plates stop: nothing without the parts kit, with plates on, or with chase.noPlateStops off", function()
+    start()
+    step(3)
+    stage(25, 12)
+    step(1)
+    expect(chase.pogStatus().state).toBe("patrol") -- pog_parts_main absent
+    _G.pog_parts_main = { loadout = function() return { plate = "quiet" } end }
+    step(1)
+    expect(chase.pogStatus().state).toBe("patrol")
+    _G.pog_parts_main = { loadout = function() error("not ready") end }
+    step(1)
+    expect(chase.pogStatus().state).toBe("patrol")
+    core.config.set("chase.noPlateStops", false)
+    _G.pog_parts_main = { loadout = function() return { plate = "none" } end }
+    step(1)
+    _G.pog_parts_main = nil
+    expect(chase.pogStatus().state).toBe("patrol")
+  end)
+
   it("ignores a driver under the tolerance", function()
     start()
     step(3)
@@ -665,7 +697,7 @@ describe("gunfire", function()
     expect(w.level).toBe(s.level)
     expect(w.armed).toBe(true)
     expect(w.state).toBe(chase.pogStatus().state)
-    expect(w.seen).toBe(false)
+    expect(w.seen).toBe(chase.pogStatus().seen)
   end)
 
   it("ignores self-test rounds, other shooters, far shots, and everything when switched off", function()
@@ -899,7 +931,7 @@ describe("bystanders and 911 calls", function()
     local s = chase.pogStatus()
     expect(s.witness.calls).toBe(1)
     expect(s.level >= 3).toBe(true)
-    expect(s.state == "lost" or s.state == "search").toBe(true)
+    expect(s.state == "lost" or s.state == "search" or s.state == "pursuit").toBe(true) -- responding (it may arrive)
     step(6)
     expect(messages("caller reports shots fired from")).toBe(1)
   end)

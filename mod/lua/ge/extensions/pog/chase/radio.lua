@@ -42,6 +42,7 @@ end
 -- Templates: {key} is replaced from the fields table; unknown keys become "unknown".
 M.TEMPLATES = {
   radarHit = "{unit}, radar hit, {vehicle} {dir} at {speed}, I'll be making a stop.",
+  noPlates = "{unit}, {vehicle} {dir} with no plates, I'll be making a stop.",
   stopping = "{unit}, traffic stop, {vehicle}, lights on.",
   stopComplete = "{unit}, driver pulled over, I'll be out with the vehicle.",
   failToYield = "{unit}, vehicle failing to yield, {dir} at {speed}, I'm in pursuit.",

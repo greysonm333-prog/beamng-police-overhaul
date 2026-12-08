@@ -34,6 +34,11 @@ nodes 60-250 m around the last sighting at 16 m/s. `search` -> `escape` after 18
 Arrest: stopped for 5 s with the unit within 14 m (surrender if within 60 m). The supervisor terminates a
 pursuit whose risk exceeds the level's tolerance (level 1: 0.35 ... level 5: never).
 A wanted player (level 2+, e.g. after an escape) is pursued on sight.
+No plates (POG parts kit, "License plates > No plates", PR 20): a patrol unit with eyes on within 35 m makes a
+traffic stop for it (offense "no license plates", 1 point; radio "... with no plates, I'll be making a stop").
+Once per unit per 5 minutes, so a finished stop does not start the next one. Read from
+`pog_parts_main.loadout().plate == "none"` each brain tick; without that module nothing happens. Greyson: plates
+are the only POG item that gives the police a reason to stop you (tint and strobes do not).
 
 ## Driving
 
@@ -148,7 +153,7 @@ threat: it never allows officers to fire. Setting `chase.witnesses`.
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`, `chase.witnesses`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.policeAccuracy`, `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 

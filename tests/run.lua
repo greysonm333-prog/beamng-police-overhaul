@@ -47,6 +47,10 @@ local function show(v)
 end
 
 local function fail(message)
+  local at = debug.getinfo(3, "Sl") -- the spec line that called the matcher
+  if at and at.currentline and at.currentline > 0 then
+    message = message .. "  (" .. tostring(at.short_src) .. ":" .. at.currentline .. ")"
+  end
   error({ testFailure = message }, 3)
 end
 
