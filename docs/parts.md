@@ -41,7 +41,7 @@ Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reaso
 
 | Item | Notes |
 | --- | --- |
-| Gap camera | Built (unit-tested): `pog_gapcam_pole` part, 6 Tuning sliders, nodes/beams added by `pog_parts_mount`, meshes from `tools/make_pog_meshes.py`. Linked wide camera view still to do. |
+| Gap camera | Built (unit-tested): `pog_gapcam_pole` part, 6 Tuning sliders, nodes/beams added by `pog_parts_mount`, meshes from `tools/make_pog_meshes.py`. Camera view `core/cameraModes/pog_gapcam.lua` (wide 115 deg from the pole tip, tipped down 14 deg, mouse look), offered only on cars whose jbeam `cameras` has the `pog_gapcam` entry the part adds. |
 | Dash cam + rear dash cam | Small models; split-screen view: front dashcam (hood visible) on top fading into the rear camera at the bottom. Live second view via RenderView (a 0.40 mod already shows live RenderView feeds in its UI). |
 | Radar detector | Windshield unit (reference: modern colour-screen detector, unbranded). |
 | Laser jammer, police scanner, Dragy box | Pictures still to come. |

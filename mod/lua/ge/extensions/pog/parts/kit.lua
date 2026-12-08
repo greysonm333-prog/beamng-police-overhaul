@@ -48,7 +48,11 @@ local GAPCAM_VARIABLES = {
     "Moves the mount up or down so the suction cups sit on the glass" },
 }
 
+-- The gap camera view (core/cameraModes/pog_gapcam.lua) is offered only where this entry exists.
+local GAPCAM_CAMERA = { pog_gapcam = { pogGapcam = true, fov = 115, pitchDeg = 14, order = 15 } }
+
 local GAPCAM_JBEAM = {
+  cameras = GAPCAM_CAMERA,
   variables = GAPCAM_VARIABLES,
   pogMounts = { gapcam = { kind = "gapcam", length = "$pog_gc_len", tilt = "$pog_gc_tilt", yaw = "$pog_gc_yaw",
     dx = "$pog_gc_dx", dy = "$pog_gc_dy", dz = "$pog_gc_dz" } },

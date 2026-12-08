@@ -14,6 +14,7 @@
   "pog_gapcam_pole": {
     "information": {"authors": "POG", "name": "Gap camera (360 cam on a suction pole)"},
     "slotType": "pog_gapcam",
+    "cameras": {"pog_gapcam": {"fov": 115, "order": 15, "pitchDeg": 14, "pogGapcam": true}},
     "flexbodies": [
       ["mesh", "[group]:", "nonFlexMaterials"],
       ["pog_gapcam_mount", ["pog_gapcam_mount"]],
