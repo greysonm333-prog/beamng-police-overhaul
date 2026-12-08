@@ -1,6 +1,6 @@
 {
   "name": "POG Gun",
-  "description": "Your gun from the car: ammo, reload, line of fire, aim on/off and driver/passenger window buttons",
+  "description": "Your gun from the car: crosshair, ammo, reload, gun out/away and driver/passenger window buttons",
   "author": "POG",
   "version": "0.1.0",
   "directive": "pogGun",

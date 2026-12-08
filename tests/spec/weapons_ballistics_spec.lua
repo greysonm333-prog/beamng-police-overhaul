@@ -276,3 +276,31 @@ describe("ballistics encode and rng", function()
     expect(B.bloomShot(0.3, 0.9, 0, nil)).toBe(0.3)
   end)
 end)
+
+describe("weapon pools", function()
+  it("lists every weapon once, police first, and every pool weapon is complete", function()
+    local seen = {}
+    for _, id in ipairs(D.WEAPON_ORDER) do
+      expect(seen[id]).toBe(nil)
+      seen[id] = true
+      local w = D.weapon(id)
+      expect(w).toBeTruthy()
+      expect(D.BLOOM[id]).toBeTruthy()
+      expect(D.HANDLING[id]).toBeTruthy()
+      expect(D.HANDLING[id].magazine).toBe(D.WEAPONS[id].magazine)
+      expect(D.SHOT_PITCH[id]).toBeTruthy()
+      expect(type(D.WEAPONS[id].sound)).toBe("string")
+    end
+    for id in pairs(D.WEAPONS) do expect(seen[id]).toBe(true) end
+    expect(D.WEAPON_ORDER[1]).toBe(D.POOLS.police[1])
+  end)
+
+  it("gives the street guns their own rounds and a wide sawed-off pattern", function()
+    expect(D.weapon("ak").round).toBe("762x39")
+    expect(D.weapon("revolver").round).toBe("38spl")
+    expect(D.weapon("sawedoff").pellets).toBe(9)
+    expect(D.weapon("sawedoff").pelletSpreadDeg > D.weapon("shotgun").pelletSpreadDeg).toBeTruthy()
+    expect(D.weapon("glockauto").auto).toBe(true)
+    expect(D.weapon("glock").auto).toBe(false)
+  end)
+end)

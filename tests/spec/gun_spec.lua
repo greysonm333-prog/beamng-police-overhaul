@@ -1,6 +1,7 @@
 local Fake = require("fake_engine")
 local load = require("modfile")
 local D = require("pog_lib/ballistics_data")
+local DA = require("pog_lib/drive_aim")
 
 local engine, core, gun, main, ctx, car
 
@@ -48,8 +49,8 @@ before_each(function()
   ctx = Fake.context(core, 5)
   car = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
   engine.playerId = car
-  -- driver's eye, left of centre, looking forward
-  engine.camera = { pos = { x = -0.4, y = 0.2, z = 1.2 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65, inside = true }
+  -- driver's eye, left of centre (left-hand drive), looking out of the driver window (-x)
+  engine.camera = { pos = { x = -0.4, y = 0.2, z = 1.2 }, fwd = { x = -1, y = 0, z = 0 }, fov = 65, inside = true }
   engine.mouseHit = nil
   main.pogStart(ctx)
   gun.pogStart(ctx)
@@ -72,11 +73,31 @@ local function lineCount()
   return n
 end
 
-local function lastProbe()
-  local probes = named(callsTo(car), "probe")
-  return probes[#probes] and probes[#probes].args[1]
+local function near(a, b, tol)
+  return math.abs(a - b) <= (tol or 1e-6)
 end
 
+local function look(pos, fwd, inside)
+  local l = math.sqrt(fwd.x ^ 2 + fwd.y ^ 2 + fwd.z ^ 2)
+  engine.camera = { pos = pos, fwd = { x = fwd.x / l, y = fwd.y / l, z = fwd.z / l }, fov = 65,
+    inside = inside ~= false }
+end
+
+-- a wall facing +x or -x at x = at
+local function wallAt(at)
+  engine.planes = { { p = { x = at, y = 0, z = 0 }, n = { x = at < 0 and 1 or -1, y = 0, z = 0 } } }
+end
+
+-- where the round (origin, dir) crosses the plane x = at
+local function landsAt(spec, at)
+  local t = (at - spec.origin.x) / spec.dir.x
+  return { x = at, y = spec.origin.y + spec.dir.y * t, z = spec.origin.z + spec.dir.z * t }
+end
+
+local function aimNow()
+  frames(3) -- the crosshair updates at 30 Hz
+  return gun.aimState()
+end
 
 describe("player gun: out, ammo, reload, fire rate", function()
   it("does nothing while the gun is put away", function()
@@ -89,10 +110,10 @@ describe("player gun: out, ammo, reload, fire rate", function()
 
   it("uses a round per shot and reloads when empty, with the reload heard", function()
     gun.setOut(true)
-    core.config.set("weapons.weapon", "shotgun") -- 6 rounds, 70 rpm, 2.0 s reload
-    for _ = 1, 6 do
+    core.config.set("gun.weapon", "revolver") -- 5 rounds, 220 rpm, 2.2 s reload
+    for _ = 1, 5 do
       expect(gun.fire()).toBeTruthy()
-      frames(60)
+      frames(30)
     end
     expect(gun.uiState().ammo).toBe(0)
     local sounds = #engine.sounds
@@ -100,11 +121,12 @@ describe("player gun: out, ammo, reload, fire rate", function()
     expect(why).toBe("empty")
     expect(#engine.sounds > sounds).toBeTruthy() -- dry click + magazine out
     expect(gun.uiState().reloading > 1.5).toBeTruthy()
+    expect(gun.aimState().status).toBe("reload")
     local _, busy = gun.fire()
     expect(busy).toBe("reloading")
-    frames(60 * 2 + 5)
+    frames(math.ceil(60 * D.HANDLING.revolver.reloadS) + 5)
     expect(gun.uiState().reloading).toBe(nil)
-    expect(gun.uiState().ammo).toBe(D.HANDLING.shotgun.magazine)
+    expect(gun.uiState().ammo).toBe(D.HANDLING.revolver.magazine)
     expect(gun.pogStatus().stats.reloads).toBe(1)
   end)
 
@@ -118,7 +140,7 @@ describe("player gun: out, ammo, reload, fire rate", function()
 
   it("has endless rounds with ammo off", function()
     core.config.set("gun.ammo", false)
-    core.config.set("weapons.weapon", "shotgun")
+    core.config.set("gun.weapon", "sawedoff")
     gun.setOut(true)
     for _ = 1, 10 do
       expect(gun.fire()).toBeTruthy()
@@ -128,20 +150,20 @@ describe("player gun: out, ammo, reload, fire rate", function()
   end)
 
   it("never fires faster than the weapon cycles, however fast the key is pressed", function()
-    core.config.set("weapons.weapon", "marksman") -- 120 rpm: 0.5 s
+    core.config.set("gun.weapon", "revolver") -- 220 rpm: 0.27 s
     gun.setOut(true)
     expect(gun.fire()).toBeTruthy()
     local _, why = gun.fire()
     expect(why).toBe("cycling")
-    frames(15)
+    frames(10)
     expect((gun.fire())).toBe(nil)
-    frames(20)
+    frames(10)
     expect(gun.fire()).toBeTruthy()
-    expect(gun.uiState().ammo).toBe(8) -- refused shots cost nothing
+    expect(gun.uiState().ammo).toBe(3) -- refused shots cost nothing
   end)
 
   it("ignores a held key's auto-repeat: one shot per press for semi-automatics", function()
-    core.config.set("weapons.weapon", "marksman")
+    core.config.set("gun.weapon", "revolver")
     gun.setOut(true)
     for _ = 1, 10 do
       gun.triggerDown() -- what a held key sends over and over
@@ -156,13 +178,13 @@ describe("player gun: out, ammo, reload, fire rate", function()
   end)
 
   it("fires automatics at their rate while held and stops on release", function()
-    core.config.set("weapons.weapon", "rifle") -- 750 rpm, 30 rounds
+    core.config.set("gun.weapon", "ak") -- 600 rpm, 30 rounds
     gun.setOut(true)
     gun.triggerDown()
-    frames(60) -- 1 s: the scheduler fires at most once per frame
+    frames(60) -- 1 s
     gun.triggerUp()
     local shots = gun.pogStatus().stats.shots
-    expect(shots >= 10 and shots <= 31).toBeTruthy()
+    expect(shots >= 8 and shots <= 11).toBeTruthy()
     frames(30)
     expect(gun.pogStatus().stats.shots).toBe(shots)
   end)
@@ -171,7 +193,7 @@ describe("player gun: out, ammo, reload, fire rate", function()
     main.triggerDown("mouse")
     main.triggerUp()
     expect(gun.uiState().out).toBe(true)
-    expect(gun.uiState().ammo).toBe(D.HANDLING.pistol.magazine - 1)
+    expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine - 1)
   end)
 
   it("plays a quiet brass sound shortly after a shot", function()
@@ -185,212 +207,252 @@ describe("player gun: out, ammo, reload, fire rate", function()
   end)
 end)
 
-describe("player gun: first person", function()
-  it("fires from the eye along the reticle and lets the round hit its own car", function()
+describe("player gun: weapon pool", function()
+  it("starts with a Glock and cycles the player pool both ways, wrapping around", function()
+    expect(gun.uiState().weaponId).toBe("glock")
+    expect(gun.nextWeapon(1)).toBe(D.POOLS.player[2])
+    expect(core.config.get("gun.weapon")).toBe(D.POOLS.player[2])
+    expect(gun.nextWeapon(-1)).toBe("glock")
+    expect(gun.nextWeapon(-1)).toBe(D.POOLS.player[#D.POOLS.player])
+    expect(gun.nextWeapon(1)).toBe("glock")
+    expect(engine.messages[#engine.messages]).toContain("Glock")
+    expect(gun.pogStatus().stats.switches).toBe(4)
+  end)
+
+  it("only offers street guns to the player: no police duty weapons", function()
+    for _, id in ipairs(D.POOLS.player) do
+      for _, cop in ipairs(D.POOLS.police) do expect(id ~= cop).toBeTruthy() end
+    end
+    expect(gun.SETTINGS["gun.weapon"].values).toBe(D.POOLS.player)
+    expect(#gun.uiState().pool).toBe(#D.POOLS.player)
+  end)
+
+  it("keeps each weapon's magazine and stops a reload when switching", function()
     gun.setOut(true)
-    local specs, restore = recordFire()
     gun.fire()
-    restore()
-    expect(specs[1].hitOwnCar).toBe(true)
-    expect(specs[1].shooterId).toBe(car)
-    expect(specs[1].rateLimit).toBe(true)
-    expect(specs[1].interior).toBe(true) -- the cabin version of the gunshot
-    expect(specs[1].origin.y).toBeNear(0.25, 0.01)
-  end)
-
-  it("recoil moves the next shot up until the player pulls it back down", function()
-    core.config.set("weapons.weapon", "marksman")
-    gun.setOut(true)
-    frames(2)
-    local specs, restore = recordFire()
-    gun.fire()
-    frames(31) -- the next round chambers; recoil has not fully settled
-    gun.fire()
-    restore()
-    expect(specs[2].dir.z > specs[1].dir.z + 0.005).toBeTruthy()
-  end)
-
-  it("draws a reticle every frame while out and nothing once put away", function()
-    gun.setOut(true)
-    engine.draws = {}
-    frames(1)
-    expect(lineCount() >= 16).toBeTruthy()
-    gun.setOut(false)
-    engine.draws = {}
-    frames(3)
-    expect(#engine.draws).toBe(0)
-  end)
-
-  it("shows a muzzle flash for a moment after a shot", function()
-    gun.setOut(true)
-    frames(1)
-    engine.draws = {}
-    frames(1)
-    local plain = lineCount()
-    gun.fire()
-    engine.draws = {}
-    frames(1)
-    expect(lineCount() > plain).toBeTruthy()
-  end)
-
-  it("asks its own car about the line of fire from the camera", function()
-    gun.setOut(true)
-    frames(2)
-    local req = lastProbe()
-    expect(req.origin.x).toBeNear(-0.4, 1e-6)
-    expect(req.target).toBe(nil)
-    gun.onProbe({ id = req.id, vehId = car, mode = "fp", status = "glass", kind = "glass" })
-    expect(gun.uiState().lineOfFire).toBe("glass")
-  end)
-
-  it("greys out and refuses to fire only after two blocked answers in a row", function()
-    gun.setOut(true)
-    frames(2)
-    local req = lastProbe()
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked", kind = "windshield" })
-    expect(gun.uiState().lineOfFire).toBe("clear") -- one grey answer (a pillar edge) is not trusted yet
-    expect(gun.fire()).toBeTruthy()
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked", kind = "windshield" })
-    expect(gun.uiState().lineOfFire).toBe("blocked")
-    frames(20)
-    gun.onProbe({ id = lastProbe().id, mode = "fp", status = "blocked", kind = "windshield" })
-    local _, why = gun.fire()
-    expect(why).toBe("blocked")
-    expect(gun.pogStatus().stats.refused).toBe(1)
-    frames(5)
-    gun.onProbe({ id = lastProbe().id, mode = "fp", status = "clear" })
-    expect(gun.uiState().lineOfFire).toBe("clear")
-    expect(gun.fire()).toBeTruthy()
-  end)
-
-  it("does not let an old blocked answer stop the gun (no fresh probes, e.g. a dropped reply)", function()
-    gun.setOut(true)
-    frames(2)
-    local req = lastProbe()
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked" })
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked" })
-    local saved = rawget(_G, "pog_adapter").callVehicleExtensionEnsure
-    rawget(_G, "pog_adapter").callVehicleExtensionEnsure = function() end -- the car stops answering
+    gun.fire() -- cycling: refused, costs nothing
     frames(30)
-    rawget(_G, "pog_adapter").callVehicleExtensionEnsure = saved
-    expect(gun.fire()).toBeTruthy()
+    gun.fire()
+    expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine - 2)
+    gun.reload()
+    gun.nextWeapon(1)
+    expect(gun.uiState().reloading).toBe(nil)
+    expect(gun.uiState().ammo).toBe(D.HANDLING[D.POOLS.player[2]].magazine)
+    frames(60 * 3) -- the old reload timer must not refill anything
+    gun.nextWeapon(-1)
+    expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine - 2)
   end)
 
-  it("never refuses a shot with reticle colours switched off", function()
-    core.config.set("gun.reticleColours", false)
+  it("stops an automatic burst when switching", function()
+    core.config.set("gun.weapon", "smg")
     gun.setOut(true)
-    frames(2)
-    local req = lastProbe()
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked" })
-    gun.onProbe({ id = req.id, mode = "fp", status = "blocked" })
-    expect(gun.fire()).toBeTruthy()
+    gun.triggerDown()
+    frames(10)
+    gun.nextWeapon(1)
+    local shots = gun.pogStatus().stats.shots
+    frames(30)
+    expect(gun.pogStatus().stats.shots).toBe(shots)
   end)
 end)
 
-describe("player gun: third person", function()
-  before_each(function()
-    engine.camera = { pos = { x = 0, y = -8, z = 3 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65, inside = false }
-    engine.mouseHit = { pos = { x = 6, y = 20, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, distance = 28 }
-  end)
+describe("player gun: aim (first person)", function()
+  it("aims where the camera looks: the round leaves just outside the driver window and lands on the crosshair",
+    function()
+      wallAt(-20)
+      local specs, restore = recordFire()
+      gun.setOut(true)
+      expect(gun.fire()).toBeTruthy()
+      restore()
+      local spec = specs[1]
+      expect(near(spec.origin.x, -1.25, 1e-6)).toBeTruthy() -- half width 1 m + 0.25 m
+      expect(spec.hitOwnCar).toBe(false)
+      expect(spec.interior).toBe(true)
+      local p = landsAt(spec, -20)
+      expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy() -- the crosshair point on the wall
+      expect(near(gun.aimState().dist, 19.6, 1e-6)).toBeTruthy()
+    end)
 
-  it("aims at the mouse cursor and asks the car for the best lean origin", function()
+  it("puts the hidden muzzle level with the driver's eye the car reports", function()
     gun.setOut(true)
-    frames(2)
-    local req = lastProbe()
-    expect(req.target.x).toBe(6)
-    expect(req.origin).toBe(nil)
-    expect(gun.uiState().mode).toBe("tp")
-  end)
-
-  it("shoots from the car's chosen lean origin at the cursor, through its own car", function()
-    gun.setOut(true)
-    frames(2)
-    gun.onProbe({ id = lastProbe().id, mode = "tp", status = "clear", lean = 0.3,
-      originRel = { x = -0.9, y = 0.2, z = 1.25 } })
+    local asks = named(callsTo(car), "eyeInfo")
+    expect(#asks).toBe(1)
+    gun.onEye({ id = asks[1].args[1], vehId = car, found = true, f = 0.1, r = -0.4, u = 1.1, side = -1 })
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    local carPos = rawget(_G, "pog_adapter").position(car)
-    expect(specs[1].origin.x).toBeNear(carPos.x - 0.9, 1e-6)
-    expect(specs[1].hitOwnCar).toBe(true)
-    expect(specs[1].interior).toBe(false) -- third person hears the outside version
-    local d = specs[1].dir
-    local want = { x = 6 - specs[1].origin.x, y = 20 - specs[1].origin.y, z = 0.8 - specs[1].origin.z }
-    local l = math.sqrt(want.x ^ 2 + want.y ^ 2 + want.z ^ 2)
-    expect(d.x).toBeNear(want.x / l, 1e-6)
-    expect(gun.uiState().lean).toBe(0.3)
+    expect(near(specs[1].origin.y, 0.1, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.z, 1.1 + 0.08, 1e-6)).toBeTruthy()
+    frames(60 * 3)
+    expect(#named(callsTo(car), "eyeInfo")).toBe(0) -- asked once per car
   end)
 
-  it("falls back to the roof line (missing its own car) when the car gave no origin", function()
+  it("ignores an eye answer from another car", function()
     gun.setOut(true)
+    gun.onEye({ id = 1, vehId = car + 50, found = true, f = 3, r = 0, u = 3, side = 1 })
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    expect(specs[1].hitOwnCar).toBe(false)
+    expect(near(specs[1].origin.z, 0.98, 1e-6)).toBeTruthy() -- default eye height 0.9 + 0.08
   end)
 
-  it("forgets a lean origin that is too old (the car moved on)", function()
+  it("shows yellow over a closed window, breaks it on the first shot, then shows clear", function()
     gun.setOut(true)
-    frames(2)
-    gun.onProbe({ id = lastProbe().id, mode = "tp", status = "clear", originRel = { x = -0.9, y = 0.2, z = 1.25 } })
-    local saved = rawget(_G, "pog_adapter").callVehicleExtensionEnsure
-    rawget(_G, "pog_adapter").callVehicleExtensionEnsure = function() end
-    frames(60)
-    rawget(_G, "pog_adapter").callVehicleExtensionEnsure = saved
+    expect(aimNow().status).toBe("glass")
+    callsTo(car)
+    gun.fire()
+    local breaks = named(callsTo(car), "breakWindow")
+    expect(#breaks).toBe(1)
+    expect(breaks[1].args[1]).toBe("driver")
+    expect(aimNow().status).toBe("clear")
+    frames(30)
+    gun.fire()
+    expect(#named(callsTo(car), "breakWindow")).toBe(0)
+    expect(gun.pogStatus().stats.windowsBroken).toBe(1)
+  end)
+
+  it("shoots through an open window without breaking anything", function()
+    gun.window("driver")
+    local t = named(callsTo(car), "toggleWindow")[1]
+    gun.onWindow({ id = t.args[2], vehId = car, which = "driver", found = true, pane = "w", open = true,
+      meshes = { "car_w" } })
+    gun.setOut(true)
+    expect(aimNow().status).toBe("clear")
+    gun.fire()
+    expect(#named(callsTo(car), "breakWindow")).toBe(0)
+  end)
+
+  it("uses the passenger window when aiming to the right", function()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 1, y = 0, z = 0 })
+    wallAt(20)
     local specs, restore = recordFire()
+    gun.setOut(true)
+    expect(aimNow().status).toBe("glass")
     gun.fire()
     restore()
-    expect(specs[1].hitOwnCar).toBe(false)
+    expect(near(specs[1].origin.x, 1.25, 1e-6)).toBeTruthy()
+    local p = landsAt(specs[1], 20)
+    expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy()
+    expect(named(callsTo(car), "breakWindow")[1].args[1]).toBe("passenger")
   end)
 
-  it("keeps the last cursor target for a moment over the sky, then has no target", function()
+  it("refuses to shoot through the windshield (red crosshair) unless the cone is set to 0", function()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 0, y = 1, z = 0 })
     gun.setOut(true)
-    frames(2)
-    engine.mouseHit = nil
-    frames(10)
+    expect(aimNow().status).toBe("blocked")
+    local shot, why = gun.fire()
+    expect(shot).toBe(nil)
+    expect(why).toBe("blocked")
+    expect(gun.pogStatus().stats.refused).toBe(1)
+    expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine) -- a refused shot costs nothing
+    core.config.set("gun.frontBlockDeg", 0)
+    expect(aimNow().status).toBe("glass")
     expect(gun.fire()).toBeTruthy()
-    frames(70)
-    local _, why = gun.fire()
-    expect(why).toBe("no target")
   end)
 
-  it("shows no muzzle flash and does not kick the reticle in third person", function()
+  it("allows shots just outside the front cone", function()
+    local yaw = math.rad(30) -- default cone 25 deg
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -math.sin(yaw), y = math.cos(yaw), z = 0 })
     gun.setOut(true)
+    expect(aimNow().status).toBe("glass")
+  end)
+
+  it("draws a short muzzle flash after a first-person shot, nothing when off", function()
+    gun.setOut(true)
+    engine.draws = {}
+    gun.fire()
     frames(1)
+    expect(lineCount() > 0).toBeTruthy()
+    frames(10)
     engine.draws = {}
     frames(1)
-    local plain = lineCount()
+    expect(lineCount()).toBe(0)
+    core.config.set("gun.muzzleFlash", false)
+    frames(30)
     gun.fire()
     engine.draws = {}
     frames(1)
-    expect(lineCount()).toBe(plain)
+    expect(lineCount()).toBe(0)
   end)
 
-  it("draws the reticle at the target, larger farther away", function()
+  it("opens the crosshair gap with recoil and closes it again", function()
+    core.config.set("gun.weapon", "ak")
+    gun.setOut(true)
+    local calm = aimNow().spread
+    expect(calm > 0).toBeTruthy()
+    gun.triggerDown()
+    frames(30)
+    gun.triggerUp()
+    local hot = aimNow().spread
+    expect(hot > calm * 1.5).toBeTruthy()
+    frames(60 * 3)
+    expect(aimNow().spread < calm * 1.1).toBeTruthy()
+  end)
+
+  it("flashes a hit marker only for hits by the player's own rounds", function()
+    gun.setOut(true)
+    expect(gun.aimState().hits).toBe(0)
+    core.events.emit("weapons.hit", { kind = "vehicle", shooterId = car, vehId = 99 })
+    core.events.emit("weapons.hit", { kind = "vehicle", shooterId = car + 7, vehId = 99 })
+    core.events.emit("weapons.hit", { kind = "world", shooterId = car })
+    expect(gun.aimState().hits).toBe(1)
+  end)
+
+  it("tells the crosshair to hide when the gun is put away", function()
+    gun.setOut(true)
+    frames(3)
+    gun.setOut(false)
+    local last
+    for _, e in ipairs(engine.uiEvents) do if e.name == gun.AIM_EVENT then last = e.data end end
+    expect(last.out).toBe(false)
+    expect(gun.aimState().out).toBe(false)
+  end)
+end)
+
+describe("player gun: aim (third person)", function()
+  it("aims through the raised crosshair and fires from the window on that side", function()
+    look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
+    wallAt(26)
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.raise).toBe(DA.TP_RAISE)
+    gun.fire()
+    restore()
+    local spec = specs[1]
+    expect(spec.interior).toBe(false)
+    expect(near(spec.origin.x, 1.25, 1e-6)).toBeTruthy()
+    local p = landsAt(spec, 26)
+    local lift = 20 * DA.TP_RAISE * math.tan(math.rad(65 / 2))
+    expect(near(p.y, -1, 1e-6)).toBeTruthy()
+    expect(near(p.z, 2 + lift, 1e-6)).toBeTruthy()
+  end)
+
+  it("ignores its own car under the crosshair and finds the car behind it", function()
+    core.config.set("gun.crosshairRaise", 0)
+    local other = engine.addVehicle({ pos = { x = 10, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    look({ x = -8, y = 0, z = 1.0 }, { x = 1, y = 0, z = 0 }, false) -- looking through the player's car
+    gun.setOut(true)
+    local st = aimNow()
+    expect(near(st.dist, 17, 1e-6)).toBeTruthy() -- the other car's near side at x = 9
+    expect(st.status).toBe("glass")            -- passenger side
+    expect(other ~= car).toBeTruthy()
+  end)
+
+  it("refuses when its own car is in the way (the ground right behind it)", function()
+    look({ x = 0, y = -12, z = 3 }, { x = 0, y = 7, z = -3 }, false)
+    core.config.set("gun.crosshairRaise", 0)
+    gun.setOut(true)
+    expect(aimNow().status).toBe("blocked")
+    expect(select(2, gun.fire())).toBe("blocked")
+  end)
+
+  it("shows no muzzle flash in third person", function()
+    look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     gun.setOut(true)
     engine.draws = {}
+    gun.fire()
     frames(1)
-    local maxY = -math.huge
-    for _, d in ipairs(engine.draws) do
-      if d[1] == "line" then maxY = math.max(maxY, d[2].y) end
-    end
-    expect(maxY).toBeNear(20, 0.5)
-  end)
-
-  it("starts fresh when the view changes: a grey first-person answer does not block third person", function()
-    engine.camera = { pos = { x = -0.4, y = 0.2, z = 1.2 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65, inside = true }
-    gun.setOut(true)
-    frames(2)
-    local id = lastProbe().id
-    gun.onProbe({ id = id, mode = "fp", status = "blocked" })
-    gun.onProbe({ id = id, mode = "fp", status = "blocked" })
-    expect(gun.uiState().lineOfFire).toBe("blocked")
-    engine.camera = { pos = { x = 0, y = -8, z = 3 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65, inside = false }
-    frames(1)
-    expect(gun.uiState().lineOfFire).toBe("clear")
-    gun.onProbe({ id = id, mode = "fp", status = "blocked" }) -- a late first-person reply
-    gun.onProbe({ id = id, mode = "fp", status = "blocked" })
-    expect(gun.uiState().lineOfFire).toBe("clear")
+    expect(lineCount()).toBe(0)
   end)
 end)
 
