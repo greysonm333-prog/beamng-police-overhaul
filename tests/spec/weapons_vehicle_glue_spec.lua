@@ -13,7 +13,8 @@ local vm, ext
 local function install()
   for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
   vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
-    deformed = {}, deflated = {}, deformGroups = {}, damage = 0, sounds = 0, particles = 0, engineDamage = {} }
+    deformed = {}, deflated = {}, deformGroups = {}, materials = {},
+    damage = 0, sounds = 0, particles = 0, engineDamage = {} }
   local nodes, tris, rel = {}, {}, {}
   local function node(p)
     local key = #nodes + 1
@@ -42,8 +43,16 @@ local function install()
   -- vanilla-style rear window (brittle beams, no own triangles) and a tailgate light (deformGroup only)
   local rw = quad(-0.85, 3.0, 4.0, 1.05, 1.5)
   beam(rw[1], rw[3], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break",
-    deformSwitches = { m = { mesh = "car_doorglass_RL", deformGroup = "doorglass_RL_break" } } })
+    deformSwitches = { [7] = { mesh = "car_doorglass_RL", deformGroup = "doorglass_RL_break",
+      dmgMat = "car_glass_dmg" } } })
   beam(rw[2], rw[4], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break" })
+  -- a windshield far away (x 8..9) only to give the car its cracked material
+  local ws = quad(-0.85, 8.0, 9.0, 1.05, 1.5)
+  local wsc = node(v3(8.5, -0.85, 1.27))
+  nodes[wsc].nodeMaterial = 5
+  beam(wsc, ws[1], { deformGroup = "windshield_break",
+    deformSwitches = { [3] = { mesh = "car_windshield", deformGroup = "windshield_break",
+      dmgMat = "car_windshield_dmg" } } })
   local tg = quad(-0.85, 6.0, 6.3, 0.8, 1.0)
   beam(tg[1], tg[3], { deformGroup = "tailgatelight_L_break" })
   _G.vec3 = v3
@@ -59,6 +68,8 @@ local function install()
     getGroupPressure = function(_, pg) return vm.pressures[pg] end,
     setGroupPressure = function(_, pg, p) vm.pressures[pg] = p end,
     addParticleByNodesRelative = function() vm.particles = vm.particles + 1 end,
+    switchMaterial = function(_, msc, mat) vm.materials[msc] = mat end,
+    resetMaterials = function(_, msc) vm.materials[msc] = nil end,
   }
   _G.beamstate = {
     breakBreakGroup = function(g) vm.groups[#vm.groups + 1] = g end,
@@ -169,18 +180,25 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(second.crossings[1].shattered).toBe(true)
   end)
 
-  it("crazes a beam-built window once, then shatters it without breaking any beam or group", function()
+  it("spiderwebs a beam-built window with the windshield material, then breaks it the vanilla way", function()
     ext.hit(req(v3(103.5, -2, 1.3)))
-    expect(vm.deformGroups[1]).toBe("doorglass_RL_break")
-    ext.hit(req(v3(103.6, -2, 1.3)))
-    local second = lastReply()
-    uninstall()
-    expect(#vm.deformGroups).toBe(1) -- the damaged material is switched once
+    expect(vm.materials[7]).toBe("car_windshield_dmg")
+    expect(#vm.deformGroups).toBe(0)
     expect(#vm.groups).toBe(0)
+    ext.hit(req(v3(103.6, -2, 1.3)))
+    ext.hit(req(v3(103.7, -2, 1.3))) -- a third round flies through the open frame
+    uninstall()
+    expect(vm.deformGroups[1]).toBe("doorglass_RL_break") -- shard material
+    expect(#vm.groups).toBe(1)
+    expect(vm.groups[1]).toBe("doorglass_RL") -- glass-only breakGroup: vanilla particles + sound
     expect(#vm.broken).toBe(0)
-    local sh
-    for _, e in ipairs(second.effects) do if e.type == "glassShatter" then sh = e end end
-    expect(sh.meshes[1]).toBe("car_doorglass_RL")
+  end)
+
+  it("puts the window's own material back on a reset", function()
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    ext.onReset()
+    uninstall()
+    expect(vm.materials[7]).toBe(nil)
   end)
 
   it("breaks a tailgate light through its deform group", function()
@@ -218,7 +236,7 @@ describe("pog_ballistics (vehicle glue)", function()
   it("describes its hit model and tells GE about a reset", function()
     ext.describe()
     local info = lastReply()
-    expect(info.tris).toBe(10)
+    expect(info.tris).toBe(12)
     expect(info.counts.tire).toBe(2)
     ext.onReset()
     local reset = lastReply()

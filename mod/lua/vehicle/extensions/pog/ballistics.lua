@@ -199,16 +199,40 @@ local function dent(e)
   stats.dentNodes = (stats.dentNodes or 0) + #e.nodes
 end
 
--- Glass never breaks beams (in-game run 3: on the ETK 800 that tore the doors apart). Splinter: the pane
--- switches to its vanilla damaged material (crazed glass) with beamstate.triggerDeformGroup, once.
--- Shatter: the same, plus the GE side hides side-glass meshes (setMeshAlpha) so the opening is empty.
--- Lights with no beams of their own (trunk/tailgate lights) break the same way: their deformGroup.
+-- Glass (Greyson, run 4): splinter = side glass gets the car's cracked-windshield material through
+-- obj:switchMaterial(msc, mat) [verified: vanilla material.lua], a windshield its own via triggerDeformGroup.
+-- Shatter = vanilla breaking: beamstate.breakBreakGroup on the pane's glass-only breakGroup (shard material,
+-- glass sound and particles), or only the damaged material if the pane has no such group. Never the door's
+-- structure beams (run 3). Lights with no beams of their own (trunk/tailgate lights) use their deformGroup.
 local triggered = {}       -- deformGroup -> true once switched (until repair)
 local function triggerOnce(group)
   if not group or triggered[group] then return end
   triggered[group] = true
   if beamstate and beamstate.triggerDeformGroup then
     guard("triggerDeformGroup", beamstate.triggerDeformGroup, group)
+  end
+end
+
+local spidered = {}        -- msc -> true while it shows our cracked material (vanilla resets don't know it)
+local brokenGroups = {}    -- breakGroup -> true once broken by a round
+local function spiderPane(e)
+  if not (e.spiderMat and e.mscs and #e.mscs > 0) then
+    triggerOnce(e.pane) -- no cracked windshield material on this car: its own damaged look
+    return
+  end
+  for _, msc in ipairs(e.mscs) do
+    if not spidered[msc] then
+      spidered[msc] = true
+      guard("switchMaterial", function() obj:switchMaterial(msc, e.spiderMat) end)
+    end
+  end
+end
+
+local function shatterPane(e)
+  triggerOnce(e.pane)
+  if e.breakGroup and not brokenGroups[e.breakGroup] then
+    brokenGroups[e.breakGroup] = true
+    guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
   end
 end
 
@@ -239,11 +263,10 @@ local function apply(e, settings)
     engineDamage(e)
   elseif e.type == "dent" then
     dent(e)
-  elseif e.type == "glassCrack" or e.type == "glassShatter" then
-    triggerOnce(e.pane)
-    if e.type == "glassShatter" and e.breakGroup and not e.pane then
-      guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
-    end
+  elseif e.type == "glassCrack" then
+    if e.kind == "glass" then spiderPane(e) else triggerOnce(e.pane) end
+  elseif e.type == "glassShatter" then
+    shatterPane(e)
   elseif e.type == "deformGroup" then
     triggerOnce(e.group)
   end
@@ -379,8 +402,7 @@ hitImpl = function(req)
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do
-      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device,
-        meshes = e.meshes }
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
     end
     -- positions relative to the car so GE can place them on the car as it is when the reply lands
     reply.carPos = p
@@ -399,6 +421,9 @@ hitImpl = function(req)
 end
 
 function M.repair()
+  for msc in pairs(spidered) do guard("resetMaterials", function() obj:resetMaterials(msc) end) end
+  spidered = {}
+  brokenGroups = {}
   glassDamage = {}
   triggered = {}
   openPanes = {}
