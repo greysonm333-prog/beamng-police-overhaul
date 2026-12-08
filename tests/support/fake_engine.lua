@@ -22,9 +22,11 @@ local GLOBALS = {
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
+  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
 }
 
 local saved
+local savedPackages
 
 local function v3(x, y, z)
   return { x = x or 0, y = y or 0, z = z or 0 }
@@ -204,7 +206,9 @@ function M.install(opts)
     table.sort(list, function(a, b) return a.getID() < b.getID() end)
     return list
   end
+  engine.plateTexts = {}
   _G.core_vehicles = {
+    setPlateText = function(txt, vehId) engine.plateTexts[#engine.plateTexts + 1] = { text = txt, vehId = vehId } end,
     spawnNewVehicle = function(model, options)
       engine.spawnCalls = engine.spawnCalls + 1
       if engine.failSpawn then
@@ -220,10 +224,15 @@ function M.install(opts)
     getVehicleData = function(id)
       local veh = engine.vehicles[id]
       if not veh then return nil end
+      -- One vehicle data table per spawn: tests respawn a car by giving it a new vdataNodes table.
+      if veh.vdataNodes and (not veh.vdata or veh.vdata.nodes ~= veh.vdataNodes) then
+        veh.vdata = { nodes = veh.vdataNodes }
+      end
       return { model = veh.model, config = {
         partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",
-        parts = veh.parts or { engine = "stock_engine" }, vars = veh.vars or { ["$boost"] = 1 },
-      } }
+        parts = (not veh.partsTree) and (veh.parts or { engine = "stock_engine" }) or nil,
+        partsTree = veh.partsTree, vars = veh.vars or { ["$boost"] = 1 },
+      }, vdata = veh.vdata }
     end,
   }
   _G.map = {
@@ -308,7 +317,46 @@ function M.install(opts)
     getForward = function() return engine.camera.fwd end,
     getFovDeg = function() return engine.camera.fov end,
     isCameraInside = function() return engine.camera.inside == true end,
+    getActiveCamName = function() return engine.camera.name end,
   }
+  -- Second render views and the imgui overlay (dash cam split screen). Records what was set/drawn.
+  engine.renderViews, engine.imageDraws, engine.destroyedViews = {}, {}, 0
+  _G.RenderViewManagerInstance = {
+    getOrCreateView = function(_, name)
+      local v = engine.renderViews[name] or { name = name }
+      engine.renderViews[name] = v
+      return v
+    end,
+    destroyView = function(_, v)
+      engine.renderViews[v.name] = nil
+      engine.destroyedViews = engine.destroyedViews + 1
+    end,
+  }
+  _G.QuatF = function(x, y, z, w)
+    return { getMatrix = function()
+      local m = { q = { x = x, y = y, z = z, w = w } }
+      function m.setPosition(self, p) self.pos = p end
+      return m
+    end }
+  end
+  _G.Point2I = function(x, y) return { x = x, y = y } end
+  _G.RectI = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end
+  _G.Frustum = { construct = function(ortho, fovRad, aspect, near, far)
+    return { ortho = ortho, fovRad = fovRad, aspect = aspect, near = near, far = far }
+  end }
+  _G.ui_imgui = {
+    ImVec2 = function(x, y) return { x = x, y = y } end,
+    ImVec4 = function(x, y, z, w) return { x = x, y = y, z = z, w = w } end,
+    GetColorU322 = function(c) return c end,
+    GetMainViewport = function() return { Size = { x = engine.screen.w, y = engine.screen.h } } end,
+    ImTextureHandler = function(path) return { getID = function() return path end } end,
+    GetBackgroundDrawList1 = function() return "bg" end,
+    ImDrawList_AddImage = function(dl, id, pmin, pmax, uvmin, uvmax, col)
+      engine.imageDraws[#engine.imageDraws + 1] = { dl = dl, tex = id, pmin = pmin, pmax = pmax, uvmin = uvmin,
+        uvmax = uvmax, alpha = col.w }
+    end,
+  }
+  engine.screen = { w = 1920, h = 1080 }
   _G.gameplay_police = {
     enabled = true,
     getPursuitVars = function() return engine.policeVars end,
@@ -361,11 +409,57 @@ function M.install(opts)
     end,
   }
 
+  -- jbeam/io and jbeam/loader as require()d modules (vanilla 0.40.6 shapes): getPart hands out a
+  -- fresh copy of a part each call; getAvailableParts returns the cached descriptions by reference.
+  local function deep(t)
+    if type(t) ~= "table" then return t end
+    local out = {}
+    for k, v in pairs(t) do out[k] = deep(v) end
+    return out
+  end
+  engine.jbeam = {
+    parts = opts.jbeamParts or {
+      pickup = { slotType = "main", slots2 = { { name = "pickup_engine", allowTypes = { "pickup_engine" },
+        denyTypes = {}, default = "pickup_engine_v8", description = "Engine" } } },
+      pickup_engine_v8 = { slotType = "pickup_engine" },
+    },
+    descs = {}, mainName = opts.jbeamMain or "pickup", cacheClears = 0, getPartCalls = 0,
+  }
+  for name in pairs(engine.jbeam.parts) do
+    engine.jbeam.descs[name] = { description = name, slotInfoUi = { pickup_engine = { name = "pickup_engine" } } }
+  end
+  engine.jbeamIO = {
+    getPart = function(_, name)
+      engine.jbeam.getPartCalls = engine.jbeam.getPartCalls + 1
+      local p = engine.jbeam.parts[name]
+      if not p then return nil end
+      local copy = deep(p)
+      copy.partName = name
+      return copy, "/vehicles/fake/" .. name .. ".jbeam"
+    end,
+    getAvailableParts = function() return engine.jbeam.descs end,
+    getMainPartName = function() return engine.jbeam.mainName end,
+  }
+  engine.jbeamLoader = { onFileChanged = function() engine.jbeam.cacheClears = engine.jbeam.cacheClears + 1 end }
+  engine.jbeamTableSchema = { process = function(vehicle) return type(vehicle) == "table" end }
+  savedPackages = { io = package.loaded["jbeam/io"], loader = package.loaded["jbeam/loader"],
+    tableSchema = package.loaded["jbeam/tableSchema"] }
+  if not opts.noJbeam then
+    package.loaded["jbeam/io"] = engine.jbeamIO
+    package.loaded["jbeam/loader"] = engine.jbeamLoader
+    package.loaded["jbeam/tableSchema"] = engine.jbeamTableSchema
+  end
+
   M.engine = engine
   return engine
 end
 
 function M.uninstall()
+  if savedPackages then
+    package.loaded["jbeam/io"], package.loaded["jbeam/loader"] = savedPackages.io, savedPackages.loader
+    package.loaded["jbeam/tableSchema"] = savedPackages.tableSchema
+    savedPackages = nil
+  end
   if not saved then return end
   package.loaded["utils/debugDraw"] = nil
   for _, name in ipairs(GLOBALS) do

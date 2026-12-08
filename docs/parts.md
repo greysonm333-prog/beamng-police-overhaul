@@ -1,0 +1,76 @@
+# POG parts menu
+
+Every car gets a **POG** slot in the vanilla parts editor (Vehicle Config > Parts), with one dropdown per POG
+item. Works on vanilla cars, mods built on them and custom mod cars, because no car file is touched.
+
+Status: slot + gap camera (universal mount, sliders, breakable, model) built and unit-tested (2026-12-08). **Not run in game yet**
+(`docs/parts/RUN_SHEET.md`). The gun is picked in the HUD, not here: swapping a part respawns the car and
+resets its motion (Greyson, 2026-12-08).
+
+## How the slot gets onto every car
+
+Read from the vanilla 0.40.6 Lua (mirror `github.com/wlkmanist/BeamNG_lua`, tag 0.40.6.0.312033):
+
+- Jbeam is loaded only in the GE VM (`jbeam/loader`); the vehicle VM gets the finished data through `jbeam/stage2`.
+- The parts editor shows `config.partsTree`, built by `jbeam/slotSystem.findParts`, which walks the `slots2` list
+  of every part it gets from `jbeam/io.getPart`, starting at the main part (`slotType: "main"`).
+- `slotSystem`, `loader` and `core/vehicle/partmgmt` all call `jbeamIO.getPart(...)` through the module table,
+  so wrapping `require("jbeam/io").getPart` reaches all of them. `getPart` decodes a fresh copy each call, so
+  editing the returned part never touches the cache.
+- `loader.loadVehicleStage1` always adds `/vehicles/common/`, so our parts in `vehicles/common/pog/` are found
+  for every car.
+- Slot labels come from `getAvailableParts()[part].slotInfoUi` (cached at file parse time), so that call is
+  wrapped too; the cached entries are copied, never edited.
+- The loader keeps an in-memory bundle cache keyed by config; `loader.onFileChanged` clears it, so a reload of an
+  unchanged config picks the slot up.
+
+Pieces: `pog_adapter.installJbeamPartHook` / `uninstallJbeamPartHook` / `clearVehicleBundleCache` /
+`vehicleParts` (engine side), `pog_parts_kit` (pure: slot row, labels, catalogue, loadout, jbeam text),
+`pog_parts_main` (subsystem: hook on start, off on stop, reads the player car's picks at 2 Hz).
+
+Rejected alternatives: overriding each car's main part file or generating `<car>_mod` files (General Mod Slot
+Generator style) conflicts with other mods and misses new cars; hanging the slot under a common part (e.g. the
+licence plate) needs a vanilla file override and puts POG in an odd place.
+
+## Items
+
+Generated into `mod/vehicles/common/pog/pog_kit.jbeam` by `luajit tools/make_pog_parts.lua` from
+`pog_parts_kit.items()`; `tests/spec/parts_kit_spec.lua` fails while the file is stale.
+
+Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reason to stop you):
+
+| Item | Notes |
+| --- | --- |
+| Gap camera | Built (unit-tested): `pog_gapcam_pole` part, 6 Tuning sliders, nodes/beams added by `pog_parts_mount`, meshes from `tools/make_pog_meshes.py`. Camera view `core/cameraModes/pog_gapcam.lua` (wide 115 deg from the pole tip, tipped down 14 deg, mouse look), offered only on cars whose jbeam `cameras` has the `pog_gapcam` entry the part adds. |
+| Dash cam + rear dash cam | Built (unit-tested): `pog_dashcam_front` / `pog_dashcam_both` parts, 2 Tuning sliders per cam, single-node mounts behind the top of the windshield / rear glass (3 breakable ties each). View `core/cameraModes/pog_dashcam.lua` (75 deg, tipped 9 deg, 16 deg while split). With the rear cam, `pog_parts_dashcam` renders the rear cam into texture `#pog_rearcam` (RenderView) only while the dash cam view is active and draws it over the bottom half with imgui, top edge faded in 12 bands (`pog_lib/dashcam_view`). Settings `parts.dashcamSplit`, `parts.rearcamQuality`, `parts.rearcamFovDeg`, `parts.rearcamMirror`. A failed render turns the rear view off for that car until the next respawn. |
+| Radar detector | Windshield unit (reference: modern colour-screen detector, unbranded). |
+| Laser jammer, police scanner, Dragy box | Pictures still to come. |
+| Strobes | All kinds, mainly to dazzle cops behind: small slowdown or a few seconds of lower position confidence, never strong. |
+| Blackout switch | All outside lights off, brake lights included. |
+| Plates | Built (unit-tested): stock, none, QUIET. "None" drops the flexbodies of every part whose slot type contains `_licenseplate` (the test vanilla `licenseplatesSkins.lua` uses), noted as `jbeam/io` hands parts out, matched by each row's `partOrigin` (`pog_parts_plates`). QUIET calls `core_vehicles.setPlateText` after every spawn (spawn = new vehicle data table). Stop reason: the chase reads `pog_parts_main.loadout().plate == "none"` (not wired into the chase yet). Still to do: flip plate, tinted cover, more street plates and designs, decorations. |
+| Window tint | All cars. Needs the vanilla glass material names (game files on Greyson's PC); flexbody rows support `materialOverride` (vanilla `meshs.lua`), so a tinted copy of each glass material could be swapped in per car. |
+| Drag pack | Built (unit-tested): cosmetic chute bag on a tube frame off the top of the rear bumper (4-node tetrahedron, 3 breakable ties per mount node), 2 Tuning sliders, meshes `pog_dragpack_frame` / `pog_dragpack_bag`. |
+| Run-flat tyres | Limp on after spikes. |
+| Drag beadlock wheels | Beadlock drag wheels with drag radials, on suitable cars. |
+
+## Universal mount (gap cam, drag pack, dash cams)
+
+To be flush, adjustable and breakable on every car, the item needs its own nodes and beams tied to the car's
+nodes near the mount spot. Jbeam node names differ per car, so this has to happen in Lua during loading:
+after `unifyPartJournal` + `tableSchema.process` (nodes known by name and position) and before
+`jbeamOptimization.assignCIDs` ("items cannot be added or deleted afterwards"). The `onJbeamLoadingPhase1` hook is
+too late for that. Plan: wrap `jbeam/tableSchema.process` the same way as `jbeam/io.getPart`, find the mount spot
+from the car's nodes (e.g. top of the rear glass), add nodes + breakable beams to the nearest structural nodes,
+and set the flexbody `pos` / `rot`. Tuning sliders come from jbeam variables. R&D, unverified.
+
+Built as `pog_parts_mount` + `pog_adapter.installJbeamPartHook({ table = ... })`. The item part declares a
+`pogMounts` section (variables resolved by the loader); new node and beam rows start from `vehicle.options` like
+vanilla `addNodeWithOptions`. Gap cam: cups 22 cm apart, knuckle, pole mid and tip nodes (10 pole beams, 18 kN), each
+cup and the knuckle tied to up to 3 car nodes within 0.6 m (2.5 kN, so the pole snaps off in a crash). Assumptions
+to check in game: -Y forward, flexbody rotation order, nodes this light being stable.
+
+Event: `parts.loadoutChanged` `{ vehId, loadout = { kit = bool, <item> = choice } }`. Setting: `parts.slot`.
+
+Other mods looked at: Beamstick 360 (rear-glass camera mount, 120 deg view, per-car backlight parts for ~10 cars,
+no licence stated), Enhanced Dashboard (live RenderView camera feeds, warns about FPS). Their files are not reused
+without the authors' permission.

@@ -449,11 +449,200 @@ function M.vehicleSetup(id)
     end
     return out
   end
+  local parts = copyFlat(config.parts)
+  if next(parts) == nil then
+    parts = M.flattenPartsTree(config.partsTree)
+  end
   return {
     model = data.model or config.model or data.mainPartName,
     configFile = type(config.partConfigFilename) == "string" and config.partConfigFilename or nil,
-    parts = copyFlat(config.parts), vars = copyFlat(config.vars),
+    parts = parts, vars = copyFlat(config.vars),
   }
+end
+
+-- partsTree ({ children = { slotId = { id, chosenPartName, children } } }) -> slotId -> part name.
+-- The 0.40.6 loader replaces config.parts with config.partsTree (jbeam/loader.lua sets
+-- vehicleConfig.parts = nil), so loaded cars only carry the tree. Pure data, no engine call.
+function M.flattenPartsTree(tree)
+  local out = {}
+  local function walk(node, depth)
+    if type(node) ~= "table" or depth > 60 or type(node.children) ~= "table" then return end
+    for slotId, child in pairs(node.children) do
+      if type(child) == "table" then
+        if type(child.chosenPartName) == "string" then out[tostring(child.id or slotId)] = child.chosenPartName end
+        walk(child, depth + 1)
+      end
+    end
+  end
+  walk(tree, 0)
+  return out
+end
+
+-- Chosen parts of a car: slotId -> part name ("" = empty slot), plus a spawn token (see below).
+-- [unverified: core_vehicle_manager.getVehicleData(id).config.partsTree, vanilla 0.40.6 partmgmt.lua]
+function M.vehicleParts(id)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" or type(data.config) ~= "table" then
+    return nil, "getVehicleData: " .. tostring(data)
+  end
+  local parts = M.flattenPartsTree(data.config.partsTree)
+  if next(parts) == nil and type(data.config.parts) == "table" then
+    for k, v in pairs(data.config.parts) do
+      if type(v) == "string" then parts[tostring(k)] = v end
+    end
+  end
+  -- Second value: the loaded vehicle data table, which the loader builds anew on every spawn,
+  -- respawn and Ctrl+R (vanilla 0.40.6 core/vehicle/manager.lua). Compare it by identity.
+  return parts, nil, type(data.vdata) == "table" and data.vdata or nil
+end
+
+-- Put text on a car's license plates (keeps the car's plate design and formats).
+-- [unverified in game: core_vehicles.setPlateText(txt, vehId, designPath, formats), vanilla 0.40.6
+-- core/vehicles.lua; nil design/formats mean "keep the car's current ones"]
+function M.setPlateText(id, text)
+  local ok, err = callGlobal("core_vehicles.setPlateText", text, id)
+  if not ok then return false, err end
+  return true
+end
+
+-- Jbeam part hook: lets pog_parts_main add its slot to every car without overwriting files.
+-- Wraps jbeam/io.getPart and jbeam/io.getAvailableParts, which jbeam/slotSystem, jbeam/loader
+-- and core/vehicle/partmgmt call through the module table (vanilla 0.40.6 Lua: every caller
+-- does `local jbeamIO = require('jbeam/io')` then `jbeamIO.getPart(...)`). The wrappers only
+-- run the hooks while installed; uninstalling restores the originals if nobody wrapped them
+-- after us, otherwise the wrappers stay but pass straight through.
+-- hooks.part(part, ioCtx, getPart) edits a fresh decoded part copy in place;
+-- hooks.available(result, mainPartName) returns the (copied) getAvailableParts result;
+-- hooks.table(vehicle) (optional) edits the unified vehicle table, see below.
+-- [unverified: require("jbeam/io") in GE and the wrap taking effect, read from vanilla 0.40.6 Lua]
+local jbeamHook = { jio = nil, hooks = nil, origGetPart = nil, origAvailable = nil, wrapGetPart = nil,
+  wrapAvailable = nil, errors = 0, lastError = nil }
+
+local function hookError(err)
+  jbeamHook.errors = jbeamHook.errors + 1
+  if jbeamHook.lastError == nil or jbeamHook.errors % 100 == 1 then
+    warn("jbeam part hook failed (%d): %s", jbeamHook.errors, tostring(err))
+  end
+  jbeamHook.lastError = tostring(err)
+end
+
+function M.installJbeamPartHook(hooks)
+  if type(hooks) ~= "table" or type(hooks.part) ~= "function" then
+    return false, "hooks.part must be a function"
+  end
+  if jbeamHook.hooks then
+    jbeamHook.hooks = hooks
+    return true
+  end
+  local ok, jio = pcall(require, "jbeam/io")
+  if not ok or type(jio) ~= "table" or type(jio.getPart) ~= "function" then
+    return false, "jbeam/io unavailable: " .. tostring(jio)
+  end
+  -- Reuse our own wrappers if they are still in place from an earlier install.
+  if jio.getPart ~= jbeamHook.wrapGetPart then
+    local orig = jio.getPart
+    jbeamHook.origGetPart = orig
+    jbeamHook.wrapGetPart = function(ioCtx, partName)
+      local part, filename = orig(ioCtx, partName)
+      local h = jbeamHook.hooks
+      if h and type(part) == "table" then
+        local hookOk, err = pcall(h.part, part, ioCtx, orig)
+        if not hookOk then hookError(err) end
+      end
+      return part, filename
+    end
+    jio.getPart = jbeamHook.wrapGetPart
+  end
+  if type(jio.getAvailableParts) == "function" and jio.getAvailableParts ~= jbeamHook.wrapAvailable then
+    local orig = jio.getAvailableParts
+    jbeamHook.origAvailable = orig
+    jbeamHook.wrapAvailable = function(ioCtx)
+      local res = orig(ioCtx)
+      local h = jbeamHook.hooks
+      if h and type(h.available) == "function" and type(res) == "table" then
+        local nameOk, mainName = pcall(jio.getMainPartName, ioCtx)
+        local hookOk, out = pcall(h.available, res, nameOk and mainName or nil)
+        if hookOk and type(out) == "table" then return out end
+        if not hookOk then hookError(out) end
+      end
+      return res
+    end
+    jio.getAvailableParts = jbeamHook.wrapAvailable
+  end
+  -- Optional: hooks.table(vehicle) right after jbeam/tableSchema.process, which jbeam/loader calls
+  -- through the module table once all parts are unified and variables resolved, before CIDs exist.
+  -- [unverified: hook point read from vanilla 0.40.6 jbeam/loader.lua loadJbeam]
+  if type(hooks.table) == "function" then
+    local tsOk, ts = pcall(require, "jbeam/tableSchema")
+    if tsOk and type(ts) == "table" and type(ts.process) == "function" and ts.process ~= jbeamHook.wrapTable then
+      local orig = ts.process
+      jbeamHook.origTable = orig
+      jbeamHook.wrapTable = function(vehicle, ...)
+        local res = orig(vehicle, ...)
+        local h = jbeamHook.hooks
+        if res and h and type(h.table) == "function" and type(vehicle) == "table" then
+          local hookOk, err = pcall(h.table, vehicle)
+          if not hookOk then hookError(err) end
+        end
+        return res
+      end
+      ts.process = jbeamHook.wrapTable
+      jbeamHook.ts = ts
+    elseif not tsOk then
+      warn("jbeam/tableSchema unavailable: %s", tostring(ts))
+    end
+  end
+  jbeamHook.jio = jio
+  jbeamHook.hooks = hooks
+  return true
+end
+
+function M.uninstallJbeamPartHook()
+  jbeamHook.hooks = nil
+  local ts = jbeamHook.ts
+  if ts and ts.process == jbeamHook.wrapTable and jbeamHook.origTable then
+    ts.process = jbeamHook.origTable
+    jbeamHook.wrapTable, jbeamHook.origTable = nil, nil
+  end
+  jbeamHook.ts = nil
+  local jio = jbeamHook.jio
+  if not jio then return true end
+  if jio.getPart == jbeamHook.wrapGetPart and jbeamHook.origGetPart then
+    jio.getPart = jbeamHook.origGetPart
+    jbeamHook.wrapGetPart, jbeamHook.origGetPart = nil, nil
+  end
+  if jio.getAvailableParts == jbeamHook.wrapAvailable and jbeamHook.origAvailable then
+    jio.getAvailableParts = jbeamHook.origAvailable
+    jbeamHook.wrapAvailable, jbeamHook.origAvailable = nil, nil
+  end
+  jbeamHook.jio = nil
+  return true
+end
+
+function M.jbeamPartHookStatus()
+  local jio = jbeamHook.jio
+  return {
+    installed = jbeamHook.hooks ~= nil,
+    wrapped = jio ~= nil and jio.getPart == jbeamHook.wrapGetPart,
+    tableWrapped = jbeamHook.ts ~= nil and jbeamHook.ts.process == jbeamHook.wrapTable,
+    errors = jbeamHook.errors, lastError = jbeamHook.lastError,
+  }
+end
+
+-- Empty the jbeam loader's in-memory bundle cache so the next spawn or reload of an
+-- unchanged config is rebuilt with (or without) our slot. loader.onFileChanged ignores its
+-- arguments and only clears the caches.
+-- [unverified: require("jbeam/loader").onFileChanged, vanilla 0.40.6 jbeam/loader.lua]
+function M.clearVehicleBundleCache()
+  local ok, loader = pcall(require, "jbeam/loader")
+  if not ok or type(loader) ~= "table" or type(loader.onFileChanged) ~= "function" then
+    return false, "jbeam/loader unavailable: " .. tostring(loader)
+  end
+  local callOk, err = pcall(loader.onFileChanged, "", "")
+  if not callOk then
+    return false, tostring(err)
+  end
+  return true
 end
 
 -- Serialise a plain Lua value (numbers, strings, booleans, nil, nested tables
@@ -1150,6 +1339,122 @@ function M.playSound2D(event, volume, pitch)
 end
 
 -- Capability report ------------------------------------------------------------------------------
+
+-- Name of the active camera of the main view, e.g. "orbit", "pog_dashcam".
+-- [unverified: core_camera.getActiveCamName(0), atlas 0.40.5 core/camera]
+function M.activeCameraName()
+  local ok, name = callGlobal("core_camera.getActiveCamName", 0)
+  if ok and type(name) == "string" then return name end
+  return nil
+end
+
+-- The car's up vector. [unverified: vehicle getDirectionVectorUp] Falls back to world up.
+function M.vehicleUp(id)
+  local veh = M.getVehicle(id)
+  local ok, u = method(veh, "getDirectionVectorUp")
+  return (ok and xyz(u)) or { x = 0, y = 0, z = 1 }
+end
+
+-- CID of a named node of a car (vdata.nodes rows carry name and cid), or nil.
+-- [unverified: core_vehicle_manager.getVehicleData(id).vdata.nodes, vanilla 0.40.6 loader]
+function M.vehicleNodeCid(id, name)
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" or type(data.vdata) ~= "table" then return nil end
+  for cid, node in pairs(type(data.vdata.nodes) == "table" and data.vdata.nodes or {}) do
+    if type(node) == "table" and node.name == name then return node.cid or cid end
+  end
+  return nil
+end
+
+-- Second camera rendered to a named texture ("#<name>"), e.g. the rear dash cam.
+-- o = { pos, dir, up, fovDeg, width, height }. Creates the view on first use.
+-- [unverified: RenderViewManagerInstance getOrCreateView / fields as set by vanilla 0.40.6
+-- render/renderViews.lua takeScreenshot, QuatF:getMatrix, Frustum.construct, Point2I, RectI]
+local renderViews = {}
+
+function M.renderViewUpdate(name, o)
+  local mgr = global("RenderViewManagerInstance")
+  if mgr == nil then return false, "no RenderViewManagerInstance" end
+  local ok, err = pcall(function()
+    local rv = renderViews[name]
+    if not rv then
+      rv = { view = mgr:getOrCreateView(name) }
+      rv.view.luaOwned = true
+      rv.view.renderCubemap = false
+      rv.view.renderEditorIcons = false
+      rv.view.namedTexTargetColor = name
+      renderViews[name] = rv
+    end
+    local view = rv.view
+    local w, h, fov = math.floor(o.width), math.floor(o.height), o.fovDeg or 75
+    if rv.w ~= w or rv.h ~= h or rv.fov ~= fov then
+      view.resolution = Point2I(w, h)
+      view.viewPort = RectI(0, 0, w, h)
+      view.frustum = Frustum.construct(false, math.rad(fov), w / h, 0.1, 2000)
+      view.fov = fov
+      rv.w, rv.h, rv.fov = w, h, fov
+    end
+    local q = global("quatFromDir")(vec3(o.dir), vec3(o.up))
+    local mat = QuatF(q.x, q.y, q.z, q.w):getMatrix()
+    mat:setPosition(vec3(o.pos))
+    view.cameraMatrix = mat
+  end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+function M.renderViewDestroy(name)
+  local rv = renderViews[name]
+  renderViews[name] = nil
+  if not rv then return true end
+  local mgr = global("RenderViewManagerInstance")
+  if mgr == nil then return false, "no RenderViewManagerInstance" end
+  local ok, err = pcall(function() mgr:destroyView(rv.view) end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+function M.renderViewActive(name)
+  return renderViews[name] ~= nil
+end
+
+-- Screen size of the main viewport in pixels. [unverified: ui_imgui.GetMainViewport().Size]
+function M.viewportSize()
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return nil end
+  local ok, w, h = pcall(function()
+    local vp = im.GetMainViewport()
+    return vp.Size.x, vp.Size.y
+  end)
+  if ok and tonumber(w) and tonumber(h) then return tonumber(w), tonumber(h) end
+  return nil
+end
+
+-- Draw a named texture over the game as image strips { x0, y0, x1, y1, u0, v0, u1, v1, alpha }
+-- on imgui's background draw list (vanilla editor/renderViewBuffers.lua shows "#<name>"
+-- textures through im.ImTextureHandler). [unverified: ui_imgui.GetBackgroundDrawList1,
+-- ImDrawList_AddImage, GetColorU322 in gameplay, read from vanilla 0.40.6 imgui_luaintf.lua]
+local texHandlers = {}
+
+function M.drawImageStrips(texName, strips)
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return false, "no ui_imgui" end
+  local ok, err = pcall(function()
+    local handler = texHandlers[texName]
+    if not handler then
+      handler = im.ImTextureHandler("#" .. texName)
+      texHandlers[texName] = handler
+    end
+    local id = handler:getID()
+    local dl = im.GetBackgroundDrawList1()
+    for _, s in ipairs(strips) do
+      im.ImDrawList_AddImage(dl, id, im.ImVec2(s.x0, s.y0), im.ImVec2(s.x1, s.y1), im.ImVec2(s.u0, s.v0),
+        im.ImVec2(s.u1, s.v1), im.GetColorU322(im.ImVec4(1, 1, 1, s.alpha)))
+    end
+  end)
+  if not ok then return false, tostring(err) end
+  return true
+end
 
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
 M.CAPABILITIES = {

@@ -52,6 +52,14 @@
   arrest after 72 s (level 3) all worked. Bug: a stuck unit was never replaced (no spot out of view near the last
   known position) and the chase froze in "lost" without a car. Fixed (branch `m2/respawn-fix`): the brain runs
   blind while no car is on the map, failed placements widen the ring, fall back to the player and are logged.
+- **POG parts menu (branch `claude/project-thread-s84qln`, unit-tested only):** every car gets a POG slot in the
+  vanilla parts editor without overwriting car files (`pog_adapter.installJbeamPartHook` wraps `jbeam/io.getPart`;
+  read from the 0.40.6 game Lua). Items so far: gap camera (universal breakable mount added during jbeam loading,
+  Tuning sliders, pole-tip camera view) and dash cams (front view; with the rear cam a split screen, rear render
+  fading in below the hood), plates (stock / none / QUIET) and a cosmetic drag pack. Tint and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
+  Side fix: `adapter.vehicleSetup` read `config.parts`, which the 0.40.6 loader sets to nil after loading (only
+  `partsTree` stays), so Dragy setup keys never included parts; it now flattens `partsTree` (existing Dragy bests
+  are keyed under the old setup).
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at

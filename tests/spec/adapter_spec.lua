@@ -219,6 +219,15 @@ describe("vehicle setup", function()
     expect(s.vars["$boost"]).toBe(1.4)
     expect(adapter.vehicleSetup(424242)).toBeNil()
   end)
+
+  it("reads the parts tree that loaded cars carry instead of config.parts", function()
+    local id, veh = engine.addVehicle({ model = "sunburst2", config = "sport" })
+    veh.partsTree = { children = { engine = { id = "engine", chosenPartName = "turbo", children = {
+      intake = { id = "intake", chosenPartName = "" } } } } }
+    expect(adapter.vehicleSetup(id).parts).toEqual({ engine = "turbo", intake = "" })
+    expect(adapter.vehicleParts(id)).toEqual({ engine = "turbo", intake = "" })
+    expect(adapter.vehicleParts(424242)).toBeNil()
+  end)
 end)
 
 describe("debug drawing", function()
