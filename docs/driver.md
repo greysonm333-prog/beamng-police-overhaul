@@ -23,9 +23,12 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 | `holdBeside` | yes | Holds a slot beside the target: `side` = `"left"`/`"right"`, `along` = m from the target's rear bumper (default: its rear axle) |
 | `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
 | `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
+| `aiGoto` / `aiFollow` | no / id | Vanilla AI drives to a road node / follows a vehicle; `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
+| `pit` | yes | PIT from `side`: align with the front bumper 1.2 m past the target's rear bumper, steer firmly into it for 1.2 s (1 m/s faster), break off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
+| `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort |
 
-PIT and boxing come in M3. They will be new entries in `M.MODES` in control.lua, with a goal function like
-`holdBeside`'s.
+Command flags: `offset` (follow: lateral m from the target's path, + left; used to pull in behind a stopped car
+offset to the left), `box` (any mode: contact with the target is expected, no contact abort).
 
 **M0 bug fix:** the side offset in `holdBeside` is `targetWidth/2 + ownWidth/2 + drivers.lateralGap` (0.5 m),
 never the fixed 2.2 m that was narrower than the cars. Own width comes from `pog_adapter.dimensions` (the spawn
