@@ -79,8 +79,12 @@ describe("weapons main: world", function()
     local o = engine.objects[1]
     expect(o.fields.emitter).toBeTruthy()
     expect(o.hidden).toBeFalsy()
+    expect(o.active).toBe(true)
     frames(40)
     expect(o.hidden).toBe(true)
+    -- hiding alone kept emitting in game: it must also be stopped and parked underground
+    expect(o.active).toBe(false)
+    expect(o.pos.z < -100).toBeTruthy()
     expect(o.deleted).toBe(false)
     main.fireFromCamera()
     frames(8)
@@ -94,13 +98,41 @@ describe("weapons main: world", function()
 
   it("creates a few hidden emitters per kind at level load", function()
     main.pogLevelReady()
-    expect(main.pogStatus().stats.fxCreated).toBe(6)
-    for _, o in ipairs(engine.objects) do expect(o.hidden).toBe(true) end
+    expect(main.pogStatus().stats.fxCreated).toBe(3)
+    for _, o in ipairs(engine.objects) do
+      expect(o.hidden).toBe(true)
+      expect(o.active).toBe(false)
+      expect(o.pos.z < -100).toBeTruthy()
+    end
     engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fireFromCamera()
     frames(8)
-    expect(main.pogStatus().stats.fxCreated).toBe(6)
+    expect(main.pogStatus().stats.fxCreated).toBe(3)
     expect(main.pogStatus().stats.fxSpawned).toBe(1)
+  end)
+
+  it("draws short spark streaks for a ricochet instead of an emitter, and they go away", function()
+    core.config.set("weapons.tracers", false)
+    local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    main.fire({ origin = { x = 0, y = 0, z = 0.5 }, dir = d, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local st = main.pogStatus().stats
+    expect(st.ricochets).toBe(1)
+    expect(st.sparks).toBe(1)
+    expect(#engine.objects).toBe(0) -- no emitter for sparks
+    local function lines()
+      local n = 0
+      for _, e in ipairs(engine.draws) do if e[1] == "line" then n = n + 1 end end
+      return n
+    end
+    engine.draws = {}
+    frames(1)
+    expect(lines() >= 6).toBeTruthy()
+    frames(30)
+    main.pogStatus()
+    engine.draws = {}
+    frames(1)
+    expect(lines()).toBe(0)
   end)
 
   it("gives up on world effects after repeated failures", function()
@@ -460,6 +492,31 @@ describe("weapons main: ui and lifecycle", function()
     local n = #engine.decals
     frames(5)
     expect(#engine.decals).toBe(n)
+  end)
+
+  it("puts a car decal test on the camera side of the player's car", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = id
+    engine.camera = { pos = { x = 10, y = 0, z = 1.5 }, fwd = { x = -1, y = 0, z = 0 }, fov = 65 }
+    expect(main.uiAction("carDecalTest")).toBe(true)
+    frames(2)
+    local d = engine.decals[#engine.decals]
+    expect(d.position.x).toBeNear(1.0, 0.01) -- right side face of a 2 m wide car, towards the camera
+    expect(d.normal.x).toBeNear(1, 1e-6)
+    expect(d.scale.x).toBeNear(0.5, 1e-6)
+    expect(main.pogStatus().stats.carDecalTests).toBe(1)
+  end)
+
+  it("autosaves the report every 30 s while there are new hits", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(60 * 31)
+    local r = engine.files[main.REPORT_FILE]
+    expect(r).toBeTruthy()
+    expect(r.stats.worldHits).toBe(1)
+    local saved = main.pogStatus().stats.reportsSaved
+    frames(60 * 31)
+    expect(main.pogStatus().stats.reportsSaved).toBe(saved) -- nothing new, no rewrite
   end)
 
   it("undoes everything on stop", function()

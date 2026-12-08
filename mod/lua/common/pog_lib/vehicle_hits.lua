@@ -37,6 +37,20 @@ M.REGATHER_DEG = 0.5            -- deg; a deflection above this rebuilds the bro
 M.BROAD_SLACK = 0.08            -- m added to triangle bounding spheres in the broad phase
 M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force = impulse / this)
 
+-- Glass: damage per hit = round energy at the pane / threshold; a pane splinters (crack + hole) below 1
+-- and gives way at 1. Tempered side/rear glass: 9 mm (~500 J) splinters, the second hit shatters it;
+-- buckshot (9 pellets), rifles, slugs and .50 shatter it at once. Laminated windshield: ~4 pistol hits
+-- or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
+M.SIDE_GLASS_SHATTER_J = 900
+M.WINDSHIELD_BREAK_J = 2000
+
+-- Small dents (optional): a dent is a short velocity kick of the hit nodes, sized so a 9 mm round
+-- leaves roughly a 1-2 cm dimple on a door (the momentum of a real bullet is far too small to bend a
+-- BeamNG panel; dentScale 15 still gave only millimetres in game).
+M.SMALL_DENT_KICK = 14          -- m/s node velocity kick for a 9 mm round (DENT_REF_J)
+M.SMALL_DENT_MAX_KICK = 40      -- m/s cap (.50)
+M.DENT_REF_J = 500              -- J, reference energy given to the panel
+
 local RADIATOR_GROUPS = { radiator_damage = "radiator", oilpan_damage = "oilPan", oilradiator_damage = "oilRadiator" }
 
 local function lower(s) return type(s) == "string" and s:lower() or "" end
@@ -47,14 +61,22 @@ local function list(x)
   return { x }
 end
 
+--- Velocity kick (m/s) for the hit nodes of a small dent from the energy a panel absorbed:
+-- SMALL_DENT_KICK at DENT_REF_J, growing with the square root of energy, capped.
+function M.smallDentKick(joules)
+  if not joules or joules <= 0 then return 0 end
+  return math.min(M.SMALL_DENT_MAX_KICK, M.SMALL_DENT_KICK * math.sqrt(joules / M.DENT_REF_J))
+end
+
 --- Kind of a breakGroup / part from its name: windshield, glass, light, mirror, fuelTank or nil.
 function M.groupKind(name)
   local s = lower(name)
   if s == "" then return nil end
   if s:find("windshield", 1, true) or s:find("windscreen", 1, true) then return "windshield" end
-  if s:find("glass", 1, true) or s:find("window", 1, true) then return "glass" end
-  if s:find("mirror", 1, true) then return "mirror" end
+  -- before "glass": "headlightglass_L_break" is a light lens, not a window
   if s:find("light", 1, true) or s:find("lamp", 1, true) or s:find("signal", 1, true) then return "light" end
+  if s:find("mirror", 1, true) then return "mirror" end
+  if s:find("glass", 1, true) or s:find("window", 1, true) then return "glass" end
   if s:find("fueltank", 1, true) or s:find("fuel_tank", 1, true) or s:find("gastank", 1, true) then
     return "fuelTank"
   end
@@ -121,6 +143,7 @@ function M.build(src)
   local groupNodes = {}       -- breakGroup -> set of node cids
   local deformBeams = {}      -- component kind -> { beamCid = first beam, nodes = {cid...} }
   local beamByName = {}
+  local glassPanes = {}       -- glass deformGroup -> { name, kind, nodes (set), beams, breakGroup, hasGlassNode }
   for _, b in pairs(beams) do
     if type(b) == "table" and b.cid then
       local c1, c2 = cidOf[b.id1], cidOf[b.id2]
@@ -136,6 +159,19 @@ function M.build(src)
         groupNodes[g] = set
       end
       for _, g in ipairs(list(b.deformGroup)) do
+        local gk = M.groupKind(g)
+        if gk == "glass" or gk == "windshield" then
+          -- vanilla windows: brittle beams between body/door nodes in a "<pane>_break" deformGroup;
+          -- side glass has no own triangles (the door's triangles cover the opening), see docs/weapons.md
+          local pane = glassPanes[g] or { name = g, kind = gk, nodes = {}, beams = {}, hasGlassNode = false }
+          pane.beams[#pane.beams + 1] = b.cid
+          for _, c in ipairs({ c1, c2 }) do
+            pane.nodes[c] = true
+            if nodeMat[c] == 5 then pane.hasGlassNode = true end
+          end
+          if pane.breakGroup == nil then pane.breakGroup = list(b.breakGroup)[1] end
+          glassPanes[g] = pane
+        end
         local kind = RADIATOR_GROUPS[lower(g)]
         if kind then
           local entry = deformBeams[kind] or { beamCid = b.cid, nodes = {}, seen = {} }
@@ -152,6 +188,31 @@ function M.build(src)
   end
 
   local function count(kind) model.counts[kind] = (model.counts[kind] or 0) + 1 end
+
+  local paneNames = {}
+  for g in pairs(glassPanes) do paneNames[#paneNames + 1] = g end
+  table.sort(paneNames)
+  model.glass = {}
+  for _, g in ipairs(paneNames) do
+    local pane = glassPanes[g]
+    table.sort(pane.beams)
+    model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup }
+  end
+  -- A triangle is part of a pane when all three nodes are on the pane's glass beams (and, for panes
+  -- with a glass-material centre node like a windshield's, one of them is that node: keeps the roof
+  -- triangles next to the windshield out).
+  local function paneOf(a, b, c)
+    for _, g in ipairs(paneNames) do
+      local pane = glassPanes[g]
+      local set = pane.nodes
+      if set[a] and set[b] and set[c] then
+        if not pane.hasGlassNode or nodeMat[a] == 5 or nodeMat[b] == 5 or nodeMat[c] == 5 then
+          return pane
+        end
+      end
+    end
+    return nil
+  end
 
   -- triangles
   for _, t in pairs(src.triangles or {}) do
@@ -173,6 +234,11 @@ function M.build(src)
             end
           end
         end
+        local pane
+        if not kind or kind == "glass" or kind == "windshield" then
+          pane = paneOf(a, b, c)
+          if pane then kind, group = pane.kind, group or pane.breakGroup end
+        end
         if not kind then
           local glass, plastic = 0, 0
           for _, cid in ipairs({ a, b, c }) do
@@ -189,7 +255,7 @@ function M.build(src)
           end
         end
         model.tris[#model.tris + 1] = { cid = t.cid, a = a, b = b, c = c, kind = kind, group = group,
-          wheelId = wheelId }
+          wheelId = wheelId, pane = pane and pane.name or nil }
         count(kind)
       end
     end
@@ -250,8 +316,8 @@ end
 -- posOf(cid) -> {x,y,z} world position (cached by the caller or here).
 -- ray = { origin, dir (unit), length }
 -- round = { mass, diameter }
--- opts = { rand, thicknessScale, isTriBroken(cid), windshieldHits (table group -> n, updated),
---          windshieldHitsToBreak, dentScale, maxCrossings, maxRicochets }
+-- opts = { rand, thicknessScale, isTriBroken(cid), glassDamage (table pane -> damage 0..1+, updated),
+--          sideGlassShatterJ, windshieldBreakJ, dentScale, smallDents, maxCrossings, maxRicochets }
 -- Returns { crossings, effects, holes, exit = {pos, dir, speed} | nil, stopped = bool, tested }.
 function M.trace(model, posOf, ray, round, speed, opts)
   opts = opts or {}
@@ -280,7 +346,13 @@ function M.trace(model, posOf, ray, round, speed, opts)
   local maxCross = opts.maxCrossings or M.MAX_CROSSINGS
   local maxRic = opts.maxRicochets or M.MAX_RICOCHETS
   local thickness = opts.thicknessScale or 1
-  local wsHits = opts.windshieldHits or {}
+  local glassDmg = opts.glassDamage or {}
+  local function paneKey(tri) return tri.pane or tri.group end
+  local function paneGone(tri)
+    -- a shattered side window is an open hole: rounds fly through the door's window triangles
+    local key = tri.kind == "glass" and paneKey(tri)
+    return key and (glassDmg[key] or 0) >= 1
+  end
 
   local function effect(e) out.effects[#out.effects + 1] = e end
 
@@ -318,7 +390,7 @@ function M.trace(model, posOf, ray, round, speed, opts)
     -- nearest triangle
     local bestT, bestTri, bu, bw = remaining, nil, nil, nil
     for _, tri in ipairs(candidates) do
-      if tri ~= lastTri and not (opts.isTriBroken and opts.isTriBroken(tri.cid)) then
+      if tri ~= lastTri and not (opts.isTriBroken and opts.isTriBroken(tri.cid)) and not paneGone(tri) then
         local a, b, c = P(tri.a), P(tri.b), P(tri.c)
         if a and b and c then
           out.tested = out.tested + 1
@@ -372,12 +444,26 @@ function M.trace(model, posOf, ray, round, speed, opts)
     -- effects of this crossing
     if kind == "tire" then
       effect({ type = "puncture", wheelId = bestTri.wheelId, diameter = round.diameter })
-    elseif kind == "glass" and crossing.group then
-      effect({ type = "breakGroup", group = crossing.group, kind = "glass" })
-    elseif kind == "windshield" and crossing.group then
-      wsHits[crossing.group] = (wsHits[crossing.group] or 0) + 1
-      if wsHits[crossing.group] >= (opts.windshieldHitsToBreak or math.huge) then
-        effect({ type = "breakGroup", group = crossing.group, kind = "windshield" })
+    elseif (kind == "glass" or kind == "windshield") and bestTri then
+      local key = paneKey(bestTri) or ("tri" .. tostring(bestTri.cid))
+      crossing.group = key
+      local before = glassDmg[key] or 0
+      if before < 1 then
+        local threshold = kind == "windshield" and (opts.windshieldBreakJ or M.WINDSHIELD_BREAK_J)
+          or (opts.sideGlassShatterJ or M.SIDE_GLASS_SHATTER_J)
+        local after = before + 0.5 * round.mass * speed * speed / threshold
+        glassDmg[key] = after
+        crossing.glassDamage = after
+        if after >= 1 then
+          local pane = bestTri.pane and model.glass and model.glass[bestTri.pane]
+          crossing.shattered = true
+          out.shatterNodes = out.shatterNodes or nodes
+          effect({ type = "glassShatter", kind = kind, pane = bestTri.pane, group = key,
+            breakGroup = (pane and pane.breakGroup) or bestTri.group,
+            beams = (kind == "glass" and pane) and pane.beams or nil })
+        else
+          effect({ type = "glassCrack", kind = kind, pane = bestTri.pane, group = key, damage = after })
+        end
       end
     elseif (kind == "light" or kind == "mirror") and crossing.group then
       effect({ type = "breakGroup", group = crossing.group, kind = kind })
@@ -393,13 +479,21 @@ function M.trace(model, posOf, ray, round, speed, opts)
       effect({ type = "engineDamage", device = comp.device, joules = res.absorbed })
     end
     if bestTri and (kind == "steel" or kind == "plastic") then
-      local j = B.impulse(round.mass, speed, res.speedOut) * (opts.dentScale or 1)
-      if j > 0 then
-        effect({ type = "dent", nodes = nodes, weights = bary, impulse = B.scale(d, j),
-          duration = M.DENT_DURATION })
+      if opts.smallDents then
+        local kick = M.smallDentKick(res.absorbed or 0) * (opts.dentScale or 1)
+        if kick > 0 then
+          effect({ type = "dent", nodes = nodes, weights = bary, kick = B.scale(d, kick),
+            duration = M.DENT_DURATION })
+        end
+      else
+        local j = B.impulse(round.mass, speed, res.speedOut) * (opts.dentScale or 1)
+        if j > 0 then
+          effect({ type = "dent", nodes = nodes, weights = bary, impulse = B.scale(d, j),
+            duration = M.DENT_DURATION })
+        end
       end
     end
-    if bestTri and kind ~= "tire" and kind ~= "glass" then
+    if bestTri and kind ~= "tire" and not (kind == "glass" and crossing.shattered) then
       local triN = B.triangleNormal(P(bestTri.a), P(bestTri.b), P(bestTri.c))
       out.holes[#out.holes + 1] = { kind = kind, group = crossing.group, pos = pos, normal = normal, nodes = nodes,
         bary = bary, exit = (#out.crossings > 1), result = res.kind,

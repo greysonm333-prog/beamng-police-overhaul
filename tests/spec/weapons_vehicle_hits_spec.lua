@@ -53,6 +53,23 @@ local function toyCar()
   -- headlight breakGroup
   local l1, l2 = node(v(6, -0.6, 0.7)), node(v(6, -0.5, 0.7))
   beam(l1, l2, { breakGroup = "headlight_L" })
+  -- vanilla-style rear door window (as in the game's roamer): the door's own metal triangles cover the
+  -- opening; the glass is only brittle beams between those nodes (breakGroup + "<pane>_break" deformGroup)
+  local w = quad(-0.85, 8.0, 9.0, 1.05, 1.5)
+  for _, pr in ipairs({ { w[1], w[3] }, { w[2], w[4] }, { w[1], w[2] } }) do
+    beam(pr[1], pr[2], { breakGroup = "doorglass_RR", deformGroup = "doorglass_RR_break" })
+  end
+  -- vanilla-style windshield: one glass-material centre node, beams to the frame (deformGroup only,
+  -- unbreakable), triangles fan around the centre; a roof triangle shares two frame nodes
+  local c1, c2 = node(v(11, -0.85, 1.05)), node(v(12, -0.85, 1.05))
+  local c3, c4 = node(v(12, -0.85, 1.5)), node(v(11, -0.85, 1.5))
+  local wi = node(v(11.5, -0.85, 1.275), 5)
+  for _, k in ipairs({ c1, c2, c3, c4 }) do beam(wi, k, { deformGroup = "windshield_break" }) end
+  for _, t in ipairs({ { c1, c2, wi }, { c2, c3, wi }, { c3, c4, wi }, { c4, c1, wi } }) do
+    tris[#tris + 1] = { cid = 9000 + #tris, id1 = t[1], id2 = t[2], id3 = t[3] }
+  end
+  local roof = node(v(11.5, -0.85, 1.9))
+  tris[#tris + 1] = { cid = 9000 + #tris, id1 = c3, id2 = c4, id3 = roof }
   local src = {
     nodes = nodes, beams = beams, triangles = tris, wheels = { [0] = { pressureGroup = "wheel_FL" } },
     engines = { { name = "mainEngine", blockNodes = { nodes[e1].cid, nodes[e2].cid } } },
@@ -97,9 +114,9 @@ describe("vehicle hits: model", function()
   local model = H.build(src)
 
   it("classifies triangles", function()
-    expect(model.counts.steel).toBe(4)
-    expect(model.counts.glass).toBe(2)
-    expect(model.counts.windshield).toBe(2)
+    expect(model.counts.steel).toBe(5) -- door skins + the roof triangle by the windshield
+    expect(model.counts.glass).toBe(4) -- breakGroup window + vanilla-style door window
+    expect(model.counts.windshield).toBe(6)
     expect(model.counts.plastic).toBe(2)
     expect(model.counts.tire).toBe(2)
   end)
@@ -172,19 +189,79 @@ describe("vehicle hits: trace", function()
     expect(#res.holes).toBe(0)
   end)
 
-  it("shatters a side window but needs several hits for the windshield", function()
-    local res = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5)
-    local g = effectsOf(res, "breakGroup")
-    expect(#g).toBe(1)
-    expect(g[1].group).toBe("door_FL_glass")
-    local hits = {}
-    for i = 1, 3 do
-      local r = trace(model, posOf, v(2.75, -2, 1.3), v(0, 1, 0), 1.5,
-        { windshieldHits = hits, windshieldHitsToBreak = 3 })
-      local brk = effectsOf(r, "breakGroup")
-      expect(#brk).toBe(i == 3 and 1 or 0)
-      expect(#r.holes).toBe(1)
+  it("splinters a side window with the first pistol round and shatters it with the second", function()
+    local dmg = {}
+    local r1 = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    expect(r1.crossings[1].kind).toBe("glass")
+    expect(#effectsOf(r1, "glassCrack")).toBe(1)
+    expect(#effectsOf(r1, "glassShatter")).toBe(0)
+    expect(#r1.holes).toBe(1) -- the splinter mark
+    local r2 = trace(model, posOf, v(0.1, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    local sh = effectsOf(r2, "glassShatter")
+    expect(#sh).toBe(1)
+    expect(sh[1].group).toBe("door_FL_glass")
+    expect(sh[1].kind).toBe("glass")
+    expect(#r2.holes).toBe(0)
+    -- the window is gone: the next round flies through the opening
+    local r3 = trace(model, posOf, v(0.2, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    expect(#r3.crossings).toBe(0)
+  end)
+
+  it("shatters a side window at once with a rifle round", function()
+    local rifle = D.weapon("rifle")
+    local r = H.trace(model, posOf, { origin = v(0, -2, 1.3), dir = v(0, 1, 0), length = 1.5 }, rifle, rifle.speed,
+      { rand = rand0, glassDamage = {} })
+    expect(#effectsOf(r, "glassShatter")).toBe(1)
+  end)
+
+  it("finds vanilla door glass from its beams although the triangles are plain door metal", function()
+    local dmg = {}
+    trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    local r = trace(model, posOf, v(8.6, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    expect(r.crossings[1].kind).toBe("glass")
+    local sh = effectsOf(r, "glassShatter")[1]
+    expect(sh.pane).toBe("doorglass_RR_break")
+    expect(sh.breakGroup).toBe("doorglass_RR")
+    expect(#sh.beams).toBe(3)
+    expect(model.glass.doorglass_RR_break.kind).toBe("glass")
+  end)
+
+  it("cracks a vanilla windshield fully only after about four pistol rounds and keeps it in place", function()
+    local dmg = {}
+    local shattered = 0
+    for i = 1, 4 do
+      local r = trace(model, posOf, v(11.3 + i * 0.05, -2, 1.2), v(0, 1, 0), 1.5, { glassDamage = dmg })
+      expect(r.crossings[1].kind).toBe("windshield")
+      expect(#r.holes).toBe(1) -- laminated glass keeps every hole
+      local sh = effectsOf(r, "glassShatter")
+      if #sh > 0 then
+        shattered = i
+        expect(sh[1].pane).toBe("windshield_break")
+        expect(sh[1].beams).toBe(nil) -- no beams broken: the pane stays, only its look changes
+      end
     end
+    expect(shattered).toBe(4)
+  end)
+
+  it("keeps the roof triangle next to the windshield as steel", function()
+    local r = trace(model, posOf, v(11.5, -2, 1.7), v(0, 1, 0), 1.5)
+    expect(r.crossings[1].kind).toBe("steel")
+  end)
+
+  it("treats headlight lens deform groups as lights, not windows", function()
+    expect(H.groupKind("headlightglass_L_break")).toBe("light")
+    expect(H.groupKind("doorglass_FR_break")).toBe("glass")
+    expect(H.groupKind("windshield_break")).toBe("windshield")
+  end)
+
+  it("small dents kick the hit nodes by an energy-based speed instead of the tiny bullet momentum", function()
+    local r = trace(model, posOf, v(0, -2, 0.5), v(0, 1, 0), 1.5, { smallDents = true })
+    local dent = effectsOf(r, "dent")[1]
+    expect(dent.kick.y > 5).toBeTruthy()
+    expect(dent.impulse).toBe(nil)
+    expect(H.smallDentKick(500)).toBeNear(H.SMALL_DENT_KICK, 1e-9)
+    expect(H.smallDentKick(1e9)).toBe(H.SMALL_DENT_MAX_KICK)
+    expect(H.smallDentKick(0)).toBe(0)
   end)
 
   it("skips broken triangles", function()

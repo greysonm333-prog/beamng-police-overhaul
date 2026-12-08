@@ -921,6 +921,23 @@ function M.moveEmitter(handle, pos)
   return ok, ok and nil or tostring(err)
 end
 
+--- Start or stop emission. The second in-game run showed that obj.hidden alone does NOT stop a
+-- ParticleEmitterNode: hidden pool emitters kept puffing dust and sparks where they last fired.
+-- ParticleEmitterNode:setActive is in the 0.40.5 method list (beamng-lua-atlas cpp.md); the
+-- Torque field "active" is set as well in case setActive is a different (GameBase) toggle.
+-- [unverified] Callers also park stopped emitters underground, so a no-op here stays invisible.
+function M.setEmitterActive(handle, active)
+  local object = emitters[handle]
+  if object == nil then
+    return false, "no emitter " .. tostring(handle)
+  end
+  local on = active and true or false
+  local okA, errA = pcall(function() object:setActive(on) end)
+  local okF = pcall(function() object:setField("active", 0, on and "1" or "0") end)
+  if okA or okF then return true end
+  return false, tostring(errA)
+end
+
 function M.setEmitterHidden(handle, hidden)
   local object = emitters[handle]
   if object == nil then

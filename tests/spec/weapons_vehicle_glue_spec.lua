@@ -55,7 +55,10 @@ local function install()
   _G.onBeamDeformed = function(cid, ratio) vm.deformed[#vm.deformed + 1] = { cid, ratio } end
   _G.powertrain = { getDevicesByType = function() return {} end, getDevice = function() return nil end }
   _G.energyStorage = { getStorages = function() return {} end }
-  _G.sounds = { playSoundOnceAtNode = function() vm.sounds = vm.sounds + 1 end }
+  _G.sounds = { playSoundOnceAtNode = function(event)
+    vm.sounds = vm.sounds + 1
+    vm.lastSound = event
+  end }
   _G.wheels = { wheels = { [0] = {} } }
   ext = load("lua/vehicle/extensions/pog/ballistics.lua")
   ext.onExtensionLoaded()
@@ -81,7 +84,7 @@ end
 local function req(origin, extra)
   local r = { id = 9, origin = origin, dir = v3(0, 1, 0), length = 2, mass = 0.008, diameter = 0.009, speed = 360,
     vehPos = v3(100, 0, 0), seed = 3, settings = { dentScale = 1, thicknessScale = 1, tireLeak = "slow",
-      windshieldHitsToBreak = 6 } }
+      windshieldBreakJ = 2000 } }
   for k, val in pairs(extra or {}) do r[k] = val end
   return r
 end
@@ -137,10 +140,35 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(vm.deflated[1]).toBe(0)
   end)
 
-  it("shatters side glass through beamstate", function()
+  it("splinters side glass with a pistol round, then shatters it through beamstate", function()
     ext.hit(req(v3(100, -2, 1.3)))
+    expect(#vm.groups).toBe(0)
+    expect(vm.lastSound).toContain("impact_glass")
+    local first = lastReply()
+    expect(first.crossings[1].glassDamage > 0.3).toBeTruthy()
+    ext.hit(req(v3(100.1, -2, 1.3)))
+    local second = lastReply()
     uninstall()
     expect(vm.groups[1]).toBe("door_glass")
+    expect(vm.lastSound).toContain("glassbreaksound")
+    expect(second.crossings[1].shattered).toBe(true)
+  end)
+
+  it("forgets glass damage after a repair", function()
+    ext.hit(req(v3(100, -2, 1.3)))
+    ext.repair()
+    ext.hit(req(v3(100.1, -2, 1.3)))
+    uninstall()
+    expect(#vm.groups).toBe(0)
+  end)
+
+  it("small dents scale the push with node mass", function()
+    ext.hit(req(v3(100, -2, 0.5), { settings = { smallDents = true } }))
+    uninstall()
+    expect(#vm.forces > 0).toBeTruthy()
+    local f = vm.forces[1]
+    -- 1.5 kg default node mass, kick ~14 m/s split by weight, over 2 ms: thousands of newtons
+    expect(math.abs(f.f.y) > 1000).toBeTruthy()
   end)
 
   it("reports the trace but applies nothing when damage is off", function()

@@ -6,7 +6,7 @@
 --   if pog_ballistics then pog_ballistics.hit({...}) end
 -- Calls from GE:
 --   pog_ballistics.hit(req)       trace one round through this car, apply damage, reply
---   pog_ballistics.repair()       forget leaks and windshield hit counts (after a reset)
+--   pog_ballistics.repair()       forget leaks and glass damage (after a reset)
 --   pog_ballistics.describe()     send the hit model summary to GE (debug panel)
 --   pog_ballistics.shot(event, volume, pitch)   gunshot sound at this car (shooter)
 -- Reply: pog_weapons_main.onVehicleResult(result) through obj:queueGameEngineLua.
@@ -47,13 +47,15 @@ local ENGINE_OIL_DAMAGE_MAX = 0.005
 local SOUND_VOLUME = 0.8
 local GLASS_PARTICLES = 6
 local SPARK_PARTICLES = 4
+local SHATTER_PARTICLES = 20
+local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
 local B, D, H = nil, nil, nil
 local loadError = nil
 
 local model = nil
 local modelMs = 0
-local windshieldHits = {}
+local glassDamage = {}             -- pane -> accumulated damage (1 = gives way), see vehicle_hits
 local leaks = {}                   -- wheelId -> { pg, tau, holes, name }
 local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, effects = {} }
 
@@ -169,15 +171,45 @@ local function puncture(e, settings)
   leaks[e.wheelId] = leak
 end
 
+local function nodeMass(cid)
+  local n = v and v.data and v.data.nodes and v.data.nodes[cid]
+  local m = n and tonumber(n.nodeWeight)
+  return (m and m > 0) and m or DEFAULT_NODE_MASS
+end
+
+-- Realistic dents push with the round's momentum (e.impulse, N s); small dents kick the hit nodes by a
+-- velocity (e.kick, m/s) so the push scales with each node's mass. Both are split by barycentric weight
+-- and applied as a force over e.duration with obj:applyForceVectorTime(cid, force, seconds).
 local function dent(e)
   local w = e.weights
   for i, cid in ipairs(e.nodes) do
     local share = w[i] or 0
     if share > 0 then
+      local j = e.impulse
+      if e.kick then
+        local m = nodeMass(cid)
+        j = { x = e.kick.x * m, y = e.kick.y * m, z = e.kick.z * m }
+      end
       local k = share / e.duration
-      local f = vec3(e.impulse.x * k, e.impulse.y * k, e.impulse.z * k)
+      local f = vec3(j.x * k, j.y * k, j.z * k)
       guard("applyForceVectorTime", function() obj:applyForceVectorTime(cid, f, e.duration) end)
     end
+  end
+  stats.dentNodes = (stats.dentNodes or 0) + #e.nodes
+end
+
+-- Splinter: nothing breaks yet (the GE side draws the crack mark). Shatter: side glass breaks its brittle
+-- beams (vanilla beamBroken then switches the pane to its broken material and throws glass particles,
+-- as when a car crashes); a windshield only switches to its cracked material and stays.
+local function glassShatter(e)
+  if e.beams then
+    for _, cid in ipairs(e.beams) do guard("breakBeam", function() obj:breakBeam(cid) end) end
+  end
+  if e.pane and beamstate and beamstate.triggerDeformGroup then
+    guard("triggerDeformGroup", beamstate.triggerDeformGroup, e.pane)
+  end
+  if not e.beams and not e.pane and e.breakGroup then
+    guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
   end
 end
 
@@ -208,6 +240,8 @@ local function apply(e, settings)
     engineDamage(e)
   elseif e.type == "dent" then
     dent(e)
+  elseif e.type == "glassShatter" then
+    glassShatter(e)
   end
 end
 
@@ -218,18 +252,28 @@ local function feedback(res)
   local nodes = hole and hole.nodes
   if not c then return end
   local kind = c.kind
+  local shattered = false
+  for _, e in ipairs(res.effects) do
+    if e.type == "glassShatter" then shattered = true end
+  end
+  if not nodes and c.kind == "glass" and shattered then
+    -- a shattering side window leaves no hole record; use the triangle's nodes for sound + particles
+    nodes = res.shatterNodes
+  end
   if nodes then
-    local snd = (kind == "plastic" or kind == "light") and D.SOUNDS.plastic or D.SOUNDS.metal
+    local snd = D.impactSoundFor(kind, shattered, math.random())
     if sounds and sounds.playSoundOnceAtNode then
-      guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME, 1.4)
+      guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME,
+        D.IMPACT_PITCH[kind] or 1.4)
     end
     if kind == "steel" then
       guard("particles", function()
         obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.sparks, 0, SPARK_PARTICLES)
       end)
-    elseif kind == "windshield" then
+    elseif kind == "windshield" or kind == "glass" then
+      local n = (shattered and kind == "glass") and SHATTER_PARTICLES or GLASS_PARTICLES
       guard("particles", function()
-        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.glass1, 0, GLASS_PARTICLES)
+        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.glass1, 0, n)
       end)
     elseif kind == "plastic" then
       guard("particles", function()
@@ -244,7 +288,7 @@ end
 -- Hit request (pog_ballistics.hit, below):
 -- req = { id, origin, dir, length, mass, diameter, speed, vehPos (GE-time car position, for
 --         latency compensation), seed, settings = { dentScale, thicknessScale, tireLeak,
---         tireLeakTauScale, windshieldHitsToBreak, maxCrossings, applyDamage } }
+--         tireLeakTauScale, sideGlassShatterJ, windshieldBreakJ, smallDents, maxCrossings, applyDamage } }
 local function replyError(req, err)
   local msg = tostring(err)
   local chunk = string.format("{id=%d,vehId=%d,ok=false,error=%q}", tonumber(req and req.id) or 0,
@@ -294,7 +338,8 @@ hitImpl = function(req)
   end
   local opts = {
     rand = B.rng(req.seed or 1), thicknessScale = settings.thicknessScale, dentScale = settings.dentScale,
-    windshieldHits = windshieldHits, windshieldHitsToBreak = settings.windshieldHitsToBreak,
+    glassDamage = glassDamage, sideGlassShatterJ = settings.sideGlassShatterJ,
+    windshieldBreakJ = settings.windshieldBreakJ, smallDents = settings.smallDents,
     maxCrossings = settings.maxCrossings,
     isTriBroken = beamstate and beamstate.isTriangleBroken and function(cid)
       local ok, broken = pcall(beamstate.isTriangleBroken, cid)
@@ -320,7 +365,8 @@ hitImpl = function(req)
     reply.crossings = {}
     for i, c in ipairs(res.crossings) do
       reply.crossings[i] = { pos = c.pos, normal = c.normal, kind = c.kind, result = c.result,
-        speedIn = c.speedIn, speedOut = c.speedOut, absorbed = c.absorbed, grazing = c.grazing, group = c.group }
+        speedIn = c.speedIn, speedOut = c.speedOut, absorbed = c.absorbed, grazing = c.grazing, group = c.group,
+        glassDamage = c.glassDamage, shattered = c.shattered }
     end
     reply.holes = {}
     for i, h in ipairs(res.holes) do
@@ -348,7 +394,7 @@ hitImpl = function(req)
 end
 
 function M.repair()
-  windshieldHits = {}
+  glassDamage = {}
   leaks = {}
   model = nil
 end

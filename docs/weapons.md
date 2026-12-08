@@ -49,13 +49,13 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 | Hit | What we call | What the game then does |
 |---|---|---|
 | Tyre (rubber triangle) | slow leak: `obj:setGroupPressure` decays (tau 25 s per 9 mm hole); `instant`: `beamstate.deflateTire` | tyre goes flat |
-| Side/rear glass | `beamstate.breakBreakGroup(group)` | glass shatters (vanilla effect) |
-| Windshield | counts hits; breaks group after `weapons.windshieldHits` (6) | laminated glass holds, then breaks |
+| Side/rear glass | splinter (crack mark) until the pane's energy budget `weapons.sideGlassJ` (900 J) is used up, then `obj:breakBeam` on every glass beam of the pane (+ `beamstate.triggerDeformGroup`) | vanilla broken-glass look, glass particles; rounds then fly through the opening |
+| Windshield | crack marks until `weapons.windshieldJ` (2000 J), then `beamstate.triggerDeformGroup(pane)` | whole pane switches to the vanilla cracked look and stays in place |
 | Headlight / taillight | `breakBreakGroup` | light breaks and goes out |
 | Fuel tank | `obj:breakBeam(storage.breakTriggerBeam)` | vanilla fuel leak |
 | Radiator / oil pan / oil cooler | global `onBeamDeformed(cid, 1)` on the deform-group beam | coolant/oil loss, overheating |
 | Engine block (sphere around `device.engineBlockNodes`) | `device:applyDeformGroupDamage(amount, "main")` | engine damage |
-| Body panel | `obj:applyForceVectorTime(cid, impulse/dt, dt)` on the 3 triangle nodes, scaled by `weapons.dentScale` | tiny dent (0 = none, 1 = realistic, 50+ = cartoon) |
+| Body panel | `obj:applyForceVectorTime(cid, force, dt)` on the 3 triangle nodes. `weapons.smallDents` (on): a velocity kick of 14 m/s x sqrt(E/500 J) times node mass; off: the real momentum. Both x `weapons.dentScale` | small 1-2 cm dent (target, untested) / nothing visible |
 
 6. **Looks.** Bullet holes are dynamic decals (`Engine.Render.DynamicDecalMgr.addDecal`, the immediate-mode call
    `editor/vizHelper.lua` makes every frame). Car holes are anchored to their triangle's 3 nodes with barycentric
@@ -101,8 +101,8 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 
 ## Settings (`pog_core_config`, all in the app's Tune tab)
 
-`weapons.weapon`, `applyDamage`, `dentScale` (1), `penetrationScale` (1, higher = thicker panels), `tireLeak`
-(slow/instant), `tireLeakScale`, `windshieldHits` (6), `maxBullets` (64), `maxRange` (1500 m), `holes`,
+`weapons.weapon`, `applyDamage`, `smallDents` (on), `dentScale` (1), `penetrationScale` (1, higher = thicker
+panels), `tireLeak` (slow/instant), `tireLeakScale`, `sideGlassJ` (900), `windshieldJ` (2000), `maxBullets` (64), `maxRange` (1500 m), `holes`,
 `maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
 `shotSound`, `shotVolume`, `impactSounds`, `nearMissSounds`, `fxVolume`, `recoilBloom`, `debug`, `debugTrails`,
 `vehicleMargin` (0.25 m).
@@ -123,6 +123,40 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
   Every duty round gets through one door. Buckshot gets through at most one door. The .40 stops in the far door,
   and 9 mm barely exits it. Rifle rounds and slugs pass both doors. Only .50 BMG gets through an engine block.
   Windshields slow pistol rounds, and wheel rims stop them.
+
+## Second in-game run (2026-12-08) and fixes (PR after 14, unit-tested only)
+
+Greyson's video + screenshot (West Coast, pistol/rifle at the patrol car and his own car):
+
+- **Pooled emitters never stopped.** `obj.hidden = true` does not stop a `ParticleEmitterNode`: hidden pool
+  emitters kept puffing at their last hit (huge dust clouds, orange "fire" from BNGP_1). Now stopped with
+  `setActive(false)` + the `active` field (unverified) and parked at z = -1000 so a no-op stays invisible.
+  Ricochet sparks are drawn streaks (0.12 s) instead of an emitter.
+- **Windows never broke.** Root cause from the game's own jbeam (roamer, 0.40.6): a side window has no nodes or
+  triangles of its own. The door's metal triangles cover the opening and the glass is a set of brittle beams
+  between door nodes (`breakGroup` `doorglass_FR`, `deformGroup` `doorglass_FR_break`). A windshield is a glass
+  centre node with unbreakable beams in `windshield_break`. So every window hit was classified as door steel.
+  Panes are now found from those beams (all 3 triangle nodes on the pane's beams; a pane with a glass-material
+  node also needs that node in the triangle, which keeps the roof triangles next to the windshield out).
+  Splinter-then-shatter by round energy (Greyson's request; real tempered glass usually goes on the first hit,
+  so the thresholds are settings).
+- **Same impact sound everywhere.** Glass uses vanilla events from the game's jbeam
+  (`Glass>impact_glass_windscreen_01` splinter, `Glass>glassbreaksoundN` shatter, `extglassbreaksound2` lights),
+  tyres a low-pitched plastic thud (placeholder).
+- **Holes too big.** Steel 9 mm decal 4 cm -> 2.4 cm (hole ~1.2 cm), concrete 6.3 -> 3.6 cm, windshield star
+  23 -> 11 cm. The 1 m decal test is meant to be big.
+- **No car holes visible.** Unknown whether `DynamicDecalMgr` projects onto vehicle meshes. New **Car decal test**
+  button: a 0.5 m decal on the camera side of the player's car. If it does not show, the fallback to evaluate is
+  the livery system (`editor_api_dynamicDecals`, bakes decal layers into the car's textures) or the vehicle
+  object's `addDecal` (in the 0.40.5 method list, arguments unknown).
+- **No dents at dentScale 15.** Expected from physics: a 5.56 round gives ~1.4 N s; even x15 moves a door node a
+  few mm, which springs back. New `smallDents` mode sizes the push as a node velocity kick instead.
+- **No report.** It was only written at level end; now autosaved every 30 s while there are new hits.
+- **Draw cost** 1.7 ms avg / 14 ms max (debug view on): the Perf tab now splits holes vs debug drawing.
+- Colored shards on the road behind the patrol car are not our decals (ours are grey); probably vanilla light /
+  trim debris. To confirm in the next run.
+- Log: "Couldn't find action pog_weapons_fire_mouse" comes from the early binding pass before mod actions load
+  (BeamMP's `playernametags` shows the same); to confirm the key works.
 
 ## Performance design
 

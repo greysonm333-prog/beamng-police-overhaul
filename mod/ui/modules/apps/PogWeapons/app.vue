@@ -143,6 +143,7 @@ export default defineComponent({
           setting(d, "weapons.debug") ? S.on : ""),
         button("Inspect my car", () => action("describe")),
         button("Decal test (1 m, 15 s)", () => action("decalTest")),
+        button("Car decal test (on my car)", () => action("carDecalTest")),
       ]))
       out.push(h("div", { style: S.small }, "Key bindings: Options > Controls > Gameplay > \"POG: fire test weapon\"."))
       list(d.cars).forEach((c) => {
@@ -210,6 +211,8 @@ export default defineComponent({
         (s.nearMisses || 0)))
       out.push(row("step avg / max", fmt(s.stepMs, 3) + " / " + fmt(s.stepMaxMs, 2) + " ms"))
       out.push(row("draw avg / max", fmt(s.drawMs, 3) + " / " + fmt(s.drawMaxMs, 2) + " ms"))
+      out.push(row("draw holes / debug", fmt(s.drawHolesMs, 3) + " / " + fmt(s.drawDebugMs, 3) + " ms"))
+      out.push(row("reports saved", String(s.reportsSaved || 0)))
       out.push(row("car trace last / max", fmt(s.vmMs, 3) + " / " + fmt(s.vmMaxMs, 2) + " ms"))
       out.push(row("car model build (max)", fmt(s.modelMs, 2) + " ms"))
       out.push(row("car reply wait (max)", fmt(s.replyMaxS * 1000, 0) + " ms"))

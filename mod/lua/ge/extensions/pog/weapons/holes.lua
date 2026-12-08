@@ -11,14 +11,18 @@ M.DEFAULT_MAX_PER_CAR = 48
 M.DEFAULT_MAX_WORLD = 150
 
 -- Texture and size per surface kind. size = diameter * sizeFactor (m), clamped to minSize.
+-- Sizes after in-game run 2 ("way too big"): the visible hole is about half of the texture, so a 9 mm
+-- round gives a ~1.2 cm hole with a chipped ring on steel, a ~2.5 cm pock mark in concrete and a
+-- ~11 cm crack star in glass.
 M.LOOKS = {
-  steel = { texture = "art/pog/decals/hole_metal.png", sizeFactor = 4.5, minSize = 0.03 },
-  plastic = { texture = "art/pog/decals/hole_plastic.png", sizeFactor = 4.0, minSize = 0.03 },
-  light = { texture = "art/pog/decals/hole_plastic.png", sizeFactor = 4.0, minSize = 0.03 },
-  windshield = { texture = "art/pog/decals/hole_glass.png", sizeFactor = 26, minSize = 0.18 },
-  concrete = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 7, minSize = 0.05 },
-  asphalt = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 6, minSize = 0.04 },
-  terrain = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 6, minSize = 0.04 },
+  steel = { texture = "art/pog/decals/hole_metal.png", sizeFactor = 2.7, minSize = 0.018 },
+  plastic = { texture = "art/pog/decals/hole_plastic.png", sizeFactor = 2.7, minSize = 0.018 },
+  light = { texture = "art/pog/decals/hole_plastic.png", sizeFactor = 2.7, minSize = 0.018 },
+  windshield = { texture = "art/pog/decals/hole_glass.png", sizeFactor = 12, minSize = 0.08 },
+  glass = { texture = "art/pog/decals/hole_glass.png", sizeFactor = 12, minSize = 0.08 },
+  concrete = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 4, minSize = 0.03 },
+  asphalt = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 3.5, minSize = 0.025 },
+  terrain = { texture = "art/pog/decals/hole_concrete.png", sizeFactor = 3.5, minSize = 0.025 },
 }
 
 function M.look(kind, diameter)
