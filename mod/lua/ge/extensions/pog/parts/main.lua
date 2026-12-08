@@ -5,15 +5,16 @@
 -- Inside it, one dropdown per POG item (docs/parts.md lists the planned items).
 --
 -- The player car's choices are read a few times a second. When they change (new car, part
--- swapped in the editor, which respawns the car), the loadout is announced so the systems
--- behind each item can react.
--- Event emitted: "parts.loadoutChanged" { vehId, loadout = { kit = bool, <item key> = choice } }.
+-- swapped in the editor, which respawns the car, or the same car respawned / Ctrl+R), the loadout
+-- is announced so the systems behind each item can react (node ids and plate text reset on a respawn).
+-- Event emitted: "parts.loadoutChanged" { vehId, loadout = { kit = bool, <item key> = choice },
+-- respawned = true when only the spawn changed }.
 -- Setting: parts.slot (add the POG slot to cars; takes effect on the next spawn or Ctrl+R).
 
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
-  "pog_parts_kit", "pog_parts_mount" }
+  "pog_parts_kit", "pog_parts_mount", "pog_parts_plates" }
 
 M.SETTINGS = {
   ["parts.slot"] = { type = "boolean", default = true,
@@ -56,6 +57,9 @@ local function kitAvailable(ioCtx, getPart)
 end
 
 local function partHook(part, ioCtx, getPart)
+  if type(part) == "table" and type(part.partName) == "string" and rawget(_G, "pog_parts_plates").isPlatePart(part) then
+    state.plateParts[part.partName] = true
+  end
   local k = kit()
   if not k.isMainPart(part) or not kitAvailable(ioCtx, getPart) then return end
   if k.addSlot(part) then state.slotsAdded = state.slotsAdded + 1 end
@@ -68,6 +72,11 @@ end
 -- Runs inside the vehicle loader for every car; only cars with a POG item that needs a mount
 -- (a pogMounts section) are touched. Keeps the last report for status / the run sheet.
 local function tableHook(vehicle)
+  local plates = rawget(_G, "pog_parts_plates").apply(vehicle, state.plateParts)
+  if plates then
+    state.platesHidden = plates.hidden
+    logInfo("no plates: %d plate meshes hidden", plates.hidden)
+  end
   local report = rawget(_G, "pog_parts_mount").apply(vehicle)
   if not report then return end
   state.mountsApplied = (state.mountsApplied or 0) + 1
@@ -101,14 +110,32 @@ local function removeHook()
   logInfo("POG slot hook removed")
 end
 
+-- Plate text of the chosen plate part (e.g. QUIET), set after every spawn: the loader puts the
+-- config's own text back on each spawn (vanilla jbeam/sections/licenseplatesSkins.lua).
+local function applyPlateText(vehId, loadout)
+  local text
+  for _, item in ipairs(state.items) do
+    if item.key == "plate" then
+      for _, c in ipairs(item.choices) do
+        if c.id == loadout.plate and type(c.jbeam) == "table" then
+          text = rawget(_G, "pog_parts_plates").text(c.jbeam.pogPlates)
+        end
+      end
+    end
+  end
+  if not text then return end
+  local ok, err = adapter().setPlateText(vehId, text)
+  if not ok then logWarn("plate text not set: %s", tostring(err)) end
+end
+
 local function poll()
   local a = adapter()
   local vehId = a.playerVehicleId()
   if not vehId then
-    state.vehId, state.signature = nil, nil
+    state.vehId, state.signature, state.spawn = nil, nil, nil
     return
   end
-  local parts, err = a.vehicleParts(vehId)
+  local parts, err, spawn = a.vehicleParts(vehId)
   if not parts then
     state.lastError = tostring(err)
     return
@@ -116,10 +143,12 @@ local function poll()
   local k = kit()
   local loadout = k.loadout(state.items, parts)
   local signature = k.signature(loadout, state.items)
-  if vehId == state.vehId and signature == state.signature then return end
-  state.vehId, state.signature, state.loadout = vehId, signature, loadout
+  if vehId == state.vehId and signature == state.signature and spawn == state.spawn then return end
+  local respawned = vehId == state.vehId and signature == state.signature
+  state.vehId, state.signature, state.loadout, state.spawn = vehId, signature, loadout, spawn
   state.changes = state.changes + 1
-  state.ctx.events.emit(M.LOADOUT_EVENT, { vehId = vehId, loadout = loadout })
+  state.ctx.events.emit(M.LOADOUT_EVENT, { vehId = vehId, loadout = loadout, respawned = respawned })
+  applyPlateText(vehId, loadout)
 end
 
 -- Current player loadout (copy), or nil before the first read.
@@ -138,7 +167,8 @@ function M.pogStart(ctx)
   state.ctx = ctx
   state.items = kit().items()
   state.kitByCtx = setmetatable({}, { __mode = "k" })
-  state.vehId, state.signature, state.loadout = nil, nil, nil
+  state.plateParts = state.plateParts or {} -- plate part names seen; names are stable, keep them
+  state.vehId, state.signature, state.loadout, state.spawn = nil, nil, nil, nil
   if ctx.config.get("parts.slot") ~= false then installHook() end
   ctx.scheduler.every("parts.poll", POLL_HZ, poll, { owner = OWNER, budgetMs = POLL_BUDGET_MS })
   state.settingToken = ctx.events.on("config.changed", function(e)
@@ -150,7 +180,7 @@ end
 function M.pogLevelReady() end
 
 function M.pogLevelEnd()
-  state.vehId, state.signature = nil, nil
+  state.vehId, state.signature, state.spawn = nil, nil, nil
 end
 
 function M.pogStop(ctx)
@@ -167,6 +197,7 @@ function M.pogStatus()
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
     slotsAdded = state.slotsAdded, mountsApplied = state.mountsApplied or 0, lastMount = state.lastMount,
+    platesHidden = state.platesHidden,
     vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
     lastError = state.lastError,
   }

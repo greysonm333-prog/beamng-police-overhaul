@@ -1,4 +1,4 @@
--- pog_parts_mount: universal mounts for POG items (gap camera, dash cams). Pure logic, no engine calls.
+-- pog_parts_mount: universal mounts for POG items (gap camera, dash cams, drag pack). Pure logic, no engine calls.
 --
 -- A POG item part cannot know the car it is fitted to, and jbeam node names differ per car. So the
 -- item's part only declares a "pogMounts" section; while the car loads, pog_adapter's jbeam table
@@ -119,6 +119,34 @@ function M.windshieldTop(list)
   return { x = midX, y = best.y, z = best.z }
 end
 
+-- Top of the rear bumper: among the low nodes (lower BUMPER_BAND of the car's height) near the
+-- centre line, the highest of the rearmost ones (within BUMPER_DEPTH of the very back).
+M.BUMPER_BAND = 0.45
+M.BUMPER_DEPTH = 0.1
+
+function M.rearBumperTop(list)
+  if #list == 0 then return nil end
+  local b = bounds(list)
+  local halfWidth = math.max((b.maxX - b.minX) / 2, 0.1)
+  local midX = (b.maxX + b.minX) / 2
+  local band = halfWidth * M.CENTER_BAND
+  local topZ = b.minZ + (b.maxZ - b.minZ) * M.BUMPER_BAND
+  local low = {}
+  local backY = -math.huge
+  for _, n in ipairs(list) do
+    if math.abs(n.x - midX) <= band and n.z <= topZ then
+      low[#low + 1] = n
+      if n.y > backY then backY = n.y end
+    end
+  end
+  local best
+  for _, n in ipairs(low) do
+    if n.y >= backY - M.BUMPER_DEPTH and (not best or n.z > best.z) then best = n end
+  end
+  if not best then return nil end
+  return { x = midX, y = best.y, z = best.z }
+end
+
 -- The `count` nearest car nodes to a point within [ATTACH_MIN_DIST, ATTACH_MAX_DIST]. If fewer than
 -- `minCount` (default 1) are that close, the next nearest nodes fill up to `minCount` whatever their
 -- distance (the mount must hang on something; a single-node mount needs 3 ties to not swing).
@@ -221,7 +249,45 @@ end
 function M.dashcamFront(spec, base) return dashcam("front", spec, base) end
 function M.dashcamRear(spec, base) return dashcam("rear", spec, base) end
 
+-- Drag pack: a tube frame off the rear bumper holding the chute bag behind the car (cosmetic).
+-- Four nodes make a rigid tetrahedron: two bumper ties, one lower tie and the bag node.
+M.DRAGPACK = {
+  halfSpacing = 0.15, lowerDrop = 0.12, reach = 0.35, rise = 0.18, maxOffset = 0.4,
+  weights = { mount = 0.3, bag = 0.8 },
+  meshes = { frame = "pog_dragpack_frame", bag = "pog_dragpack_bag" },
+}
+
+function M.dragpack(spec, base)
+  local D = M.DRAGPACK
+  local b = { x = base.x, y = base.y + clamp(num(spec.dy, 0), -D.maxOffset, D.maxOffset),
+    z = base.z + clamp(num(spec.dz, 0), -D.maxOffset, D.maxOffset) }
+  local P = M.PREFIX .. "dp_"
+  local bag = add(b, { x = 0, y = D.reach, z = D.rise })
+  local groups = { "pog_dragpack_frame" }
+  local nodes = {
+    { name = P .. "a1", pos = add(b, { x = -D.halfSpacing, y = 0, z = 0 }), weight = D.weights.mount,
+      groups = groups, attach = true, minTies = M.ATTACH_COUNT },
+    { name = P .. "a2", pos = add(b, { x = D.halfSpacing, y = 0, z = 0 }), weight = D.weights.mount,
+      groups = groups, attach = true, minTies = M.ATTACH_COUNT },
+    { name = P .. "lo", pos = add(b, { x = 0, y = 0, z = -D.lowerDrop }), weight = D.weights.mount,
+      groups = groups, attach = true, minTies = M.ATTACH_COUNT },
+    { name = P .. "bag", pos = bag, weight = D.weights.bag, groups = { "pog_dragpack_frame", "pog_dragpack_bag" } },
+  }
+  local beams = {}
+  for _, pr in ipairs({ { "a1", "a2" }, { "a1", "lo" }, { "a2", "lo" }, { "a1", "bag" }, { "a2", "bag" },
+    { "lo", "bag" } }) do
+    beams[#beams + 1] = { id1 = P .. pr[1], id2 = P .. pr[2], kind = "pole" }
+  end
+  local one = { x = 1, y = 1, z = 1 }
+  return {
+    nodes = nodes, beams = beams, base = b, tip = bag,
+    flex = { [D.meshes.frame] = { pos = b, rot = { x = 0, y = 0, z = 0 }, scale = one },
+      [D.meshes.bag] = { pos = bag, rot = { x = 0, y = 0, z = 0 }, scale = one } },
+  }
+end
+
 M.KINDS = {
+  dragpack = { spot = M.rearBumperTop, build = M.dragpack },
   gapcam = { spot = M.rearGlassTop, build = M.gapcam },
   dashcamFront = { spot = M.windshieldTop, build = M.dashcamFront },
   dashcamRear = { spot = M.rearGlassTop, build = M.dashcamRear },

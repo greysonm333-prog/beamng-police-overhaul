@@ -33,6 +33,17 @@ Install the new zip only while BeamNG is closed. Use Borderless display mode.
 | D6 | Tuning > "POG dash cams": move the four sliders, apply. | The cams move; the views move with them. |
 | D7 | Switch to orbit camera. | The rear picture disappears (it is only drawn in the dash cam view). |
 
+## Plates and drag pack
+
+| # | Do | Expect |
+| --- | --- | --- |
+| L1 | Parts > POG > License plates: "No plates". | Front and rear plates gone (holders too). Note any car that keeps one (plate modelled into the bumper). |
+| L2 | "QUIET plates". | The car's plates read QUIET in the car's usual plate style. Ctrl+R: still QUIET. |
+| L3 | Back to "Stock plates". | Normal plate text again. |
+| K1 | Parts > POG > Drag pack: "Drag chute pack". | A tube frame off the middle of the rear bumper holding a black chute bag behind the car, strap hanging. Note if it floats or sits in the bumper. |
+| K2 | Tuning > "POG drag pack": move both sliders. | The pack moves with them. |
+| K3 | Back into a wall at about 30 mph. | The pack bends or falls off; the car is not harmed by it. |
+
 Results land in `beamng.log` (lines tagged `parts`) and `pog_core_main.dumpStatus()` -> `settings/pog/status.json`
-(`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`; `pog_parts_dashcam`: `rear`, `rearNode`,
+(`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`, `platesHidden`; `pog_parts_dashcam`: `rear`, `rearNode`,
 `frames`, `failures`, `lastError`).

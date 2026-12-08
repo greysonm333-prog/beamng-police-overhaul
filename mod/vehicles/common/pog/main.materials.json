@@ -113,5 +113,28 @@
       {},
       {}
     ]
+  },
+  "pog_fabric": {
+    "name": "pog_fabric",
+    "mapTo": "pog_fabric",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.03,
+          0.03,
+          0.035,
+          1.0
+        ],
+        "roughnessFactor": 0.95,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
   }
 }

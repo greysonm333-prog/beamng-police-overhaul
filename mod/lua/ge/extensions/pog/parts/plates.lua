@@ -1,0 +1,65 @@
+-- pog_parts_plates: the POG plate choices. Pure logic, no engine calls.
+--
+-- "No plate" hides the car's own plates; "QUIET" puts that text on them. Only "no plate" gives
+-- the police a reason to stop the player (Greyson, 2026-12-08); the chase reads it from
+-- pog_parts_main.loadout().plate == "none".
+--
+-- Hiding works on every car without knowing its parts: vanilla marks plate holder parts with a
+-- slot type containing "_licenseplate" (the same test vanilla jbeam/sections/licenseplatesSkins.lua
+-- uses to decide a car has plates). pog_parts_main notes those part names as jbeam/io hands them
+-- out, and after jbeam/tableSchema.process every flexbody row carries the name of the part it came
+-- from (partOrigin, set by jbeam/slotSystem). hide() drops the flexbody rows of plate parts; the
+-- loader already skips disabled rows, so gaps in the row list are normal.
+-- Unverified in game. Cars whose plate is modelled into a bumper mesh keep it.
+--
+--   plates.isPlatePart(part)            -- true for a plate holder part
+--   plates.apply(vehicle, platePartSet) -- { hidden = n } or nil when the car has no pogPlates.hide
+
+local M = {}
+
+M.PLATE_SLOT_MARK = "_licenseplate"
+M.DESIGN_SLOT_MARK = "licenseplate_design"
+
+local function matches(slotType)
+  return type(slotType) == "string" and slotType:find(M.PLATE_SLOT_MARK, 1, true) ~= nil
+    and slotType:find(M.DESIGN_SLOT_MARK, 1, true) == nil
+end
+
+function M.isPlatePart(part)
+  if type(part) ~= "table" then return false end
+  local st = part.slotType
+  if type(st) == "table" then
+    for _, s in ipairs(st) do
+      if matches(s) then return true end
+    end
+    return false
+  end
+  return matches(st)
+end
+
+-- Text the plate choice puts on the car's plates, or nil.
+function M.text(vehiclePogPlates)
+  local t = type(vehiclePogPlates) == "table" and vehiclePogPlates.text or nil
+  return type(t) == "string" and t ~= "" and t or nil
+end
+
+function M.apply(vehicle, platePartSet)
+  if type(vehicle) ~= "table" or type(vehicle.pogPlates) ~= "table" or vehicle.pogPlates.hide ~= true then
+    return nil
+  end
+  local hidden = 0
+  local rows = type(vehicle.flexbodies) == "table" and vehicle.flexbodies or {}
+  local drop = {}
+  for k, row in pairs(rows) do
+    if type(row) == "table" and type(row.partOrigin) == "string" and platePartSet[row.partOrigin] then
+      drop[#drop + 1] = k
+    end
+  end
+  for _, k in ipairs(drop) do
+    rows[k] = nil
+    hidden = hidden + 1
+  end
+  return { hidden = hidden }
+end
+
+return M

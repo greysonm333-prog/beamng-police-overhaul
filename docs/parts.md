@@ -47,9 +47,9 @@ Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reaso
 | Laser jammer, police scanner, Dragy box | Pictures still to come. |
 | Strobes | All kinds, mainly to dazzle cops behind: small slowdown or a few seconds of lower position confidence, never strong. |
 | Blackout switch | All outside lights off, brake lights included. |
-| Plates | Stock, none (stop reason), flip, tinted cover, QUIET / street-racing plates, decorations. |
-| Window tint | All cars. |
-| Drag pack | Cosmetic parachute pack hanging off the rear bumper. |
+| Plates | Built (unit-tested): stock, none, QUIET. "None" drops the flexbodies of every part whose slot type contains `_licenseplate` (the test vanilla `licenseplatesSkins.lua` uses), noted as `jbeam/io` hands parts out, matched by each row's `partOrigin` (`pog_parts_plates`). QUIET calls `core_vehicles.setPlateText` after every spawn (spawn = new vehicle data table). Stop reason: the chase reads `pog_parts_main.loadout().plate == "none"` (not wired into the chase yet). Still to do: flip plate, tinted cover, more street plates and designs, decorations. |
+| Window tint | All cars. Needs the vanilla glass material names (game files on Greyson's PC); flexbody rows support `materialOverride` (vanilla `meshs.lua`), so a tinted copy of each glass material could be swapped in per car. |
+| Drag pack | Built (unit-tested): cosmetic chute bag on a tube frame off the top of the rear bumper (4-node tetrahedron, 3 breakable ties per mount node), 2 Tuning sliders, meshes `pog_dragpack_frame` / `pog_dragpack_bag`. |
 | Run-flat tyres | Limp on after spikes. |
 | Drag beadlock wheels | Beadlock drag wheels with drag radials, on suitable cars. |
 

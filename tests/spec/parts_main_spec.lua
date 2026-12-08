@@ -28,6 +28,7 @@ before_each(function()
   core = Fake.loadCore()
   _G.pog_parts_kit = load("lua/ge/extensions/pog/parts/kit.lua")
   _G.pog_parts_mount = load("lua/ge/extensions/pog/parts/mount.lua")
+  _G.pog_parts_plates = load("lua/ge/extensions/pog/parts/plates.lua")
   main = load("lua/ge/extensions/pog/parts/main.lua")
   core.config.defineAll(main.SETTINGS)
   core.config.define("gun.weapon", { type = "enum", values = { "glock", "ak", "smg" }, default = "glock" })
@@ -135,6 +136,19 @@ describe("parts main: slot hook", function()
     expect(main.pogStatus().mountsApplied).toBe(1) -- unhooked after stop
   end)
 
+  it("hides the plate meshes of plate parts it has seen when no plates are picked", function()
+    engine.jbeam.parts.pickup_licenseplate_R = { slotType = "pickup_licenseplate_R" }
+    main.pogStart(ctx)
+    engine.jbeamIO.getPart({}, "pickup_licenseplate_R")
+    local v = { options = {}, nodes = {}, beams = {}, pogPlates = { hide = true },
+      flexbodies = { [1] = { mesh = "pickup_body", partOrigin = "pickup_body" },
+        [2] = { mesh = "pickup_plate_R", partOrigin = "pickup_licenseplate_R" } } }
+    engine.jbeamTableSchema.process(v)
+    expect(v.flexbodies[1] ~= nil).toBe(true)
+    expect(v.flexbodies[2]).toBeNil()
+    expect(main.pogStatus().platesHidden).toBe(1)
+  end)
+
   it("follows the parts.slot setting", function()
     main.pogStart(ctx)
     core.config.set("parts.slot", false)
@@ -167,6 +181,27 @@ describe("parts main: loadout", function()
     tick(1)
     expect(#events).toBe(2)
     expect(events[2].loadout).toEqual({ kit = true })
+  end)
+
+  it("puts the plate text on after every spawn", function()
+    _G.pog_parts_kit.ITEMS[1].choices[3] = { id = "quiet", label = "QUIET",
+      jbeam = { pogPlates = { text = "QUIET" } } }
+    local events = emitted()
+    car.partsTree = plateTree("pog_plate_quiet")
+    car.vdataNodes = {}
+    main.pogStart(ctx)
+    tick(1)
+    expect(#engine.plateTexts).toBe(1)
+    expect(engine.plateTexts[1].text).toBe("QUIET")
+    tick(1)
+    expect(#engine.plateTexts).toBe(1) -- nothing new
+    car.vdataNodes = {}                -- respawn (Ctrl+R): new vehicle data, same parts
+    tick(1)
+    expect(#engine.plateTexts).toBe(2)
+    expect(events[2].respawned).toBe(true)
+    car.partsTree = plateTree("pog_plate_stock")
+    tick(1)
+    expect(#engine.plateTexts).toBe(2)
   end)
 
   it("never touches the gun setting", function()

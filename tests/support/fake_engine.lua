@@ -196,7 +196,9 @@ function M.install(opts)
     table.sort(list, function(a, b) return a.getID() < b.getID() end)
     return list
   end
+  engine.plateTexts = {}
   _G.core_vehicles = {
+    setPlateText = function(txt, vehId) engine.plateTexts[#engine.plateTexts + 1] = { text = txt, vehId = vehId } end,
     spawnNewVehicle = function(model, options)
       engine.spawnCalls = engine.spawnCalls + 1
       if engine.failSpawn then
@@ -212,11 +214,15 @@ function M.install(opts)
     getVehicleData = function(id)
       local veh = engine.vehicles[id]
       if not veh then return nil end
+      -- One vehicle data table per spawn: tests respawn a car by giving it a new vdataNodes table.
+      if veh.vdataNodes and (not veh.vdata or veh.vdata.nodes ~= veh.vdataNodes) then
+        veh.vdata = { nodes = veh.vdataNodes }
+      end
       return { model = veh.model, config = {
         partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",
         parts = (not veh.partsTree) and (veh.parts or { engine = "stock_engine" }) or nil,
         partsTree = veh.partsTree, vars = veh.vars or { ["$boost"] = 1 },
-      }, vdata = veh.vdataNodes and { nodes = veh.vdataNodes } or nil }
+      }, vdata = veh.vdata }
     end,
   }
   _G.map = {

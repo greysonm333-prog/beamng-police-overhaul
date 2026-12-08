@@ -192,6 +192,23 @@ describe("parts kit: jbeam file", function()
     expect(kit.loadout(kit.items(), { pog = "pog_kit", pog_dashcam = "pog_dashcam_both" }).dashcam).toBe("both")
   end)
 
+  it("ships a drag pack and plates whose sections line up", function()
+    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
+    local byKey = {}
+    for _, item in ipairs(kit.items()) do byKey[item.key] = item end
+    local chute = byKey.dragpack.choices[2].jbeam
+    expect(mountMod.KINDS[chute.pogMounts.dragpack.kind] ~= nil).toBe(true)
+    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
+    local dae = f:read("*a")
+    f:close()
+    for i, row in ipairs(chute.flexbodies) do
+      if i > 1 then expect(dae).toContain('<node id="' .. row[1] .. '"') end
+    end
+    expect(byKey.plate.default).toBe("stock")
+    expect(byKey.plate.choices[2].jbeam.pogPlates.hide).toBe(true)
+    expect(byKey.plate.choices[3].jbeam.pogPlates.text).toBe("QUIET")
+  end)
+
   it("encodes jbeam values as strict JSON", function()
     expect(kit.encode({ 1, 2.5, "a" })).toBe('[1, 2.5, "a"]')
     expect(kit.encode({ b = true, a = {} })).toBe('{"a": [], "b": true}')

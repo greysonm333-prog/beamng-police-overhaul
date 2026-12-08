@@ -56,7 +56,7 @@
   vanilla parts editor without overwriting car files (`pog_adapter.installJbeamPartHook` wraps `jbeam/io.getPart`;
   read from the 0.40.6 game Lua). Items so far: gap camera (universal breakable mount added during jbeam loading,
   Tuning sliders, pole-tip camera view) and dash cams (front view; with the rear cam a split screen, rear render
-  fading in below the hood). Plates, tint, drag pack and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
+  fading in below the hood), plates (stock / none / QUIET) and a cosmetic drag pack. Tint and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
   Side fix: `adapter.vehicleSetup` read `config.parts`, which the 0.40.6 loader sets to nil after loading (only
   `partsTree` stays), so Dragy setup keys never included parts; it now flattens `partsTree` (existing Dragy bests
   are keyed under the old setup).

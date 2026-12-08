@@ -5,7 +5,9 @@
     "slots2": [
       ["name", "allowTypes", "denyTypes", "default", "description"],
       ["pog_gapcam", ["pog_gapcam"], [], "pog_gapcam_none", "Gap camera"],
-      ["pog_dashcam", ["pog_dashcam"], [], "pog_dashcam_none", "Dash cams"]
+      ["pog_dashcam", ["pog_dashcam"], [], "pog_dashcam_none", "Dash cams"],
+      ["pog_dragpack", ["pog_dragpack"], [], "pog_dragpack_none", "Drag pack"],
+      ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"]
     ]
   },
   "pog_gapcam_none": {
@@ -69,5 +71,38 @@
       ["$pog_dcr_dy", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Rear cam front/back", "Moves the rear dash cam back (+) onto the glass or forward (-) into the cabin"],
       ["$pog_dcr_dz", "range", "m", "POG dash cams", 0, -0.4, 0.4, "Rear cam height", "Moves the rear dash cam up or down"]
     ]
+  },
+  "pog_dragpack_none": {
+    "information": {"authors": "POG", "name": "No drag pack"},
+    "slotType": "pog_dragpack"
+  },
+  "pog_dragpack_chute": {
+    "information": {"authors": "POG", "name": "Drag chute pack (looks only)"},
+    "slotType": "pog_dragpack",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_dragpack_frame", ["pog_dragpack_frame"]],
+      ["pog_dragpack_bag", ["pog_dragpack_bag"]]
+    ],
+    "pogMounts": {"dragpack": {"dy": "$pog_dp_dy", "dz": "$pog_dp_dz", "kind": "dragpack"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_dp_dy", "range", "m", "POG drag pack", 0, -0.4, 0.4, "Pack front/back", "Moves the drag pack frame back (+) or forward (-) to sit on the bumper"],
+      ["$pog_dp_dz", "range", "m", "POG drag pack", 0, -0.4, 0.4, "Pack height", "Moves the drag pack up or down"]
+    ]
+  },
+  "pog_plate_stock": {
+    "information": {"authors": "POG", "name": "Stock plates"},
+    "slotType": "pog_plate"
+  },
+  "pog_plate_none": {
+    "information": {"authors": "POG", "name": "No plates (police can stop you for it)"},
+    "slotType": "pog_plate",
+    "pogPlates": {"hide": true}
+  },
+  "pog_plate_quiet": {
+    "information": {"authors": "POG", "name": "QUIET plates"},
+    "slotType": "pog_plate",
+    "pogPlates": {"text": "QUIET"}
   }
 }

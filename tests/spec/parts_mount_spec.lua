@@ -173,3 +173,31 @@ describe("parts mount: dash cams", function()
   end)
 end)
 
+describe("parts mount: drag pack", function()
+  it("finds the top of the rear bumper", function()
+    local spot = mount.rearBumperTop(mount.carNodes(sedanNodes()))
+    expect(spot.y).toBeNear(2.10, 1e-9)
+    expect(spot.z).toBeNear(0.30, 1e-9)
+    expect(mount.rearBumperTop({})).toBeNil()
+  end)
+
+  it("builds a rigid frame with the bag behind the bumper, tied on with breakable beams", function()
+    local v = vehicle()
+    v.pogMounts = { dragpack = { kind = "dragpack", dy = 0, dz = 0.05 } }
+    v.flexbodies = { { mesh = "pog_dragpack_frame" }, { mesh = "pog_dragpack_bag" } }
+    local report = mount.apply(v)
+    expect(#report.errors).toBe(0)
+    local bag = v.nodes.pog_dp_bag
+    expect(bag.posY).toBeNear(2.10 + mount.DRAGPACK.reach, 1e-9)
+    expect(bag.posZ).toBeNear(0.35 + mount.DRAGPACK.rise, 1e-9)
+    local frame, ties = 0, 0
+    for _, b in pairs(v.beams) do
+      if b.id1:sub(1, 7) == "pog_dp_" and b.id2:sub(1, 7) == "pog_dp_" then frame = frame + 1
+      elseif b.id1:sub(1, 7) == "pog_dp_" then ties = ties + 1 end
+    end
+    expect(frame).toBe(6)            -- tetrahedron
+    expect(ties >= 3 * mount.ATTACH_COUNT).toBe(true)
+    expect(v.flexbodies[2].pos.y).toBeNear(bag.posY, 1e-9)
+  end)
+end)
+

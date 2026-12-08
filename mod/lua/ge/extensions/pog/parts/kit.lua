@@ -101,6 +101,22 @@ local function dashcamJbeam(rear)
   }
 end
 
+local DRAGPACK_CATEGORY = "POG drag pack"
+
+local DRAGPACK_JBEAM = {
+  variables = { VARIABLES_HEADER,
+    { "$pog_dp_dy", "range", "m", DRAGPACK_CATEGORY, 0, -0.4, 0.4, "Pack front/back",
+      "Moves the drag pack frame back (+) or forward (-) to sit on the bumper" },
+    { "$pog_dp_dz", "range", "m", DRAGPACK_CATEGORY, 0, -0.4, 0.4, "Pack height", "Moves the drag pack up or down" },
+  },
+  pogMounts = { dragpack = { kind = "dragpack", dy = "$pog_dp_dy", dz = "$pog_dp_dz" } },
+  flexbodies = {
+    { "mesh", "[group]:", "nonFlexMaterials" },
+    { "pog_dragpack_frame", { "pog_dragpack_frame" } },
+    { "pog_dragpack_bag", { "pog_dragpack_bag" } },
+  },
+}
+
 M.ITEMS = {
   { key = "gapcam", slot = "pog_gapcam", label = "Gap camera", default = "none",
     choices = { { id = "none", label = "No gap camera" },
@@ -109,6 +125,14 @@ M.ITEMS = {
     choices = { { id = "none", label = "No dash cam" },
       { id = "front", label = "Front dash cam", jbeam = dashcamJbeam(false) },
       { id = "both", label = "Front and rear dash cams (split screen view)", jbeam = dashcamJbeam(true) } } },
+  { key = "dragpack", slot = "pog_dragpack", label = "Drag pack", default = "none",
+    choices = { { id = "none", label = "No drag pack" },
+      { id = "chute", label = "Drag chute pack (looks only)", jbeam = DRAGPACK_JBEAM } } },
+  -- Plates: only "none" gives the police a reason to stop you (pog_parts_plates).
+  { key = "plate", slot = "pog_plate", label = "License plates", default = "stock",
+    choices = { { id = "stock", label = "Stock plates" },
+      { id = "none", label = "No plates (police can stop you for it)", jbeam = { pogPlates = { hide = true } } },
+      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } } } },
 }
 
 function M.items()

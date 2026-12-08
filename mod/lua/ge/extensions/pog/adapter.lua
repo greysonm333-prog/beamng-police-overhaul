@@ -478,7 +478,7 @@ function M.flattenPartsTree(tree)
   return out
 end
 
--- Chosen parts of a car: slotId -> part name ("" = empty slot).
+-- Chosen parts of a car: slotId -> part name ("" = empty slot), plus a spawn token (see below).
 -- [unverified: core_vehicle_manager.getVehicleData(id).config.partsTree, vanilla 0.40.6 partmgmt.lua]
 function M.vehicleParts(id)
   local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
@@ -491,7 +491,18 @@ function M.vehicleParts(id)
       if type(v) == "string" then parts[tostring(k)] = v end
     end
   end
-  return parts
+  -- Second value: the loaded vehicle data table, which the loader builds anew on every spawn,
+  -- respawn and Ctrl+R (vanilla 0.40.6 core/vehicle/manager.lua). Compare it by identity.
+  return parts, nil, type(data.vdata) == "table" and data.vdata or nil
+end
+
+-- Put text on a car's license plates (keeps the car's plate design and formats).
+-- [unverified in game: core_vehicles.setPlateText(txt, vehId, designPath, formats), vanilla 0.40.6
+-- core/vehicles.lua; nil design/formats mean "keep the car's current ones"]
+function M.setPlateText(id, text)
+  local ok, err = callGlobal("core_vehicles.setPlateText", text, id)
+  if not ok then return false, err end
+  return true
 end
 
 -- Jbeam part hook: lets pog_parts_main add its slot to every car without overwriting files.

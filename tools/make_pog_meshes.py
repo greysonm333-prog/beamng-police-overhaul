@@ -18,6 +18,10 @@ Dash cams: the adhesive pad on top is the origin, lens facing -Y (the rear cam i
 degrees by its flexbody rotation).
     pog_dashcam_front   a small dash cam body hanging under its pad
     pog_dashcam_rear    a smaller rear cam
+
+Drag pack (cosmetic): origin = the mount spot on top of the rear bumper.
+    pog_dragpack_frame  tube frame from the bumper out to the bag (0.35 m back, 0.18 m up)
+    pog_dragpack_bag    the chute bag with its release strap hanging down; origin = bag node
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ MATERIAL_DEFS = {
     "pog_rubber": ((0.015, 0.015, 0.015, 1.0), 0.9, 0.0),
     "pog_lens": ((0.02, 0.03, 0.05, 1.0), 0.05, 0.6),
     "pog_metal": ((0.55, 0.55, 0.57, 1.0), 0.3, 1.0),
+    "pog_fabric": ((0.03, 0.03, 0.035, 1.0), 0.95, 0.0),
 }
 
 
@@ -149,6 +154,26 @@ def dashcam_meshes() -> list[Mesh]:
     ]
 
 
+def dragpack_meshes() -> list[Mesh]:
+    frame = Mesh("pog_dragpack_frame")
+    bag_at = (0.0, 0.35, 0.18)
+    r = 0.011
+    for a in ((-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), (0.0, 0.0, -0.12)):
+        cylinder(frame, "pog_metal", a, bag_at, r)
+    cylinder(frame, "pog_metal", (-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), r)
+    for x in (-0.15, 0.15):
+        box(frame, "pog_black_plastic", (x, 0.0, 0.0), (0.05, 0.03, 0.04))  # bumper clamps
+    box(frame, "pog_black_plastic", (0.0, 0.0, -0.12), (0.05, 0.03, 0.04))
+
+    bag = Mesh("pog_dragpack_bag")
+    box(bag, "pog_fabric", (0.0, 0.07, 0.1), (0.28, 0.14, 0.22))
+    box(bag, "pog_fabric", (0.0, 0.07, 0.215), (0.24, 0.12, 0.03))  # rounded-looking top
+    for x in (-0.06, 0.06):  # release strap loop hanging under the bag
+        box(bag, "pog_fabric", (x, 0.15, -0.16), (0.03, 0.008, 0.32))
+    box(bag, "pog_fabric", (0.0, 0.15, -0.32), (0.15, 0.008, 0.03))
+    return [frame, bag]
+
+
 def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
 
@@ -249,7 +274,7 @@ def materials() -> dict:
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    meshes = gapcam_meshes() + dashcam_meshes()
+    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     tris = sum(len(t) for m in meshes for t in m.parts.values())
