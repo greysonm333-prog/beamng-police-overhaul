@@ -33,7 +33,7 @@ local M = {}
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
   "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad", "pog_chase_gunfire",
-  "pog_chase_shooting" }
+  "pog_chase_shooting", "pog_chase_witness" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -77,6 +77,9 @@ M.SETTINGS = {
       .. "less accurately the faster they go." },
   ["chase.policeAccuracy"] = { type = "number", default = 1, min = 0.25, max = 3,
     description = "How well officers shoot (1 default; 2 = half the spread, 0.5 = twice the spread)." },
+  ["chase.witnesses"] = { type = "boolean", default = true,
+    description = "Traffic reacts to your gunfire (flees, pulls over, honks) and witnesses may call 911: "
+      .. "late and rough, but the police come even when no unit heard it." },
   ["chase.radioToasts"] = { type = "boolean", default = true,
     description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
 }
@@ -138,6 +141,8 @@ local LINE_MARGIN_M = 1.5          -- m: another car this close to the line of f
 local LINE_PAST_M = 15             -- m: ... up to this far past the target (backdrop)
 local AIM_HEIGHT_M = 0.2           -- m above the target box centre (the cabin)
 local RETURN_FIRE_CALL_S = 20      -- s between a unit's "returning fire" calls
+local WITNESS_CONFIDENCE = 0.3     -- a 911 caller's location in the police picture
+local WITNESS_EYE_M = 1.2          -- m: a driver's eye above the car position
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
 local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
 local DISPATCH = "Dispatch"
@@ -177,6 +182,7 @@ local function T() return g("pog_chase_tactics") end
 local function S() return g("pog_chase_squad") end
 local function G() return g("pog_chase_gunfire") end
 local function F() return g("pog_chase_shooting") end
+local function W() return g("pog_chase_witness") end
 local function weapons() return g("pog_weapons_main") end
 local function pool() return g("pog_police_pool") end
 local function drivers() return g("pog_police_drivers") end
@@ -222,6 +228,7 @@ local function resetChase()
   state.squad = S().new()
   state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
   state.gunfire, state.pendingAlert = G().new(), nil
+  state.witness = W().new()
 end
 
 local function vehicleLabel(id)
@@ -1019,6 +1026,57 @@ local function applyGunfire(r, what)
     level = H().level(state.heat), callsign = r.hitUnit and callsignOf(r.hitUnit) or nil })
 end
 
+-- Traffic cars near `origin` (not the player, not police) for pog_chase_witness: { id, pos, sees }.
+local function civilians(origin, range)
+  local list = {}
+  local playerId = state.playerId
+  for _, id in ipairs(adapter().trafficIds()) do
+    if id ~= playerId and not (pool() and pool().isPoolVehicle(id)) then
+      local p = adapter().pose(id)
+      if p and p.valid and dist2d(p.pos, origin) <= range then
+        local eye = { x = p.pos.x, y = p.pos.y, z = p.pos.z + WITNESS_EYE_M }
+        local sees = dist2d(p.pos, origin) <= W().DESCRIBE_M and not adapter().castRay(eye, origin)
+        list[#list + 1] = { id = id, pos = p.pos, sees = sees }
+      end
+    end
+  end
+  return list
+end
+
+local function applyReactions(reactions, playerId)
+  for _, r in ipairs(reactions) do
+    local ok, err = adapter().trafficReact(r.id, r.action, playerId, r.honkS)
+    if not ok then
+      state.reactFailures = (state.reactFailures or 0) + 1
+      if state.reactFailures == 1 then log().warn("chase", "traffic reaction failed: %s", tostring(err)) end
+    end
+  end
+end
+
+local function playerDir()
+  local pp = state.playerId and adapter().pose(state.playerId)
+  return (pp and pp.valid) and R().compass(pp.vel.x, pp.vel.y) or "direction unknown"
+end
+
+-- A 911 call reached dispatch. A described car books the offense and sends units; a vague call is only
+-- radio (nobody to look for).
+local function applyWitnessCall(call)
+  local t = now()
+  local key = call.victim and "victimCall" or (call.described and "witnessCall" or "witnessCallVague")
+  say(DISPATCH, key, { unit = DISPATCH, vehicle = state.vehicleLabel or "a car", dir = call.dir or "unknown" }, 3)
+  log().info("chase", "911 call: %s (%d shot(s), %.0f s after the first)", key, call.shots or 0,
+    t - (call.incidentT or t))
+  events().emit("chase.witnessCall", { described = call.described, victim = call.victim, pos = call.pos })
+  if not call.described then return end
+  H().offense(state.heat, call.victim and "shootingAtCivilians" or "shotsFired", t)
+  local est = K().estimate(state.track, t)
+  if est.status ~= "visual" and est.status ~= "recent" then
+    K().report(state.track, { t = t, pos = call.pos, vel = { x = 0, y = 0 }, speed = 0,
+      confidence = WITNESS_CONFIDENCE, source = "911 caller" })
+  end
+  state.pendingAlert = { saw = false, why = "911 call" }
+end
+
 local function gunfireLive()
   return state.levelReady and state.heat ~= nil and cfg("chase.enabled") and cfg("chase.gunfireReactions")
 end
@@ -1029,8 +1087,16 @@ local function onShot(shot)
   if not G().counts(shot, playerId) then return end
   state.playerId = state.playerId or playerId
   local rng = state.ctx.rng
-  applyGunfire(G().shot(state.gunfire, now(), shot, policeUnits(), { rand = function() return rng:next() end }),
-    "shots fired")
+  local rand = function() return rng:next() end
+  if not state.vehicleLabel then state.vehicleLabel = vehicleLabel(playerId) end
+  local r = G().shot(state.gunfire, now(), shot, policeUnits(), { rand = rand })
+  applyGunfire(r, "shots fired")
+  if cfg("chase.witnesses") and type(shot.origin) == "table" then
+    local hear = G().hearRange(shot.weapon)
+    local range = math.max(W().REACT_M, W().witnessRange(hear))
+    applyReactions(W().shot(state.witness, now(), shot, civilians(shot.origin, range),
+      { rand = rand, policePerceived = r ~= nil, hearRange = hear, dir = playerDir() }), playerId)
+  end
 end
 
 local function onHit(hit)
@@ -1038,8 +1104,17 @@ local function onHit(hit)
   local playerId = adapter().playerVehicleId()
   if not G().counts(hit, playerId) then return end
   local pp = adapter().pose(playerId)
-  applyGunfire(G().hit(state.gunfire, now(), hit, policeUnits(), { shooterPos = pp and pp.pos,
-    toughness = cfg("chase.unitToughness"), dropOut = cfg("chase.shotUnitsDropOut") }), "shots at police")
+  local r = G().hit(state.gunfire, now(), hit, policeUnits(), { shooterPos = pp and pp.pos,
+    toughness = cfg("chase.unitToughness"), dropOut = cfg("chase.shotUnitsDropOut") })
+  if r then
+    applyGunfire(r, "shots at police")
+    W().policeAware(state.witness)
+  elseif cfg("chase.witnesses") and pp then
+    local rng = state.ctx.rng
+    local victims = civilians(pp.pos, math.huge)
+    applyReactions(W().hit(state.witness, now(), hit, victims, { rand = function() return rng:next() end,
+      dir = playerDir() }), playerId)
+  end
 end
 
 -- Police fire ---------------------------------------------------------------------------------
@@ -1183,6 +1258,12 @@ local function tick(dt)
   end
   maintainUnit(pp)
   updateWrecks(pp)
+  if state.witness then
+    local rng = state.ctx.rng
+    for _, call in ipairs(W().update(state.witness, now(), { rand = function() return rng:next() end })) do
+      applyWitnessCall(call)
+    end
+  end
   pumpRadio()
   local u = state.unit
   local up = u and a.pose(u.vehId)
@@ -1508,6 +1589,8 @@ function M.pogStatus()
   s.armedSuspect = state.heat and state.heat.violent == true or false
   s.wrecks = #state.wrecks
   s.policeShots = state.policeShots or 0
+  s.witness = state.witness and W().status(state.witness) or nil
+  s.trafficReactFailures = state.reactFailures or 0
   s.officer = state.unit and state.unit.officer and { reason = state.unit.officer.lastReason,
     shots = state.unit.officer.shots, rifle = state.unit.officer.rifle ~= nil } or nil
   s.backupUnits = {}

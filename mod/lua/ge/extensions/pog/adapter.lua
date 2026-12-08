@@ -669,6 +669,52 @@ function M.trafficData()
   return (ok and type(data) == "table") and data or nil
 end
 
+-- Ids of vanilla traffic cars (AI and the player's, as gameplay_traffic lists them), or {}.
+-- [verified: getTrafficData; the player's car is in it per atlas 0.40.5 gameplay/traffic.lua]
+function M.trafficIds()
+  local data = M.trafficData()
+  local ids = {}
+  for id in pairs(data or {}) do
+    if type(id) == "number" then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  return ids
+end
+
+M.TRAFFIC_ACTIONS = { flee = "fleePostCrash", pullOver = "pullOver" }
+
+-- Make a vanilla traffic car react the way vanilla traffic reacts to a crash: "flee" sets the role's target
+-- and runs its "fleePostCrash" action, "pullOver" runs the base "pullOver" action; honkS > 0 honks.
+-- The role ends the action by itself and goes back to traffic. Returns ok, error.
+-- [unverified: traffic vehicle .role, role:setTarget(id), role:setAction(name), vehicle:honkHorn(s) from
+-- atlas 0.40.5 gameplay/traffic/baseRole.lua, roles/standard.lua, traffic/vehicle.lua; the actions are
+-- called without arguments, which the atlas does not confirm]
+function M.trafficReact(id, action, targetId, honkS)
+  local data = M.trafficData()
+  local tv = data and data[id]
+  if type(tv) ~= "table" then
+    return false, "not a traffic car"
+  end
+  local name = M.TRAFFIC_ACTIONS[action]
+  if name then
+    local role = tv.role
+    if type(role) ~= "table" then
+      return false, "no traffic role"
+    end
+    if targetId then
+      local ok, err = method(role, "setTarget", targetId)
+      if not ok then return false, "setTarget: " .. tostring(err) end
+    end
+    local ok, err = method(role, "setAction", name)
+    if not ok then return false, "setAction: " .. tostring(err) end
+  end
+  if honkS and honkS > 0 then
+    local ok, err = method(tv, "honkHorn", honkS)
+    if not ok then return false, "honkHorn: " .. tostring(err) end
+  end
+  return true
+end
+
 -- Remove a vehicle from vanilla traffic (shows it, stops its traffic AI). [unverified]
 function M.removeFromTraffic(id)
   local ok, err = callGlobal("gameplay_traffic.removeTraffic", id, true)

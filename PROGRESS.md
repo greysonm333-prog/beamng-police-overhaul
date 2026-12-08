@@ -82,6 +82,9 @@
   shot the police perceived, eyes on, in range (pistol 45 m, rifle 150 m), clear line of fire, and (Greyson's
   choice) only from a stopped car; pairs, pauses, stress spread. Settings `chase.policeShoot`,
   `chase.policeFireMode` (realistic | action), `chase.policeAccuracy`.
+- **Bystanders and 911 calls (2026-12-08, unit-tested only, 984 tests):** `pog_chase_witness`: traffic near
+  shots flees / pulls over / honks (vanilla role actions via `pog_adapter.trafficReact`), witnesses call 911
+  20-50 s later; a described car books the offense and sends units. Setting `chase.witnesses`.
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.

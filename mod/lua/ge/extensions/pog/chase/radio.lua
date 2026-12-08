@@ -72,6 +72,9 @@ M.TEMPLATES = {
   unitDown = "{unit}, I'm hit, my vehicle is disabled, I'm out of the pursuit.",
   unitReplaced = "Dispatch copies, {unit}. Sending another unit.",
   returningFire = "{unit}, returning fire!",
+  witnessCall = "Dispatch to all units, caller reports shots fired from {vehicle}, last seen {dir}. Respond.",
+  victimCall = "Dispatch to all units, caller says the driver of {vehicle} shot at their car, last seen {dir}.",
+  witnessCallVague = "Dispatch, caller reports shots fired in the area, no vehicle description.",
 }
 
 --- Fill a template. Returns the text.

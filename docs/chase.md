@@ -21,6 +21,7 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
 | `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
+| `witness.lua` | pure | Traffic reactions to gunfire (flee, pull over, honk) and 911 calls from witnesses |
 | `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
 
 ## States
@@ -131,13 +132,23 @@ the gunshot plays at that car), so they damage the player's car like any round; 
 (not picked). Radio "returning fire!" at most every 20 s per unit. Settings `chase.policeShoot`,
 `chase.policeFireMode`, `chase.policeAccuracy`.
 
+**Bystanders and 911 calls** (`witness.lua`). Traffic within 120 m of a shot reacts with vanilla traffic's own
+crash reactions: 60 % flee from the player (`fleePostCrash`), the rest pull over, 30 % honk; a car that takes
+a round always flees and honks (once per car per 20 s). Civilians notice shots at half the police hearing
+range; each one calls 911 with a 50 % chance, 20-50 s later (a driver whose car was shot always calls, 10-25 s
+later). One call per incident (shots less than 60 s apart), none when a unit saw or heard the incident itself.
+A caller within 60 m with a clear view describes the car: dispatch broadcasts it, books `shotsFired` or
+`shootingAtCivilians` (16 points, violent) and units respond to the location (placed up to 25 m off,
+confidence 0.3). A call without a description is radio only (nobody to look for). A 911 call is not a current
+threat: it never allows officers to fire. Setting `chase.witnesses`.
+
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.policeAccuracy`, `chase.witnesses`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
@@ -152,6 +163,8 @@ the gunshot plays at that car), so they damage the player's car like any round; 
   self-test); whether the damage points match how fast a car really dies from our rounds.
 - Police fire: muzzle at the exit of the police car's box toward the aim point (no gun model), how the
   numbers feel; officers still pull in 7 m behind a stopped armed suspect (no felony-stop distance yet).
+- Bystanders: `pog_adapter.trafficReact` (traffic role `setTarget` / `setAction("fleePostCrash" | "pullOver")`,
+  vehicle `honkHorn`, all from the atlas, actions called without arguments).
 - `ui_message` toasts for radio calls. No night, weather or lights-off detection yet; traffic does not block
   line of sight (static rays only). The chase clock is the scheduler's real time, so a paused game keeps
   counting search time.

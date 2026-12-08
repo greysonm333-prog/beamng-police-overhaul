@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "gunfire", "shooting" }) do
+    "squad", "gunfire", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -832,5 +832,87 @@ describe("police shoot back", function()
     shoot()
     step(3)
     expect(#fired).toBe(0)
+  end)
+end)
+
+describe("bystanders and 911 calls", function()
+  local actions
+  local function trafficCar(x)
+    local id = engine.addVehicle({ pos = { x = x, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 }, model = "pickup" })
+    local role = {
+      setTarget = function(_, target) actions[#actions + 1] = { id = id, what = "target", arg = target } end,
+      setAction = function(_, name) actions[#actions + 1] = { id = id, what = "action", arg = name } end,
+    }
+    engine.traffic[id] = { role = role, honkHorn = function(_, s) actions[#actions + 1] = { id = id, what = "honk",
+      arg = s } end }
+    return id
+  end
+
+  -- The police unit far away behind a wall (hears nothing); a traffic car next to the player.
+  local function scene()
+    start()
+    actions = {}
+    step(3)
+    local cop = engine.vehicle(unitId())
+    cop.pos, cop.vel = { x = -1500, y = 0, z = 0 }, { x = 5, y = 0, z = 0 }
+    local p = engine.vehicle(player)
+    p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    engine.traffic[player] = { role = {} } -- vanilla lists the player's car too
+    local civ = trafficCar(330)
+    step(2)
+    return civ
+  end
+  local function fire()
+    core.events.emit("weapons.shot", { shooterId = player, weapon = "glock", origin = { x = 300, y = 0, z = 1 } })
+  end
+
+  it("makes nearby traffic react with vanilla's own crash reactions", function()
+    local civ = scene()
+    fire()
+    expect(#actions >= 1).toBe(true)
+    expect(actions[1].id).toBe(civ)
+    local names = {}
+    for _, a in ipairs(actions) do names[#names + 1] = a.what .. ":" .. tostring(a.arg) end
+    local joined = table.concat(names, " ")
+    expect(joined:find("action:fleePostCrash", 1, true) ~= nil or joined:find("action:pullOver", 1, true) ~= nil)
+      .toBe(true)
+    for _, a in ipairs(actions) do expect(a.id ~= player).toBe(true) end
+    expect(chase.pogStatus().witness.reactions).toBe(1)
+  end)
+
+  it("a witness's 911 call books the offense and sends the unit even though no unit heard it", function()
+    scene()
+    chase._state().ctx.rng.next = function() return 0 end -- every witness calls, with the shortest delay
+    fire()
+    step(1)
+    expect(chase.pogStatus().state).toBe("patrol") -- nobody heard it
+    expect(chase.pogStatus().level).toBe(0)
+    step(20)
+    local s = chase.pogStatus()
+    expect(s.witness.calls).toBe(1)
+    expect(s.level >= 3).toBe(true)
+    expect(s.state == "lost" or s.state == "search").toBe(true)
+    step(6)
+    expect(messages("caller reports shots fired from")).toBe(1)
+  end)
+
+  it("a car that takes a round flees and its driver calls it in", function()
+    local civ = scene()
+    chase._state().ctx.rng.next = function() return 0 end
+    core.events.emit("weapons.hit", { kind = "vehicle", vehId = civ, shooterId = player })
+    expect(actions[#actions].what).toBe("honk")
+    step(11)
+    expect(chase.pogStatus().offenses[1]).toBe("shooting at civilians")
+    step(6)
+    expect(messages("shot at their car")).toBe(1)
+  end)
+
+  it("leaves traffic alone when switched off", function()
+    start({ config = { ["chase.witnesses"] = false } })
+    actions = {}
+    step(3)
+    trafficCar(30)
+    core.events.emit("weapons.shot", { shooterId = player, weapon = "glock", origin = { x = 0, y = 0, z = 1 } })
+    expect(#actions).toBe(0)
   end)
 end)

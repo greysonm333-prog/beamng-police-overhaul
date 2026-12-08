@@ -30,6 +30,7 @@ M.OFFENSES = {
   -- Violent offenses (gunfire): a pursuit of an armed suspect is never called off by the supervisor.
   shotsFired = { points = 12, label = "shots fired", violent = true },
   shootingAtPolice = { points = 20, label = "shooting at police", violent = true },
+  shootingAtCivilians = { points = 16, label = "shooting at civilians", violent = true },
 }
 
 -- Minimum points for each level (index = level). Level 0 is below LEVELS[1].
