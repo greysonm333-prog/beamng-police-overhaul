@@ -78,6 +78,10 @@
 - **Shot-up cop cars drop out (2026-12-08, unit-tested only, 960 tests):** damage points per round by what it
   broke; at 150 (about four rounds in the engine bay, never tyres alone) the unit pulls over and is replaced;
   hit pool cars are reset before parking. Settings `chase.shotUnitsDropOut`, `chase.unitToughness`.
+- **Cops shoot back (2026-12-08, unit-tested only, 973 tests):** `pog_chase_shooting`: only within 20 s of a
+  shot the police perceived, eyes on, in range (pistol 45 m, rifle 150 m), clear line of fire, and (Greyson's
+  choice) only from a stopped car; pairs, pauses, stress spread. Settings `chase.policeShoot`,
+  `chase.policeFireMode` (realistic | action), `chase.policeAccuracy`.
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.

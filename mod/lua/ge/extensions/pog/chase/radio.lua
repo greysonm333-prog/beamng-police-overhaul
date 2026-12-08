@@ -71,6 +71,7 @@ M.TEMPLATES = {
   armedSuspect = "Dispatch to all units, shots fired, suspect is armed. Use caution.",
   unitDown = "{unit}, I'm hit, my vehicle is disabled, I'm out of the pursuit.",
   unitReplaced = "Dispatch copies, {unit}. Sending another unit.",
+  returningFire = "{unit}, returning fire!",
 }
 
 --- Fill a template. Returns the text.

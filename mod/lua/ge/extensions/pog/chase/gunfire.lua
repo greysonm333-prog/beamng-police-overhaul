@@ -67,10 +67,10 @@ M.DAMAGE = { engine = 40, radiator = 30, oilPan = 25, oilRadiator = 20, fuelTank
   other = 3 }
 M.DISABLE_AT = 150             -- points that put a unit out of the pursuit (x chase.unitToughness)
 
---- A new gunfire record.
+--- A new gunfire record. lastThreatT: time of the last shot or hit the police perceived (use of force).
 function M.new()
   return { shots = 0, perceived = 0, unitHits = 0, lastSaid = {}, lastDispatch = -math.huge, lastShotT = nil,
-    damage = {}, disabled = 0 }
+    damage = {}, disabled = 0, lastThreatT = nil }
 end
 
 --- Does this shot (or hit) count as the player's gunfire? shot = { shooterId, tag }.
@@ -144,6 +144,7 @@ function M.shot(gf, t, shot, units, ctx)
     return nil
   end
   gf.perceived = gf.perceived + 1
+  gf.lastThreatT = t
   out.offenses[1] = "shotsFired"
   if #out.sawBy > 0 then
     local seer
@@ -205,6 +206,7 @@ function M.hit(gf, t, hit, units, ctx)
     return nil
   end
   gf.unitHits = gf.unitHits + 1
+  gf.lastThreatT = t
   local out = newResult()
   out.hitUnit = unit.id
   out.offenses[1] = "shotsFired"
@@ -234,7 +236,7 @@ end
 --- Counters for the status page.
 function M.status(gf)
   return { shots = gf.shots, perceived = gf.perceived, unitHits = gf.unitHits, lastShotT = gf.lastShotT,
-    disabled = gf.disabled }
+    disabled = gf.disabled, lastThreatT = gf.lastThreatT }
 end
 
 return M

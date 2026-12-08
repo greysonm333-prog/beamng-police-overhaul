@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "gunfire" }) do
+    "squad", "gunfire", "shooting" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -767,5 +767,70 @@ describe("shot-up units", function()
     step(1)
     expect(unitId()).toBe(first)
     expect(chase.pogStatus().wrecks).toBe(0)
+  end)
+end)
+
+describe("police shoot back", function()
+  local fired
+  local function armed(opts)
+    start(opts)
+    fired = {}
+    _G.pog_weapons_main = { fireFromVehicle = function(id, aim, weapon, o)
+      fired[#fired + 1] = { id = id, aim = aim, weapon = weapon, opts = o }
+      return #fired
+    end }
+    step(3)
+    local cop, p = stage(20, 0) -- both stopped, 20 m apart, eyes on
+    step(1)
+    return cop, p
+  end
+  local function shoot()
+    local p = engine.vehicle(player)
+    core.events.emit("weapons.shot", { shooterId = player, weapon = "glock", origin = p.pos })
+  end
+  before_each(function() _G.pog_weapons_main = nil end)
+
+  it("never fires at a driver who has not fired", function()
+    armed()
+    chase.offense("stolen")
+    chase.force("pursuit")
+    step(5)
+    expect(#fired).toBe(0)
+    expect(chase.pogStatus().officer.reason).toBe("no threat")
+  end)
+
+  it("returns fire after the suspect shoots: pairs from the unit's own car, tagged, radio call", function()
+    armed()
+    shoot()
+    step(3)
+    expect(#fired >= 2).toBe(true)
+    expect(fired[1].id).toBe(unitId())
+    expect(fired[1].opts.tag).toContain("police:")
+    expect(fired[1].opts.spreadScale >= 2).toBe(true)
+    expect(fired[1].weapon == "pistol" or fired[1].weapon == "pistol40").toBe(true)
+    step(8)
+    expect(messages("returning fire")).toBe(1)
+    -- the threat is over 20 s after the last shot: officers hold fire again
+    step(12)
+    local n = #fired
+    step(3)
+    expect(#fired).toBe(n)
+    expect(chase.pogStatus().officer.reason).toBe("no threat")
+  end)
+
+  it("holds fire with a bystander's car in the line of fire", function()
+    armed()
+    engine.addVehicle({ pos = { x = 110, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 }, model = "pickup" })
+    shoot()
+    step(3)
+    expect(#fired).toBe(0)
+    expect(chase.pogStatus().officer.reason).toBe("crossfire")
+  end)
+
+  it("holds fire when switched off", function()
+    armed({ config = { ["chase.policeShoot"] = false } })
+    shoot()
+    step(3)
+    expect(#fired).toBe(0)
   end)
 end)

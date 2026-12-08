@@ -349,7 +349,8 @@ function M.fireAtMouse(weapon)
 end
 
 --- From the shooter car's roof edge toward the target car's box centre (or a point).
-function M.fireFromVehicle(shooterId, target, weapon)
+-- opts (optional): { spreadScale, tag } passed on to M.fire (police officers use both).
+function M.fireFromVehicle(shooterId, target, weapon, opts)
   local a = adapter()
   local sbox = a.objectBox(shooterId)
   if not sbox then return nil, "no shooter box" end
@@ -366,7 +367,8 @@ function M.fireFromVehicle(shooterId, target, weapon)
   if not dir then return nil, "target too close" end
   local tIn, tOut = B.rayBox(from, dir, 50, sbox, 0)
   local origin = B.add(from, B.scale(dir, (tOut or tIn or 0) + MUZZLE_OFFSET * 0.5))
-  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId })
+  return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId,
+    spreadScale = opts and opts.spreadScale, tag = opts and opts.tag })
 end
 
 local function interval(weapon)

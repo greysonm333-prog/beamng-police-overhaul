@@ -346,6 +346,17 @@ describe("weapons main: cars", function()
     expect(#requestsTo(car)).toBe(1)
   end)
 
+  it("passes a police officer's spread and tag on from vehicle to vehicle", function()
+    local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    core.scheduler.update(0.6)
+    local shots = {}
+    core.events.on("weapons.shot", function(p) shots[#shots + 1] = p end)
+    main.fireFromVehicle(shooter, car, "pistol", { spreadScale = 2, tag = "police:Adam-12" })
+    expect(shots[1].tag).toBe("police:Adam-12")
+    expect(shots[1].shooterId).toBe(shooter)
+    expect(main.uiState().spreadDeg).toBeNear(0.35 * 2, 0.35 * 2 * 0.5) -- base spread (bloom may add)
+  end)
+
   it("plays the gunshot at the shooter's car and nowhere else", function()
     local shooter = engine.addVehicle({ pos = { x = 0, y = -20, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
     core.scheduler.update(0.6)

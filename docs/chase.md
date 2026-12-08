@@ -20,6 +20,7 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
+| `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
 | `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
 
 ## States
@@ -115,12 +116,28 @@ of the rounds comes on top and can stop a car earlier (then the usual "stuck" re
 car our rounds hit is reset before it is parked, so it comes back undamaged. Settings
 `chase.shotUnitsDropOut`, `chase.unitToughness`.
 
+**Officers shoot back** by use-of-force rules (`shooting.lua`). Deadly force only against a current threat:
+the police saw or heard the player fire (or took a round) within the last 20 s. Never for driving offenses,
+fleeing or ramming; an armed suspect who stops shooting and drives off is chased, not shot at. Each officer
+also needs eyes on the player, range (duty pistol 45 m; 35 % of cars carry a patrol rifle, used beyond 25 m,
+out to 150 m) and a clear line of fire: no static geometry and no other car within 1.5 m of the line or up to
+15 m past the player. Greyson chose (2026-12-08) **only from a stopped car** (at most 3 m/s, real policy) as
+the default: `chase.policeFireMode = realistic`; `action` also fires on the move, the car's motion widening
+the spread (`pog_lib/gun_steadiness`). Officers draw first (0.8-1.6 s, also while still moving), fire
+controlled pairs (0.3 s apart), pause 1.2-2.2 s. Spread = weapon spread x 2 (stress) x (1 + up to 1.5 for a
+fast target) / `chase.policeAccuracy`, capped at 8x; they lead a moving car about half as much as they
+should. Rounds come from `pog_weapons_main.fireFromVehicle` (shooter = the police car, tag `police:<callsign>`,
+the gunshot plays at that car), so they damage the player's car like any round; the player is not injured
+(not picked). Radio "returning fire!" at most every 20 s per unit. Settings `chase.policeShoot`,
+`chase.policeFireMode`, `chase.policeAccuracy`.
+
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
-`chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
+`chase.policeAccuracy`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
@@ -133,6 +150,8 @@ car our rounds hit is reset before it is parked, so it comes back undamaged. Set
   road width (off-road detection).
 - Shot-up units: `pog_adapter.resetVehicle` right before the pool parks the car (same order as the
   self-test); whether the damage points match how fast a car really dies from our rounds.
+- Police fire: muzzle at the exit of the police car's box toward the aim point (no gun model), how the
+  numbers feel; officers still pull in 7 m behind a stopped armed suspect (no felony-stop distance yet).
 - `ui_message` toasts for radio calls. No night, weather or lights-off detection yet; traffic does not block
   line of sight (static rays only). The chase clock is the scheduler's real time, so a paused game keeps
   counting search time.

@@ -25,11 +25,15 @@
 --   pog_chase_main.reset()            -- forget the chase, back to patrol
 --   pog_chase_main.pogStatus()
 
+local B3 = require("pog_lib/ballistics")
+local WD = require("pog_lib/ballistics_data")
+
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
-  "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad", "pog_chase_gunfire" }
+  "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad", "pog_chase_gunfire",
+  "pog_chase_shooting" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -65,6 +69,14 @@ M.SETTINGS = {
   ["chase.unitToughness"] = { type = "number", default = 1, min = 0.25, max = 4,
     description = "How much it takes to shoot a unit out (1: about four rounds in the engine bay, never tyres "
       .. "alone; 2: twice that)." },
+  ["chase.policeShoot"] = { type = "boolean", default = true,
+    description = "Officers shoot back by use-of-force rules: only right after you fired at or near them, "
+      .. "with eyes on you, in range and with no one else in the line of fire." },
+  ["chase.policeFireMode"] = { type = "enum", values = { "realistic", "action" }, default = "realistic",
+    description = "realistic: officers fire only from a stopped car (real policy); action: also on the move, "
+      .. "less accurately the faster they go." },
+  ["chase.policeAccuracy"] = { type = "number", default = 1, min = 0.25, max = 3,
+    description = "How well officers shoot (1 default; 2 = half the spread, 0.5 = twice the spread)." },
   ["chase.radioToasts"] = { type = "boolean", default = true,
     description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
 }
@@ -121,6 +133,11 @@ local PARK_GAP_M = 7.0             -- m behind the stopped car
 local PARK_OFFSET_M = 1.0          -- m to the left of its centre line (officer safety, US practice)
 local WRECK_HIDE_M = 80            -- m: a shot-up unit this far away and out of view goes back to the pool ...
 local WRECK_MAX_S = 180            -- s: ... or after this long anyway (a pool car is too precious to keep)
+local RIFLE_SHARE = 0.35           -- share of units that carry a patrol rifle (the rest: sidearm only)
+local LINE_MARGIN_M = 1.5          -- m: another car this close to the line of fire is in the way ...
+local LINE_PAST_M = 15             -- m: ... up to this far past the target (backdrop)
+local AIM_HEIGHT_M = 0.2           -- m above the target box centre (the cabin)
+local RETURN_FIRE_CALL_S = 20      -- s between a unit's "returning fire" calls
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
 local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
 local DISPATCH = "Dispatch"
@@ -159,6 +176,8 @@ local function Pred() return g("pog_chase_predict") end
 local function T() return g("pog_chase_tactics") end
 local function S() return g("pog_chase_squad") end
 local function G() return g("pog_chase_gunfire") end
+local function F() return g("pog_chase_shooting") end
+local function weapons() return g("pog_weapons_main") end
 local function pool() return g("pog_police_pool") end
 local function drivers() return g("pog_police_drivers") end
 
@@ -312,6 +331,12 @@ local function releaseUnit()
   end
 end
 
+-- Each car's officer: a duty pistol (9 mm or .40), a patrol rifle in some cars.
+local function newOfficer()
+  local rng = state.ctx.rng
+  return F().newOfficer({ sidearm = rng:pick(F().SIDEARMS), rifle = rng:chance(RIFLE_SHARE) })
+end
+
 local function onMaterialized(p)
   local pend = state.pending
   if not pend or p.slot ~= pend.slot then
@@ -321,14 +346,14 @@ local function onMaterialized(p)
   if pend.purpose == "backup" then
     local n = #state.backups + 1
     local b = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(), slowFor = 0,
-      tactics = T().new(), callsign = newCallsign(), leaving = false }
+      tactics = T().new(), callsign = newCallsign(), leaving = false, officer = newOfficer() }
     state.backups[n] = b
     state.spawns = state.spawns + 1
     say(b.callsign, "backupResponding", { unit = b.callsign }, 2)
     return
   end
   state.unit = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(),
-    slowFor = 0, farFor = 0 }
+    slowFor = 0, farFor = 0, officer = newOfficer() }
   state.lastLights, state.searchWp, state.pendingAbort = nil, nil, nil
   state.lastHeadlights = nil
   if pend.purpose == "respawn" then
@@ -1017,6 +1042,74 @@ local function onHit(hit)
     toughness = cfg("chase.unitToughness"), dropOut = cfg("chase.shotUnitsDropOut") }), "shots at police")
 end
 
+-- Police fire ---------------------------------------------------------------------------------
+
+-- Nothing static and no other car (civilian or police) in the line of fire or just past the target.
+local function lineOfFireClear(fromId, from, to, targetId)
+  if adapter().castRay(from, to) then return false end
+  local d = B3.sub(to, from)
+  local len = B3.len(d)
+  if len < 1e-3 then return false end
+  local dir = B3.scale(d, 1 / len)
+  for _, id in ipairs(adapter().vehicleIds() or {}) do
+    if id ~= fromId and id ~= targetId and adapter().isActive(id) ~= false then
+      local box = adapter().objectBox(id)
+      if box and B3.rayBox(from, dir, len + LINE_PAST_M, box, LINE_MARGIN_M) then return false end
+    end
+  end
+  return true
+end
+
+-- One officer's decision this tick, and the shot when the rules allow one.
+local function officerFire(u, callsign, pose, sees, pp, dt)
+  local o = u.officer
+  if not o or not pose then return end
+  local t = now()
+  local tbox = adapter().objectBox(state.playerId)
+  local target = tbox and tbox.center or pp.pos
+  local sbox = adapter().objectBox(u.vehId)
+  local from = sbox and B3.add(sbox.center, { x = 0, y = 0, z = 0.35 }) or pose.pos
+  local dist = B3.len(B3.sub(target, from))
+  local enabled = cfg("chase.policeShoot") and cfg("chase.gunfireReactions") and weapons() ~= nil
+  local lineClear = false
+  local lastThreatT = state.gunfire and state.gunfire.lastThreatT
+  -- the line check costs a few rays and box tests: only when everything else would allow a shot
+  if enabled and sees and lastThreatT and t - lastThreatT <= F().THREAT_RECENT_S then
+    lineClear = lineOfFireClear(u.vehId, from, target, state.playerId)
+  end
+  local rng = state.ctx.rng
+  local d = F().decide(o, { t = t, dt = dt, enabled = enabled, mode = cfg("chase.policeFireMode"),
+    lastThreatT = lastThreatT, sees = sees, dist = dist, ownVel = pose.vel,
+    targetSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), lineClear = lineClear,
+    accuracy = cfg("chase.policeAccuracy"), rand = function() return rng:next() end })
+  if not d.fire then return end
+  local w = WD.weapon(d.weapon)
+  local flight = w and w.speed and dist / w.speed or 0
+  local aim = { x = target.x + pp.vel.x * flight * d.lead, y = target.y + pp.vel.y * flight * d.lead,
+    z = target.z + AIM_HEIGHT_M + pp.vel.z * flight * d.lead }
+  local shot, err = weapons().fireFromVehicle(u.vehId, aim, d.weapon,
+    { spreadScale = d.spreadScale, tag = "police:" .. callsign })
+  if not shot then
+    log().warn("chase", "%s could not fire: %s", callsign, tostring(err))
+    return
+  end
+  if not u.firingCalledAt or t - u.firingCalledAt >= RETURN_FIRE_CALL_S then
+    u.firingCalledAt = t
+    say(callsign, "returningFire", { unit = callsign }, 4)
+    log().info("chase", "%s returning fire with the %s at %.0f m", callsign, d.weapon, dist)
+  end
+  state.policeShots = (state.policeShots or 0) + 1
+end
+
+local function policeFire(dt, pp, up)
+  if state.unit and up then
+    officerFire(state.unit, state.brain.callsign, up, state.unitSeesPlayer, pp, dt)
+  end
+  for _, b in ipairs(state.backups) do
+    if not b.leaving then officerFire(b, b.callsign, b.pose, b.seen, pp, dt) end
+  end
+end
+
 -- Tick -----------------------------------------------------------------------------------------
 
 local function speedLimitAt(pos)
@@ -1191,6 +1284,7 @@ local function tick(dt)
   end
   updateBox(dt, pp, (not out.respawn) and up or nil)
   driveBackups(dt, pp)
+  policeFire(dt, pp, (not out.respawn) and up or nil)
   if out.respawn or not u then
     releaseUnit() -- the replacement is counted when it arrives (no-op while there is no car)
     return
@@ -1413,6 +1507,9 @@ function M.pogStatus()
   s.gunfire = state.gunfire and G().status(state.gunfire) or nil
   s.armedSuspect = state.heat and state.heat.violent == true or false
   s.wrecks = #state.wrecks
+  s.policeShots = state.policeShots or 0
+  s.officer = state.unit and state.unit.officer and { reason = state.unit.officer.lastReason,
+    shots = state.unit.officer.shots, rifle = state.unit.officer.rifle ~= nil } or nil
   s.backupUnits = {}
   for _, bu in ipairs(state.backups) do
     local role = state.squad and S().roleOf(state.squad, bu.vehId)
