@@ -1,7 +1,8 @@
 <script>
 // POG Gun: compact HUD for the player's gun (pog_weapons_gun). Shows the "PogGun" event (8 per second):
-// weapon, ammo or reload time, what your own car puts in the line of fire, range under the reticle; buttons
-// for aim on/off, reload and the driver / passenger windows. Same render-function pattern as PogWeapons.
+// weapon, ammo or reload time, what your own car puts in the line of fire (grey = no shot, yellow = your own
+// glass breaks, green = clear), range to the target, view (first / third person); buttons for gun out / put
+// away, reload and the driver / passenger windows (green while down). Same render pattern as PogWeapons.
 import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
 import { useBridge } from "@/bridge"
 
@@ -9,8 +10,8 @@ const EVENT = "PogGun"
 const STALE_AFTER_MS = 2000
 const LOF = {
   clear: { text: "clear", colour: "#22c55e" },
-  glass: { text: "own glass", colour: "#f59e0b" },
-  blocked: { text: "blocked", colour: "#94a3b8" },
+  glass: { text: "breaks your glass", colour: "#facc15" },
+  blocked: { text: "blocked, no shot", colour: "#94a3b8" },
 }
 
 function decode(data) {
@@ -18,12 +19,6 @@ function decode(data) {
     try { return JSON.parse(data) } catch (e) { return null }
   }
   return data && typeof data === "object" ? data : null
-}
-
-function list(value) {
-  if (Array.isArray(value)) return value
-  if (value && typeof value === "object") return Object.keys(value).map((k) => value[k])
-  return []
 }
 
 function fmt(value, digits) {
@@ -110,7 +105,7 @@ export default defineComponent({
           !d ? "POG GUN: waiting for the mod" : "POG GUN: not running (is the mod on?)")])
       }
       const stale = st.now - st.at > STALE_AFTER_MS
-      const open = list(d.openWindows)
+      const view = d.mode === "tp" ? "3rd person, mouse aim" : (d.mode === "fp" ? "1st person" : "")
       const lof = LOF[d.lineOfFire] || LOF.clear
       const ammo = d.reloading !== undefined && d.reloading !== null
         ? h("span", { style: S.reload }, "RELOAD " + fmt(d.reloading, 1) + " s")
@@ -119,20 +114,21 @@ export default defineComponent({
       const out = [
         h("div", { style: S.top }, [h("span", { style: S.weapon }, d.weapon || "-"), ammo]),
         h("div", { style: S.row }, [
-          h("span", { style: S.small }, d.aiming ? "line of fire" : (stale ? "stale" : "aim off")),
-          d.aiming ? h("span", { style: "font-weight:700;color:" + lof.colour + ";" },
+          h("span", { style: S.small }, d.out ? (view || "line of fire") : (stale ? "stale" : "gun put away")),
+          d.out ? h("span", { style: "font-weight:700;color:" + lof.colour + ";" },
             lof.text + (d.range ? "  " + fmt(d.range, 0) + " m" : "")) : h("span", ""),
         ]),
         h("div", { style: S.btns }, [
-          button(d.aiming ? "Aim on" : "Aim off", () => action("aim"), d.aiming ? S.on : ""),
+          button(d.out ? "Gun out" : "Gun away", () => action("out"), d.out ? S.on : ""),
           button("Reload", () => action("reload")),
         ]),
         h("div", { style: S.btns }, [
-          button("Driver window", () => action("window", "driver")),
-          button("Passenger window", () => action("window", "passenger")),
+          button(d.driverOpen ? "Driver down" : "Driver window", () => action("window", "driver"),
+            d.driverOpen ? S.on : ""),
+          button(d.passengerOpen ? "Passenger down" : "Passenger window", () => action("window", "passenger"),
+            d.passengerOpen ? S.on : ""),
         ]),
       ]
-      if (open.length) out.push(h("div", { style: S.small }, "open: " + open.join(", ")))
       if (st.note) out.push(h("div", { style: S.error }, st.note))
       return h("div", { style: S.root }, out)
     }

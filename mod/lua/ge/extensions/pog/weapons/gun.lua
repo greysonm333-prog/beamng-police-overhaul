@@ -1,25 +1,31 @@
 -- pog_weapons_gun: the player shooting from their own car (R&D, standalone; police reaction comes later).
 --
--- No gun model, no animations (Greyson, 2026-12-08). The shot comes from the camera: in first person the
--- vanilla driver camera already moves the head towards the window when the player looks far to the side
--- (core/cameraModes/occupant.lua "shoulder" offset), so leaning out really clears the pillar.
---
---   * Aim: centre of the view with a dynamic reticle (pog_lib/aim): the gun trails the view a little,
---     sways with the car and recoil pushes the reticle (not the camera); the player pulls it back.
---   * Reticle colour from the player's own car (first person): the car's VM traces the aim ray against its
---     own triangles (pog_ballistics.probe) a few times a second: grey = blocked by the car, amber = only
---     own glass in the way (the round breaks it), green = clear.
---   * Windows: driver / passenger keys fade the pane's meshes out (obj:setMeshAlpha) in gun.windowFadeS and
---     tell the car the pane is open so rounds pass. No real roll-down: that needs per-car jbeam edits.
---   * Ammo per weapon, short reloads you only hear, muzzle flash, quiet brass on seats/carpet.
+-- No gun model, no animations (Greyson, 2026-12-08). Run 4 rework:
+--   * Gun out / put away (key or HUD). Only while it is out does the fire key shoot, so left click can be the
+--     fire key without taking vanilla's left click away the rest of the time. Every player fire key goes
+--     through here: ammo, short reloads, the weapon's fire rate, one shot per press for semi-automatics
+--     (a held key's auto-repeat no longer machine-guns a .50).
+--   * First person (camera inside the car): aim at the view centre with a dynamic reticle (pog_lib/aim; recoil
+--     moves the reticle, not the camera). The shot comes from the camera; the vanilla driver camera moves the
+--     head out of the window when the player looks far to the side.
+--   * Third person (camera outside): aim with the mouse cursor (hold right mouse to swing the camera as usual,
+--     let go, point, click). The shot comes from the driver's head, leaning up to ~0.55 m out of the driver's
+--     window, whichever lean has the best line (pog_lib/line_of_fire, worked out by the car's VM). No muzzle
+--     flash there, and tracers fade in with distance, so where the shot came from stays hidden.
+--   * Line of fire, both views: grey = your car is in the way (body, pillar, dash, windshield): no shot;
+--     yellow = only your side glass: the round breaks it; green = clear / open or broken window / leaning out.
+--     A single grey probe between good ones does not block (line_of_fire filter).
+--   * Windows: driver / passenger keys and HUD buttons. The car picks the pane (nearest its driver's eye) and
+--     keeps the open state; the glass meshes fade (obj:setMeshAlpha, verified in game run 4).
 --
 -- Console:
---   pog_weapons_gun.setAim(true)        pog_weapons_gun.triggerDown() / triggerUp()
+--   pog_weapons_gun.setOut(true)        pog_weapons_gun.triggerDown() / triggerUp()
 --   pog_weapons_gun.reload()            pog_weapons_gun.window("driver" | "passenger")
 
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local A = require("pog_lib/aim")
+local LOF = require("pog_lib/line_of_fire")
 
 local M = {}
 
@@ -32,11 +38,12 @@ M.SETTINGS = {
   ["gun.ammo"] = { type = "boolean", default = true,
     description = "Limited magazines with reloads (off = endless ammo)." },
   ["gun.reticleColours"] = { type = "boolean", default = true,
-    description = "Colour the reticle by what your own car puts in the way: grey blocked, amber own glass, "
-      .. "green clear (first person)." },
+    description = "Colour the reticle by what your own car puts in the way: grey blocked (no shot), yellow your "
+      .. "own glass breaks, green clear." },
   ["gun.aimLag"] = { type = "number", default = 1, min = 0.25, max = 4,
-    description = "How loosely the gun follows your view: above 1 the reticle trails and sways more." },
-  ["gun.muzzleFlash"] = { type = "boolean", default = true, description = "Short muzzle flash at the shot." },
+    description = "How loosely the gun follows your view in first person: above 1 the reticle trails more." },
+  ["gun.muzzleFlash"] = { type = "boolean", default = true,
+    description = "Short muzzle flash at the shot (first person only)." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.windowFadeS"] = { type = "number", default = 0.3, min = 0, max = 3,
@@ -45,34 +52,39 @@ M.SETTINGS = {
 
 local OWNER = "weapons.gun"
 local FRAME_HZ = 240              -- scheduler runs at most once per frame: every frame
-local PROBE_HZ = 15               -- own-car line-of-fire checks per second while aiming
+local PROBE_HZ = 15               -- own-car line-of-fire checks per second while the gun is out
 local PROBE_LENGTH = 4            -- m along the aim ray (enough to leave any car)
-local RANGE_PROBE = 400           -- m, distance readout under the reticle
+local RANGE_PROBE = 400           -- m, distance readout under the reticle (first person)
 local UI_HZ = 8
 local RETICLE_DIST = 0.6          -- m in front of the eye: closer than the dashboard, so nothing hides it
 local RETICLE_MIN_DEG = 0.45      -- angular radius of the reticle ring at rest
 local RETICLE_SEGMENTS = 16
+local TP_RETICLE_RAD = 0.006      -- third person: ring radius per metre of distance to the target
+local TP_RETICLE_MIN = 0.05       -- m
+local TP_ORIGIN_MAX_AGE = 0.6     -- s a probe's lean origin stays usable for a shot
+local TP_TARGET_MAX_AGE = 1.0     -- s the last cursor target stays usable when the cursor is over the sky
 local MUZZLE_OFFSET = 0.05        -- m, rounds start this far along the aim ray
 local FLASH_S = 0.05
 local FLASH_DIST = 0.8            -- m: just outside a window from the driver's eye
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
 local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
-local PANES_MAX_AGE = 5           -- s a car's window list stays cached
-local THIRD_PERSON_TARGET = 200   -- m aim distance if nothing is hit (third person)
+local WINDOW_DEBOUNCE_S = 0.6     -- s: a second press while the car has not answered is ignored
+local FALLBACK_ROOF = 0.35        -- m above the box centre: third-person origin when the car has no eye
 
 local COLOURS = {
   clear = { 0.25, 1, 0.35, 0.95 },
-  glass = { 1, 0.72, 0.1, 0.95 },
+  glass = { 1, 0.85, 0.1, 0.95 },
   blocked = { 0.6, 0.6, 0.6, 0.85 },
   reload = { 1, 0.3, 0.25, 0.8 },
 }
 
 local state = {
-  ctx = nil, aiming = false, aim = nil, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil,
-  ammo = {}, reloading = nil, probe = { status = "clear", id = 0, sentAt = -1 }, range = nil,
-  panes = {}, open = {}, pendingWindow = nil, fades = {}, flashUntil = -1, lastVel = nil, lastT = nil,
-  stats = nil, rngState = 1,
+  ctx = nil, out = false, aim = nil, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil,
+  held = false, ammo = {}, reloading = nil, filter = nil, mode = nil,
+  probe = { id = 0, sentAt = -1, originRel = nil, originT = -1 }, target = nil, range = nil,
+  windows = { pending = {}, faded = {}, open = {}, nextId = 0 }, fades = {}, flashUntil = -1,
+  lastVel = nil, lastT = nil, stats = nil, rngState = 1,
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
@@ -87,8 +99,8 @@ local function rand()
 end
 
 local function newStats()
-  return { shots = 0, dry = 0, reloads = 0, probes = 0, probeReplies = 0, probeErrors = 0, windows = 0,
-    fadeErrors = 0, lastFadeError = nil, lastProbeError = nil }
+  return { shots = 0, dry = 0, reloads = 0, refused = 0, cycling = 0, probes = 0, probeReplies = 0,
+    probeErrors = 0, windows = 0, fadeErrors = 0, lastFadeError = nil, lastProbeError = nil, noTarget = 0 }
 end
 
 local function currentWeapon()
@@ -101,6 +113,8 @@ local function ammoOf(w)
 end
 
 local function playerId() return adapter().playerVehicleId() end
+
+function M.isRunning() return state.ctx ~= nil end
 
 -- View and aim ----------------------------------------------------------------------------------------
 
@@ -119,14 +133,25 @@ local function aimDirection(cam)
   return A.direction(cam.fwd, cam.right, cam.up, oy, op)
 end
 
-local function sendProbe(cam, dir)
+--- Third-person target: the point under the mouse cursor, or the last one for a moment (cursor over the sky).
+local function cursorTarget(t)
+  local hit = adapter().mouseHit()
+  if hit and hit.pos then
+    state.target = { pos = hit.pos, t = t, objectId = hit.objectId }
+  elseif state.target and t - state.target.t > TP_TARGET_MAX_AGE then
+    state.target = nil
+  end
+  return state.target and state.target.pos
+end
+
+local function sendProbe(req)
   local id = playerId()
   if not id then return end
   state.probe.id = state.probe.id + 1
   state.probe.sentAt = now()
+  req.id = state.probe.id
   state.stats.probes = state.stats.probes + 1
-  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "probe",
-    { id = state.probe.id, origin = cam.pos, dir = dir, length = PROBE_LENGTH })
+  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "probe", req)
 end
 
 function M.onProbe(r)
@@ -136,28 +161,29 @@ function M.onProbe(r)
     state.stats.probeErrors = state.stats.probeErrors + 1
     state.stats.lastProbeError = tostring(r.error)
   end
-  if r.id == state.probe.id then
-    state.probe.status = r.status or "clear"
-    state.probe.kind = r.kind
+  -- replies come back in order; an older one for the other view mode is ignored
+  if (r.id or 0) < state.probe.id - 2 or (r.mode and r.mode ~= state.mode) then return end
+  local t = now()
+  LOF.update(state.filter, r.status or "clear", t)
+  state.probe.kind = r.kind
+  if r.originRel then
+    state.probe.originRel, state.probe.originT, state.probe.lean = r.originRel, t, r.lean
   end
+  state.probe.noEye = r.noEye
 end
 
-local function drawRing(cam, dir, colour, radiusDeg)
+local function drawRingAt(centre, right, up, rad, colour)
   local a = adapter()
-  local centre = B.add(cam.pos, B.scale(dir, RETICLE_DIST))
-  local rad = RETICLE_DIST * math.tan(math.rad(radiusDeg))
   local prev
   for i = 0, RETICLE_SEGMENTS do
-    local t = i / RETICLE_SEGMENTS * 2 * math.pi
-    local p = B.add(centre, B.add(B.scale(cam.right, math.cos(t) * rad), B.scale(cam.up, math.sin(t) * rad)))
+    local th = i / RETICLE_SEGMENTS * 2 * math.pi
+    local p = B.add(centre, B.add(B.scale(right, math.cos(th) * rad), B.scale(up, math.sin(th) * rad)))
     if prev then a.drawLine(prev, p, colour) end
     prev = p
   end
-  -- centre dot as a tiny cross
   local d = rad * 0.18
-  a.drawLine(B.sub(centre, B.scale(cam.right, d)), B.add(centre, B.scale(cam.right, d)), colour)
-  a.drawLine(B.sub(centre, B.scale(cam.up, d)), B.add(centre, B.scale(cam.up, d)), colour)
-  return centre, rad
+  a.drawLine(B.sub(centre, B.scale(right, d)), B.add(centre, B.scale(right, d)), colour)
+  a.drawLine(B.sub(centre, B.scale(up, d)), B.add(centre, B.scale(up, d)), colour)
 end
 
 local function drawFlash(cam, dir)
@@ -165,8 +191,8 @@ local function drawFlash(cam, dir)
   local c = B.add(cam.pos, B.scale(dir, FLASH_DIST))
   local colour = { 1, 0.85, 0.45, 1 }
   for i = 0, 5 do
-    local t = i / 6 * 2 * math.pi
-    local spoke = B.add(B.scale(cam.right, math.cos(t)), B.scale(cam.up, math.sin(t)))
+    local th = i / 6 * 2 * math.pi
+    local spoke = B.add(B.scale(cam.right, math.cos(th)), B.scale(cam.up, math.sin(th)))
     a.drawLine(c, B.add(c, B.add(B.scale(spoke, 0.06), B.scale(dir, 0.08))), colour)
   end
 end
@@ -181,33 +207,50 @@ local function carAccel(dt)
   return acc
 end
 
+local function statusColour()
+  if state.reloading then return COLOURS.reload end
+  if not cfg("gun.reticleColours") then return COLOURS.clear end
+  return COLOURS[LOF.shown(state.filter)] or COLOURS.clear
+end
+
 local function aimFrame()
-  if not state.ctx or not state.aiming then return end
+  if not state.ctx or not state.out then return end
   local t = now()
   local dt = state.lastT and (t - state.lastT) or 0
   state.lastT = t
   local cam = view()
   if not cam then return end
-  local acc = carAccel(dt)
-  local ar = acc and B.dot(acc, cam.right) or 0
-  local au = acc and B.dot(acc, cam.up) or 0
-  local yaw, pitch = A.yawPitch(cam.fwd)
-  A.update(state.aim, dt, yaw, pitch, ar, au)
-  local dir = aimDirection(cam)
-  if cfg("gun.reticleColours") and cam.inside then
-    if t - state.probe.sentAt >= 1 / PROBE_HZ then
-      sendProbe(cam, dir)
-      local dist = adapter().castRay(cam.pos, B.add(cam.pos, B.scale(dir, RANGE_PROBE)))
-      state.range = dist
-    end
-  else
-    state.probe.status = "clear"
+  local mode = cam.inside and "fp" or "tp"
+  if mode ~= state.mode then
+    state.mode = mode
+    state.filter = LOF.newFilter()
+    state.probe.originRel = nil
+    A.reset(state.aim)
   end
-  local w = currentWeapon()
-  local status = state.reloading and "reload" or state.probe.status
-  local spread = math.max(RETICLE_MIN_DEG, (w.spreadDeg or 0) * 4)
-  drawRing(cam, dir, COLOURS[status] or COLOURS.clear, spread)
-  if t < state.flashUntil then drawFlash(cam, dir) end
+  local probeDue = t - state.probe.sentAt >= 1 / PROBE_HZ
+  if mode == "fp" then
+    local acc = carAccel(dt)
+    local yaw, pitch = A.yawPitch(cam.fwd)
+    A.update(state.aim, dt, yaw, pitch, acc and B.dot(acc, cam.right) or 0, acc and B.dot(acc, cam.up) or 0)
+    local dir = aimDirection(cam)
+    if probeDue then
+      sendProbe({ origin = cam.pos, dir = dir, length = PROBE_LENGTH })
+      state.range = adapter().castRay(cam.pos, B.add(cam.pos, B.scale(dir, RANGE_PROBE)))
+    end
+    local w = currentWeapon()
+    local radDeg = math.max(RETICLE_MIN_DEG, (w.spreadDeg or 0) * 4)
+    drawRingAt(B.add(cam.pos, B.scale(dir, RETICLE_DIST)), cam.right, cam.up,
+      RETICLE_DIST * math.tan(math.rad(radDeg)), statusColour())
+    if t < state.flashUntil then drawFlash(cam, dir) end
+  else
+    local target = cursorTarget(t)
+    if target then
+      if probeDue then sendProbe({ target = target }) end
+      local dist = B.len(B.sub(target, cam.pos))
+      state.range = dist
+      drawRingAt(target, cam.right, cam.up, math.max(TP_RETICLE_MIN, dist * TP_RETICLE_RAD), statusColour())
+    end
+  end
 end
 
 -- Fire, ammo, reload ----------------------------------------------------------------------------------
@@ -218,6 +261,7 @@ local function finishReload()
   state.ammo[r.weapon] = r.magazine
   state.reloading = nil
   adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME, 1.1)
+  M.pushUi()
 end
 
 --- Start a reload of the selected weapon (short; you only hear it). Returns false if not needed.
@@ -229,12 +273,32 @@ function M.reload()
   state.stats.reloads = state.stats.reloads + 1
   adapter().playSound2D(D.SOUNDS.magOut, RELOAD_VOLUME, 1.0)
   state.ctx.scheduler.after(w.reloadS, finishReload, { owner = OWNER, name = "weapons.gun.reload" })
+  M.pushUi()
   return true
 end
 
---- One shot of the player's gun along the reticle. Returns the shot id or nil, reason.
+--- Where a third-person shot starts: the car's best lean origin from the last probe, else the roof line.
+local function thirdPersonOrigin(id, target, t)
+  local a = adapter()
+  local p = state.probe
+  local carPos = a.position(id)
+  if p.originRel and carPos and t - p.originT <= TP_ORIGIN_MAX_AGE then
+    return B.add(carPos, p.originRel), true
+  end
+  local box = a.objectBox(id)
+  if not box then return nil end
+  local from = B.add(box.center, { x = 0, y = 0, z = FALLBACK_ROOF })
+  local d = B.norm(B.sub(target, from))
+  if not d then return nil end
+  local _, tOut = B.rayBox(from, d, 50, box, 0)
+  return B.add(from, B.scale(d, (tOut or 0) + MUZZLE_OFFSET)), false
+end
+
+--- One shot of the player's gun. Returns the shot id or nil, reason
+-- (holstered, reloading, empty, blocked, cycling, no camera, no target, fire failed).
 function M.fire()
   if not state.ctx then return nil, "not running" end
+  if not state.out then return nil, "holstered" end
   if state.reloading then return nil, "reloading" end
   local w = currentWeapon()
   if cfg("gun.ammo") and ammoOf(w) <= 0 then
@@ -243,37 +307,40 @@ function M.fire()
     M.reload()
     return nil, "empty"
   end
-  local a = adapter()
+  local t = now()
+  if cfg("gun.reticleColours") and not LOF.canFire(state.filter, t) then
+    state.stats.refused = state.stats.refused + 1
+    return nil, "blocked"
+  end
   local cam = view()
   if not cam then return nil, "no camera" end
-  if not state.aim then state.aim = A.new() end
-  local dir = aimDirection(cam)
   local id = playerId()
-  local origin, hitOwn
+  local origin, dir, hitOwn
   if cam.inside or not id then
-    origin, hitOwn = B.add(cam.pos, B.scale(dir, MUZZLE_OFFSET)), cam.inside
+    dir = aimDirection(cam)
+    origin, hitOwn = B.add(cam.pos, B.scale(dir, MUZZLE_OFFSET)), cam.inside and id ~= nil
   else
-    -- third person: fire from the car's roof line towards the point under the reticle
-    local dist = a.castRay(cam.pos, B.add(cam.pos, B.scale(dir, THIRD_PERSON_TARGET)))
-    local target = B.add(cam.pos, B.scale(dir, dist or THIRD_PERSON_TARGET))
-    local box = a.objectBox(id)
-    if box then
-      local from = B.add(box.center, { x = 0, y = 0, z = 0.35 })
-      local d2 = B.norm(B.sub(target, from))
-      if d2 then
-        local _, tOut = B.rayBox(from, d2, 50, box, 0)
-        origin, dir = B.add(from, B.scale(d2, (tOut or 0) + MUZZLE_OFFSET)), d2
-      end
+    local target = cursorTarget(t)
+    if not target then
+      state.stats.noTarget = state.stats.noTarget + 1
+      return nil, "no target"
     end
-    origin = origin or B.add(cam.pos, B.scale(dir, MUZZLE_OFFSET))
-    hitOwn = false
+    origin, hitOwn = thirdPersonOrigin(id, target, t)
+    dir = origin and B.norm(B.sub(target, origin))
+    if not dir then return nil, "no target" end
   end
-  local shot = weapons().fire({ origin = origin, dir = dir, weapon = w.id, shooterId = id, hitOwnCar = hitOwn })
-  if not shot then return nil, "fire failed" end
+  local shot, why = weapons().fire({ origin = origin, dir = dir, weapon = w.id, shooterId = id, hitOwnCar = hitOwn,
+    rateLimit = true })
+  if not shot then
+    if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
+    return nil, why or "fire failed"
+  end
   if cfg("gun.ammo") then state.ammo[w.id] = ammoOf(w) - 1 end
   state.stats.shots = state.stats.shots + 1
-  A.kick(state.aim, w.recoil or {}, rand)
-  if cfg("gun.muzzleFlash") then state.flashUntil = now() + FLASH_S end
+  if cam.inside then
+    A.kick(state.aim, w.recoil or {}, rand)
+    if cfg("gun.muzzleFlash") then state.flashUntil = t + FLASH_S end
+  end
   if cfg("gun.brass") then
     local delay = BRASS_DELAY[1] + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
     local pitch = 1.7 + rand() * 0.5
@@ -283,9 +350,13 @@ function M.fire()
   return shot
 end
 
---- Hold to fire: once now, then at the weapon's rate while it is automatic.
-function M.triggerDown()
+--- Press the trigger: one shot now, then at the weapon's rate while held if it is automatic. A key's
+-- auto-repeat while held does nothing. opts.draw takes the gun out first (the old test fire keys).
+function M.triggerDown(opts)
   if not state.ctx then return false end
+  if state.held then return true end
+  state.held = true
+  if opts and opts.draw and not state.out then M.setOut(true) end
   M.fire()
   local w = currentWeapon()
   if w.auto and not state.triggerTask then
@@ -296,35 +367,40 @@ function M.triggerDown()
 end
 
 function M.triggerUp()
+  state.held = false
   if state.triggerTask and state.ctx then state.ctx.scheduler.cancel(state.triggerTask) end
   state.triggerTask = nil
 end
 
---- Aim mode on/off: the reticle and its checks run only while aiming.
-function M.setAim(on)
+--- Gun out (reticle, line-of-fire checks, fire key live) or put away.
+function M.setOut(on)
   if not state.ctx then return false end
-  state.aiming = on and true or false
-  if state.aiming then
+  state.out = on and true or false
+  if state.out then
     state.aim = state.aim or A.new()
     A.reset(state.aim)
     local scale = cfg("gun.aimLag")
     state.aim.p.stiffness = A.DEFAULTS.stiffness / scale
     state.aim.p.damping = A.DEFAULTS.damping / math.sqrt(scale)
     state.aim.p.swayGain = A.DEFAULTS.swayGain * scale
-    state.lastT, state.lastVel = nil, nil
+    state.lastT, state.lastVel, state.mode = nil, nil, nil
+    state.filter = LOF.newFilter()
     if not state.aimTask then
       state.aimTask = state.ctx.scheduler.every("weapons.gun.aim", FRAME_HZ, aimFrame, { owner = OWNER })
     end
+    aimFrame()
   else
     if state.aimTask then state.ctx.scheduler.cancel(state.aimTask) end
     state.aimTask = nil
     M.triggerUp()
   end
   M.pushUi()
-  return state.aiming
+  return state.out
 end
 
-function M.toggleAim() return M.setAim(not state.aiming) end
+function M.toggleOut() return M.setOut(not state.out) end
+-- older names (keys bound in the first gun build)
+M.setAim, M.toggleAim = M.setOut, M.toggleOut
 
 -- Windows ---------------------------------------------------------------------------------------------
 
@@ -350,104 +426,85 @@ local function fadeFrame()
   end
 end
 
---- Pick the driver or passenger window from the car's pane list. info = { panes, fwd, up }, carPos, cam.
--- Driver side: the side the camera is on in first person, else the left (US cars). Returns the pane or nil.
-function M.choosePane(info, which, carPos, cam)
-  local fwd, up = info.fwd, info.up
-  if not (fwd and up and carPos) then return nil end
-  local right = B.norm({ x = fwd.y * up.z - fwd.z * up.y, y = fwd.z * up.x - fwd.x * up.z,
-    z = fwd.x * up.y - fwd.y * up.x })
-  if not right then return nil end
-  local driverSide, camF = -1, nil
-  if cam and cam.inside then
-    local rel = B.sub(cam.pos, carPos)
-    driverSide = B.dot(rel, right) >= 0 and 1 or -1
-    camF = B.dot(rel, fwd)
-  end
-  local function pick(side, nearF)
-    local best, bestD
-    for _, p in ipairs(info.panes or {}) do
-      local rel = B.sub(p.centre, carPos)
-      local lat, f = B.dot(rel, right), B.dot(rel, fwd)
-      if (lat >= 0 and 1 or -1) == side then
-        local d = nearF and math.abs(f - nearF) or -f -- no reference: the front-most pane
-        if not bestD or d < bestD then best, bestD = p, d end
-      end
-    end
-    return best
-  end
-  local driver = pick(driverSide, camF)
-  if which == "driver" then return driver end
-  local refF = driver and B.dot(B.sub(driver.centre, carPos), fwd) or camF
-  return pick(-driverSide, refF)
-end
-
-local function applyWindow(vehId, info, which)
-  local a = adapter()
-  local pane = M.choosePane(info, which, a.position(vehId), view())
-  if not pane then
-    a.uiMessage("No " .. which .. " window found on this car", 2, "pogGun")
-    return false
-  end
-  if pane.broken then
-    a.uiMessage("The " .. which .. " window is already broken", 2, "pogGun")
-    return false
+local function fade(vehId, meshes, to)
+  -- a newer fade of the same meshes replaces an older one (fast double presses)
+  for i = #state.fades, 1, -1 do
+    local f = state.fades[i]
+    if f.vehId == vehId and f.meshes[1] == meshes[1] then table.remove(state.fades, i) end
   end
   local key = tostring(vehId)
-  state.open[key] = state.open[key] or {}
-  local open = not state.open[key][pane.name]
-  state.open[key][pane.name] = open or nil
-  a.callVehicleExtensionEnsure(vehId, weapons().VEHICLE_EXTENSION, "setPaneOpen", pane.name, open)
-  state.stats.windows = state.stats.windows + 1
-  local meshes = pane.meshes or {}
-  if #meshes == 0 then
-    a.uiMessage("Window " .. (open and "open" or "closed") .. " for bullets (no glass mesh found to fade)", 2,
-      "pogGun")
-  else
-    state.fades[#state.fades + 1] = { vehId = vehId, meshes = meshes, from = open and 1 or 0, to = open and 0 or 1,
-      t0 = now(), dur = cfg("gun.windowFadeS") }
-    if not state.fadeTask then
-      state.fadeTask = state.ctx.scheduler.every("weapons.gun.fade", FRAME_HZ, fadeFrame, { owner = OWNER })
-    end
-    fadeFrame()
+  state.windows.faded[key] = state.windows.faded[key] or {}
+  for _, m in ipairs(meshes) do state.windows.faded[key][m] = (to < 1) or nil end
+  state.fades[#state.fades + 1] = { vehId = vehId, meshes = meshes, from = 1 - to, to = to, t0 = now(),
+    dur = cfg("gun.windowFadeS") }
+  if not state.fadeTask then
+    state.fadeTask = state.ctx.scheduler.every("weapons.gun.fade", FRAME_HZ, fadeFrame, { owner = OWNER })
   end
-  M.pushUi()
-  return true
+  fadeFrame()
 end
 
---- Driver or passenger window down/up on the player's car.
+--- Driver or passenger window down/up on the player's car (the car decides the pane and the state).
 function M.window(which)
   if not state.ctx then return false end
+  which = which == "passenger" and "passenger" or "driver"
   local id = playerId()
   if not id then return false end
-  local cached = state.panes[tostring(id)]
-  if cached and now() - cached.t < PANES_MAX_AGE then
-    return applyWindow(id, cached.info, which)
-  end
-  state.pendingWindow = { vehId = id, which = which }
-  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "panes")
+  local w = state.windows
+  local pend = w.pending[which]
+  if pend and now() - pend.t < WINDOW_DEBOUNCE_S then return false end
+  w.nextId = w.nextId + 1
+  w.pending[which] = { t = now(), id = w.nextId, vehId = id }
+  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "toggleWindow", which, w.nextId)
   return true
 end
 
-function M.onPanes(info)
-  if not state.ctx or type(info) ~= "table" or not info.vehId then return end
-  -- the car's own state wins (a reset closes everything)
-  local key = tostring(info.vehId)
-  state.open[key] = {}
-  for _, p in ipairs(info.panes or {}) do
-    if p.open then state.open[key][p.name] = true end
+function M.onWindow(r)
+  if not state.ctx or type(r) ~= "table" or not r.vehId then return end
+  local w = state.windows
+  local which = r.which == "passenger" and "passenger" or "driver"
+  if w.pending[which] and w.pending[which].id == r.id then w.pending[which] = nil end
+  local a = adapter()
+  local key = tostring(r.vehId)
+  w.open[key] = w.open[key] or {}
+  if r.error then
+    a.uiMessage("Window: " .. tostring(r.error), 2, "pogGun")
+    return
   end
-  state.panes[key] = { info = info, t = now() }
-  local pw = state.pendingWindow
-  if pw and pw.vehId == info.vehId then
-    state.pendingWindow = nil
-    applyWindow(info.vehId, info, pw.which)
+  if not r.found then
+    a.uiMessage("No " .. which .. " window found on this car", 2, "pogGun")
+    return
   end
+  local meshes = r.meshes or {}
+  if r.broken then
+    w.open[key][which] = nil
+    -- show the broken glass if we had faded it away
+    if #meshes > 0 and w.faded[key] and w.faded[key][meshes[1]] then fade(r.vehId, meshes, 1) end
+    a.uiMessage("The " .. which .. " window is broken", 2, "pogGun")
+    M.pushUi()
+    return
+  end
+  state.stats.windows = state.stats.windows + 1
+  w.open[key][which] = r.open and r.pane or nil
+  if #meshes == 0 then
+    a.uiMessage("Window " .. (r.open and "open" or "closed") .. " for bullets (no glass mesh found to fade)", 2,
+      "pogGun")
+  else
+    fade(r.vehId, meshes, r.open and 0 or 1)
+  end
+  M.pushUi()
 end
 
+--- The car was reset: its windows are up again; show any glass we faded.
 function M.onVehicleReset(vehId)
   local key = tostring(vehId)
-  state.panes[key], state.open[key] = nil, nil
+  local faded = state.windows.faded[key]
+  if faded and state.ctx then
+    for i = #state.fades, 1, -1 do
+      if state.fades[i].vehId == vehId then table.remove(state.fades, i) end
+    end
+    for mesh in pairs(faded) do adapter().setMeshAlpha(vehId, 1, mesh) end
+  end
+  state.windows.faded[key], state.windows.open[key] = nil, nil
 end
 
 -- UI / lifecycle --------------------------------------------------------------------------------------
@@ -456,16 +513,14 @@ function M.uiState()
   if not state.ctx then return { running = false } end
   local w = currentWeapon()
   local id = playerId()
-  local open = id and state.open[tostring(id)] or {}
-  local openList = {}
-  for name in pairs(open) do openList[#openList + 1] = name end
-  table.sort(openList)
+  local open = id and state.windows.open[tostring(id)] or {}
   return {
-    running = true, aiming = state.aiming, weapon = w.label, weaponId = w.id,
+    running = true, out = state.out, aiming = state.out, mode = state.mode, weapon = w.label, weaponId = w.id,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
-    lineOfFire = state.probe.status, firstSurface = state.probe.kind, range = state.range,
-    openWindows = openList, stats = state.stats,
+    lineOfFire = state.filter and LOF.shown(state.filter) or "clear", firstSurface = state.probe.kind,
+    range = state.range, driverOpen = open.driver ~= nil, passengerOpen = open.passenger ~= nil,
+    lean = state.probe.lean, stats = state.stats,
   }
 end
 
@@ -475,10 +530,10 @@ end
 
 function M.uiAction(action, arg)
   if not state.ctx then return false end
-  if action == "aim" then M.toggleAim()
+  if action == "aim" or action == "out" then M.toggleOut()
   elseif action == "fire" then M.fire()
   elseif action == "reload" then M.reload()
-  elseif action == "window" then M.window(arg == "passenger" and "passenger" or "driver")
+  elseif action == "window" then M.window(arg)
   else return false end
   M.pushUi()
   return true
@@ -486,9 +541,11 @@ end
 
 function M.pogStart(ctx)
   state.ctx = ctx
-  state.ammo, state.reloading, state.panes, state.open, state.fades = {}, nil, {}, {}, {}
-  state.probe = { status = "clear", id = 0, sentAt = -1 }
-  state.aiming, state.aim, state.flashUntil, state.pendingWindow = false, A.new(), -1, nil
+  state.ammo, state.reloading, state.fades = {}, nil, {}
+  state.windows = { pending = {}, faded = {}, open = {}, nextId = 0 }
+  state.probe = { id = 0, sentAt = -1, originRel = nil, originT = -1 }
+  state.out, state.aim, state.flashUntil, state.held, state.mode = false, A.new(), -1, false, nil
+  state.filter, state.target = LOF.newFilter(), nil
   state.stats = newStats()
   state.rngState = (ctx.seed or 1) % 2147483648
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, M.pushUi, { owner = OWNER })
@@ -498,12 +555,15 @@ function M.pogLevelReady() end
 
 function M.pogLevelEnd()
   if not state.ctx then return end
-  M.setAim(false)
-  state.panes, state.open, state.fades, state.reloading = {}, {}, {}, nil
+  M.setOut(false)
+  state.fades, state.reloading = {}, nil
+  state.windows = { pending = {}, faded = {}, open = {}, nextId = 0 }
 end
 
 function M.pogStop(ctx)
   if not state.ctx then return end
+  local id = playerId()
+  if id then M.onVehicleReset(id) end -- put faded glass back
   M.pogLevelEnd()
   ctx = ctx or state.ctx
   ctx.scheduler.cancelOwner(OWNER)
@@ -512,7 +572,8 @@ function M.pogStop(ctx)
 end
 
 function M.pogStatus()
-  return { running = state.ctx ~= nil, aiming = state.aiming, stats = state.stats, lineOfFire = state.probe.status }
+  return { running = state.ctx ~= nil, out = state.out, mode = state.mode, stats = state.stats,
+    lineOfFire = state.filter and LOF.shown(state.filter) or "clear" }
 end
 
 function M.onExtensionLoaded()

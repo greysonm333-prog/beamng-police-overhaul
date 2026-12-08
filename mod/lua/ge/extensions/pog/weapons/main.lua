@@ -72,8 +72,8 @@ M.SETTINGS = {
     description = "Holes further than this from the camera are not drawn, m." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
-  ["weapons.tracers"] = { type = "boolean", default = true,
-    description = "Draw a short glowing streak behind every round (test bench; off = only real tracer rounds)." },
+  ["weapons.tracers"] = { type = "boolean", default = false,
+    description = "Tracer streak on every round (off = realistic: only every 4th round of tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
     description = "Gunshot sound at the shooter's car (placeholder: a vanilla backfire crack)." },
   ["weapons.shotVolume"] = { type = "number", default = 1, min = 0, max = 3,
@@ -108,7 +108,11 @@ local MUZZLE_OFFSET = 0.6         -- m in front of the camera / outside the shoo
 local GROUND_NORMAL_Z = 0.7       -- normal.z above this counts as road/ground
 local SURFACE_PROBE = 0.25        -- m either side of a castRayStatic hit for the normal ray
 local HIT_LOG = 30
-local TRACER_LENGTH = 6           -- m
+local TRACER_EVERY = 4            -- every Nth round of tracer ammo glows (belts / mags mix ball and tracer)
+local TRACER_FADE_IN = { 15, 60 } -- m from the muzzle: invisible before the first, full after the second, so
+                                  -- the streak does not point back at the shooter (Greyson, run 4)
+local TRACER_ALPHA = 0.75
+local RATE_SLACK = 0.9            -- a shot may come this fraction of the weapon's cycle time after the last
 local FX_SECONDS = 0.35
 local FX_POOL_PER_KIND = 6       -- emitters per kind at most (busy ones are not interrupted)
 local FX_PREWARM = 3              -- emitters per kind created hidden at level load
@@ -239,7 +243,8 @@ end
 
 --- Fire one shot (one round, or several pellets for buckshot).
 -- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale,
---          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin) }
+--          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin),
+--          rateLimit (refuse a shot sooner than the weapon cycles: "cycling") }
 -- Returns the shot id, or nil and an error.
 function M.fire(spec)
   if not state.ctx then return nil, "weapons not running" end
@@ -247,6 +252,12 @@ function M.fire(spec)
   if not w then return nil, "unknown weapon " .. tostring(spec.weapon) end
   local dir = spec.dir and B.norm(spec.dir)
   if not spec.origin or not dir then return nil, "origin and dir needed" end
+  -- no gun fires faster than it cycles, however fast the key repeats (run 4: a held key spammed the .50)
+  local now = state.ctx.scheduler.time()
+  local rateKey = tostring(spec.shooterId or "camera") .. ":" .. w.id
+  local last = state.lastShotAt[rateKey]
+  if spec.rateLimit and last and now - last < RATE_SLACK * 60 / (w.rpm or 60) then return nil, "cycling" end
+  state.lastShotAt[rateKey] = now
   state.nextShot = state.nextShot + 1
   local spreadDeg = spec.spreadDeg
   if not spreadDeg then
@@ -254,8 +265,7 @@ function M.fire(spec)
     if cfg("weapons.recoilBloom") and w.bloom then
       -- per shooter (the camera counts as one shooter) and per weapon
       local key = tostring(spec.shooterId or "camera") .. ":" .. w.id
-      local st = state.bloom[key] or { heat = 0, t = state.ctx.scheduler.time() }
-      local now = state.ctx.scheduler.time()
+      local st = state.bloom[key] or { heat = 0, t = now }
       spreadDeg, st.heat = B.bloomShot(w.spreadDeg, st.heat, now - st.t, w.bloom)
       st.t = now
       state.bloom[key] = st
@@ -272,7 +282,8 @@ function M.fire(spec)
     local b = {
       id = state.nextId, shot = state.nextShot, weapon = w.id, mass = w.mass, diameter = w.diameter, k = k,
       pos = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, vel = B.scale(d, speed),
-      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tracer = w.tracer,
+      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {},
+      tracer = w.tracer and (state.nextShot % TRACER_EVERY == 1 or TRACER_EVERY <= 1) or false,
       seed = state.seedBase + state.nextId * 7919 + p,
     }
     -- the player's gun fires from inside its own car: that car stays in play (own glass breaks, a door blocks)
@@ -346,6 +357,11 @@ end
 -- mode = "camera" (default) or "mouse".
 function M.triggerDown(mode)
   if not state.ctx then return false end
+  -- the player's fire keys use the gun (ammo, reloads, line of fire); run 4 fired through this test path
+  local gun = rawget(_G, "pog_weapons_gun")
+  if gun and gun.isRunning and gun.isRunning() then return gun.triggerDown({ draw = true, mode = mode }) end
+  if state.triggerHeld then return true end -- key repeat while held
+  state.triggerHeld = true
   local fireFn = mode == "mouse" and M.fireAtMouse or M.fireFromCamera
   fireFn()
   local dt, w = interval()
@@ -357,6 +373,9 @@ function M.triggerDown(mode)
 end
 
 function M.triggerUp()
+  local gun = rawget(_G, "pog_weapons_gun")
+  if gun and gun.isRunning and gun.isRunning() then gun.triggerUp() end
+  state.triggerHeld = false
   if state.triggerTask and state.ctx then
     state.ctx.scheduler.cancel(state.triggerTask)
   end
@@ -887,12 +906,26 @@ local function drawDebug()
   end
 end
 
+--- Tracer brightness after `travelled` metres (0 near the muzzle, 1 from TRACER_FADE_IN[2]).
+function M.tracerAlpha(travelled)
+  local a, b = TRACER_FADE_IN[1], TRACER_FADE_IN[2]
+  if travelled <= a then return 0 end
+  if travelled >= b then return 1 end
+  return (travelled - a) / (b - a)
+end
+
+-- A tracer is the path the round covered since the last frame (what the eye sees of a fast light), not a
+-- fixed-length dash: a 6 m dash on a round moving 15 m per frame left gaps (run 4 "orange fragments").
 local function drawTracers(all)
   local a = adapter()
   for _, b in ipairs(state.bullets) do
     if (all or b.tracer) and not b.pending then
-      local d = B.norm(b.vel)
-      if d then a.drawLine(B.sub(b.pos, B.scale(d, TRACER_LENGTH)), b.pos, { 1, 0.55, 0.15, 0.9 }) end
+      local from = b.drawnPos
+      b.drawnPos = { x = b.pos.x, y = b.pos.y, z = b.pos.z }
+      local k = M.tracerAlpha(b.travelled)
+      if from and k > 0 then a.drawLine(from, b.pos, { 1, 0.62, 0.25, TRACER_ALPHA * k }) end
+    else
+      b.drawnPos = nil
     end
   end
 end
@@ -1171,6 +1204,7 @@ function M.pogStart(ctx)
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
   state.sparks = {}
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
+  state.lastShotAt = {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000

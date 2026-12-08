@@ -24,6 +24,7 @@ local function requestsTo(id)
 end
 
 before_each(function()
+  _G.pog_weapons_gun = nil -- the gun spec leaves its module behind; main's keys must use their own path here
   Fake.uninstall()
   engine = Fake.install()
   core = Fake.loadCore()
@@ -446,12 +447,47 @@ describe("weapons main: ui and lifecycle", function()
     expect(engine.files[main.REPORT_FILE]).toBeNil()
   end)
 
-  it("draws a tracer for every round in flight by default", function()
+  it("draws no tracer on ball rounds by default (realistic)", function()
+    core.config.set("weapons.weapon", "pistol")
     main.fireFromCamera()
-    frames(1)
+    frames(4)
     local lines = 0
     for _, d in ipairs(engine.draws) do if d[1] == "line" then lines = lines + 1 end end
-    expect(lines >= 1).toBeTruthy()
+    expect(lines).toBe(0)
+  end)
+
+  it("draws tracers as the path covered each frame, invisible near the muzzle", function()
+    core.config.set("weapons.tracers", true)
+    core.config.set("weapons.weapon", "pistol")
+    main.fireFromCamera()
+    local segs = {}
+    for _ = 1, 8 do
+      engine.draws = {}
+      frames(1)
+      for _, d in ipairs(engine.draws) do if d[1] == "line" then segs[#segs + 1] = d end end
+    end
+    expect(#segs >= 3).toBeTruthy()
+    -- consecutive streaks join up: no gaps between frames
+    for i = 2, #segs do
+      expect(segs[i][2].y).toBeNear(segs[i - 1][3].y, 1e-6)
+    end
+    -- nothing drawn until the round is 15 m from the muzzle
+    local muzzleY = engine.camera.pos.y + 0.6
+    expect(segs[1][3].y - muzzleY > 15).toBeTruthy()
+    expect(main.tracerAlpha(5)).toBe(0)
+    expect(main.tracerAlpha(37.5)).toBeNear(0.5, 1e-9)
+    expect(main.tracerAlpha(100)).toBe(1)
+  end)
+
+  it("refuses a rate-limited shot sooner than the weapon cycles", function()
+    core.config.set("weapons.weapon", "pistol")
+    local cam = rawget(_G, "pog_adapter").camera()
+    local spec = { origin = cam.pos, dir = cam.fwd, rateLimit = true }
+    expect(main.fire(spec)).toBeTruthy()
+    local _, why = main.fire(spec)
+    expect(why).toBe("cycling")
+    frames(30) -- 0.5 s: a pistol cycles in 0.15 s
+    expect(main.fire(spec)).toBeTruthy()
   end)
 
   it("keeps drawing holes when a debug label fails, and logs the failure once", function()

@@ -14,13 +14,15 @@
 
 local M = {}
 
+-- Run 4 (Greyson): "less drag and delay". Settles in ~0.15 s instead of ~0.5 s, the same steady sway,
+-- recoil comes back about twice as fast.
 M.DEFAULTS = {
-  stiffness = 90,        -- 1/s^2, how hard the gun is pulled back to the view direction (~1.5 Hz)
-  damping = 16,          -- 1/s, critical-ish damping for that stiffness
-  swayGain = 0.35,       -- deg/s^2 of gun acceleration per m/s^2 of car acceleration (sideways / vertical)
-  maxLagDeg = 6,         -- the gun never trails the view by more than this
-  recoilRecovery = 2.2,  -- 1/s, recoil offset decays as exp(-rate * t) (sustained fire climbs)
-  maxRecoilDeg = 12,
+  stiffness = 320,       -- 1/s^2, how hard the gun is pulled back to the view direction (~2.8 Hz)
+  damping = 34,          -- 1/s, about critical for that stiffness (2 * sqrt(320) = 35.8): no overshoot
+  swayGain = 1.2,        -- deg/s^2 of gun push per m/s^2 of car acceleration: ~0.03 deg at 8 m/s^2 (as before)
+  maxLagDeg = 3,         -- the gun never trails the view by more than this
+  recoilRecovery = 4,    -- 1/s, recoil offset decays as exp(-rate * t) (sustained fire still climbs)
+  maxRecoilDeg = 10,
 }
 
 local function clamp(x, lo, hi)
