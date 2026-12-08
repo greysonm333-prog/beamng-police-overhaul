@@ -719,6 +719,104 @@ function M.breakWindow(which, id)
   end)
 end
 
+-- Self-test (GE pog_selftest_main) -----------------------------------------------------------------------
+
+local function listOf(x)
+  if x == nil then return {} end
+  if type(x) == "table" then return x end
+  return { x }
+end
+
+--- Rays the self-test should fire at this car, one per part (pog_lib/selftest_targets.pick: each ray is
+-- confirmed by a dry trace on the hit model, nothing is damaged). Replies
+-- pog_selftest_main.onPlan({ reqId, vehId, ok, targets, carPos, ms, error }).
+function M.selfTestPlan(reqId)
+  local reply = { reqId = reqId, vehId = obj:getID(), ok = false }
+  local ok, err = pcall(function()
+    if not ensureModel() then error(loadError or stats.lastError or "no hit model") end
+    local T = require("pog_lib/selftest_targets")
+    local ax = axes()
+    if not ax then error("no car axes") end
+    reply.carPos = refreshBase()
+    local t0 = clock()
+    reply.targets = T.pick(model, posOf, ax)
+    reply.ms = (clock() - t0) * 1000
+    reply.ok = true
+  end)
+  if not ok then
+    fail("selfTestPlan", err)
+    reply.error = tostring(err)
+  end
+  sendGE(string.format("if pog_selftest_main then pog_selftest_main.onPlan(%s) end", B and B.encode(reply)
+    or string.format("{reqId=%d,vehId=%d,ok=false,error=%q}", tonumber(reqId) or 0, obj:getID(),
+      tostring(reply.error))))
+end
+
+--- What the game itself says about this car's damage, for the self-test's before / after comparison:
+-- tyre gauge pressures (obj:getGroupPressure, as vanilla wheels.lua reads them), how many beams of each
+-- named breakGroup are broken (obj:beamIsBroken, as vanilla beamstate.lua asks), plus our own records.
+-- groups: list of breakGroup names to count. Replies pog_selftest_main.onState({ reqId, vehId, ok,
+-- wheels = { {wheelId, name, gaugePa, leaking} }, groups = { {name, beams, broken, vanilla} },
+-- triggered = { deformGroup... }, glass = { {pane, damage} }, effects = { {type, n} }, errors, lastError }).
+function M.selfTestState(reqId, groups)
+  local reply = { reqId = reqId, vehId = obj:getID(), ok = false }
+  local ok, err = pcall(function()
+    if not requireAll() then error(loadError or "shared modules did not load") end
+    reply.wheels = {}
+    for wid, w in pairs(v.data.wheels or {}) do
+      local pg = pressureGroupOf(wid)
+      if pg ~= nil then
+        local p = guard("getGroupPressure", function() return obj:getGroupPressure(pg) end)
+        reply.wheels[#reply.wheels + 1] = { wheelId = wid, name = w.name, gaugePa = p and (p - ATMOSPHERE) or nil,
+          leaking = leaks[wid] ~= nil }
+      end
+    end
+    table.sort(reply.wheels, function(a, b) return a.wheelId < b.wheelId end)
+    local wanted, counts = {}, {}
+    for _, name in ipairs(listOf(groups)) do
+      wanted[name] = true
+      counts[name] = { name = name, beams = 0, broken = 0 }
+    end
+    if next(wanted) then
+      for _, b in pairs(v.data.beams or {}) do
+        for _, g in ipairs(listOf(b.breakGroup)) do
+          local c = wanted[g] and counts[g]
+          if c and b.cid then
+            c.beams = c.beams + 1
+            local isBroken = guard("beamIsBroken", function() return obj:beamIsBroken(b.cid) end)
+            if isBroken then c.broken = c.broken + 1 end
+          end
+        end
+      end
+    end
+    local vanilla = beamstate and beamstate.brokenBreakGroups
+    reply.groups = {}
+    for _, name in ipairs(listOf(groups)) do
+      local c = counts[name]
+      c.vanilla = type(vanilla) == "table" and vanilla[name] == true or false
+      reply.groups[#reply.groups + 1] = c
+    end
+    reply.triggered = {}
+    for g in pairs(triggered) do reply.triggered[#reply.triggered + 1] = g end
+    table.sort(reply.triggered)
+    reply.glass = {}
+    for pane, dmg in pairs(glassDamage) do reply.glass[#reply.glass + 1] = { pane = pane, damage = dmg } end
+    table.sort(reply.glass, function(a, b) return a.pane < b.pane end)
+    reply.effects = {}
+    for kind, n in pairs(stats.effects) do reply.effects[#reply.effects + 1] = { type = kind, n = n } end
+    table.sort(reply.effects, function(a, b) return a.type < b.type end)
+    reply.errors, reply.lastError = stats.errors, stats.lastError
+    reply.ok = true
+  end)
+  if not ok then
+    fail("selfTestState", err)
+    reply.error = tostring(err)
+  end
+  sendGE(string.format("if pog_selftest_main then pog_selftest_main.onState(%s) end", B and B.encode(reply)
+    or string.format("{reqId=%d,vehId=%d,ok=false,error=%q}", tonumber(reqId) or 0, obj:getID(),
+      tostring(reply.error))))
+end
+
 function M.onReset()
   M.repair()
   sendGE(string.format("if pog_weapons_main then pog_weapons_main.onVehicleReset(%d) end", obj:getID()))

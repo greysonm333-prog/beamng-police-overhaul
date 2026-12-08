@@ -88,7 +88,7 @@ the namespace extension names map to (see bug 1 above).
 |---|---|
 | `pog_weapons_main.fireFromCamera(weapon?)` | one shot along the camera view |
 | `pog_weapons_main.fireAtMouse(weapon?)` | one shot from the camera at whatever is under the cursor |
-| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, speedScale})` | any shot |
+| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, speedScale, tag})` | any shot; `tag` is copied to the `weapons.shot` and `weapons.hit` events (the self-test marks its rounds with it) |
 | `pog_weapons_main.fireFromVehicle(shooterId, targetIdOrPoint, weapon?)` | from a car's roof edge (police hook) |
 | `pog_weapons_main.startTurret(shooterId, targetId, seconds, weapon?)` / `stopTurret(id)` | car fires at a car at the weapon's rate |
 | `pog_weapons_main.describeVehicle(vehId)` | hit model summary of a car (triangles by kind, components) |

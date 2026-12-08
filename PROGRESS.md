@@ -61,6 +61,15 @@
   ahead (`squad.lua`), three-car rolling box (lead squeeze), pulling in behind a stopped car offset left;
   driver modes `pit`, `boxLead`, `offset`/`box` flags. See `docs/chase.md`; run sheet `docs/m3/RUN_SHEET.md`.
 
+- **Mod slimmed down (2026-12-08, unit-tested):** the M0 spikes and probe apps (about 10,000 lines) moved from
+  `mod/` to `devmod/`, built as a separate developer zip (`tools/package.py --dev`); the mod zip no longer ships
+  or loads them. To re-run a spike or the perf run, install `pog_dev_<version>.zip` next to the mod.
+- **Self-test (2026-12-08, unit-tested only, 920 tests):** `pog_selftest_main` + the **Self-test** button in POG
+  Control: checks the mod's health, borrows a target car, fires real rounds at door, glass, tyre, light, radiator,
+  tank and engine along rays the car confirms on its own hit model, and compares what the game reports before
+  and after (tyre pressure, broken glass beams, deform groups). Report: `settings/pog/selftest/report.json` and
+  `beamng.log`. See `docs/selftest.md`. New `pog_adapter.resetVehicle` (vanilla reset calls, unverified in game).
+
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and

@@ -112,6 +112,22 @@ describe("vehicle Lua", function()
     expect(back).toEqual({ speed = 12.5, mode = "follow", list = { 1, 2 } })
   end)
 
+  it("repairs a car the vanilla way and says why when it cannot", function()
+    local id, veh = engine.addVehicle({ pos = { x = 5, y = 0, z = 0 } })
+    veh.pos = { x = 50, y = 0, z = 0 }
+    expect(adapter.resetVehicle(id)).toBe(true)
+    expect(veh.resets).toBe(1)
+    expect(veh.flexResets).toBe(1)
+    expect(veh.pos.x).toBe(5) -- back where it spawned: callers place it again
+    local ok, why = adapter.resetVehicle(99999)
+    expect(ok).toBe(false)
+    expect(why).toBe("no vehicle")
+    _G.RESET_PHYSICS = nil
+    ok, why = adapter.resetVehicle(id)
+    expect(ok).toBe(false)
+    expect(why).toContain("RESET_PHYSICS")
+  end)
+
   it("guards extension calls in the vehicle VM", function()
     local id = engine.addVehicle({})
     adapter.callVehicleExtension(id, "pog_driver", "command", { mode = "stop" })

@@ -21,7 +21,7 @@ local GLOBALS = {
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment",
-  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree",
+  "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS",
 }
 
 local saved
@@ -109,6 +109,14 @@ function M.install(opts)
       engine.lua[veh.id] = engine.lua[veh.id] or {}
       table.insert(engine.lua[veh.id], chunk)
     end
+    -- Vanilla repair (flowgraph "Reset Vehicle" node): counted, and the car returns to where it spawned.
+    veh.resets, veh.flexResets = 0, 0
+    function obj.requestReset(_, mode)
+      assert(mode == _G.RESET_PHYSICS, "requestReset expects RESET_PHYSICS")
+      veh.resets = veh.resets + 1
+      veh.pos = v3(veh.spawnPos.x, veh.spawnPos.y, veh.spawnPos.z)
+    end
+    function obj.resetBrokenFlexMesh() veh.flexResets = veh.flexResets + 1 end
     function obj.setDynDataFieldbyName(_, name, _, value) veh.dyn[name] = value end
     function obj.getDynDataFieldbyName(_, name) return veh.dyn[name] end
     function obj.delete()
@@ -154,6 +162,7 @@ function M.install(opts)
   end
 
   _G.vec3 = v3
+  _G.RESET_PHYSICS = 2 -- opaque engine constant; only its identity matters here
   _G.quatFromDir = function(d)
     return { x = d.x, y = d.y, z = d.z, w = 0 }
   end

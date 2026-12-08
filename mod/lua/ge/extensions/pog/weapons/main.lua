@@ -288,7 +288,7 @@ function M.fire(spec)
     local b = {
       id = state.nextId, shot = state.nextShot, weapon = w.id, mass = w.mass, diameter = w.diameter, k = k,
       pos = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, vel = B.scale(d, speed),
-      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {},
+      travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tag = spec.tag,
       tracer = w.tracer and (state.nextShot % TRACER_EVERY == 1 or TRACER_EVERY <= 1) or false,
       seed = state.seedBase + state.nextId * 7919 + p,
     }
@@ -304,7 +304,8 @@ function M.fire(spec)
     state.stats.dropped = state.stats.dropped + 1
   end
   state.stats.shots = state.stats.shots + 1
-  emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets })
+  emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets,
+    origin = spec.origin, tag = spec.tag })
   if spec.shooterId and cfg("weapons.shotSound") then
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
@@ -597,7 +598,8 @@ local function hitWorld(b, hitPos, dir, speed)
   end
   impactSound(pos, res.kind)
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
-    speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id })
+    speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id, shooterId = b.shooterId,
+    tag = b.tag })
   if b.trail then b.trail[#b.trail + 1] = { x = pos.x, y = pos.y, z = pos.z, s = speed, hit = res.kind } end
   if res.kind == "ricochet" and res.speedOut > MIN_SPEED then
     s.ricochets = s.ricochets + 1
@@ -715,7 +717,8 @@ function M.onVehicleResult(r)
     logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
       crossings = crossings,
       effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
-      speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms })
+      speedIn = crossings[1].speedIn, speedOut = r.stopped and 0 or (r.exit and r.exit.speed), ms = r.ms,
+      tag = b.tag })
   end
   if r.stopped or not r.exit then
     removeBullet(b)

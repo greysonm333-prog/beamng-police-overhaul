@@ -27,6 +27,8 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
 
 ## Workflow
 - Branch per milestone (`m<N>/integration`), PR to main, Greyson merges. Commit stable work before new features.
+- In game, `pog_selftest_main.run()` (or POG Control > Self-test) checks the mechanical parts by itself
+  (`docs/selftest.md`); add a check there when a feature has something the game can report back.
 - Greyson tests in game with a run sheet (`docs/.../RUN_SHEET.md`); results land in his user folder
   `settings/pog/` and `beamng.log`, which this project may read directly.
 - Usage-efficient: at most 2-3 parallel subagents, cheaper models for routine pieces, search before reading

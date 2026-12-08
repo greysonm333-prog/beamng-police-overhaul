@@ -1028,6 +1028,27 @@ function M.mouseHit()
   return { pos = xyz(hit.pos), normal = xyz(hit.normal), objectId = objectId, distance = hit.distance }
 end
 
+--- Repair a car the vanilla way: veh:requestReset(RESET_PHYSICS) then veh:resetBrokenFlexMesh(), the calls
+-- the flowgraph "Reset Vehicle" node makes (atlas 0.40.5, flowgraph/nodes/vehicle/beamstate/reset). The car
+-- returns to its initial state, so place it again afterwards. Returns true, or false and a reason.
+-- [unverified in game]
+function M.resetVehicle(id)
+  local veh = M.getVehicle(id)
+  if veh == nil then
+    return false, "no vehicle"
+  end
+  local mode = global("RESET_PHYSICS")
+  if mode == nil then
+    return false, "missing RESET_PHYSICS"
+  end
+  local ok, err = method(veh, "requestReset", mode)
+  if not ok then
+    return false, err
+  end
+  method(veh, "resetBrokenFlexMesh")
+  return true
+end
+
 --- Run a chunk in a car's VM, loading a vehicle extension first if it is not there yet.
 function M.callVehicleExtensionEnsure(id, extension, fn, ...)
   local args = {}
