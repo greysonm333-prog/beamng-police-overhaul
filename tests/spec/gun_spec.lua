@@ -388,6 +388,63 @@ describe("player gun: aim (first person)", function()
     expect(aimNow().spread < calm * 1.1).toBeTruthy()
   end)
 
+  it("opens the crosshair gap at speed and passes the same factor to the shot", function()
+    gun.setOut(true)
+    local parked = aimNow()
+    expect(parked.steadiness).toBe(1)
+    engine.vehicle(car).vel = { x = 0, y = 30, z = 0 } -- about 67 mph
+    frames(60)
+    local moving = aimNow()
+    expect(moving.steadiness).toBeNear(1 + 1.5 * 30 / 40, 0.01)
+    expect(moving.spread).toBeNear(parked.spread * moving.steadiness, parked.spread * 0.01)
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    expect(specs[1].spreadScale).toBeNear(moving.steadiness, 0.01)
+  end)
+
+  it("throws the aim for a moment after a bump, then settles", function()
+    gun.setOut(true)
+    local veh = engine.vehicle(car)
+    veh.vel = { x = 0, y = 20, z = 0 }
+    frames(60)
+    local steady = aimNow().steadiness
+    veh.vel = { x = 0, y = 20, z = 0.6 } -- a kerb
+    frames(3)
+    veh.vel = { x = 0, y = 20, z = 0 }
+    local bumped = aimNow().steadiness
+    expect(bumped > steady + 0.8).toBeTruthy()
+    frames(60 * 3)
+    expect(aimNow().steadiness).toBeNear(steady, 0.02)
+  end)
+
+  it("can be switched off: a moving car then shoots like a parked one", function()
+    core.config.set("gun.movingAccuracy", 0)
+    gun.setOut(true)
+    engine.vehicle(car).vel = { x = 0, y = 40, z = 0 }
+    frames(60)
+    expect(aimNow().steadiness).toBe(1)
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    expect(specs[1].spreadScale).toBe(1)
+  end)
+
+  it("does not take a car reset or a change of car for a bump", function()
+    gun.setOut(true)
+    local veh = engine.vehicle(car)
+    veh.vel = { x = 0, y = 30, z = 0 }
+    frames(60)
+    veh.vel = { x = 0, y = 0, z = 0 } -- reset: stopped dead
+    gun.onVehicleReset(car)
+    expect(aimNow().steadiness).toBe(1)
+    veh.vel = { x = 0, y = 30, z = 0 }
+    frames(60)
+    local other = engine.addVehicle({ pos = { x = 50, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = other
+    expect(aimNow().steadiness).toBe(1)
+  end)
+
   it("flashes a hit marker only for hits by the player's own rounds", function()
     gun.setOut(true)
     expect(gun.aimState().hits).toBe(0)

@@ -210,6 +210,19 @@ describe("weapons main: world", function()
   end)
 end)
 
+describe("weapons main: shooter steadiness", function()
+  it("multiplies the weapon's own spread by spreadScale, but leaves an explicit spread alone", function()
+    local o, d = { x = 0, y = 0, z = 50 }, { x = 0, y = 1, z = 0 }
+    main.fire({ origin = o, dir = d, weapon = "pistol" })
+    local base = main.uiState().spreadDeg
+    frames(120) -- recoil bloom settles
+    main.fire({ origin = o, dir = d, weapon = "pistol", spreadScale = 3 })
+    expect(main.uiState().spreadDeg).toBeNear(base * 3, base * 0.05)
+    main.fire({ origin = o, dir = d, weapon = "pistol", spreadDeg = 0.5, spreadScale = 3 })
+    expect(main.uiState().spreadDeg).toBe(0.5)
+  end)
+end)
+
 describe("weapons main: cars", function()
   local car
 

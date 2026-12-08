@@ -20,6 +20,7 @@
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local DA = require("pog_lib/drive_aim")
+local S = require("pog_lib/gun_steadiness")
 
 local M = {}
 
@@ -38,6 +39,8 @@ M.SETTINGS = {
     description = "No shots this many degrees either side of straight ahead (the windshield); 0 = allowed." },
   ["gun.crosshairRaise"] = { type = "number", default = DA.TP_RAISE, min = 0, max = 0.6,
     description = "Third person: crosshair height above the screen centre (fraction of half the screen)." },
+  ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
+    description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
     description = "Short muzzle flash just outside the window (first person only)." },
   ["gun.brass"] = { type = "boolean", default = true,
@@ -63,6 +66,7 @@ local state = {
   eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 },
   windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }, fades = {},
   hits = 0, stats = nil, rngState = 1,
+  steady = S.new(), steadyFor = nil, steadyAt = nil, -- the car's speed and jolts (pog_lib/gun_steadiness)
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
@@ -170,6 +174,27 @@ local function computeAim()
   return aim
 end
 
+--- Feed the player's car motion to the steadiness model (every aim update, and right before a shot).
+local function sampleMotion()
+  local id = playerId()
+  local t = now()
+  if id ~= state.steadyFor then
+    S.reset(state.steady) -- another car: its speed has nothing to do with the last one's
+    state.steadyFor, state.steadyAt = id, nil
+  end
+  local pose = id and adapter().pose(id)
+  local vel = pose and pose.valid ~= false and pose.vel or nil
+  S.update(state.steady, vel, state.steadyAt and (t - state.steadyAt) or 0)
+  state.steadyAt = t
+end
+
+--- Factor the weapon's spread is multiplied by right now: 1 in a standing car, more at speed and after a
+-- bump (setting gun.movingAccuracy scales it, 0 switches it off).
+function M.steadiness()
+  if not state.ctx then return 1 end
+  return S.factor(state.steady, cfg("gun.movingAccuracy"))
+end
+
 local function drawFlash(at, dir)
   local a = adapter()
   local right = B.norm({ x = dir.y, y = -dir.x, z = 0 }) or { x = 1, y = 0, z = 0 }
@@ -189,10 +214,12 @@ function M.aimState()
   local w = currentWeapon()
   local aim = state.aim or {}
   local spread = weapons().currentSpread and weapons().currentSpread(playerId(), w.id) or w.spreadDeg or 0
+  local steadiness = M.steadiness()
+  spread = spread * steadiness
   return {
     out = true, status = state.reloading and "reload" or aim.status or "clear",
     raise = aim.inside == false and cfg("gun.crosshairRaise") or 0,
-    spread = DA.spreadFrac(spread, aim.fovDeg), hits = state.hits, dist = aim.dist,
+    spread = DA.spreadFrac(spread, aim.fovDeg), steadiness = steadiness, hits = state.hits, dist = aim.dist,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     reloadS = state.reloading and w.reloadS or nil,
@@ -204,6 +231,7 @@ local function aimFrame()
   local t = now()
   if t - state.lastAimT >= 1 / AIM_HZ then
     state.lastAimT = t
+    sampleMotion()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
@@ -277,7 +305,7 @@ function M.fire()
   local dir = B.norm(B.sub(aim.target, aim.muzzle))
   if not dir then return nil, "no target" end
   local shot, why = weapons().fire({ origin = aim.muzzle, dir = dir, weapon = w.id, shooterId = id,
-    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil })
+    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness() })
   if not shot then
     if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
     return nil, why or "fire failed"
@@ -474,6 +502,10 @@ function M.onVehicleReset(vehId)
   end
   state.windows.faded[key], state.windows.open[key], state.windows.broken[key] = nil, nil, nil
   if state.eye.vehId == vehId then state.eye.data, state.eye.askedAt = nil, -math.huge end
+  if state.steadyFor == vehId then
+    S.reset(state.steady) -- the reset moved the car: not a bump
+    state.steadyAt = nil
+  end
 end
 
 -- UI / lifecycle --------------------------------------------------------------------------------------
@@ -519,6 +551,8 @@ function M.pogStart(ctx)
   state.eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 }
   state.out, state.aim, state.flashUntil, state.held, state.lastAimT, state.hits = false, nil, -1, false, -1, 0
   state.stats = newStats()
+  S.reset(state.steady)
+  state.steadyFor, state.steadyAt = nil, nil
   state.hitToken = ctx.events.on("weapons.hit", onHit, OWNER)
   state.rngState = (ctx.seed or 1) % 2147483648
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, M.pushUi, { owner = OWNER })

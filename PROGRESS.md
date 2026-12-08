@@ -70,6 +70,9 @@
   and after (tyre pressure, broken glass beams, deform groups). Report: `settings/pog/selftest/report.json` and
   `beamng.log`. See `docs/selftest.md`. New `pog_adapter.resetVehicle` (vanilla reset calls, unverified in game).
 
+- **Moving-car accuracy (2026-12-08, unit-tested only, 936 tests):** `pog_lib/gun_steadiness`; the player's
+  spread grows with speed and jumps on bumps, the crosshair gap shows it; setting `gun.movingAccuracy`.
+
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and

@@ -88,7 +88,7 @@ the namespace extension names map to (see bug 1 above).
 |---|---|
 | `pog_weapons_main.fireFromCamera(weapon?)` | one shot along the camera view |
 | `pog_weapons_main.fireAtMouse(weapon?)` | one shot from the camera at whatever is under the cursor |
-| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, speedScale, tag})` | any shot; `tag` is copied to the `weapons.shot` and `weapons.hit` events (the self-test marks its rounds with it) |
+| `pog_weapons_main.fire({origin, dir, weapon, shooterId, spreadDeg, spreadScale, speedScale, tag})` | any shot; `tag` is copied to the `weapons.shot` and `weapons.hit` events (the self-test marks its rounds with it) |
 | `pog_weapons_main.fireFromVehicle(shooterId, targetIdOrPoint, weapon?)` | from a car's roof edge (police hook) |
 | `pog_weapons_main.startTurret(shooterId, targetId, seconds, weapon?)` / `stopTurret(id)` | car fires at a car at the weapon's rate |
 | `pog_weapons_main.describeVehicle(vehId)` | hit model summary of a car (triangles by kind, components) |
@@ -282,6 +282,18 @@ has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (
   setting `gun.weapon` (player pool only); next / previous weapon keys and the app's arrows cycle it, each weapon
   keeps its magazine, switching stops a burst or reload. The weapons test bench still lists every weapon.
 - Fixed on the way: the gun first asked the car for the driver's eye only after 1 s (start value of the retry timer).
+
+## Shooting from a moving car (2026-12-08, unit-tested only)
+
+- `pog_lib/gun_steadiness` turns the shooter car's motion into one spread factor (1 = parked, capped at 4.5):
+  speed adds up to +1.5 (full at 40 m/s, about 90 mph), a jolt (bump, landing, crash; from the change of velocity
+  between samples) adds up to +2.0 and fades in about half a second. Smooth braking and cornering under 2.5 m/s2
+  count as steady.
+- The player gun samples its car at the aim rate (30 Hz), widens the crosshair gap by the factor and passes the
+  same factor to the shot (`fire({ spreadScale = ... })`), so the gap always shows what the next round will do.
+  An explicit `spreadDeg` is never scaled (self-test and test bench stay exact).
+- Setting `gun.movingAccuracy` (0 = off, 1 = default, up to 3). The module is shared so police shooters can use
+  the same rule later.
 
 ## Performance design
 

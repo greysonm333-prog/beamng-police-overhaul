@@ -276,6 +276,8 @@ function M.fire(spec)
       st.t = now
       state.bloom[key] = st
     end
+    -- the shooter's unsteadiness (a moving, bouncing car: pog_lib/gun_steadiness) widens the whole group
+    spreadDeg = spreadDeg * (spec.spreadScale or 1)
   end
   state.lastSpreadDeg = spreadDeg
   local aim = B.spread(dir, spreadDeg, rand)
