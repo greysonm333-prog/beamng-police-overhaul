@@ -413,3 +413,74 @@ describe("vehicle hits: trace", function()
     expect(#res.crossings).toBe(1)
   end)
 end)
+
+-- Bruckell Bastion (Battlehawk) rear right door, node positions from the game's bastion_doors_R.jbeam (0.40.6):
+-- the brittle glass beams join d21/d23/d25/d26/d27 only, while every window triangle also uses d22 or d24
+-- (in-game run 4: the rear windows never broke).
+local function bastionRearDoor()
+  local P = {
+    d15r = v(-0.91, 0.24, 0.276), d16r = v(-0.93, 0.67, 0.275), d17r = v(-0.92, 1.11, 0.276),
+    d18r = v(-0.915, 0.245, 0.64), d19r = v(-0.95, 0.74, 0.67), d20r = v(-0.965, 1.25, 0.69),
+    d21r = v(-0.83, 0.265, 1.01), d22r = v(-0.83, 0.75, 1.045), d23r = v(-0.91, 1.29, 1.02),
+    d25r = v(-0.755, 1.24, 1.165), d24r = v(-0.71, 0.285, 1.255), d26r = v(-0.627, 0.31, 1.40),
+    d27r = v(-0.635, 0.995, 1.37),
+  }
+  local nodes, pos, n = {}, {}, 0
+  for _, name in ipairs({ "d15r", "d16r", "d17r", "d18r", "d19r", "d20r", "d21r", "d22r", "d23r", "d24r", "d25r",
+      "d26r", "d27r" }) do
+    n = n + 1
+    nodes[name] = { cid = n, name = name, nodeMaterial = 2, pos = P[name] }
+    pos[n] = P[name]
+  end
+  local glassBeam = { deformGroup = "doorglass_RR_break", breakGroup = "doorglass_RR",
+    deformSwitches = { [7] = { mesh = "bastion_doorglass_RR", deformGroup = "doorglass_RR_break",
+      dmgMat = "bastion_glass_dmg" } } }
+  local beams = {}
+  for i, pair in ipairs({ { "d25r", "d26r" }, { "d21r", "d27r" }, { "d23r", "d27r" }, { "d21r", "d26r" } }) do
+    local b = { cid = 100 + i, id1 = pair[1], id2 = pair[2] }
+    for k, val in pairs(glassBeam) do b[k] = val end
+    beams[#beams + 1] = b
+  end
+  local tris = {}
+  for i, t in ipairs({ { "d15r", "d18r", "d19r" }, { "d16r", "d15r", "d19r" }, { "d17r", "d16r", "d19r" },
+      { "d20r", "d17r", "d19r" }, { "d18r", "d21r", "d19r" }, { "d22r", "d19r", "d21r" }, { "d19r", "d22r", "d23r" },
+      { "d20r", "d19r", "d23r" }, { "d25r", "d23r", "d22r" }, { "d21r", "d24r", "d22r" }, { "d25r", "d22r", "d27r" },
+      { "d26r", "d27r", "d22r" }, { "d24r", "d26r", "d22r" } }) do
+    tris[#tris + 1] = { cid = 200 + i, id1 = t[1], id2 = t[2], id3 = t[3] }
+  end
+  return H.build({ nodes = nodes, beams = beams, triangles = tris }), function(cid) return pos[cid] end
+end
+
+describe("vehicle hits: glass beams that skip frame nodes (Bastion rear door)", function()
+  it("counts every window triangle as the pane's glass and the door below as steel", function()
+    local model = bastionRearDoor()
+    local glass, steel = 0, 0
+    for _, t in ipairs(model.tris) do
+      if t.kind == "glass" then
+        glass = glass + 1
+        expect(t.pane).toBe("doorglass_RR_break")
+      elseif t.kind == "steel" then
+        steel = steel + 1
+      end
+    end
+    expect(glass).toBe(5)
+    expect(steel).toBe(8)
+  end)
+
+  it("cracks and then breaks the rear quarter part of the window the vanilla way", function()
+    local model, posOf = bastionRearDoor()
+    local dmg = {}
+    local first = trace(model, posOf, v(-2, 1.15, 1.17), v(1, 0, 0), 2, { glassDamage = dmg })
+    expect(first.crossings[1].kind).toBe("glass")
+    expect(#effectsOf(first, "glassCrack")).toBe(1)
+    local second = trace(model, posOf, v(-2, 1.12, 1.18), v(1, 0, 0), 2, { glassDamage = dmg })
+    local sh = effectsOf(second, "glassShatter")[1]
+    expect(sh and sh.breakGroup).toBe("doorglass_RR")
+  end)
+
+  it("still treats the lower door skin as steel", function()
+    local model, posOf = bastionRearDoor()
+    local r = trace(model, posOf, v(-2, 0.7, 0.5), v(1, 0, 0), 2)
+    expect(r.crossings[1].kind).toBe("steel")
+  end)
+end)

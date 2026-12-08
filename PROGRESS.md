@@ -114,4 +114,5 @@
   (windshield = grey, no shot), gun out/away key with left-click fire, one fire path with ammo and rpm limit, car-owned
   window state, third-person cursor aim from lean positions out of the driver window, path tracers fading in with
   distance (off by default), snappier reticle, synthesized gun sounds (inside/outside, `tools/make_gun_sounds.py`),
-  car hole decals off by default. Open: Battlehawk rear quarter windows. Run sheet: "Gun from your car (run 5)".
+  car hole decals off by default. Run sheet: "Gun from your car (run 5)". Follow-up: Battlehawk (Bastion) rear
+  windows break (glass triangles found by the glass-beam node box), unit-tested.

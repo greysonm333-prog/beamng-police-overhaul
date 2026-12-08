@@ -246,7 +246,10 @@ reticle good but too draggy, world sparks good. Problems and what changed:
   description modders use in SFXProfile json; vanilla's own file sources use the looping one.
 - **Performance.** Car hole decals (invisible on cars) were still drawn each frame (~2 ms in the run-4 log): now off
   unless `weapons.carHoleDecals`.
-- Not done: Battlehawk rear quarter windows (needs its jbeam from Greyson's install; the PC was not connected).
+- **Battlehawk (Bruckell Bastion) rear windows** (fixed after the PR, unit-tested): their brittle glass beams join
+  d21/d23/d25/d26/d27 while every window triangle also uses d22 or d24, so no triangle was all-glass-beam nodes. A
+  triangle now also belongs to a side pane when it uses one glass-beam node and all three nodes lie inside the box
+  of the glass-beam nodes (2 cm tolerance; thin across the car, so roof and door-skin triangles stay out).
 
 ## Performance design
 
