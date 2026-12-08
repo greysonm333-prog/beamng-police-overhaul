@@ -181,6 +181,33 @@ Greyson on the ETK 800 and the patrol car:
   beams' nodes); a hit triggers the deformGroup once.
 - The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
 
+## Player gun from the car (R&D, unit-tested only)
+
+`pog_weapons_gun` + HUD app **POG Gun** + keys "POG gun: ..." (Greyson's direction, 2026-12-08): no gun model, no
+animations, immersive.
+
+- **Where the shot comes from.** First person: the camera. The vanilla driver camera already moves the head up to
+  0.6 m towards the side window when you look past ~70 degrees (`core/cameraModes/occupant.lua`), so leaning out
+  clears the pillar for real. Third person: from the car's roof line towards the point under the reticle.
+- **Aim: centre of the view, not the mouse cursor.** The mouse already turns the camera in the driver view, a free
+  cursor would fight it, and centre aim works the same on a controller. The reticle is dynamic
+  (`pog_lib/aim`, a damped spring): it trails fast camera turns, sways with the car's acceleration, and recoil
+  pushes it up and sideways while the camera stays still; it drifts back and you pull it onto the target, like
+  Star Citizen's first-person reticle. Rounds go where the reticle is, not the screen centre.
+- **Reticle colour** (first person, `gun.reticleColours`): the player's car traces the aim ray against its own
+  triangles 15 times a second (`pog_ballistics.probe`): grey = your car blocks it, amber = only your own glass
+  (the round will break it), green = clear. Third person is always the plain colour.
+- **Windows.** Driver / passenger keys and HUD buttons. There is no real roll-down without per-car jbeam edits, so
+  the pane's glass meshes fade out in `gun.windowFadeS` (0.3 s) with `obj:setMeshAlpha` and the car is told the
+  pane is open, so rounds pass. The driver side is the side the camera sits on in first person.
+- **Ammo and reloads** per weapon (`HANDLING` in `ballistics_data`: magazine, short reload time); reload is heard
+  (mag out / mag in), an empty trigger clicks and reloads. `gun.ammo` off = endless.
+- **Feel:** short muzzle flash just outside the window, quiet brass on seats/carpet 0.35-0.7 s after a shot
+  (placeholder sound, low volume and high pitch, no metal tinkle). Camera kick and ear ringing are not built:
+  Greyson wants both off by default, and there is no verified camera-shake or audio-filter call yet.
+- **Police reaction** comes when the chase integrates it: every shot already emits `weapons.shot` with
+  `shooterId` = the player's car, which the chase can turn into a big heat jump.
+
 ## Performance design
 
 - Nothing runs while nothing is in flight: the step task starts on the first shot and stops when the last round

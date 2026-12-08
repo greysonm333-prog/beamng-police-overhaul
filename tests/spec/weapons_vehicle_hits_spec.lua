@@ -305,6 +305,25 @@ describe("vehicle hits: trace", function()
     expect(shattered).toBe(4)
   end)
 
+  it("lets rounds through a rolled-down window", function()
+    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5,
+      { glassDamage = {}, openPanes = { doorglass_RR_break = true } })
+    expect(#r.crossings).toBe(0)
+  end)
+
+  it("probes the line of fire: clear, own glass only, or blocked, without touching the glass", function()
+    local dmg = {}
+    local st, first = H.probe(model, posOf, { origin = v(8.5, -2, 1.3), dir = v(0, 1, 0), length = 1.5 },
+      { glassDamage = dmg })
+    expect(st).toBe("glass")
+    expect(first).toBe("glass")
+    expect(next(dmg)).toBe(nil)
+    expect(H.probe(model, posOf, { origin = v(8.5, -2, 1.3), dir = v(0, 1, 0), length = 1.5 },
+      { openPanes = { doorglass_RR_break = true } })).toBe("clear")
+    expect(H.probe(model, posOf, { origin = v(0, -2, 0.5), dir = v(0, 1, 0), length = 1.5 })).toBe("blocked")
+    expect(H.probe(model, posOf, { origin = v(30, -2, 0.5), dir = v(0, 1, 0), length = 1.5 })).toBe("clear")
+  end)
+
   it("keeps the roof triangle next to the windshield as steel", function()
     local r = trace(model, posOf, v(11.5, -2, 1.7), v(0, 1, 0), 1.5)
     expect(r.crossings[1].kind).toBe("steel")

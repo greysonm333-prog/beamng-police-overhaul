@@ -104,3 +104,7 @@
   apart, windows never crazed, trunk taillights indestructible. Fixed (unit-tested only): panes from brittle glass
   beams only (node cap fallback), no beam breaking for glass (crazed material via `triggerDeformGroup`, shatter =
   meshes hidden with `setMeshAlpha`), deformGroup-only lights are components. See `docs/weapons.md`.
+- Player gun from the car (2026-12-08, unit-tested only): `pog_weapons_gun`, `pog_lib/aim`, POG Gun app, keys.
+  Centre aim with a dynamic reticle (recoil moves the reticle), own-car line-of-fire colours, window fade
+  buttons, ammo/reloads, muzzle flash, quiet brass. Not built: camera kick, ear ringing (both off per Greyson),
+  police heat jump (chase can use `weapons.shot` with the player's `shooterId`). Run sheet: "Gun from your car".

@@ -567,6 +567,29 @@ function M.camera()
   return { pos = pos, fwd = fwd, fovDeg = okV and tonumber(fov) or 60 }
 end
 
+--- Camera right and up vectors (core_camera.getRight / getUp, in the 0.40.5 core/camera docs).
+-- [unverified in game] Falls back to a level horizon basis built from forward.
+function M.cameraBasis(fwd)
+  local okR, r = callGlobal("core_camera.getRight")
+  local okU, u = callGlobal("core_camera.getUp")
+  local right, up = okR and xyz(r), okU and xyz(u)
+  if right and up then return right, up end
+  local f = fwd or { x = 0, y = 1, z = 0 }
+  local rx, ry = f.y, -f.x
+  local l = math.sqrt(rx * rx + ry * ry)
+  if l < 1e-6 then rx, ry, l = 1, 0, 1 end
+  right = { x = rx / l, y = ry / l, z = 0 }
+  up = { x = right.y * f.z - right.z * f.y, y = right.z * f.x - right.x * f.z, z = right.x * f.y - right.y * f.x }
+  return right, up
+end
+
+--- True if the camera position is inside the player's car (first person): core_camera.isCameraInside
+-- (0.40.5 docs: inside the oriented box and near the driver). [unverified in game]
+function M.cameraInside(pos)
+  local ok, inside = callGlobal("core_camera.isCameraInside", 0, vec3(pos))
+  return ok and inside and true or false
+end
+
 --- Fade one mesh of a car: obj:setMeshAlpha(alpha, meshName) ('' = whole car), the call vanilla
 -- gameplay/traffic.lua and core/vehicleActivePooling.lua make. [verified in game Lua 0.40.6; per-mesh
 -- names unverified in game]
@@ -1023,6 +1046,7 @@ M.CAPABILITIES = {
   "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ",
   -- bullet system
   "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "Engine.Audio.playOnce",
+  "core_camera.getRight", "core_camera.isCameraInside",
   "createObject", "cameraMouseRayCast", "be.getSimulationTimeScale", "be.getPhysicsRunning",
 }
 

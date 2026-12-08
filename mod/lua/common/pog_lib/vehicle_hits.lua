@@ -378,7 +378,8 @@ end
 -- posOf(cid) -> {x,y,z} world position (cached by the caller or here).
 -- ray = { origin, dir (unit), length }
 -- round = { mass, diameter }
--- opts = { rand, thicknessScale, isTriBroken(cid), glassDamage (table pane -> damage 0..1+, updated),
+-- opts = { rand, thicknessScale, isTriBroken(cid), openPanes (set of pane names rounds pass through),
+--          glassDamage (table pane -> damage 0..1+, updated),
 --          sideGlassShatterJ, windshieldBreakJ, dentScale, smallDents, maxCrossings, maxRicochets }
 -- Returns { crossings, effects, holes, exit = {pos, dir, speed} | nil, stopped = bool, tested }.
 function M.trace(model, posOf, ray, round, speed, opts)
@@ -410,8 +411,10 @@ function M.trace(model, posOf, ray, round, speed, opts)
   local thickness = opts.thicknessScale or 1
   local glassDmg = opts.glassDamage or {}
   local function paneKey(tri) return tri.pane or tri.group end
+  local openPanes = opts.openPanes or {}
   local function paneGone(tri)
-    -- a shattered side window is an open hole: rounds fly through the door's window triangles
+    -- a shattered or rolled-down side window is an open hole: rounds fly through the door's window triangles
+    if tri.pane and openPanes[tri.pane] then return true end
     local key = tri.kind == "glass" and paneKey(tri)
     return key and (glassDmg[key] or 0) >= 1
   end
@@ -596,6 +599,33 @@ function M.trace(model, posOf, ray, round, speed, opts)
 
   out.exit = { pos = o, dir = d, speed = speed }
   return out
+end
+
+-- Line of fire --------------------------------------------------------------------------------------
+
+M.PROBE_ROUND = { mass = 1, diameter = 0.01 }   -- a round that goes through anything: only the order matters
+M.PROBE_SPEED = 3000
+
+--- What the player's own car puts in the way of a shot along ray (no damage, glass state untouched):
+-- "clear" (nothing), "glass" (only intact glass of this car: the round goes through and breaks it) or
+-- "blocked" (body, pillar, trim...). Returns status, first crossing kind, distance to the first crossing.
+function M.probe(model, posOf, ray, opts)
+  opts = opts or {}
+  local dmg = {}
+  for k, v in pairs(opts.glassDamage or {}) do dmg[k] = v end
+  local res = M.trace(model, posOf, ray, M.PROBE_ROUND, M.PROBE_SPEED, { rand = function() return 0.5 end,
+    glassDamage = dmg, openPanes = opts.openPanes, isTriBroken = opts.isTriBroken, maxRicochets = 0 })
+  local status, first, dist = "clear", nil, nil
+  for _, c in ipairs(res.crossings) do
+    first = first or c.kind
+    dist = dist or c.t
+    if c.kind == "glass" or c.kind == "windshield" then
+      status = "glass"
+    else
+      return "blocked", first, dist
+    end
+  end
+  return status, first, dist
 end
 
 return M

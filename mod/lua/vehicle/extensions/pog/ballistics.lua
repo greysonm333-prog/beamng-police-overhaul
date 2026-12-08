@@ -56,6 +56,7 @@ local loadError = nil
 local model = nil
 local modelMs = 0
 local glassDamage = {}             -- pane -> accumulated damage (1 = gives way), see vehicle_hits
+local openPanes = {}               -- pane -> true while the player has that window down (rounds pass)
 local leaks = {}                   -- wheelId -> { pg, tau, holes, name }
 local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, effects = {} }
 
@@ -341,7 +342,7 @@ hitImpl = function(req)
   end
   local opts = {
     rand = B.rng(req.seed or 1), thicknessScale = settings.thicknessScale, dentScale = settings.dentScale,
-    glassDamage = glassDamage, sideGlassShatterJ = settings.sideGlassShatterJ,
+    glassDamage = glassDamage, openPanes = openPanes, sideGlassShatterJ = settings.sideGlassShatterJ,
     windshieldBreakJ = settings.windshieldBreakJ, smallDents = settings.smallDents,
     maxCrossings = settings.maxCrossings,
     isTriBroken = beamstate and beamstate.isTriangleBroken and function(cid)
@@ -400,6 +401,7 @@ end
 function M.repair()
   glassDamage = {}
   triggered = {}
+  openPanes = {}
   leaks = {}
   model = nil
 end
@@ -446,6 +448,64 @@ function M.updateGFX(dt)
       leaks[wid] = nil
     end
   end
+end
+
+-- Player gun (GE pog_weapons_gun) -----------------------------------------------------------------------
+
+local function isTriBroken(cid)
+  if not (beamstate and beamstate.isTriangleBroken) then return false end
+  local ok, broken = pcall(beamstate.isTriangleBroken, cid)
+  return ok and broken
+end
+
+--- Line-of-fire check from inside this car (the player's): which of its own surfaces lie on the aim ray.
+-- req = { id, origin, dir, length }. Replies pog_weapons_gun.onProbe({ id, vehId, status, kind, dist }).
+function M.probe(req)
+  local reply = { id = req.id, vehId = obj:getID(), status = "clear" }
+  if ensureModel() then
+    refreshBase()
+    local okP, st, kind, dist = pcall(H.probe, model, posOf, { origin = req.origin, dir = req.dir,
+      length = req.length or 3 }, { glassDamage = glassDamage, openPanes = openPanes, isTriBroken = isTriBroken })
+    if okP then
+      reply.status, reply.kind, reply.dist = st, kind, dist
+    else
+      fail("probe", st)
+      reply.error = tostring(st)
+    end
+  else
+    reply.error = loadError or "no model"
+  end
+  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onProbe(%s) end", B and B.encode(reply)
+    or string.format("{id=%d,status=\"clear\"}", tonumber(req.id) or 0)))
+end
+
+--- Side windows of this car for the window keys: name, centre (world), meshes, open/broken, plus the car's
+-- forward and up vectors (obj:getDirectionVector / getDirectionVectorUp) so GE can tell left from right.
+function M.panes()
+  local info = { vehId = obj:getID(), panes = {} }
+  if ensureModel() then
+    refreshBase()
+    for name, pane in pairs(model.glass or {}) do
+      if pane.kind == "glass" then
+        local c = H.centreAndRadius(pane.nodes, posOf, 0, math.huge)
+        if c then
+          info.panes[#info.panes + 1] = { name = name, centre = c, meshes = pane.meshes,
+            open = openPanes[name] or false, broken = (glassDamage[name] or 0) >= 1 }
+        end
+      end
+    end
+    table.sort(info.panes, function(a, b) return a.name < b.name end)
+    local okD, d = pcall(function() return obj:getDirectionVector() end)
+    local okU, u = pcall(function() return obj:getDirectionVectorUp() end)
+    if okD and d then info.fwd = { x = d.x, y = d.y, z = d.z } end
+    if okU and u then info.up = { x = u.x, y = u.y, z = u.z } end
+  end
+  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onPanes(%s) end", B and B.encode(info) or "{}"))
+end
+
+--- Window down (open = true) or up: rounds pass through an open pane. Visuals are faded on the GE side.
+function M.setPaneOpen(name, open)
+  openPanes[name] = open and true or nil
 end
 
 function M.onReset()

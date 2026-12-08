@@ -41,6 +41,24 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
 | 14 | Report | The report now saves itself every 30 s. Fire tab: **Save report** anyway. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
 
+## Gun from your car
+
+Add the **POG Gun** app and bind "POG gun: aim", "fire", "reload", "driver window", "passenger window" in
+Options > Controls > Gameplay (suggested: right mouse = aim, left mouse = fire, any free key = reload, two free
+keys for the windows). Park next to the target car, driver camera (first person).
+
+| # | What | How | Look for |
+|---|---|---|---|
+| G1 | Reticle | Aim on. Look ahead through the windshield, then at the A-pillar, then out of the closed side window | A small ring in the centre: amber through glass, grey on the pillar/dash, green out of an open window or when you lean out |
+| G2 | Lean out | Look far left (past the mirror) | The camera moves towards the window (vanilla) and the reticle turns green once the door frame is out of the way |
+| G3 | Driver window | Press the driver window key, then again | The glass fades out in about 0.3 s and back in; the app shows it; shots go through without breaking it while open |
+| G4 | Passenger window | Same with the passenger key | The front passenger window fades |
+| G5 | Shoot | Pistol, shoot the target car's tyre through the open window | The round hits where the reticle was; muzzle flash, quiet brass a moment later |
+| G6 | Recoil | Rifle, hold fire for 2 s at a wall | The reticle climbs and wanders while the camera stays still; pull it back down with the mouse |
+| G7 | Ammo | Keep firing until empty | Click when empty, short reload sound, ammo count refills in the app |
+| G8 | Own glass | Window closed, shoot through it | Your own window crazes or breaks and the round still goes out |
+| G9 | Third person | Switch to the chase camera and fire | Shots leave from your roof line towards the reticle |
+
 ## Tuning to try if you like
 
 All in the **Tune** tab, saved automatically:

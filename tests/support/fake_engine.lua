@@ -297,6 +297,7 @@ function M.install(opts)
     getPosition = function() return engine.camera.pos end,
     getForward = function() return engine.camera.fwd end,
     getFovDeg = function() return engine.camera.fov end,
+    isCameraInside = function() return engine.camera.inside == true end,
   }
   _G.gameplay_police = {
     enabled = true,

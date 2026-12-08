@@ -239,7 +239,8 @@ local function addTrail(b)
 end
 
 --- Fire one shot (one round, or several pellets for buckshot).
--- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale }
+-- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale,
+--          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin) }
 -- Returns the shot id, or nil and an error.
 function M.fire(spec)
   if not state.ctx then return nil, "weapons not running" end
@@ -275,7 +276,8 @@ function M.fire(spec)
       travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tracer = w.tracer,
       seed = state.seedBase + state.nextId * 7919 + p,
     }
-    if spec.shooterId then b.ignore[spec.shooterId] = math.huge end
+    -- the player's gun fires from inside its own car: that car stays in play (own glass breaks, a door blocks)
+    if spec.shooterId and not spec.hitOwnCar then b.ignore[spec.shooterId] = math.huge end
     state.bullets[#state.bullets + 1] = b
     addTrail(b)
     state.stats.rounds = state.stats.rounds + 1
@@ -718,6 +720,8 @@ end
 function M.onVehicleReset(vehId)
   if state.holes then state.holes:clearCar(vehId) end
   restoreMeshes(vehId)
+  local gun = rawget(_G, "pog_weapons_gun") -- windows are back up after a reset
+  if gun and gun.onVehicleReset then gun.onVehicleReset(vehId) end
 end
 
 --- Hit model summary from a car (debug panel), see pog_ballistics.describe.

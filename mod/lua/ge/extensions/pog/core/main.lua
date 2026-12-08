@@ -37,6 +37,7 @@ M.SUBSYSTEMS = {
   "pog_chase_main",       -- patrol unit, perception, pursuit brain, radio (M2)
   "pog_dragy_main",       -- performance meter
   "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
+  "pog_weapons_gun",      -- the player's gun: aim, reticle, ammo, windows (idle until aiming)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)
 }
