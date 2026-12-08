@@ -38,7 +38,7 @@ M.SUBSYSTEMS = {
   "pog_dragy_main",       -- performance meter
   "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
   "pog_weapons_gun",      -- the player's gun: aim, reticle, ammo, windows (idle until aiming)
-  "pog_parts_main",       -- POG slot in the parts editor (gun pick; more items later)
+  "pog_parts_main",       -- POG slot in the parts editor (gap cam and other POG items)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)
 }
