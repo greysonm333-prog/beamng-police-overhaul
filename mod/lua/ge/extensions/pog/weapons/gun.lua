@@ -330,7 +330,7 @@ function M.fire()
     if not dir then return nil, "no target" end
   end
   local shot, why = weapons().fire({ origin = origin, dir = dir, weapon = w.id, shooterId = id, hitOwnCar = hitOwn,
-    rateLimit = true })
+    rateLimit = true, interior = cam.inside and id ~= nil })
   if not shot then
     if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
     return nil, why or "fire failed"

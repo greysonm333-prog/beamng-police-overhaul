@@ -8,7 +8,7 @@
 --   pog_ballistics.hit(req)       trace one round through this car, apply damage, reply
 --   pog_ballistics.repair()       forget leaks and glass damage (after a reset)
 --   pog_ballistics.describe()     send the hit model summary to GE (debug panel)
---   pog_ballistics.shot(event, volume, pitch)   gunshot sound at this car (shooter)
+--   pog_ballistics.shot(event, volume, pitch, weapon, interior, useFiles)   gunshot sound at this car
 -- Reply: pog_weapons_main.onVehicleResult(result) through obj:queueGameEngineLua.
 --
 -- The geometry and damage choices are pure (pog/vehicle_hits, unit-tested). This file reads
@@ -83,6 +83,16 @@ end
 
 local function clock()
   return os.clock()
+end
+
+local GSmod = nil
+-- Loaded on first use so a missing data file can only cost the gunshot files, never the hit model.
+local function requireGunSound()
+  if GSmod == nil then
+    local ok, mod = pcall(require, "pog_lib/gun_sound")
+    GSmod = ok and type(mod) == "table" and mod.file and mod or false
+  end
+  return GSmod or nil
 end
 
 local function fail(what, err)
@@ -337,15 +347,81 @@ function M.hit(req)
   end
 end
 
---- Gunshot sound at this car (the shooter). Vanilla has no gun sounds; the default event is an exhaust
--- backfire crack as a placeholder (docs/weapons.md). Played at the camera node when the player is in
--- the car, else at the reference node.
-function M.shot(event, volume, pitch)
-  if not (sounds and sounds.playSoundOnceAtNode) then return end
-  local node = 0
+-- Gunshot sound ------------------------------------------------------------------------------------------
+
+local gunBank = {}   -- bank key -> { voices = { { snd, busyUntil } }, failed = bool }
+local wallClock = rawget(os, "clockhp") or os.clock -- BeamNG wall clock (vanilla inputTests.lua)
+
+local function refNode()
   local refs = v and v.data and v.data.refNodes and v.data.refNodes[0]
-  if refs then node = refs.ref or refs.leftCorner or 0 end
-  guard("shotSound", sounds.playSoundOnceAtNode, event, node, volume or 1, pitch or 1)
+  return refs and (refs.ref or refs.leftCorner) or 0
+end
+
+-- Driver's eye node (camerasInternal camNodeID, as vanilla sounds.lua picks its camera node), else ref.
+local function eyeNode()
+  local cams = v and v.data and v.data.camerasInternal
+  if cams then
+    local _, c = next(cams)
+    if c and c.camNodeID then return c.camNodeID end
+  end
+  return refNode()
+end
+
+-- Play one of our synthesized files on a pooled source. obj:createSFXSource(file, description, profile,
+-- node) is how vanilla sounds.lua builds sources from sound files (.sbeam banks, beam soundFile); it returns
+-- nil when the file or description is unusable, which marks this file failed so the caller falls back.
+-- Playback: setVolumePitch + cutSFX + playSFX, the pattern of vanilla playSoundSkipAI/radiator fan.
+-- [verified in game Lua 0.40.6: calls and nil check; unverified in game: "AudioDefault3D" with an .ogg]
+local function playGunFile(weapon, interior, volume)
+  local GS = requireGunSound()
+  if not GS then return false end
+  local file, length, key = GS.file(weapon, interior)
+  if not file then return false end
+  local entry = gunBank[key]
+  if not entry then
+    entry = { voices = {}, failed = false }
+    gunBank[key] = entry
+  end
+  if entry.failed then return false end
+  local t = wallClock()
+  local i = GS.pickVoice(entry, t)
+  if i == "new" then
+    local profile = string.format("pogGun_%s_%d_%d", key, #entry.voices + 1, obj:getID())
+    local node = interior and eyeNode() or refNode()
+    local snd = guard("createSFXSource", function()
+      return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
+    end)
+    if snd == nil then
+      entry.failed = true
+      stats.soundFailures = (stats.soundFailures or 0) + 1
+      fail("gunSound", "createSFXSource returned nil for " .. file)
+      return false
+    end
+    entry.voices[#entry.voices + 1] = { snd = snd, busyUntil = 0 }
+    i = #entry.voices
+  end
+  local snd = entry.voices[i].snd
+  local pitch = GS.pitch(math.random())
+  local ok = guard("playGunFile", function()
+    obj:setVolumePitch(snd, volume, pitch)
+    obj:cutSFX(snd)
+    obj:playSFX(snd)
+    return true
+  end)
+  if not ok then return false end
+  GS.occupy(entry, i, t, length, pitch)
+  stats.gunSounds = (stats.gunSounds or 0) + 1
+  return true
+end
+
+--- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, our synthesized file
+-- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
+-- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
+function M.shot(event, volume, pitch, weapon, interior, useFiles)
+  volume = volume or 1
+  if useFiles and weapon and playGunFile(weapon, interior, volume) then return end
+  if not (sounds and sounds.playSoundOnceAtNode) then return end
+  guard("shotSound", sounds.playSoundOnceAtNode, event, refNode(), volume, pitch or 1)
 end
 
 hitImpl = function(req)

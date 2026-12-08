@@ -194,6 +194,7 @@ describe("player gun: first person", function()
     expect(specs[1].hitOwnCar).toBe(true)
     expect(specs[1].shooterId).toBe(car)
     expect(specs[1].rateLimit).toBe(true)
+    expect(specs[1].interior).toBe(true) -- the cabin version of the gunshot
     expect(specs[1].origin.y).toBeNear(0.25, 0.01)
   end)
 
@@ -312,6 +313,7 @@ describe("player gun: third person", function()
     local carPos = rawget(_G, "pog_adapter").position(car)
     expect(specs[1].origin.x).toBeNear(carPos.x - 0.9, 1e-6)
     expect(specs[1].hitOwnCar).toBe(true)
+    expect(specs[1].interior).toBe(false) -- third person hears the outside version
     local d = specs[1].dir
     local want = { x = 6 - specs[1].origin.x, y = 20 - specs[1].origin.y, z = 0.8 - specs[1].origin.z }
     local l = math.sqrt(want.x ^ 2 + want.y ^ 2 + want.z ^ 2)

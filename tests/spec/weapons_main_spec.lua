@@ -325,12 +325,15 @@ describe("weapons main: cars", function()
     local shots = {}
     local savedExt = rawget(_G, "pog_ballistics")
     _G.pog_ballistics = { hit = function() end,
-      shot = function(ev, vol, pitch) shots[#shots + 1] = { ev, vol, pitch } end }
+      shot = function(...) shots[#shots + 1] = { ... } end }
     for _, chunk in ipairs(engine.lua[shooter] or {}) do assert(loadstring(chunk))() end
     _G.pog_ballistics = savedExt
     expect(#shots).toBe(1)
     expect(shots[1][1]).toContain("event:>")
-    expect(shots[1][3]).toBe(1.6) -- pistol pitch
+    expect(shots[1][3]).toBe(1.6) -- placeholder pitch for the pistol
+    expect(shots[1][4]).toBe("pistol") -- the car plays this weapon's own file
+    expect(shots[1][5]).toBe(false)    -- not fired from inside the camera's car
+    expect(shots[1][6]).toBe(true)     -- weapons.gunSoundFiles default
     core.config.set("weapons.shotSound", false)
     engine.lua[shooter] = {}
     main.fireFromVehicle(shooter, car)

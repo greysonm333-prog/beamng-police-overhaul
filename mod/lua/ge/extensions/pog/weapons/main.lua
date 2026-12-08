@@ -75,7 +75,9 @@ M.SETTINGS = {
   ["weapons.tracers"] = { type = "boolean", default = false,
     description = "Tracer streak on every round (off = realistic: only every 4th round of tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
-    description = "Gunshot sound at the shooter's car (placeholder: a vanilla backfire crack)." },
+    description = "Gunshot sound at the shooter's car." },
+  ["weapons.gunSoundFiles"] = { type = "boolean", default = true,
+    description = "Use the mod's own gunshot recordings (inside/outside the car); off = old placeholder crack." },
   ["weapons.shotVolume"] = { type = "number", default = 1, min = 0, max = 3,
     description = "Gunshot sound volume." },
   ["weapons.recoilBloom"] = { type = "boolean", default = true,
@@ -244,7 +246,8 @@ end
 --- Fire one shot (one round, or several pellets for buckshot).
 -- spec = { origin, dir, weapon (id, default setting), shooterId, spreadDeg (override), speedScale,
 --          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin),
---          rateLimit (refuse a shot sooner than the weapon cycles: "cycling") }
+--          rateLimit (refuse a shot sooner than the weapon cycles: "cycling"),
+--          interior (the camera is inside the shooter's car: the muffled cabin version of the gunshot) }
 -- Returns the shot id, or nil and an error.
 function M.fire(spec)
   if not state.ctx then return nil, "weapons not running" end
@@ -303,7 +306,7 @@ function M.fire(spec)
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
       adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
-        D.SHOT_PITCH[w.id] or 1)
+        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true)
     end
   end
   ensureStepTask()

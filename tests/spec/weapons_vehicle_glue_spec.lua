@@ -292,6 +292,58 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(played[4]).toBe(1.5)
   end)
 
+  it("plays the weapon's own gunshot file on a pooled source", function()
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file, desc, profile, node)
+      created[#created + 1] = { file = file, desc = desc, profile = profile, node = node }
+      return 100 + #created
+    end
+    _G.obj.setVolumePitch = function(_, snd, vol, pitch)
+      played[#played + 1] = { snd = snd, vol = vol, pitch = pitch }
+    end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true)
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true) -- the first is still ringing: a second voice
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", true, true)  -- camera inside: cabin version at the eye
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(vm.sounds).toBe(0)
+    expect(#created).toBe(3)
+    expect(created[1].file).toBe("/art/sound/pog/gun_rifle_ext.ogg")
+    expect(created[1].desc).toBe("AudioDefault3D")
+    expect(created[1].node).toBe(5)
+    expect(created[2].profile ~= created[1].profile).toBeTruthy()
+    expect(created[3].file).toBe("/art/sound/pog/gun_rifle_int.ogg")
+    expect(created[3].node).toBe(eyeNode)
+    expect(#played).toBe(3)
+    expect(played[1].vol).toBe(0.7)
+    expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
+  end)
+
+  it("falls back to the placeholder event when a sound file cannot be loaded, and stops retrying", function()
+    local tries = 0
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function() tries = tries + 1 return nil end
+    ext.shot("event:>Test", 0.7, 1.5, "pistol", false, true)
+    ext.shot("event:>Test", 0.7, 1.5, "pistol", false, true)
+    uninstall()
+    expect(tries).toBe(1)
+    expect(vm.sounds).toBe(2)
+    expect(vm.lastSound).toBe("event:>Test")
+  end)
+
+  it("uses the placeholder when files are switched off or the weapon has none", function()
+    local tries = 0
+    _G.obj.createSFXSource = function() tries = tries + 1 return 1 end
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, false)
+    ext.shot("event:>Test", 0.7, 1.5, "nailgun", false, true)
+    uninstall()
+    expect(tries).toBe(0)
+    expect(vm.sounds).toBe(2)
+  end)
+
   it("survives a broken engine call and reports it", function()
     _G.obj.applyForceVectorTime = function() error("nope") end
     ext.hit(req(v3(100, -2, 0.5)))
