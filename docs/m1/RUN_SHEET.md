@@ -20,7 +20,7 @@ straight from your BeamNG user folder (`settings/pog/` and `beamng.log`).
 | 1 | Status check | GE console (`~`, drop-down **GE**): `pog_core_main.dumpStatus()` | 10 s |
 | 2 | Debug overlay | POG Control: turn **Debug overlay** on. POG Debug fills with frame time, tasks and pool counts | 30 s |
 | 3 | Vanilla police off | Turn **traffic on** from the pause menu and drive around for a minute. You should see **no police cars** in traffic, and speeding past traffic should start no vanilla chase. Then run `pog_core_main.dumpStatus()` again | 2 min |
-| 4 | Performance and placement | Traffic **off**. Stop on a town street with roads around you, hands off. Run `pog_spike_runner.run("perf")` and wait for `spike 'perf' done`. Police cars appear one by one up to 8 and drive off on their own | 2 min |
+| 4 | Performance and placement | Traffic **off**. Stop on a town street with roads around you, hands off. Run `pog_spike_runner.run("perf")` (needs the developer tools zip `pog_dev_<version>.zip` in the mods folder since the spikes left the mod) and wait for `spike 'perf' done`. Police cars appear one by one up to 8 and drive off on their own | 2 min |
 | 5 | Police driver | Long straight road, traffic off. Follow the commands below | 5 min |
 | 6 | Dragy | Follow the Dragy steps below | 10 min |
 | 7 | On/off switch | POG Control: switch the mod **Off**. Our police cars disappear and vanilla police switch back on (police cars in traffic return the next time traffic is spawned). Switch it **On** again: the pool rebuilds (a short freeze). Then `pog_core_main.dumpStatus()` | 1 min |

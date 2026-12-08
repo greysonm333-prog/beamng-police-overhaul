@@ -31,6 +31,7 @@ M.DEFAULTS = {
   maxBackups = 2,            -- backup units on top of the primary
   backupMinHeat = 2,         -- heat level that calls backup ...
   backupMinAgeS = 30.0,      -- ... or a pursuit at least this old
+  violentExtraBackups = 1,   -- an armed suspect (shots fired) gets this many more, at once
   boxMinHeat = 2,            -- heat level that allows a box ...
   boxMinAgeS = 45.0,         -- ... or a pursuit at least this old
   boxMinSpeed = 3.0,         -- m/s: slower, the units just close in
@@ -72,16 +73,21 @@ end
 
 local ACTIVE = { pursuit = true, lost = true, search = true }
 
---- Backup units wanted now. inp = { state (brain state), heatLevel, pursuitAge, maxBackups? }.
+--- Backup units wanted now. inp = { state (brain state), heatLevel, pursuitAge, maxBackups?, violent? }.
+-- violent (shots fired on record): backup at once, violentExtraBackups more than the usual cap.
 function M.backupsWanted(sq, inp)
   local c = sq.cfg
   if not ACTIVE[inp.state] then
     return 0
   end
+  local base = math.max(0, math.floor(inp.maxBackups or c.maxBackups))
+  if inp.violent then
+    return base + c.violentExtraBackups
+  end
   if (inp.heatLevel or 0) < c.backupMinHeat and (inp.pursuitAge or 0) < c.backupMinAgeS then
     return 0
   end
-  return math.max(0, math.floor(inp.maxBackups or c.maxBackups))
+  return base
 end
 
 local function byId(units)

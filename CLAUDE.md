@@ -22,10 +22,13 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
 ## Commands
 - `./tools/test.sh` — luacheck + all unit tests (own runner `tests/run.lua`; busted is unavailable).
 - `luajit tests/run.lua tests/spec/<file>_spec.lua` — one spec.
-- `python3 tools/package.py` — build `dist/pog_<VERSION>.zip`; `--check` validates layout.
+- `python3 tools/package.py` — build `dist/pog_<VERSION>.zip`; `--check` validates layout; `--dev` builds the
+  developer tools zip from `devmod/` (M0 spikes + perf run; never part of the mod zip).
 
 ## Workflow
 - Branch per milestone (`m<N>/integration`), PR to main, Greyson merges. Commit stable work before new features.
+- In game, `pog_selftest_main.run()` (or POG Control > Self-test) checks the mechanical parts by itself
+  (`docs/selftest.md`); add a check there when a feature has something the game can report back.
 - Greyson tests in game with a run sheet (`docs/.../RUN_SHEET.md`); results land in his user folder
   `settings/pog/` and `beamng.log`, which this project may read directly.
 - Usage-efficient: at most 2-3 parallel subagents, cheaper models for routine pieces, search before reading

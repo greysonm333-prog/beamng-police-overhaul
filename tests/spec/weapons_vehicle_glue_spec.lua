@@ -13,7 +13,7 @@ local vm, ext
 local function install()
   for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
   vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
-    deformed = {}, deflated = {}, deformGroups = {}, materials = {},
+    deformed = {}, deflated = {}, deformGroups = {}, materials = {}, beamBroken = {},
     damage = 0, sounds = 0, particles = 0, engineDamage = {} }
   local nodes, tris, rel = {}, {}, {}
   local function node(p)
@@ -75,6 +75,7 @@ local function install()
     breakBeam = function(_, cid) vm.broken[#vm.broken + 1] = cid end,
     applyForceVectorTime = function(_, cid, f, dt) vm.forces[#vm.forces + 1] = { cid = cid, f = f, dt = dt } end,
     getGroupPressure = function(_, pg) return vm.pressures[pg] end,
+    beamIsBroken = function(_, cid) return vm.beamBroken[cid] == true end,
     setGroupPressure = function(_, pg, p) vm.pressures[pg] = p end,
     addParticleByNodesRelative = function() vm.particles = vm.particles + 1 end,
     switchMaterial = function(_, msc, mat) vm.materials[msc] = mat end,
@@ -109,13 +110,15 @@ local function lastReply()
   local captured
   local savedMain = rawget(_G, "pog_weapons_main")
   local savedGun = rawget(_G, "pog_weapons_gun")
+  local savedTest = rawget(_G, "pog_selftest_main")
+  _G.pog_selftest_main = { onPlan = function(r) captured = r end, onState = function(r) captured = r end }
   _G.pog_weapons_main = {
     onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
     onVehicleReset = function(id) captured = { reset = id } end,
   }
   _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end }
   assert(loadstring(vm.toGE[#vm.toGE]))()
-  _G.pog_weapons_main, _G.pog_weapons_gun = savedMain, savedGun
+  _G.pog_weapons_main, _G.pog_weapons_gun, _G.pog_selftest_main = savedMain, savedGun, savedTest
   return captured
 end
 
@@ -443,6 +446,82 @@ describe("pog_ballistics: player gun support", function()
     uninstall()
     expect(r.broke).toBe(true)
     expect(#through.crossings).toBe(0)
+  end)
+end)
+
+describe("pog_ballistics: self-test", function()
+  before_each(install)
+
+  it("plans confirmed rays on the car's own hit model, in world coordinates, without damaging it", function()
+    ext.selfTestPlan(5)
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(r.reqId).toBe(5)
+    expect(r.vehId).toBe(42)
+    expect(r.carPos.x).toBe(100)
+    local by = {}
+    for _, t in ipairs(r.targets) do by[t.id] = t end
+    expect(by.tire.found).toBe(true)
+    expect(by.tire.wheelId).toBe(0)
+    expect(by.tire.to.x > 100.9 and by.tire.to.x < 101.7).toBeTruthy() -- the tyre quad, at the car's position
+    expect(by.sideGlass.found).toBe(true)
+    expect(by.engine.found).toBe(false)
+    expect(by.engine.reason).toContain("no engine")
+    expect(#vm.forces).toBe(0)
+    expect(#vm.groups).toBe(0)
+    expect(#vm.deformGroups).toBe(0)
+    expect(vm.sounds).toBe(0)
+  end)
+
+  it("reads tyre pressure and broken glass beams from the game, with its own records", function()
+    ext.selfTestState(6, { "doorglass_RL" })
+    local before = lastReply()
+    expect(before.ok).toBe(true)
+    expect(before.reqId).toBe(6)
+    expect(#before.wheels).toBe(1)
+    expect(before.wheels[1].wheelId).toBe(0)
+    expect(before.wheels[1].name).toBe("FL")
+    expect(before.wheels[1].gaugePa).toBeNear(30 * 6894.757, 1)
+    expect(before.wheels[1].leaking).toBe(false)
+    expect(before.groups).toEqual({ { name = "doorglass_RL", beams = 2, broken = 0, vanilla = false } })
+    expect(before.errors).toBe(0)
+    -- a tyre hit starts a leak; the game breaks one glass beam and flags the group
+    ext.hit(req(v3(101.3, -2, 0.3)))
+    ext.updateGFX(5)
+    vm.beamBroken[0] = true
+    _G.beamstate.brokenBreakGroups.doorglass_RL = true
+    ext.selfTestState(7, { "doorglass_RL" })
+    local after = lastReply()
+    uninstall()
+    expect(after.wheels[1].leaking).toBe(true)
+    expect(after.wheels[1].gaugePa < before.wheels[1].gaugePa).toBeTruthy()
+    expect(after.groups[1].broken).toBe(1)
+    expect(after.groups[1].vanilla).toBe(true)
+    local puncture
+    for _, e in ipairs(after.effects) do
+      if e.type == "puncture" then puncture = e.n end
+    end
+    expect(puncture).toBe(1)
+  end)
+
+  it("lists deform groups it triggered (a cracked windshield, a trunk light)", function()
+    ext.hit(req(v3(106.15, -2, 0.9))) -- the tailgate light
+    ext.selfTestState(8, {})
+    local r = lastReply()
+    uninstall()
+    expect(r.triggered).toEqual({ "tailgatelight_L_break" })
+    expect(r.groups).toEqual({})
+  end)
+
+  it("answers with ok = false when the car has no axes, instead of raising", function()
+    _G.obj.getDirectionVector = function() error("gone") end
+    ext.selfTestPlan(9)
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(false)
+    expect(r.reqId).toBe(9)
+    expect(r.error).toContain("no car axes")
   end)
 end)
 

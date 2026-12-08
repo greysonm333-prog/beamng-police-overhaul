@@ -5,9 +5,9 @@ first, with multiplayer (BeamMP) kept possible. BeamNG provides vehicles, physic
 maps; every police and gameplay system is built here.
 
 - Design document: <https://claude.ai/artifact/SB7Z6CN2tQiTRQJbCt2rDR>
-- Current milestone: **M0, technical spikes**. Small probe mods that check, inside the
-  real game, whether the engine APIs we plan to rely on behave as expected.
-  See [docs/spikes/README.md](docs/spikes/README.md).
+- Status and next steps: [PROGRESS.md](PROGRESS.md). Rules for working in this repo: [CLAUDE.md](CLAUDE.md).
+- The Milestone 0 technical spikes (small probes that measured engine behaviour in game) are developer
+  tools now: they live in `devmod/` and build as their own zip. See [docs/spikes/README.md](docs/spikes/README.md).
 
 ## Repository layout
 
@@ -17,6 +17,7 @@ maps; every police and gameplay system is built here.
 | `mod/lua/ge/extensions/pog/` | Game Engine (GE) Lua extensions, namespace `pog_` |
 | `mod/lua/vehicle/extensions/pog/` | Vehicle Lua extensions (run once per vehicle) |
 | `mod/scripts/pog/modScript.lua` | Entry point BeamNG runs when the mod loads |
+| `devmod/` | Developer tools zip (M0 spikes, perf run); same layout as `mod/`, never shipped in the mod |
 | `tests/` | Unit tests for pure-logic modules, run outside the game |
 | `tools/` | `test.sh` (lint + tests) and `package.py` (builds the zip) |
 | `docs/` | Spike instructions and engineering notes |
@@ -28,6 +29,7 @@ Requirements: LuaJIT, [luacheck](https://github.com/lunarmodules/luacheck), Pyth
 ```sh
 ./tools/test.sh               # luacheck + unit tests
 python3 tools/package.py      # writes dist/pog_<version>.zip
+python3 tools/package.py --dev  # writes dist/pog_dev_<version>.zip (spikes; install only to re-run one)
 ```
 
 CI runs both on every pull request and attaches the zip to the run.

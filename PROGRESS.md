@@ -61,8 +61,46 @@
   ahead (`squad.lua`), three-car rolling box (lead squeeze), pulling in behind a stopped car offset left;
   driver modes `pit`, `boxLead`, `offset`/`box` flags. See `docs/chase.md`; run sheet `docs/m3/RUN_SHEET.md`.
 
+- **Mod slimmed down (2026-12-08, unit-tested):** the M0 spikes and probe apps (about 10,000 lines) moved from
+  `mod/` to `devmod/`, built as a separate developer zip (`tools/package.py --dev`); the mod zip no longer ships
+  or loads them. To re-run a spike or the perf run, install `pog_dev_<version>.zip` next to the mod.
+- **Self-test (2026-12-08, unit-tested only, 920 tests):** `pog_selftest_main` + the **Self-test** button in POG
+  Control: checks the mod's health, borrows a target car, fires real rounds at door, glass, tyre, light, radiator,
+  tank and engine along rays the car confirms on its own hit model, and compares what the game reports before
+  and after (tyre pressure, broken glass beams, deform groups). Report: `settings/pog/selftest/report.json` and
+  `beamng.log`. See `docs/selftest.md`. New `pog_adapter.resetVehicle` (vanilla reset calls, unverified in game).
+- **Moving-car accuracy (2026-12-08, unit-tested only, 936 tests):** `pog_lib/gun_steadiness`; the player's
+  spread grows with speed and jumps on bumps, the crosshair gap shows it; setting `gun.movingAccuracy`.
+- **Cops react to gunfire (2026-12-08, unit-tested only, 954 tests):** `pog_chase_gunfire`: units that see the
+  shooter pursue, units that hear it (by weapon, less with siren) drive hot to a rough position and search, a
+  round in a police car is shooting at police; violent offenses (level 3+/5), no call-off, +1 backup at once,
+  radio calls. Setting `chase.gunfireReactions`. See `docs/chase.md` "Gunfire".
+- **Shot-up cop cars drop out (2026-12-08, unit-tested only, 960 tests):** damage points per round by what it
+  broke; at 150 (about four rounds in the engine bay, never tyres alone) the unit pulls over and is replaced;
+  hit pool cars are reset before parking. Settings `chase.shotUnitsDropOut`, `chase.unitToughness`.
+- **Cops shoot back (2026-12-08, unit-tested only, 973 tests):** `pog_chase_shooting`: only within 20 s of a
+  shot the police perceived, eyes on, in range (pistol 45 m, rifle 150 m), clear line of fire, and (Greyson's
+  choice) only from a stopped car; pairs, pauses, stress spread. Settings `chase.policeShoot`,
+  `chase.policeFireMode` (realistic | action), `chase.policeAccuracy`.
+- **Bystanders and 911 calls (2026-12-08, unit-tested only, 984 tests):** `pog_chase_witness`: traffic near
+  shots flees / pulls over / honks (vanilla role actions via `pog_adapter.trafficReact`), witnesses call 911
+  20-50 s later; a described car books the offense and sends units. Setting `chase.witnesses`.
+- **Bullet holes on cars (2026-12-08, unit-tested only, 988 tests):** drawn as small shapes (dark hole, chipped
+  ring / glass crack halo) with `utils/debugDraw.drawTriSolid`, node-anchored; settings `weapons.carHoleShapes`,
+  `weapons.carHoleOffset`. Research notes in `docs/weapons.md`.
+- **Gun picker, one gun per car, wanted row (2026-12-08, unit-tested only, 994 tests):** POG Gun app dropdown
+  (`pog_weapons_gun.selectWeapon`, no car reset), per-car gun memory `settings/pog/gun/cars.json` (setting
+  `gun.perCar`), wanted stars / ARMED / police state from `pog_chase_main.wanted()`. Run sheet step P13.
+- **No-plates stop (2026-12-08, unit-tested only, 997 tests):** a patrol unit within 35 m pulls over a car whose
+  POG plates are "No plates" (`pog_parts_main.loadout()`, PR 20; nothing happens without it). Setting
+  `chase.noPlateStops`. Run sheet step P14. Test runner failures now name the spec line.
+
+
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
+- Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
+  shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
+  keep back from an armed suspect), player injury (idea 4, not picked yet).
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and
   off-road driving (speeding exists).
 - Later: roaming simulated units, rolling roadblocks and spike strips deployed ahead, radio HUD app, chase

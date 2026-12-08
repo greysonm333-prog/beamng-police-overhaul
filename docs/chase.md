@@ -20,6 +20,9 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
+| `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
+| `witness.lua` | pure | Traffic reactions to gunfire (flee, pull over, honk) and 911 calls from witnesses |
+| `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
 
 ## States
 
@@ -31,6 +34,11 @@ nodes 60-250 m around the last sighting at 16 m/s. `search` -> `escape` after 18
 Arrest: stopped for 5 s with the unit within 14 m (surrender if within 60 m). The supervisor terminates a
 pursuit whose risk exceeds the level's tolerance (level 1: 0.35 ... level 5: never).
 A wanted player (level 2+, e.g. after an escape) is pursued on sight.
+No plates (POG parts kit, "License plates > No plates", PR 20): a patrol unit with eyes on within 35 m makes a
+traffic stop for it (offense "no license plates", 1 point; radio "... with no plates, I'll be making a stop").
+Once per unit per 5 minutes, so a finished stop does not start the next one. Read from
+`pog_parts_main.loadout().plate == "none"` each brain tick; without that module nothing happens. Greyson: plates
+are the only POG item that gives the police a reason to stop you (tint and strobes do not).
 
 ## Driving
 
@@ -85,12 +93,67 @@ cone + 15 degrees or behind static geometry; one-way roads in their direction.
 Light bar 2 (lights and siren) in stop/pursuit/lost/search. Headlights at night (`core_environment`
 `getLightState().isNight`): low beams on patrol, high beams in an active chase, off by day.
 
+## Gunfire (unit-tested only, 2026-12-08)
+
+`pog_chase_main` listens to `weapons.shot` and `weapons.hit`. Only the player's own rounds count (self-test
+rounds tagged `selftest:` and the camera test bench are ignored), and only what a unit perceived:
+
+| Who | Knows | Radio |
+|---|---|---|
+| a unit with eyes on the shooter | who and exactly where; brain goes to `pursuit` | "shots fired, shots fired! Driver of ... is shooting" |
+| a unit within hearing range (pistol/SMG 500 m, shotgun 700 m, rifle 900 m, .50 1500 m; x0.6 with its own siren on) | roughly where (off by up to 15 % of the distance, at least 10 m; confidence 0.6 near .. 0.15 at the edge), put in the police picture only when it has nothing fresher; brain goes to `lost` = drives hot there, then searches | "I'm hearing shots fired close by, responding" |
+| the unit whose car a round hit | shooting at police; roughly where from (confidence 0.5) | "I'm taking fire!" |
+
+Dispatch adds "all units, shots fired, suspect is armed" (at most once a minute; units repeat a call at most
+every 12 s). Offenses `shotsFired` (12 points: level 3 on its own) and `shootingAtPolice` (20) are violent:
+the supervisor never terminates that pursuit, backup comes at once with one car more than
+`chase.maxBackups`, and the record stays (pursued on sight) until an arrest. A patrol, stop, clearing or
+searching unit responds; a unit in pursuit or lost just gets the better picture. Unheard shots change nothing
+(witnesses calling it in come next). Setting `chase.gunfireReactions`.
+
+**Shot-up units drop out** (Greyson: "don't make it too easy to kill cops"). Each of the player's rounds in a
+police car adds damage points by what it broke: engine 40, radiator 30, fuel tank 30, tyre 30, oil pan 25,
+glass 4, anything else 3. At 150 x `chase.unitToughness` the unit radios "I'm hit, my vehicle is disabled",
+stops with its lights on (no siren) and stays there while the player can see it; once out of view and 80 m
+away (or after 180 s) the car is reset and parked back in the pool. That is about four rounds in the engine
+bay; tyres alone never do it, bodywork only after ~50 rounds. The chase goes on: a shot-out primary is
+replaced near the last known position under a new callsign, a backup slot is refilled. The physical damage
+of the rounds comes on top and can stop a car earlier (then the usual "stuck" replacement applies). Any pool
+car our rounds hit is reset before it is parked, so it comes back undamaged. Settings
+`chase.shotUnitsDropOut`, `chase.unitToughness`.
+
+**Officers shoot back** by use-of-force rules (`shooting.lua`). Deadly force only against a current threat:
+the police saw or heard the player fire (or took a round) within the last 20 s. Never for driving offenses,
+fleeing or ramming; an armed suspect who stops shooting and drives off is chased, not shot at. Each officer
+also needs eyes on the player, range (duty pistol 45 m; 35 % of cars carry a patrol rifle, used beyond 25 m,
+out to 150 m) and a clear line of fire: no static geometry and no other car within 1.5 m of the line or up to
+15 m past the player. Greyson chose (2026-12-08) **only from a stopped car** (at most 3 m/s, real policy) as
+the default: `chase.policeFireMode = realistic`; `action` also fires on the move, the car's motion widening
+the spread (`pog_lib/gun_steadiness`). Officers draw first (0.8-1.6 s, also while still moving), fire
+controlled pairs (0.3 s apart), pause 1.2-2.2 s. Spread = weapon spread x 2 (stress) x (1 + up to 1.5 for a
+fast target) / `chase.policeAccuracy`, capped at 8x; they lead a moving car about half as much as they
+should. Rounds come from `pog_weapons_main.fireFromVehicle` (shooter = the police car, tag `police:<callsign>`,
+the gunshot plays at that car), so they damage the player's car like any round; the player is not injured
+(not picked). Radio "returning fire!" at most every 20 s per unit. Settings `chase.policeShoot`,
+`chase.policeFireMode`, `chase.policeAccuracy`.
+
+**Bystanders and 911 calls** (`witness.lua`). Traffic within 120 m of a shot reacts with vanilla traffic's own
+crash reactions: 60 % flee from the player (`fleePostCrash`), the rest pull over, 30 % honk; a car that takes
+a round always flees and honks (once per car per 20 s). Civilians notice shots at half the police hearing
+range; each one calls 911 with a 50 % chance, 20-50 s later (a driver whose car was shot always calls, 10-25 s
+later). One call per incident (shots less than 60 s apart), none when a unit saw or heard the incident itself.
+A caller within 60 m with a clear view describes the car: dispatch broadcasts it, books `shotsFired` or
+`shootingAtCivilians` (16 points, violent) and units respond to the location (placed up to 25 m off,
+confidence 0.3). A call without a description is radio only (nobody to look for). A 911 call is not a current
+threat: it never allows officers to fire. Setting `chase.witnesses`.
+
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
-`chase.radioToasts`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
+`chase.policeAccuracy`, `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
@@ -101,6 +164,12 @@ Light bar 2 (lights and siren) in stop/pursuit/lost/search. Headlights at night 
   follow at aggression 0.9 takes good lines; our PIT and box modes against a real car (contact physics, tuning of
   `pitPush`, `boxSqueezeSpeed`); `core_environment.getLightState`; `electrics.setLightsState`; node radius as half
   road width (off-road detection).
+- Shot-up units: `pog_adapter.resetVehicle` right before the pool parks the car (same order as the
+  self-test); whether the damage points match how fast a car really dies from our rounds.
+- Police fire: muzzle at the exit of the police car's box toward the aim point (no gun model), how the
+  numbers feel; officers still pull in 7 m behind a stopped armed suspect (no felony-stop distance yet).
+- Bystanders: `pog_adapter.trafficReact` (traffic role `setTarget` / `setAction("fleePostCrash" | "pullOver")`,
+  vehicle `honkHorn`, all from the atlas, actions called without arguments).
 - `ui_message` toasts for radio calls. No night, weather or lights-off detection yet; traffic does not block
   line of sight (static rays only). The chase clock is the scheduler's real time, so a paused game keeps
   counting search time.

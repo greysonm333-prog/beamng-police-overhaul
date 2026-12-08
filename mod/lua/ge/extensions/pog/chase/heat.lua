@@ -6,7 +6,8 @@
 --   * risk: how dangerous the pursuit is right now (speed over the limit, near misses,
 --     wrong way, traffic), smoothed over time.
 -- Every SUPERVISOR_PERIOD_S a simulated supervisor compares them: when risk outweighs what
--- the offenses justify, the pursuit is terminated.
+-- the offenses justify, the pursuit is terminated. Never after a violent offense (shots fired):
+-- real policies keep pursuing a suspect who is a danger to the public whatever the risk.
 --
 --   local H = pog_chase_heat
 --   local heat = H.new()
@@ -20,12 +21,17 @@ local M = {}
 -- Offense weights (points). Level thresholds below turn points into a response level.
 M.OFFENSES = {
   speeding = { points = 1, label = "speeding" },
+  noPlates = { points = 1, label = "no license plates" },
   reckless = { points = 3, label = "reckless driving" },
   failToYield = { points = 4, label = "failure to yield" },
   evading = { points = 6, label = "evading police" },
   hitAndRun = { points = 6, label = "hit and run" },
   ramPolice = { points = 10, label = "ramming a police car" },
   stolen = { points = 10, label = "stolen vehicle" },
+  -- Violent offenses (gunfire): a pursuit of an armed suspect is never called off by the supervisor.
+  shotsFired = { points = 12, label = "shots fired", violent = true },
+  shootingAtPolice = { points = 20, label = "shooting at police", violent = true },
+  shootingAtCivilians = { points = 16, label = "shooting at civilians", violent = true },
 }
 
 -- Minimum points for each level (index = level). Level 0 is below LEVELS[1].
@@ -46,7 +52,7 @@ M.SPEED_RISK_FULL = 25.0        -- m/s over the limit that counts as full speed 
 --- A new heat record.
 function M.new()
   return { points = 0, ledger = {}, lastBooked = {}, risk = 0, riskT = nil, lastNearMiss = nil,
-    nextCheck = nil, terminated = false }
+    nextCheck = nil, terminated = false, violent = false }
 end
 
 --- Book an offense at time t. Repeats of the same offense inside SPEEDING_REPEAT_S are
@@ -62,6 +68,9 @@ function M.offense(heat, name, t, detail)
   end
   heat.lastBooked[name] = t
   heat.points = heat.points + o.points
+  if o.violent then
+    heat.violent = true
+  end
   heat.ledger[#heat.ledger + 1] = { name = name, label = o.label, t = t, points = o.points, detail = detail }
   return true
 end
@@ -112,7 +121,7 @@ end
 
 --- Supervisor check. Call every tick during a pursuit; it only decides every
 -- SUPERVISOR_PERIOD_S. Returns nil between checks, else { terminate, reason, risk, level,
--- tolerance }.
+-- tolerance, violent }. A violent record (heat.violent) never terminates.
 function M.supervisor(heat, t)
   if heat.nextCheck == nil then
     heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
@@ -124,7 +133,8 @@ function M.supervisor(heat, t)
   heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
   local lvl = M.level(heat)
   local tolerance = M.RISK_TOLERANCE[lvl] or 1
-  local verdict = { terminate = heat.risk > tolerance, risk = heat.risk, level = lvl, tolerance = tolerance }
+  local verdict = { terminate = heat.risk > tolerance and not heat.violent, risk = heat.risk, level = lvl,
+    tolerance = tolerance, violent = heat.violent }
   if verdict.terminate then
     verdict.reason = string.format("risk %.2f over %.2f allowed at level %d", heat.risk, tolerance, lvl)
     heat.terminated = true
@@ -132,8 +142,8 @@ function M.supervisor(heat, t)
   return verdict
 end
 
---- Start a new pursuit episode: keep the offenses (the record stays), reset risk and the
--- supervisor clock.
+--- Start a new pursuit episode: keep the offenses (the record stays, violent included), reset risk
+-- and the supervisor clock.
 function M.newEpisode(heat)
   heat.risk, heat.riskT, heat.lastNearMiss, heat.nextCheck, heat.terminated = 0, nil, nil, nil, false
 end

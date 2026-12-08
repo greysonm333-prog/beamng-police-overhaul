@@ -255,6 +255,81 @@ describe("player gun: weapon pool", function()
   end)
 end)
 
+describe("player gun: HUD picker and one gun per car", function()
+  it("picks a weapon by id from the HUD list without touching the car", function()
+    local list = gun.uiState().weapons
+    expect(#list).toBe(#D.POOLS.player)
+    expect(list[1].id).toBe("glock")
+    expect(list[1].label).toBe(D.weapon("glock").label)
+    local spawns = engine.spawnCalls
+    gun.uiAction("selectWeapon", "ak")
+    expect(gun.uiState().weaponId).toBe("ak")
+    expect(engine.spawnCalls).toBe(spawns)
+    expect(#(engine.lua[car] or {})).toBe(0) -- no part change or respawn queued to the car
+  end)
+
+  it("refuses ids outside the player pool", function()
+    local id, err = gun.selectWeapon("rifle")
+    expect(id).toBe(nil)
+    expect(err).toContain("not a player weapon")
+    expect(gun.uiState().weaponId).toBe("glock")
+  end)
+
+  it("remembers the gun per car and brings it back when the player gets in again", function()
+    gun.selectWeapon("smg")
+    local saved = engine.files[gun.CARS_FILE]
+    expect(saved.version).toBe(1)
+    local key
+    for k, v in pairs(saved.cars) do key = k; expect(v).toBe("smg") end
+    expect(key).toContain("car|")
+
+    local other = engine.addVehicle({ model = "pickup", pos = { x = 20, y = 0, z = 0 } })
+    engine.playerId = other
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("smg") -- nothing remembered for this car: keep the current gun
+    gun.selectWeapon("ar15")
+
+    engine.playerId = car
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("smg")
+    expect(engine.messages[#engine.messages]).toContain("this car's gun")
+    engine.playerId = other
+    frames(30) -- the HUD task checks the car by itself
+    expect(gun.uiState().weaponId).toBe("ar15")
+  end)
+
+  it("reads the remembered guns from the file in a new session", function()
+    gun.pogStop()
+    local setup = require("modfile")("lua/ge/extensions/pog/adapter.lua").vehicleSetup(car)
+    local key = setup.model .. "|" .. tostring(setup.configFile or "")
+    engine.files[gun.CARS_FILE] = { version = 1, cars = { [key] = "draco" } }
+    gun.pogStart(ctx)
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("draco")
+  end)
+
+  it("keeps one gun for every car when gun.perCar is off", function()
+    core.config.set("gun.perCar", false)
+    gun.selectWeapon("revolver")
+    expect(engine.files[gun.CARS_FILE]).toBe(nil)
+    local other = engine.addVehicle({ model = "pickup", pos = { x = 20, y = 0, z = 0 } })
+    engine.playerId = other
+    gun.checkCar()
+    expect(gun.uiState().weaponId).toBe("revolver")
+    expect(gun.uiState().perCar).toBe(false)
+  end)
+
+  it("shows the wanted level from the chase when it runs, nothing otherwise", function()
+    expect(gun.uiState().wanted).toBe(nil)
+    _G.pog_chase_main = { wanted = function() return { level = 3, armed = true, state = "pursuit", seen = true } end }
+    local w = gun.uiState().wanted
+    _G.pog_chase_main = nil
+    expect(w.level).toBe(3)
+    expect(w.armed).toBe(true)
+    expect(w.state).toBe("pursuit")
+  end)
+end)
+
 describe("player gun: aim (first person)", function()
   it("aims where the camera looks: the round leaves just outside the driver window and lands on the crosshair",
     function()
@@ -386,6 +461,63 @@ describe("player gun: aim (first person)", function()
     expect(hot > calm * 1.5).toBeTruthy()
     frames(60 * 3)
     expect(aimNow().spread < calm * 1.1).toBeTruthy()
+  end)
+
+  it("opens the crosshair gap at speed and passes the same factor to the shot", function()
+    gun.setOut(true)
+    local parked = aimNow()
+    expect(parked.steadiness).toBe(1)
+    engine.vehicle(car).vel = { x = 0, y = 30, z = 0 } -- about 67 mph
+    frames(60)
+    local moving = aimNow()
+    expect(moving.steadiness).toBeNear(1 + 1.5 * 30 / 40, 0.01)
+    expect(moving.spread).toBeNear(parked.spread * moving.steadiness, parked.spread * 0.01)
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    expect(specs[1].spreadScale).toBeNear(moving.steadiness, 0.01)
+  end)
+
+  it("throws the aim for a moment after a bump, then settles", function()
+    gun.setOut(true)
+    local veh = engine.vehicle(car)
+    veh.vel = { x = 0, y = 20, z = 0 }
+    frames(60)
+    local steady = aimNow().steadiness
+    veh.vel = { x = 0, y = 20, z = 0.6 } -- a kerb
+    frames(3)
+    veh.vel = { x = 0, y = 20, z = 0 }
+    local bumped = aimNow().steadiness
+    expect(bumped > steady + 0.8).toBeTruthy()
+    frames(60 * 3)
+    expect(aimNow().steadiness).toBeNear(steady, 0.02)
+  end)
+
+  it("can be switched off: a moving car then shoots like a parked one", function()
+    core.config.set("gun.movingAccuracy", 0)
+    gun.setOut(true)
+    engine.vehicle(car).vel = { x = 0, y = 40, z = 0 }
+    frames(60)
+    expect(aimNow().steadiness).toBe(1)
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    expect(specs[1].spreadScale).toBe(1)
+  end)
+
+  it("does not take a car reset or a change of car for a bump", function()
+    gun.setOut(true)
+    local veh = engine.vehicle(car)
+    veh.vel = { x = 0, y = 30, z = 0 }
+    frames(60)
+    veh.vel = { x = 0, y = 0, z = 0 } -- reset: stopped dead
+    gun.onVehicleReset(car)
+    expect(aimNow().steadiness).toBe(1)
+    veh.vel = { x = 0, y = 30, z = 0 }
+    frames(60)
+    local other = engine.addVehicle({ pos = { x = 50, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = other
+    expect(aimNow().steadiness).toBe(1)
   end)
 
   it("flashes a hit marker only for hits by the player's own rounds", function()

@@ -44,6 +44,27 @@ describe("patrol and traffic stop", function()
     expect(collect(outs, "radio")[1].key).toBe("radarHit")
   end)
 
+  it("stops a car with no plates once a unit is close enough to notice, once per unit per 5 minutes", function()
+    local b = B.new()
+    run(b, 1, function() return { seen = true, dist = 60, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("patrol") -- too far to read a plate
+    run(b, 1, function() return { seen = true, dist = 25, suspectSpeed = 15, limit = LIMIT } end)
+    expect(b.state).toBe("patrol") -- plates on
+    local outs = run(b, 0.2, function()
+      return { seen = true, dist = 25, suspectSpeed = 15, limit = LIMIT, noPlates = true }
+    end)
+    expect(b.state).toBe("stop")
+    expect(collect(outs, "offenses")).toEqual({ "noPlates" })
+    expect(collect(outs, "radio")[1].key).toBe("noPlates")
+    -- driver pulls over, ticket, clear, back on patrol: not stopped again for the same plates at once
+    run(b, 6, function() return { seen = true, dist = 20, suspectSpeed = 0, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("clear")
+    run(b, 30, function() return { seen = true, dist = 20, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("patrol")
+    run(b, 270, function() return { seen = true, dist = 20, suspectSpeed = 15, limit = LIMIT, noPlates = true } end)
+    expect(b.state).toBe("stop")
+  end)
+
   it("needs eyes on: a radar reading alone does not start a stop", function()
     local b = B.new()
     run(b, 1, function() return { seen = false, radar = { speed = 40 }, limit = LIMIT } end)
@@ -188,5 +209,45 @@ describe("history", function()
     run(b, 0.1, function() return { seen = false } end)
     expect(b.history[#b.history].why).toBe("lost sight")
     expect(B.force(b, "nonsense")).toBe(false)
+  end)
+end)
+
+describe("gunfire", function()
+  local FAR = { status = "visual", pos = { x = 300, y = 0 }, lastPos = { x = 300, y = 0 } }
+
+  it("sends a patrol unit that only heard shots hot to the spot, lights and siren on", function()
+    local b = B.new()
+    run(b, 0.5, function() return { seen = false } end)
+    local outs = run(b, 0.1, function() return { seen = false, est = FAR, alert = { saw = false, why = "shots" } } end)
+    expect(b.state).toBe("lost")
+    expect(outs[1].changed).toBe(true)
+    expect(outs[1].driver.mode).toBe("goto")
+    expect(outs[1].driver.pos.x).toBe(300)
+    expect(outs[1].lights).toBe(2)
+    expect(#outs[1].radio).toBe(0) -- the gunfire module makes the calls
+    expect(b.history[#b.history].why).toBe("shots")
+  end)
+
+  it("goes straight to pursuit when it saw the shooter, also out of a traffic stop", function()
+    local b = B.new()
+    B.force(b, "stop", 0)
+    run(b, 0.1, function()
+      return { seen = true, dist = 20, suspectSpeed = 0, limit = LIMIT, alert = { saw = true } }
+    end)
+    expect(b.state).toBe("pursuit")
+  end)
+
+  it("restarts a search at the new position, and leaves a pursuit alone", function()
+    local b = B.new()
+    B.force(b, "search", 0)
+    run(b, 0.1, function() return { seen = false, est = FAR, alert = { saw = false } } end)
+    expect(b.state).toBe("lost")
+    B.force(b, "pursuit", b.t)
+    local n = #b.history
+    run(b, 0.1, function()
+      return { seen = true, dist = 30, suspectSpeed = 20, limit = LIMIT, alert = { saw = true } }
+    end)
+    expect(b.state).toBe("pursuit")
+    expect(#b.history).toBe(n)
   end)
 end)
