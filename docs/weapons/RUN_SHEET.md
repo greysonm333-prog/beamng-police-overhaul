@@ -21,13 +21,15 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 
 | # | What | How | Look for |
 |---|---|---|---|
+| 0a | Car decal test | Stand still next to your car, camera on its side, press **Car decal test (on my car)** | A 0.5 m bullet hole on your car's door for 15 s. If nothing shows on the car, decals do not draw on cars: say so (this decides how car holes get done) |
 | 0 | Decal test | Fire tab: point the mouse at a wall (or look at it) and press **Decal test (1 m, 15 s)** | A 1 m bullet hole on the wall with a green ball in front of it. If you only see the ball, decals do not draw: say so |
-| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack and impact thuds (placeholder sounds), concrete holes on the wall, dust puffs; shots skipping off the road with a ricochet ping and sparks |
+| 1 | Walls and road | Pistol. Aim at a building wall and fire 5 shots, then at the road ahead | Orange tracer streaks, a gunshot crack and impact thuds (placeholder sounds), small concrete holes (~3 cm) on the wall, a dust puff that is gone after a second; shots skipping off the road with a ricochet ping and a quick spark flash (no lasting orange glow, no dust cloud that stays) |
 | 2 | Debug view | Fire tab: **Debug view** on. Fire a few shots | Coloured trajectories (colour = speed), labels at hits |
-| 3 | Door | Pistol, 3 shots into the target car's front door | Metal holes that stay on the door when you push the car; Hits tab shows `steel:penetrate` crossings |
-| 4 | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter, round exits the far side (debug trail continues) |
+| 3 | Door | Pistol, 3 shots into the target car's front door | Small dents (about 1-2 cm) and, if run 0a showed a decal, small metal holes; Hits tab shows `steel:penetrate` crossings |
+| 4 | Side window | Pistol, 1 shot into a side window, then a 2nd shot | 1st: a crack sound and a crack mark (glass stays); 2nd: the window shatters with a glass-break sound and glass bits |
+| 4b | Through the car | Rifle, one shot through both side windows at head height | Both side windows shatter at once, round exits the far side (debug trail continues) |
 | 5 | Tyre | Pistol, 1 shot into a front tyre | Tyre goes flat over about 20-40 s (slow leak), not instantly |
-| 6 | Windshield | Pistol, 7 shots into the windshield | Holes stay, glass breaks on the 6th hit |
+| 6 | Windshield | Pistol, 5 shots into the windshield | Crack marks, glass-impact sound; around the 4th hit the whole windshield shows the cracked look and stays in place |
 | 7 | Lights | Pistol, 1 shot into each headlight | Light breaks and goes dark |
 | 8 | Radiator and engine | Rifle, 5 shots through the grille | Switch to the target car and drive: the temperature gauge climbs or the engine loses power |
 | 9 | Fuel tank | Rifle, 3 shots low into the rear quarter / under the rear bumper | Fuel leak (fuel gauge drops) |
@@ -36,15 +38,17 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 12 | Reset | Switch to the target car and press `R` (reset vehicle) | Its holes disappear, tyres and glass are back |
 | 13 | Rapid fire | Rifle, hold fire for 3 s at the target car, then open the Perf tab | The group opens up the longer you hold (recoil). Note the numbers: step ms, draw ms, VM ms, reply frames, last shot spread |
 | 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
-| 14 | Report | Fire tab: **Save report**. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
+| 14 | Report | The report now saves itself every 30 s. Fire tab: **Save report** anyway. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
 
 ## Tuning to try if you like
 
 All in the **Tune** tab, saved automatically:
 
-- `weapons.dentScale`: 1 is realistic (tiny dents). Try 20 or 50 for exaggerated dents.
+- `weapons.smallDents`: on = small visible dents; off = only the real bullet push (no visible dents).
+  `weapons.dentScale` makes either bigger (try 2-3 with small dents on).
 - `weapons.tireLeak`: `instant` flattens tyres at once; `weapons.tireLeakScale` > 1 makes the slow leak slower.
-- `weapons.windshieldHits`: how many hits the windshield takes before breaking.
+- `weapons.sideGlassJ` / `weapons.windshieldJ`: how much round energy the glass takes before it gives way
+  (lower = breaks sooner; 500 makes a pistol shatter side glass at once).
 - `weapons.penetrationScale`: above 1 makes panels thicker (fewer rounds get through).
 - `weapons.tracers`: tracer streaks for every round (on by default); off shows only real tracer rounds.
 - `weapons.shotVolume`: gunshot volume (the sound is a placeholder until we add a real gunshot).

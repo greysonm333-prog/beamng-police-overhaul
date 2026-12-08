@@ -91,4 +91,11 @@
   visibility unconfirmed (Decal test button). See `docs/weapons.md`.
 - Bullet refinements (2026-12-08, unit-tested only): pooled world FX emitters, impact/ricochet/near-miss sounds
   (non-positional, distance-scaled), recoil bloom, holes removed with broken glass/lights, penetration calibration
-  spec. Next: Greyson's retest of `docs/weapons/RUN_SHEET.md`.
+  spec.
+- Bullet run 2 (2026-12-08, in game): car hits, world decals (test decal), sounds and tracers work. Bugs found and
+  fixed (unit-tested only): hidden emitters kept emitting (now stopped + parked), windows never broke (vanilla
+  side glass is beams on the door, now detected; splinter then shatter by energy), same impact sound for all
+  surfaces (vanilla glass events), holes too big, no dents (new `smallDents`), report only at level end
+  (autosave 30 s). Open: whether decals draw on cars at all (Car decal test button, run sheet step 0a).
+  Decisions: tyres keep the realistic slow leak; player shooting/police integration is brainstorm only.
+  Next: Greyson's retest of `docs/weapons/RUN_SHEET.md` (step 0a first).
