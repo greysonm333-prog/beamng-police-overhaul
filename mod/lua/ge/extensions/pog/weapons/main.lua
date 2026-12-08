@@ -117,6 +117,8 @@ local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wa
 -- Only dust uses a particle emitter. BNGP_1 "sparks" looked like small fire in game and stayed lit, so
 -- ricochet sparks are short drawn streaks instead (drawSparks).
 local FX_EMITTERS = { dust = "BNGP_4" }
+local REPORT_AUTOSAVE_S = 30      -- s; the report is rewritten this often while there are new hits
+local CAR_DECAL_TEST_SIZE = 0.5   -- m, test decal on the player's car (big enough to find at a glance)
 local SPARK_SECONDS = 0.12        -- how long ricochet spark streaks stay visible
 local SPARK_STREAKS = 6           -- streaks per ricochet
 local SPARK_LENGTH = 0.35         -- m, length of one streak
@@ -165,6 +167,7 @@ end
 
 local function logHit(entry)
   entry.t = state.realTime
+  state.reportDirty = true
   table.insert(state.hits, 1, entry)
   while #state.hits > HIT_LOG do table.remove(state.hits) end
   emit("weapons.hit", entry)
@@ -934,16 +937,43 @@ function M.decalTest()
   return true
 end
 
+--- Car decal test: a CAR_DECAL_TEST_SIZE bullet-hole decal on the side of the player's car that faces the
+-- camera, for DECAL_TEST_SECONDS. Run 2 showed world decals draw but no car hole was visible; this tells
+-- whether DynamicDecalMgr projects onto vehicle meshes at all (keep the car still while it runs).
+function M.carDecalTest()
+  local a = adapter()
+  local id = a.playerVehicleId()
+  local box = id and a.objectBox(id)
+  if not box then return false, "no player car" end
+  local cam = a.camera()
+  -- the narrowest near-horizontal box axis is the car's width
+  local best, bestHalf = nil, math.huge
+  for i = 1, 3 do
+    local ax = box.axes[i]
+    if math.abs(ax.z) < 0.5 and box.half[i] < bestHalf then best, bestHalf = i, box.half[i] end
+  end
+  if not best then return false, "car box has no horizontal axis" end
+  local n = box.axes[best]
+  if cam and B.dot(B.sub(cam.pos, box.center), n) < 0 then n = B.scale(n, -1) end
+  local pos = B.add(box.center, B.scale(n, bestHalf))
+  state.decalTest = { pos = pos, normal = n, untilT = state.ctx.scheduler.time() + DECAL_TEST_SECONDS, ok = nil,
+    size = CAR_DECAL_TEST_SIZE, depth = 2 * bestHalf, what = "car" }
+  state.stats.carDecalTests = (state.stats.carDecalTests or 0) + 1
+  ensureDrawTask()
+  state.ctx.log.info(OWNER, "car decal test on vehicle %s at %.2f %.2f %.2f", tostring(id), pos.x, pos.y, pos.z)
+  return true
+end
+
 drawDecalTest = function()
   local t = state.decalTest
   if state.ctx.scheduler.time() > t.untilT then
-    state.ctx.log.info(OWNER, "decal test ended: addDecal %s", tostring(t.ok))
+    state.ctx.log.info(OWNER, "%s decal test ended: addDecal %s", t.what or "world", tostring(t.ok))
     state.decalTest = nil
     return
   end
   local a, H = adapter(), holesMod()
   local ok, err = a.drawDecal({ texture = H.LOOKS.steel.texture, pos = t.pos, normal = t.normal,
-    forward = H.forward(t.normal, 0), size = 1.0, depth = 1.0, rgba = { 1, 1, 1, 1 } })
+    forward = H.forward(t.normal, 0), size = t.size or 1.0, depth = t.depth or 1.0, rgba = { 1, 1, 1, 1 } })
   if t.ok == nil then t.ok = ok and true or tostring(err) end
   a.drawSphere(B.add(t.pos, B.scale(t.normal, 0.6)), 0.08, { 0.1, 1, 0.2, 1 })
 end
@@ -954,13 +984,21 @@ function M.draw()
   local cam = adapter().camera()
   -- each part is isolated: a failing debug label must not take the holes and tracers down with it
   -- (first in-game run: one bad colour argument stopped the whole draw task)
-  if cfg("weapons.holes") then guardDraw("holes", drawHoles, cam and cam.pos) end
-  if cfg("weapons.debug") then guardDraw("debug", drawDebug) end
+  local s = state.stats
+  if cfg("weapons.holes") then
+    local th = os.clock()
+    guardDraw("holes", drawHoles, cam and cam.pos)
+    s.drawHolesMs = (s.drawHolesMs or 0) * 0.9 + (os.clock() - th) * 100
+  end
+  if cfg("weapons.debug") then
+    local td = os.clock()
+    guardDraw("debug", drawDebug)
+    s.drawDebugMs = (s.drawDebugMs or 0) * 0.9 + (os.clock() - td) * 100
+  end
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
   if #state.sparks > 0 then guardDraw("sparks", drawSparks) end
   if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
-  local s = state.stats
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
@@ -1049,7 +1087,10 @@ function M.dumpReport(path)
     stats = state.stats, hits = state.hits, cars = ui.cars, holes = ui.holes, settings = ui.settings,
     fxDisabled = state.fxFailed }
   local ok, err = adapter().writeJson(path or M.REPORT_FILE, report)
-  if ok then state.ctx.log.info(OWNER, "report written to %s", path or M.REPORT_FILE) end
+  if ok then
+    state.reportDirty = false
+    state.stats.reportsSaved = (state.stats.reportsSaved or 0) + 1
+  end
   return ok, err
 end
 
@@ -1087,6 +1128,7 @@ function M.uiAction(action, arg)
   elseif action == "clearStats" then M.clearStats()
   elseif action == "saveReport" then M.dumpReport()
   elseif action == "decalTest" then M.decalTest()
+  elseif action == "carDecalTest" then M.carDecalTest()
   elseif action == "describe" then M.describeVehicle(arg)
   elseif action == "set" and type(arg) == "table" then
     local ok, err = state.ctx.config.set(arg.key, arg.value)
@@ -1132,6 +1174,10 @@ function M.pogStart(ctx)
   ctx.events.on("config.changed", onConfigChanged, OWNER)
   state.vehicleTask = ctx.scheduler.every("weapons.vehicles", VEHICLE_LIST_HZ, refreshVehicles, { owner = OWNER })
   state.uiTask = ctx.scheduler.every("weapons.ui", UI_HZ, M.pushUi, { owner = OWNER })
+  -- run 2 ended without a report (it was only written at level end): save it while testing
+  state.reportTask = ctx.scheduler.every("weapons.report", 1 / REPORT_AUTOSAVE_S, function()
+    if state.reportDirty then M.dumpReport() end
+  end, { owner = OWNER })
   refreshVehicles()
   if cfg("weapons.debug") then ensureDrawTask() end
 end
@@ -1161,6 +1207,7 @@ function M.pogStop(ctx)
   ctx.scheduler.cancelOwner(OWNER)
   ctx.events.offOwner(OWNER)
   state.stepTask, state.drawTask, state.uiTask, state.vehicleTask, state.triggerTask = nil, nil, nil, nil, nil
+  state.reportTask = nil
   state.ctx = nil
 end
 

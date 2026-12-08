@@ -494,6 +494,31 @@ describe("weapons main: ui and lifecycle", function()
     expect(#engine.decals).toBe(n)
   end)
 
+  it("puts a car decal test on the camera side of the player's car", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = id
+    engine.camera = { pos = { x = 10, y = 0, z = 1.5 }, fwd = { x = -1, y = 0, z = 0 }, fov = 65 }
+    expect(main.uiAction("carDecalTest")).toBe(true)
+    frames(2)
+    local d = engine.decals[#engine.decals]
+    expect(d.position.x).toBeNear(1.0, 0.01) -- right side face of a 2 m wide car, towards the camera
+    expect(d.normal.x).toBeNear(1, 1e-6)
+    expect(d.scale.x).toBeNear(0.5, 1e-6)
+    expect(main.pogStatus().stats.carDecalTests).toBe(1)
+  end)
+
+  it("autosaves the report every 30 s while there are new hits", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    frames(60 * 31)
+    local r = engine.files[main.REPORT_FILE]
+    expect(r).toBeTruthy()
+    expect(r.stats.worldHits).toBe(1)
+    local saved = main.pogStatus().stats.reportsSaved
+    frames(60 * 31)
+    expect(main.pogStatus().stats.reportsSaved).toBe(saved) -- nothing new, no rewrite
+  end)
+
   it("undoes everything on stop", function()
     main.fireFromCamera()
     main.pogStop(ctx)
