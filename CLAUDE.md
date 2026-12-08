@@ -22,7 +22,8 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
 ## Commands
 - `./tools/test.sh` — luacheck + all unit tests (own runner `tests/run.lua`; busted is unavailable).
 - `luajit tests/run.lua tests/spec/<file>_spec.lua` — one spec.
-- `python3 tools/package.py` — build `dist/pog_<VERSION>.zip`; `--check` validates layout.
+- `python3 tools/package.py` — build `dist/pog_<VERSION>.zip`; `--check` validates layout; `--dev` builds the
+  developer tools zip from `devmod/` (M0 spikes + perf run; never part of the mod zip).
 
 ## Workflow
 - Branch per milestone (`m<N>/integration`), PR to main, Greyson merges. Commit stable work before new features.

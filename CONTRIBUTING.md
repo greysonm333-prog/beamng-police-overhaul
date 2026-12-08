@@ -6,7 +6,7 @@ These rules keep the codebase consistent and reviewable. They apply to every cha
 
 - **Namespace.** Every extension is named `pog_<area>_<name>` and lives at
   `mod/lua/<vm>/extensions/pog/<area>/<name>.lua`. No other globals.
-- **Engine access is isolated.** Only adapter modules (and, in M0, spike files) call
+- **Engine access is isolated.** Only adapter modules (and the M0 spike files in `devmod/`) call
   BeamNG APIs. Pure logic takes its inputs as arguments so it can be tested outside
   the game.
 - **Never assume an engine API exists.** Guard calls with `pog_core_probe` or
@@ -21,7 +21,8 @@ These rules keep the codebase consistent and reviewable. They apply to every cha
 
 - Every pure-logic module has a spec in `tests/spec/<name>_spec.lua`.
 - Run `./tools/test.sh` before pushing; CI must be green to merge.
-- In-game behavior is verified with spikes now and scripted scenarios from M1.
+- In-game behavior is verified with run sheets (`docs/.../RUN_SHEET.md`) and the in-game self-test; the M0
+  spikes stay runnable from the developer tools zip (`python3 tools/package.py --dev`).
 
 ## Branches and pull requests
 

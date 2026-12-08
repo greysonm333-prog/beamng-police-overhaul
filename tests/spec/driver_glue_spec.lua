@@ -67,7 +67,7 @@ local function makeWorld(opts)
       if env[name] then return end
       local path = name == "pog_spike_driverCar" and "lua/vehicle/extensions/pog/spike/driverCar.lua"
         or "lua/vehicle/extensions/pog/spike/driverControl.lua"
-      local chunk = assert(loadfile("mod/" .. path))
+      local chunk = assert(loadfile("devmod/" .. path))
       setfenv(chunk, env)
       local mod = chunk()
       env[name] = mod

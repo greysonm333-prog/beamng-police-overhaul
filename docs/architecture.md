@@ -10,7 +10,7 @@ BeamNG supplies vehicles, physics and maps. Everything else is ours, written in 
 ## Layers
 
 ```
-scripts/pog/modScript.lua         loads pog_core_main (+ pog_spike_runner for developer tests)
+scripts/pog/modScript.lua         loads pog_core_main (the spikes are a separate zip: devmod/, pog_spike_runner)
 pog_core_main                     entry point, on/off switch, subsystem lifecycle
   core: probe, log, events, config, scheduler, rng
   pog_adapter                     the ONLY file that calls the engine

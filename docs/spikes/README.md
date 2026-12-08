@@ -8,7 +8,9 @@ writes a JSON result file. Those files decide how the rest of the design is buil
 
 For a full session, follow the [run sheet](RUN_SHEET.md). The steps below explain the basics.
 
-1. Install the mod zip (see the main README).
+1. Install the mod zip (see the main README) **and the developer tools zip** next to it:
+   `python3 tools/package.py --dev` writes `dist/pog_dev_<version>.zip`. The spikes moved out of the mod
+   itself (`devmod/` in the repo) so they no longer ship or load with it. Remove the zip again afterwards.
 2. Start BeamNG, choose **Freeroam**, load **West Coast USA**, and pick any car.
 3. Open the Lua console with the `~` key. In the console's drop-down, make sure the
    context is **GE** (game engine), not a vehicle.
