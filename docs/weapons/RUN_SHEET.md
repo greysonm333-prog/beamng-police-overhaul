@@ -41,34 +41,32 @@ This is the first in-game run of the bullet system, so expect rough edges: write
 | 13b | Near miss | Stand 50 m in front of the other car (free camera is fine), Fire tab: **Nearest car shoots me 2 s** with the rifle selected | A sharp crack as rounds pass close by |
 | 14 | Report | The report now saves itself every 30 s. Fire tab: **Save report** anyway. Then in the GE console (`~`): `pog_core_main.dumpStatus()` | Nothing to look at; this writes the result files |
 
-## Gun from your car (run 5: reworked after run 4)
+## Gun from your car (run 6: new aiming, real sounds, gun pools)
 
-Add the **POG Gun** app. In **Options > Controls > Gameplay** bind the entries starting with "POG gun:":
-**gun out / put away** (a free key, e.g. `G`), **fire** = **left mouse**, **reload** (e.g. `R` if free, or any
-key), **driver window** and **passenger window** (two free keys). Unbind the old "POG: fire" keys if you bound them
-in run 4 (they still work and now count ammo, but one fire key is enough). Left click only shoots while the gun is
-out, so it does not get in the way of clicking things otherwise.
+The **POG Gun** app shows the crosshair now, so keep it on the HUD (anywhere: the crosshair always sits in the
+middle of the screen). Your keys from run 5 still work. In **Options > Controls > Gameplay** also bind
+**POG gun: next weapon** and **POG gun: previous weapon** (e.g. mouse wheel up / down or `]` / `[`); the app's
+arrows next to the weapon name do the same.
 
-Use two cars: yours (try the Battlehawk and one other) and the target car parked 10-15 m to your side.
+How to aim now, in both views: **move the camera; the shot goes where the crosshair is.** No cursor, no lag.
+In third person the crosshair sits a little above the middle of the screen so it is over your car, not on it.
+
+Use two cars: yours and the target car parked 10-15 m to your side.
 
 | # | What | How | Look for |
 |---|---|---|---|
-| G1 | Gun out | Driver camera (first person). Press the gun out key, then left click once, then put it away and click again | Reticle appears; one shot; with the gun away a click does nothing |
-| G2 | Windshield | Gun out, look straight ahead through the windshield | Reticle **grey**, left click does nothing (no shot) |
-| G3 | Side glass | Look out of the closed driver window | Reticle **yellow**: a shot breaks your window and the round goes out |
-| G4 | Clear | Lean out (look far left past the mirror) or roll the window down | Reticle **green** |
-| G5 | Reticle feel | Turn the view quickly left and right | The reticle keeps up closely (less drag than run 4) |
-| G6 | Fire rate | Pistol: hold the fire key, then tap as fast as you can. Marksman rifle: same | Holding fires once; tapping never goes faster than the gun can cycle |
-| G7 | Ammo | Fire the pistol until empty, then press reload once mid-magazine | Ammo count goes down in the app; empty = click + reload sound and it refills; the reload key works |
-| G8 | Windows | Press the driver window key, then again; then the passenger key twice; also try the app buttons | Glass fades out and back each time, no double toggles; the button turns green "Driver down" while open |
-| G9 | Own glass breaking | Window closed, shoot through it (yellow) | 1st round: your window shows the cracked spiderweb (like a windshield hit). Shoot it again: it breaks the vanilla way with shards left in the frame |
-| G10 | Target glass | Shoot the target car's side window twice, then a rear quarter window on a Battlehawk | Same spiderweb then shards. Tell me if the Battlehawk quarter window still does nothing |
-| G11 | Third person aim | Chase camera. Gun out. Hold right mouse to swing the camera towards the target car, release, move the cursor onto it, left click | The round hits where the cursor ring is. No muzzle flash. Turn on Debug view in POG Weapons to see where shots leave (about a foot out of the driver window) |
-| G12 | Third person colours | Third person, aim at a target on the passenger side, across your own car | Ring **yellow**: firing breaks your passenger window and hits the target |
-| G12b | Third person blocked | Aim at a spot low on the far side that only your own roof or bonnet would hide | Ring **grey**, no shot |
-| G13 | Third person grace | Keep aiming around the car in third person, near the colour edges, while driving slowly | The colour should not flicker between grey and green; a grey ring that you think should shoot: tell me where you aimed |
-| G14 | Sounds | Fire each weapon once from the driver camera, then once in third person, then from 30 m away (free camera) | New gunshots: inside the car muffled and boomy, outside sharper with an echo tail. If you hear the old backfire crack or nothing, say so (setting below) |
-| G15 | Tracers | Debug view off. Rifle, hold fire for 2 s at a far wall | No orange fragments. Every 4th round shows a faint streak that only appears some way from you |
+| G1 | Crosshair | Driver camera. Gun out | Four small ticks with a gap and a dot in the middle of the screen; they vanish when you put the gun away |
+| G2 | Windshield | Look straight ahead | Crosshair **red** with an X; left click does nothing. Turn the view about 30 degrees left or right: it turns yellow |
+| G3 | Your window | Look out of the closed driver window at the target car, fire once | Crosshair **yellow**, your window breaks the vanilla way on that shot, the round hits where the crosshair was; then the crosshair is **white** |
+| G4 | Passenger side | Look out of the passenger side and fire | Same: the passenger window breaks first, then white |
+| G5 | Open window | Reset the car, roll the driver window down (key or button), aim out of it | White straight away, no glass breaks |
+| G6 | Hit marker | Hit the target car a few times | A small white X flashes on each hit |
+| G7 | Recoil | AK-47, hold fire for 2 s | The crosshair ticks spread apart while firing and close again a moment after you stop |
+| G8 | Third person | Chase camera, gun out, swing the camera so the crosshair is on the target car, left click | The round hits under the crosshair. No muzzle flash. Debug view in POG Weapons shows shots leaving just outside your window |
+| G9 | Third person blocked | Third person, aim at the ground right behind your car or straight ahead past the bonnet | Red, no shot |
+| G10 | Weapon pool | Cycle all guns with the keys or app arrows: Glock 19, Glock (auto switch), .38 revolver, micro SMG, AK pistol, AK-47, AR-15, sawed-off. Fire a few rounds with each | Name shows in the app and as a message; each gun keeps its own ammo; the auto Glock, SMG and AK fire while held, the rest one shot per click; the sawed-off has 2 shells and a wide spread |
+| G11 | Sounds (real recordings) | Driver camera: a few shots with each gun. Then third person. Then free camera 30 m away while a gun fires (POG Weapons test fire is fine) | Real gunshots that do not repeat exactly; inside the car fuller and boomier, outside sharper with a natural tail. Tell me which guns sound wrong or too quiet / loud |
+| G12 | Window from inside | Fire through your closed passenger window from the driver seat | The window breaks with shards and glass sound |
 
 ## Tuning to try if you like
 
@@ -82,7 +80,8 @@ All in the **Tune** tab, saved automatically:
 - `weapons.penetrationScale`: above 1 makes panels thicker (fewer rounds get through).
 - `weapons.tracers`: tracer streaks for every round (off by default: only every 4th round of the rifles glows).
 - `weapons.shotVolume`: gunshot volume. `weapons.gunSoundFiles` off goes back to the old placeholder crack.
-- `gun.aimLag`: reticle drag (1 = default; lower = snappier, down to 0.25).
+- `gun.frontBlockDeg`: the no-shot cone through the windshield (25 degrees each side; 0 = allowed).
+- `gun.crosshairRaise`: third person crosshair height above the middle of the screen (0.18).
 - `weapons.carHoleDecals`: off by default (decals do not show on cars yet and cost frame time).
 - `weapons.fxVolume`: impact, ricochet and near-miss volume; `weapons.recoilBloom` off keeps every shot accurate.
 

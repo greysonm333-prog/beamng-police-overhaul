@@ -43,6 +43,7 @@ M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force
 -- or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
 M.SIDE_GLASS_SHATTER_J = 900
 M.PANE_MAX_NODES = 16           -- a pane without a glass-material node larger than this is not trusted
+M.PANE_BOX_TOL = 0.02           -- m; a frame node this close to the box of a pane's glass beams still counts
 M.WINDSHIELD_BREAK_J = 2000
 
 -- Small dents (optional): a dent is a short velocity kick of the hit nodes, sized so a 9 mm round
@@ -128,10 +129,17 @@ function M.build(src)
 
   local cidOf = {}
   local nodeMat = {}
+  local posOf = {}
   for key, n in pairs(nodes) do
     if type(n) == "table" and n.cid then
       cidOf[key] = n.cid
       nodeMat[n.cid] = n.nodeMaterial
+      if type(n.pos) == "table" or type(n.pos) == "userdata" then
+        local ok, x, y, z = pcall(function() return n.pos.x, n.pos.y, n.pos.z end)
+        if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+          posOf[n.cid] = { x = x, y = y, z = z }
+        end
+      end
     end
   end
 
@@ -237,8 +245,19 @@ function M.build(src)
     pane.brittle = next(pane.nodes) ~= nil
     if not pane.brittle then pane.nodes, pane.beams = pane.looseNodes, pane.looseBeams end
     local n = 0
-    for _ in pairs(pane.nodes) do n = n + 1 end
+    local box = nil
+    for c in pairs(pane.nodes) do
+      n = n + 1
+      local p = posOf[c]
+      if p then
+        box = box or { minX = p.x, maxX = p.x, minY = p.y, maxY = p.y, minZ = p.z, maxZ = p.z }
+        box.minX, box.maxX = math.min(box.minX, p.x), math.max(box.maxX, p.x)
+        box.minY, box.maxY = math.min(box.minY, p.y), math.max(box.maxY, p.y)
+        box.minZ, box.maxZ = math.min(box.minZ, p.z), math.max(box.maxZ, p.z)
+      end
+    end
     pane.nodeCount = n
+    pane.box = box
   end
   table.sort(paneNames)
   model.glass = {}
@@ -260,6 +279,17 @@ function M.build(src)
   -- A triangle is part of a pane when all three nodes are on the pane's glass beams (and, for panes
   -- with a glass-material centre node like a windshield's, one of them is that node: keeps the roof
   -- triangles next to the windshield out).
+  -- Side glass whose brittle beams skip some of the window's frame nodes (bastion/Battlehawk rear doors: the
+  -- glass beams join d21/d23/d25/d26/d27 but every window triangle also uses d22 or d24, in-game run 4): a
+  -- triangle also belongs to such a pane when it uses at least one glass-beam node and all three nodes lie
+  -- inside the box of the glass-beam nodes. The box is thin across the car, so roof and door-skin triangles
+  -- stay out.
+  local function inBox(box, cid)
+    local p = posOf[cid]
+    local t = M.PANE_BOX_TOL
+    return p ~= nil and p.x >= box.minX - t and p.x <= box.maxX + t and p.y >= box.minY - t
+      and p.y <= box.maxY + t and p.z >= box.minZ - t and p.z <= box.maxZ + t
+  end
   local function paneOf(a, b, c)
     for _, g in ipairs(paneNames) do
       local pane = glassPanes[g]
@@ -268,6 +298,14 @@ function M.build(src)
         if not pane.hasGlassNode or nodeMat[a] == 5 or nodeMat[b] == 5 or nodeMat[c] == 5 then
           return pane
         end
+      end
+    end
+    for _, g in ipairs(paneNames) do
+      local pane = glassPanes[g]
+      local set, box = pane.nodes, pane.box
+      if box and not pane.hasGlassNode and pane.kind == "glass" and pane.nodeCount <= M.PANE_MAX_NODES
+          and (set[a] or set[b] or set[c]) and inBox(box, a) and inBox(box, b) and inBox(box, c) then
+        return pane
       end
     end
     return nil
@@ -620,35 +658,6 @@ function M.trace(model, posOf, ray, round, speed, opts)
 
   out.exit = { pos = o, dir = d, speed = speed }
   return out
-end
-
--- Line of fire --------------------------------------------------------------------------------------
-
-M.PROBE_ROUND = { mass = 1, diameter = 0.01 }   -- a round that goes through anything: only the order matters
-M.PROBE_SPEED = 3000
-
---- What the player's own car puts in the way of a shot along ray (no damage, glass state untouched):
--- "clear" (nothing), "glass" (only intact glass of this car: the round goes through and breaks it) or
--- "blocked" (body, pillar, trim...). Returns status, first crossing kind, distance to the first crossing.
-function M.probe(model, posOf, ray, opts)
-  opts = opts or {}
-  local dmg = {}
-  for k, v in pairs(opts.glassDamage or {}) do dmg[k] = v end
-  local res = M.trace(model, posOf, ray, M.PROBE_ROUND, M.PROBE_SPEED, { rand = function() return 0.5 end,
-    glassDamage = dmg, openPanes = opts.openPanes, isTriBroken = opts.isTriBroken, maxRicochets = 0 })
-  local status, first, dist = "clear", nil, nil
-  for _, c in ipairs(res.crossings) do
-    first = first or c.kind
-    dist = dist or c.t
-    if c.kind == "glass" then
-      status = "glass" -- side glass the round breaks on the way out
-    elseif c.kind == "windshield" then
-      return "blocked", first, dist -- laminated: it cracks but never opens, and nobody can see through it
-    else
-      return "blocked", first, dist
-    end
-  end
-  return status, first, dist
 end
 
 return M

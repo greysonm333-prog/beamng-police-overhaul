@@ -113,7 +113,7 @@ local function lastReply()
     onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
     onVehicleReset = function(id) captured = { reset = id } end,
   }
-  _G.pog_weapons_gun = { onProbe = function(r) captured = r end, onWindow = function(r) captured = r end }
+  _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end }
   assert(loadstring(vm.toGE[#vm.toGE]))()
   _G.pog_weapons_main, _G.pog_weapons_gun = savedMain, savedGun
   return captured
@@ -311,11 +311,11 @@ describe("pog_ballistics (vehicle glue)", function()
     uninstall()
     expect(vm.sounds).toBe(0)
     expect(#created).toBe(3)
-    expect(created[1].file).toBe("/art/sound/pog/gun_rifle_ext.ogg")
+    expect(created[1].file:match("^/art/sound/pog/gun_ar15_ext_%d%.ogg$")).toBeTruthy()
     expect(created[1].desc).toBe("AudioDefault3D")
     expect(created[1].node).toBe(5)
     expect(created[2].profile ~= created[1].profile).toBeTruthy()
-    expect(created[3].file).toBe("/art/sound/pog/gun_rifle_int.ogg")
+    expect(created[3].file:match("^/art/sound/pog/gun_ar15_int_%d%.ogg$")).toBeTruthy()
     expect(created[3].node).toBe(eyeNode)
     expect(#played).toBe(3)
     expect(played[1].vol).toBe(0.7)
@@ -400,49 +400,49 @@ describe("pog_ballistics: player gun support", function()
     expect(#r.crossings).toBe(0)
   end)
 
-  it("answers a first-person probe: own glass yellow, windshield and body grey", function()
-    ext.probe({ id = 1, origin = v3(103.5, -2, 1.3), dir = v3(0, 1, 0), length = 2 })
+  it("tells the gun where the driver's eye is, in the car's frame", function()
+    ext.eyeInfo(9)
     local r = lastReply()
-    expect(r.status).toBe("glass")
-    expect(r.mode).toBe("fp")
-    ext.probe({ id = 2, origin = v3(100, -2, 0.5), dir = v3(0, 1, 0), length = 2 })
-    expect(lastReply().status).toBe("blocked")
-    uninstall()
-    expect(#vm.deformGroups).toBe(0) -- a probe never damages anything
-    expect(next(vm.materials)).toBe(nil)
-  end)
-
-  it("answers a third-person probe with the best lean origin from the driver's eye", function()
-    -- straight up: the toy car has no roof
-    ext.probe({ id = 3, target = v3(100.3, -0.4, 10) })
-    local r = lastReply()
-    -- out of the driver's side (-y) the closed door glass (own triangles) is in the way: yellow
-    ext.probe({ id = 31, target = v3(100.3, -10, 1.2) })
-    local side = lastReply()
-    uninstall()
-    expect(side.status).toBe("glass")
-    expect(r.mode).toBe("tp")
-    expect(r.status).toBe("clear")
-    expect(r.lean).toBe(0)
-    expect(r.originRel.x).toBeNear(0.3, 1e-6)
-    expect(r.originRel.y).toBeNear(-0.4, 1e-6)
-  end)
-
-  it("leans towards the driver's side (here -y) when the seat has no line", function()
-    -- through the rear window (closed): yellow from the seat; leaning out the window does not avoid it
-    ext.probe({ id = 4, target = v3(103.5, -10, 1.3) })
-    local r = lastReply()
-    uninstall()
-    expect(r.status == "glass" or r.status == "clear").toBeTruthy()
-    if r.lean > 0 then expect(r.originRel.y < -0.4).toBeTruthy() end
-  end)
-
-  it("says so when the car has no internal camera (third person falls back on the GE side)", function()
+    expect(r.id).toBe(9)
+    expect(r.found).toBe(true)
+    expect(r.f).toBeNear(0.3, 1e-6)
+    expect(math.abs(r.r)).toBeNear(0.4, 1e-6)
+    expect(r.r * r.side > 0).toBeTruthy() -- side is the eye's side of the centre line
     _G.v.data.camerasInternal = nil
-    ext.probe({ id = 5, target = v3(100.3, -10, 1.2) })
-    local r = lastReply()
+    ext.eyeInfo(10)
+    local none = lastReply()
     uninstall()
-    expect(r.noEye).toBe(true)
+    expect(none.found).toBe(false)
+  end)
+
+  it("breaks the window the gun fires through, once, and will not open it afterwards", function()
+    ext.breakWindow("passenger", 11)
+    local r = lastReply()
+    expect(r.action).toBe("breakWindow")
+    expect(r.pane).toBe("doorglass_FL_break")
+    expect(r.broken).toBe(true)
+    expect(r.broke).toBe(true)
+    ext.breakWindow("passenger", 12)
+    local again = lastReply()
+    ext.toggleWindow("passenger", 13)
+    local toggle = lastReply()
+    uninstall()
+    expect(again.broken).toBe(true)
+    expect(again.broke).toBe(nil)
+    expect(toggle.broken).toBe(true)
+    expect(toggle.open).toBe(nil)
+  end)
+
+  it("closes an open window before breaking it, so the broken glass shows", function()
+    ext.toggleWindow("driver", 14)
+    expect(lastReply().open).toBe(true)
+    ext.breakWindow("driver", 15)
+    local r = lastReply()
+    ext.hit(req(v3(103.5, -2, 1.3))) -- through the (now broken) window: nothing left to cross
+    local through = lastReply()
+    uninstall()
+    expect(r.broke).toBe(true)
+    expect(#through.crossings).toBe(0)
   end)
 end)
 

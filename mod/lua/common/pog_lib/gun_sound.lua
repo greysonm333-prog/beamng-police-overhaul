@@ -1,25 +1,54 @@
 --- Gunshot sound files and the small voice pool that plays them (pure, unit-tested).
 --
--- The files are synthesized by tools/make_gun_sounds.py: per weapon an outside version (ext) and a version
--- for a shot fired inside the car the camera is in (int). The vehicle side creates up to VOICES sources per
--- file so rapid fire does not cut the previous shot's tail; a voice is free again once its audible length
--- (scaled by pitch) has passed, otherwise the oldest voice is reused.
+-- Real recordings (Free Firearm Sound Library, CC0 1.0), cut by tools/import_gun_sounds.py: per sound up to
+-- three separate shots (variants), each as an outside version (ext) and a version for a shot fired inside the
+-- car the camera is in (int). Weapons name their sound in ballistics_data (WEAPONS[id].sound). A shot picks a
+-- random variant, never the one played last, so rapid fire does not sound machine-identical. The vehicle side
+-- creates up to VOICES sources per file so rapid fire does not cut the previous shot's tail; a voice is free
+-- again once its audible length (scaled by pitch) has passed, otherwise the oldest voice is reused.
 local Data = require("pog_lib/gun_sound_data")
+local D = require("pog_lib/ballistics_data")
 
 local M = {}
 
 M.VOICES = 3            -- sources per file (a 750 rpm rifle fires 0.08 s apart; tails overlap)
-M.PITCH_JITTER = 0.03   -- +-3 % per shot so repeated shots do not sound machine-identical
-M.DESCRIPTION = "AudioDefault3D" -- non-looping 3D SFXDescription (named by modders' SFXProfile json)
-M.ALIAS = { slug = "shotgun" }   -- weapons that share another weapon's sound
+M.PITCH_JITTER = 0.03   -- +-3 % per shot on top of the variant
+M.DESCRIPTION = "AudioDefault3D" -- non-looping 3D SFXDescription (run 5: shots heard, no source failure logged)
 
---- File, audible length (s) and bank key for a weapon's shot, or nil for a weapon without a file.
-function M.file(weapon, interior)
-  local name = M.ALIAS[weapon] or weapon
-  local len = Data.LENGTH[name]
-  if not len then return nil end
+--- Sound id of a weapon (WEAPONS[id].sound, else the id itself), or nil when it has no recording.
+function M.soundOf(weapon)
+  local w = D.WEAPONS[weapon]
+  local name = w and w.sound or weapon
+  return Data.LENGTH[name] and name or nil
+end
+
+--- Number of recorded variants of a weapon's sound (0 without a recording).
+function M.variants(weapon, interior)
+  local name = M.soundOf(weapon)
+  if not name then return 0 end
+  return #Data.LENGTH[name][interior and "int" or "ext"]
+end
+
+--- Variant to play: from r in [0, 1), skipping `last` when there is more than one.
+function M.pickVariant(count, r, last)
+  if count <= 1 then return 1 end
+  if last and last >= 1 and last <= count then
+    local n = 1 + math.floor((r or 0) * (count - 1)) -- one of the other count - 1
+    if n >= last then n = n + 1 end
+    return math.min(n, count)
+  end
+  return math.min(count, 1 + math.floor((r or 0) * count))
+end
+
+--- File, audible length (s) and bank key of variant n (default 1) of a weapon's shot; nil without a file.
+function M.file(weapon, interior, n)
+  local name = M.soundOf(weapon)
+  if not name then return nil end
   local kind = interior and "int" or "ext"
-  return Data.DIR .. "gun_" .. name .. "_" .. kind .. ".ogg", len[kind], name .. "_" .. kind
+  local lens = Data.LENGTH[name][kind]
+  n = math.max(1, math.min(#lens, n or 1))
+  local key = name .. "_" .. kind .. "_" .. n
+  return Data.DIR .. "gun_" .. key .. ".ogg", lens[n], key
 end
 
 --- Pitch for one shot: 1 +- PITCH_JITTER from r in [0, 1).

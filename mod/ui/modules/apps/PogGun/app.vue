@@ -1,18 +1,27 @@
 <script>
 // POG Gun: compact HUD for the player's gun (pog_weapons_gun). Shows the "PogGun" event (8 per second):
-// weapon, ammo or reload time, what your own car puts in the line of fire (grey = no shot, yellow = your own
-// glass breaks, green = clear), range to the target, view (first / third person); buttons for gun out / put
-// away, reload and the driver / passenger windows (green while down). Same render pattern as PogWeapons.
-import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
+// weapon (with previous / next arrows over the player pool), ammo or reload time, the shot status, range, view;
+// buttons for gun out / put away, reload and the driver / passenger windows (green while down). Same render
+// pattern as PogWeapons.
+// The crosshair: the "PogGunAim" event (30 per second while the gun is out) drives a fixed crosshair teleported
+// to the page body, so it sits at the screen centre (first person) or a little above it (third person) wherever
+// this app is placed: white = clear, yellow = your side window breaks first, red = no shot; the gap is the
+// current spread, a white X flashes on a hit.
+import { defineComponent, h, reactive, onMounted, onBeforeUnmount, Teleport } from "vue"
 import { useBridge } from "@/bridge"
 
 const EVENT = "PogGun"
+const AIM_EVENT = "PogGunAim"
 const STALE_AFTER_MS = 2000
+const HIT_MS = 160
 const LOF = {
   clear: { text: "clear", colour: "#22c55e" },
-  glass: { text: "breaks your glass", colour: "#facc15" },
-  blocked: { text: "blocked, no shot", colour: "#94a3b8" },
+  glass: { text: "breaks your window", colour: "#facc15" },
+  blocked: { text: "no shot", colour: "#f87171" },
 }
+const CROSS = { clear: "#f8fafc", glass: "#facc15", blocked: "#ef4444", reload: "#94a3b8" }
+const TICK = 9      // px, length of each crosshair tick
+const MIN_GAP = 5   // px, gap at zero spread
 
 function decode(data) {
   if (typeof data === "string") {
@@ -55,6 +64,9 @@ const S = {
     "pointer-events:auto;user-select:none;",
   top: "display:flex;justify-content:space-between;align-items:baseline;",
   weapon: "font-weight:700;color:#cbd5e1;",
+  weaponRow: "display:flex;align-items:center;gap:0.3em;",
+  arrow: "padding:0 0.35em;font-size:0.9em;color:#cbd5e1;background:#334155;border:none;border-radius:3px;" +
+    "cursor:pointer;",
   ammo: "font-family:monospace;font-size:1.6em;font-weight:700;",
   reload: "font-family:monospace;font-size:1.1em;font-weight:700;color:#f87171;",
   row: "display:flex;justify-content:space-between;margin:0.2em 0;",
@@ -70,7 +82,7 @@ export default defineComponent({
   name: "PogGun",
   setup() {
     const link = connect()
-    const st = reactive({ data: null, at: 0, now: Date.now(), note: "" })
+    const st = reactive({ data: null, at: 0, now: Date.now(), note: "", aim: null, aimAt: 0, hits: 0, hitAt: 0 })
 
     function action(name, arg) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
@@ -84,15 +96,82 @@ export default defineComponent({
       st.data = d
       st.at = Date.now()
     }
+    function onAim(raw) {
+      const a = decode(raw)
+      if (!a) return
+      if (a.hits !== undefined && a.hits !== st.hits) {
+        if (st.aim) st.hitAt = Date.now()
+        st.hits = a.hits
+      }
+      st.aim = a
+      st.aimAt = Date.now()
+    }
     let timer = null
     onMounted(() => {
-      if (link.events) link.events.on(EVENT, onData)
-      timer = setInterval(() => { st.now = Date.now() }, 500)
+      if (link.events) {
+        link.events.on(EVENT, onData)
+        link.events.on(AIM_EVENT, onAim)
+      }
+      timer = setInterval(() => { st.now = Date.now() }, 100)
     })
     onBeforeUnmount(() => {
-      if (link.events && typeof link.events.off === "function") link.events.off(EVENT, onData)
+      if (link.events && typeof link.events.off === "function") {
+        link.events.off(EVENT, onData)
+        link.events.off(AIM_EVENT, onAim)
+      }
       if (timer) clearInterval(timer)
     })
+
+    function bar(style) { return h("div", { style: "position:absolute;" + style }) }
+
+    // the fixed crosshair (nothing when the gun is away or the aim event went stale)
+    function crosshair() {
+      const a = st.aim
+      if (!a || !a.out || st.now - st.aimAt > STALE_AFTER_MS) return null
+      const colour = CROSS[a.status] || CROSS.clear
+      const halfH = (window.innerHeight || 1080) / 2
+      const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH))
+      const raise = Math.max(0, Number(a.raise) || 0)
+      const line = "background:" + colour + ";box-shadow:0 0 2px rgba(0,0,0,0.9);transition:all 60ms linear;"
+      const parts = [
+        bar(line + "left:" + (-gap - TICK) + "px;top:-1px;width:" + TICK + "px;height:2px;"),
+        bar(line + "left:" + gap + "px;top:-1px;width:" + TICK + "px;height:2px;"),
+        bar(line + "top:" + (-gap - TICK) + "px;left:-1px;height:" + TICK + "px;width:2px;"),
+        bar(line + "top:" + gap + "px;left:-1px;height:" + TICK + "px;width:2px;"),
+        bar("left:-1px;top:-1px;width:2px;height:2px;background:" + colour + ";"),
+      ]
+      if (a.status === "blocked") {
+        const x = "background:" + colour + ";left:-7px;top:-1px;width:14px;height:2px;"
+        parts.push(bar(x + "transform:rotate(45deg);"), bar(x + "transform:rotate(-45deg);"))
+      }
+      if (Date.now() - st.hitAt < HIT_MS) {
+        const m = "background:#ffffff;width:8px;height:2px;box-shadow:0 0 2px rgba(0,0,0,0.9);"
+        const r = gap + 6
+        parts.push(
+          bar(m + "left:" + (r * 0.7 - 4) + "px;top:" + (r * 0.7 - 1) + "px;transform:rotate(45deg);"),
+          bar(m + "left:" + (-r * 0.7 - 4) + "px;top:" + (-r * 0.7 - 1) + "px;transform:rotate(45deg);"),
+          bar(m + "left:" + (r * 0.7 - 4) + "px;top:" + (-r * 0.7 - 1) + "px;transform:rotate(-45deg);"),
+          bar(m + "left:" + (-r * 0.7 - 4) + "px;top:" + (r * 0.7 - 1) + "px;transform:rotate(-45deg);"))
+      }
+      let label = null
+      if (a.reloading !== undefined && a.reloading !== null) label = "RELOAD " + fmt(a.reloading, 1)
+      else if (a.ammo !== undefined && a.ammo !== null && a.ammo <= Math.ceil((a.magazine || 1) * 0.25)) {
+        label = a.ammo === 0 ? "EMPTY" : String(a.ammo)
+      }
+      if (label) {
+        parts.push(h("div", { style: "position:absolute;left:" + (gap + TICK + 6) + "px;top:" + (gap + 2) + "px;" +
+          "font:700 12px monospace;color:" + colour + ";text-shadow:0 0 3px #000;white-space:nowrap;" }, label))
+      }
+      return h("div", { style: "position:fixed;left:50%;top:calc(50% - " + (raise * 50) + "vh);width:0;height:0;" +
+        "pointer-events:none;z-index:2147483000;" }, parts)
+    }
+
+    function withCrosshair(panel) {
+      const c = crosshair()
+      if (!c) return panel
+      if (Teleport) return h("div", { style: "width:100%;height:100%;" }, [panel, h(Teleport, { to: "body" }, [c])])
+      return h("div", { style: "width:100%;height:100%;" }, [panel, c])
+    }
 
     function button(label, fn, extra) {
       return h("button", { style: S.btn + (extra || ""), onClick: fn }, label)
@@ -105,14 +184,21 @@ export default defineComponent({
           !d ? "POG GUN: waiting for the mod" : "POG GUN: not running (is the mod on?)")])
       }
       const stale = st.now - st.at > STALE_AFTER_MS
-      const view = d.mode === "tp" ? "3rd person, mouse aim" : (d.mode === "fp" ? "1st person" : "")
+      const view = d.mode === "tp" ? "3rd person" : (d.mode === "fp" ? "1st person" : "")
       const lof = LOF[d.lineOfFire] || LOF.clear
       const ammo = d.reloading !== undefined && d.reloading !== null
         ? h("span", { style: S.reload }, "RELOAD " + fmt(d.reloading, 1) + " s")
         : h("span", { style: S.ammo }, d.ammo === undefined || d.ammo === null ? "inf" :
           d.ammo + " / " + d.magazine)
       const out = [
-        h("div", { style: S.top }, [h("span", { style: S.weapon }, d.weapon || "-"), ammo]),
+        h("div", { style: S.top }, [
+          h("span", { style: S.weaponRow }, [
+            h("button", { style: S.arrow, title: "Previous weapon", onClick: () => action("prevWeapon") }, "\u25C0"),
+            h("span", { style: S.weapon }, d.weapon || "-"),
+            h("button", { style: S.arrow, title: "Next weapon", onClick: () => action("nextWeapon") }, "\u25B6"),
+          ]),
+          ammo,
+        ]),
         h("div", { style: S.row }, [
           h("span", { style: S.small }, d.out ? (view || "line of fire") : (stale ? "stale" : "gun put away")),
           d.out ? h("span", { style: "font-weight:700;color:" + lof.colour + ";" },
@@ -130,7 +216,7 @@ export default defineComponent({
         ]),
       ]
       if (st.note) out.push(h("div", { style: S.error }, st.note))
-      return h("div", { style: S.root }, out)
+      return withCrosshair(h("div", { style: S.root }, out))
     }
   },
 })
