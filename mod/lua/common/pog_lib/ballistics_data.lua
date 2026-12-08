@@ -97,7 +97,39 @@ M.SOUNDS = {
   crack = "event:>Vehicle>Afterfire>01_Single_EQ1",
   ricochet = "event:>Destruction>Vehicle>vehicle_part_impact",
   impactWorld = "event:>Destruction>Vehicle>vehicle_part_impact_plastic",
+  -- Glass: vanilla events named in the game's own car jbeam (roamer glass/door parts, 0.40.6): the
+  -- windshield impact for a splinter, a glass break for a shattering pane, the exterior lens break for lights.
+  glassCrack = "event:>Destruction>Vehicle>Glass>impact_glass_windscreen_01",
+  glassShatter = {
+    "event:>Destruction>Vehicle>Glass>glassbreaksound1", "event:>Destruction>Vehicle>Glass>glassbreaksound2",
+    "event:>Destruction>Vehicle>Glass>glassbreaksound3", "event:>Destruction>Vehicle>Glass>glassbreaksound5",
+    "event:>Destruction>Vehicle>Glass>glassbreaksound6",
+  },
+  lightBreak = "event:>Destruction>Vehicle>Glass>extglassbreaksound2",
+  -- Tyre: no bullet-into-rubber sound in vanilla; a low-pitched plastic part impact reads as a dull thud.
+  tire = "event:>Destruction>Vehicle>vehicle_part_impact_plastic",
 }
+
+--- Pitch for the car impact sound of a surface kind (pairs with M.impactSoundFor).
+M.IMPACT_PITCH = { steel = 1.4, plastic = 1.4, light = 1.3, tire = 0.55, glass = 1.25, windshield = 1.0 }
+
+--- Sound event for a car hit: first crossing kind, whether a pane shattered, a random number 0..1.
+function M.impactSoundFor(kind, shattered, r)
+  if kind == "glass" or kind == "windshield" or kind == "mirror" then
+    if shattered then
+      local list = M.SOUNDS.glassShatter
+      return list[math.min(#list, 1 + math.floor((r or 0) * #list))]
+    end
+    return M.SOUNDS.glassCrack
+  elseif kind == "light" then
+    return M.SOUNDS.lightBreak
+  elseif kind == "tire" then
+    return M.SOUNDS.tire
+  elseif kind == "plastic" then
+    return M.SOUNDS.plastic
+  end
+  return M.SOUNDS.metal
+end
 
 --- Gunshot pitch per weapon (placeholder sound above); unknown weapons use 1.
 M.SHOT_PITCH = { pistol = 1.6, pistol40 = 1.45, rifle = 1.8, shotgun = 0.95, slug = 0.9, marksman = 1.25,

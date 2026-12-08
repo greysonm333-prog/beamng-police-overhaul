@@ -43,15 +43,22 @@ M.SETTINGS = {
   ["weapons.applyDamage"] = { type = "boolean", default = true,
     description = "Hits damage cars (tyres, glass, lights, fuel tank, radiator, engine, dents)." },
   ["weapons.dentScale"] = { type = "number", default = 1, min = 0, max = 200,
-    description = "Multiplier on the momentum a hit gives the panel. 1 = physical (tiny dents)." },
+    description = "Dent strength multiplier (small dents: x their size; off: x the real bullet push)." },
   ["weapons.penetrationScale"] = { type = "number", default = 1, min = 0.1, max = 10,
     description = "Above 1 rounds go through more material, below 1 less." },
   ["weapons.tireLeak"] = { type = "enum", values = { "slow", "instant" }, default = "slow",
     description = "A tyre hit leaks down over ~25 s per 9 mm hole (slow) or goes flat at once." },
   ["weapons.tireLeakScale"] = { type = "number", default = 1, min = 0.05, max = 20,
     description = "Multiplier on the slow-leak time." },
-  ["weapons.windshieldHits"] = { type = "integer", default = 6, min = 1, max = 50,
-    description = "Hits before a laminated windshield gives way (side and rear glass shatter at once)." },
+  ["weapons.sideGlassJ"] = { type = "number", default = 900, min = 50, max = 20000,
+    description = "Round energy (J) that shatters tempered side/rear glass; less splinters it first "
+      .. "(9 mm ~500 J: splinter, 2nd hit shatters; rifles shatter at once)." },
+  ["weapons.windshieldJ"] = { type = "number", default = 2000, min = 100, max = 50000,
+    description = "Total round energy (J) until a laminated windshield cracks all over (~4 pistol hits, "
+      .. "2 rifle hits). It never falls out." },
+  ["weapons.smallDents"] = { type = "boolean", default = true,
+    description = "Small dents (~1-2 cm per hit) on body panels. Off = only the real bullet push "
+      .. "(no visible dents)." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 1500, min = 50, max = 5000,
@@ -567,7 +574,8 @@ local function settingsForVehicle()
   return {
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
-    windshieldHitsToBreak = cfg("weapons.windshieldHits"), applyDamage = cfg("weapons.applyDamage"),
+    sideGlassShatterJ = cfg("weapons.sideGlassJ"), windshieldBreakJ = cfg("weapons.windshieldJ"),
+    smallDents = cfg("weapons.smallDents"), applyDamage = cfg("weapons.applyDamage"),
   }
 end
 
@@ -650,6 +658,8 @@ function M.onVehicleResult(r)
       local broken = {}
       for _, e in ipairs(r.effects or {}) do
         if e.type == "breakGroup" and e.group then broken[e.group] = true end
+        -- a shattered side window is gone; a windshield only cracks and keeps its holes
+        if e.type == "glassShatter" and e.kind == "glass" and e.group then broken[e.group] = true end
       end
       for group in pairs(broken) do state.holes:clearCarGroup(vehId, group) end
       for _, h in ipairs(r.holes or {}) do
