@@ -996,3 +996,41 @@ describe("pit mode (closed loop)", function()
     expect(log[#log].out.pitPhase).toBe("clear")
   end)
 end)
+
+describe("rolling box and offsets (closed loop)", function()
+  it("boxLead passes the target without touching it and settles in front, centred", function()
+    local ctl, log = simulate({ known = -1, plan = { { { mode = "boxLead" }, 35 } } })
+    local last = log[#log].out
+    local want = TARGET.length + POLICE.length + ctl.cfg.boxLeadGap
+    expect(last.s).toBeNear(want, 0.4)
+    expect(math.abs(last.y) < 0.15).toBe(true)
+    expect(minGap(log) > 0.2).toBe(true) -- routed around the target while passing
+  end)
+
+  it("squeezes: once in front it drives slower than the target", function()
+    local _, log = simulate({ known = -1, plan = {
+      { { mode = "boxLead" }, 35 },
+      { { mode = "boxLead", squeeze = true, box = true }, 2, label = "squeeze" },
+    } })
+    for _, r in ipairs(rows(log, "squeeze", 0.0)) do
+      expect(r.out.speedCmd <= MPH30 - C.DEFAULTS.boxSqueezeSpeed + 1e-6).toBe(true)
+      expect(r.out.drive).toBe(true)
+    end
+  end)
+
+  it("follow holds a lateral offset (parking offset to the left)", function()
+    local _, log = simulate({ known = -1, plan = { { { mode = "follow", gap = 8, offset = 1.0 }, 25 } } })
+    local steady = rows(log, "follow", 0.7)
+    expect(rms(steady, "lateralError") < 0.1).toBe(true)
+    expect(log[#log].out.y).toBeNear(1.0, 0.15)
+  end)
+
+  it("validates the new command fields", function()
+    expect(C.normalizeCommand({ mode = "follow", offset = 9 })).toBeNil()
+    expect(C.normalizeCommand({ mode = "follow", offset = 0 / 0 })).toBeNil()
+    local cmd = C.normalizeCommand({ mode = "boxLead", squeeze = 1, box = true, gap = 2 })
+    expect(cmd.squeeze).toBe(false) -- only true counts
+    expect(cmd.box).toBe(true)
+    expect(cmd.gap).toBe(2)
+  end)
+end)

@@ -41,6 +41,10 @@
 --   aiGoto      vanilla AI drives to a road-graph node (`node`), at `speedCap` or the limit
 --   aiFollow    vanilla AI follows the vehicle `targetId` (pursuit at a distance)
 --   pit         PIT manoeuvre on the target from `side`: align at its rear quarter, push, break off
+--   boxLead     rolling box, lead car: get in front of the target (`gap` between bumpers) and, with
+--               `squeeze`, drive slower than it to bring it to a stop
+-- Command flags: `box` (contact with the target is expected, no contact abort), `offset` (follow:
+-- lateral offset from the target's centre line, m, + = left; officers park offset to the left).
 --
 -- Smooth transitions: position setpoints are slewed and routed around the target
 -- (never through it), the relative speed demand is slewed, and both outputs (steering
@@ -153,6 +157,9 @@ M.DEFAULTS = {
   pitSpinYawRate = 0.7,         -- rad/s target yaw rate that means it is rotating (success)
   pitSpinHeading = 0.6,         -- rad heading difference to the target that also means it rotated
   pitClearBack = 10.0,          -- m behind the target's rear bumper after breaking off
+  -- Rolling box (lead car).
+  boxLeadGap = 3.0,             -- m between the target's front bumper and the lead car's rear bumper
+  boxSqueezeSpeed = 1.5,        -- m/s slower than the target while squeezing (it closes up and must brake)
 }
 
 -- Not tunable: conventions and fallbacks.
@@ -644,7 +651,7 @@ M.MODES = {
     drives = true, ai = "disabled", target = true,
     goal = function(ctl, _)
       -- A gap shorter than longClearance would put the goal inside the passing range.
-      return -math.max(ctl.cmd.gap or ctl.cfg.followGap, ctl.cfg.longClearance), 0
+      return -math.max(ctl.cmd.gap or ctl.cfg.followGap, ctl.cfg.longClearance), ctl.cmd.offset or 0
     end,
   },
   holdBeside = {
@@ -658,7 +665,7 @@ M.MODES = {
   matchSpeed = { drives = true, ai = "disabled", target = true },
   -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
   pit = {
-    drives = true, ai = "disabled", target = true, pit = true,
+    drives = true, ai = "disabled", target = true, pit = true, contactOk = true,
     goal = function(ctl, fr)
       local side = ctl.cmd.side or DEFAULT_SIDE
       local cfg = ctl.cfg
@@ -670,6 +677,13 @@ M.MODES = {
         return -cfg.pitClearBack, side * (touching + cfg.pitLateralGap)
       end
       return cfg.pitAlong, side * (touching + cfg.pitLateralGap)
+    end,
+  },
+  -- Rolling box, lead car: in front of the target, centred; `squeeze` slows it down (see the speed loop).
+  boxLead = {
+    drives = true, ai = "disabled", target = true, contactOk = true, squeeze = true,
+    goal = function(ctl, fr)
+      return fr.length + ctl.own.length + (ctl.cmd.gap or ctl.cfg.boxLeadGap), 0
     end,
   },
 }
@@ -685,7 +699,7 @@ function M.normalizeCommand(cmd)
     return nil, "unknown mode " .. tostring(cmd.mode)
   end
   local out = { mode = cmd.mode }
-  for _, key in ipairs({ "gap", "along", "speedCap" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "offset" }) do
     local v = cmd[key]
     if v ~= nil then
       if not M.isFinite(v) then
@@ -708,6 +722,15 @@ function M.normalizeCommand(cmd)
   end
   if cmd.hot ~= nil then
     out.hot = cmd.hot == true
+  end
+  if cmd.box ~= nil then
+    out.box = cmd.box == true
+  end
+  if cmd.squeeze ~= nil then
+    out.squeeze = cmd.squeeze == true
+  end
+  if out.offset and math.abs(out.offset) > 5 then
+    return nil, "offset must be within 5 m"
   end
   if cmd.mode == "aiGoto" then
     if type(cmd.node) ~= "string" or #cmd.node == 0 or #cmd.node > 128 then
@@ -1138,7 +1161,7 @@ function M.update(ctl, inp, dt)
         ctl.preload = true
       end
       fr = targetView(inp.target, p)
-      if bodiesOverlap(cfg, fr, ctl.own) and not M.MODES[ctl.mode].pit then
+      if bodiesOverlap(cfg, fr, ctl.own) and not (M.MODES[ctl.mode].contactOk or ctl.cmd.box) then
         abort(ctl, "contact")
       end
       if ctl.mode == "follow" then
@@ -1214,6 +1237,10 @@ function M.update(ctl, inp, dt)
     cap = math.min(cap, fr.curveSpeed) -- slow down for the trail's curves ahead
   end
   local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
+  if spec.squeeze and ctl.cmd.squeeze then
+    -- Squeeze: never faster than the target minus boxSqueezeSpeed, so it closes up behind us and has to brake.
+    vCmd = math.max(0, math.min(vCmd, fr.targetAlong - cfg.boxSqueezeSpeed))
+  end
   local speedErr = vCmd - fr.policeAlong
   -- The speed along the target's heading (or trail) is below the true speed whenever the car
   -- points across it, so a cap compared with it alone lets the car speed up in a curve.
