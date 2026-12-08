@@ -79,8 +79,12 @@ describe("weapons main: world", function()
     local o = engine.objects[1]
     expect(o.fields.emitter).toBeTruthy()
     expect(o.hidden).toBeFalsy()
+    expect(o.active).toBe(true)
     frames(40)
     expect(o.hidden).toBe(true)
+    -- hiding alone kept emitting in game: it must also be stopped and parked underground
+    expect(o.active).toBe(false)
+    expect(o.pos.z < -100).toBeTruthy()
     expect(o.deleted).toBe(false)
     main.fireFromCamera()
     frames(8)
@@ -94,13 +98,41 @@ describe("weapons main: world", function()
 
   it("creates a few hidden emitters per kind at level load", function()
     main.pogLevelReady()
-    expect(main.pogStatus().stats.fxCreated).toBe(6)
-    for _, o in ipairs(engine.objects) do expect(o.hidden).toBe(true) end
+    expect(main.pogStatus().stats.fxCreated).toBe(3)
+    for _, o in ipairs(engine.objects) do
+      expect(o.hidden).toBe(true)
+      expect(o.active).toBe(false)
+      expect(o.pos.z < -100).toBeTruthy()
+    end
     engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fireFromCamera()
     frames(8)
-    expect(main.pogStatus().stats.fxCreated).toBe(6)
+    expect(main.pogStatus().stats.fxCreated).toBe(3)
     expect(main.pogStatus().stats.fxSpawned).toBe(1)
+  end)
+
+  it("draws short spark streaks for a ricochet instead of an emitter, and they go away", function()
+    core.config.set("weapons.tracers", false)
+    local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    main.fire({ origin = { x = 0, y = 0, z = 0.5 }, dir = d, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local st = main.pogStatus().stats
+    expect(st.ricochets).toBe(1)
+    expect(st.sparks).toBe(1)
+    expect(#engine.objects).toBe(0) -- no emitter for sparks
+    local function lines()
+      local n = 0
+      for _, d in ipairs(engine.draws) do if d[1] == "line" then n = n + 1 end end
+      return n
+    end
+    engine.draws = {}
+    frames(1)
+    expect(lines() >= 6).toBeTruthy()
+    frames(30)
+    main.pogStatus()
+    engine.draws = {}
+    frames(1)
+    expect(lines()).toBe(0)
   end)
 
   it("gives up on world effects after repeated failures", function()

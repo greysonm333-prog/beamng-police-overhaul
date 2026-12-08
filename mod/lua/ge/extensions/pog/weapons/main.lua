@@ -107,7 +107,14 @@ local FX_POOL_PER_KIND = 6       -- emitters per kind at most (busy ones are not
 local FX_PREWARM = 3              -- emitters per kind created hidden at level load
 local FX_FAILURES_TO_DISABLE = 3
 local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wait
-local FX_EMITTERS = { dust = "BNGP_4", sparks = "BNGP_1" }
+-- Only dust uses a particle emitter. BNGP_1 "sparks" looked like small fire in game and stayed lit, so
+-- ricochet sparks are short drawn streaks instead (drawSparks).
+local FX_EMITTERS = { dust = "BNGP_4" }
+local SPARK_SECONDS = 0.12        -- how long ricochet spark streaks stay visible
+local SPARK_STREAKS = 6           -- streaks per ricochet
+local SPARK_LENGTH = 0.35         -- m, length of one streak
+local SPARK_SPREAD = 0.6          -- how far streaks fan out around the reflected direction (unit-vector mix)
+local SPARKS_MAX = 60             -- streak sets kept at most
 local DECAL_TEST_SECONDS = 15
 local SPEED_OF_SOUND = 343        -- m/s; faster rounds make a crack when they pass close by
 local NEAR_MISS_RADIUS = 4        -- m from the camera
@@ -126,7 +133,7 @@ local VEHICLE_ERRORS_LOGGED = 5
 local state = {
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
   stepTask = nil, drawTask = nil, uiTask = nil, vehicleTask = nil, triggerTask = nil, turrets = {},
-  vehicles = {}, holes = nil, trails = {}, hits = {}, carInfo = {}, fx = {}, fxFailed = false,
+  vehicles = {}, holes = nil, trails = {}, hits = {}, carInfo = {}, fx = {}, sparks = {}, fxFailed = false,
   stats = nil, realTime = 0,
 }
 
@@ -397,7 +404,13 @@ local function createFx(kind, pos, hidden)
   state.fxAll[#state.fxAll + 1] = handle
   state.fxCount[kind] = (state.fxCount[kind] or 0) + 1
   state.stats.fxCreated = state.stats.fxCreated + 1
-  if hidden then a.setEmitterHidden(handle, true) end
+  if hidden then
+    a.setEmitterActive(handle, false)
+    a.moveEmitter(handle, FX_PARK_POS)
+    a.setEmitterHidden(handle, true)
+  else
+    a.setEmitterActive(handle, true)
+  end
   return handle
 end
 
@@ -422,6 +435,7 @@ local function spawnFx(kind, pos)
   local handle = table.remove(pool)
   if handle then
     local okM, errM = a.moveEmitter(handle, pos)
+    a.setEmitterActive(handle, true)
     local okH, errH = a.setEmitterHidden(handle, false)
     if not (okM and okH) then
       fxFailed(errM or errH)
@@ -443,12 +457,32 @@ local function updateFx()
   for i = #state.fx, 1, -1 do
     local f = state.fx[i]
     if state.realTime >= f.untilT then
+      -- stop it AND park it underground: hiding alone kept it emitting where it last fired (in-game run 2)
+      a.setEmitterActive(f.handle, false)
+      a.moveEmitter(f.handle, FX_PARK_POS)
       a.setEmitterHidden(f.handle, true)
       local pool = state.fxPool[f.kind]
       pool[#pool + 1] = f.handle
       table.remove(state.fx, i)
     end
   end
+end
+
+-- Ricochet sparks: a few short bright streaks fanning out along the reflected direction, drawn for
+-- SPARK_SECONDS (cheap debug lines; no emitter that can get stuck).
+local function addSparks(pos, reflected, normal)
+  if not cfg("weapons.worldFx") then return end
+  local streaks = {}
+  for i = 1, SPARK_STREAKS do
+    local j = { x = (rand() - 0.5) * 2, y = (rand() - 0.5) * 2, z = (rand() - 0.5) * 2 }
+    local d = B.norm(B.add(B.add(reflected, B.scale(j, SPARK_SPREAD)), B.scale(normal, 0.2))) or reflected
+    local len = SPARK_LENGTH * (0.5 + rand())
+    streaks[i] = { a = B.add(pos, B.scale(d, 0.03)), b = B.add(pos, B.scale(d, len)) }
+  end
+  if #state.sparks >= SPARKS_MAX then table.remove(state.sparks, 1) end
+  state.sparks[#state.sparks + 1] = { streaks = streaks, untilT = state.ctx.scheduler.time() + SPARK_SECONDS }
+  state.stats.sparks = (state.stats.sparks or 0) + 1
+  ensureDrawTask()
 end
 
 -- Returns true if the round goes on (ricochet), false if it stopped.
@@ -507,7 +541,11 @@ local function hitWorld(b, hitPos, dir, speed)
     state.holes:addWorld({ pos = pos, normal = normal, kind = matName, diameter = b.diameter, roll = rand() * 6.283 })
     ensureDrawTask()
   end
-  spawnFx(res.kind == "ricochet" and "sparks" or "dust", pos)
+  if res.kind == "ricochet" then
+    addSparks(pos, B.reflect(dir, normal), normal)
+  else
+    spawnFx("dust", pos)
+  end
   impactSound(pos, res.kind)
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
     speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id })
@@ -842,6 +880,18 @@ local function drawTracers(all)
   end
 end
 
+local function drawSparks()
+  local a = adapter()
+  for i = #state.sparks, 1, -1 do
+    local sp = state.sparks[i]
+    if state.ctx.scheduler.time() >= sp.untilT then
+      table.remove(state.sparks, i)
+    else
+      for _, st in ipairs(sp.streaks) do a.drawLine(st.a, st.b, { 1, 0.85, 0.45, 1 }) end
+    end
+  end
+end
+
 local function guardDraw(what, fn, ...)
   local ok, err = pcall(fn, ...)
   if not ok then
@@ -897,6 +947,7 @@ function M.draw()
   if cfg("weapons.holes") then guardDraw("holes", drawHoles, cam and cam.pos) end
   if cfg("weapons.debug") then guardDraw("debug", drawDebug) end
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
+  if #state.sparks > 0 then guardDraw("sparks", drawSparks) end
   if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   local s = state.stats
@@ -904,7 +955,7 @@ function M.draw()
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   local c = state.holes:counts()
   if c.carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
-      and not state.decalTest then
+      and not state.decalTest and #state.sparks == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
@@ -1062,6 +1113,7 @@ end
 function M.pogStart(ctx)
   state.ctx = ctx
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
+  state.sparks = {}
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()

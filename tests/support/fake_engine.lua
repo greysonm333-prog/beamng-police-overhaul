@@ -284,6 +284,7 @@ function M.install(opts)
     function o.setField(_, k, _, val) o.fields[k] = val end
     function o.registerObject(_, name) o.name = name end
     function o.delete() o.deleted = true end
+    function o.setActive(_, a) o.active = a end
     table.insert(engine.objects, o)
     if engine.failCreateObject then return nil end
     return o
