@@ -146,6 +146,7 @@ function M.build(src)
   local beamByName = {}
   local glassPanes = {}       -- glass deformGroup -> { name, kind, nodes (set), beams, breakGroup, hasGlassNode }
   local lightDeform = {}      -- light deformGroup -> set of node cids of the beams that trigger it
+  local spiderMat, spiderScore = nil, nil -- the windshield's cracked material, see below
   for _, b in pairs(beams) do
     if type(b) == "table" and b.cid then
       local c1, c2 = cidOf[b.id1], cidOf[b.id2]
@@ -181,11 +182,22 @@ function M.build(src)
           -- vanilla windows: brittle beams between body/door nodes in a "<pane>_break" deformGroup;
           -- side glass has no own triangles (the door's triangles cover the opening), see docs/weapons.md
           local pane = glassPanes[g] or { name = g, kind = gk, nodes = {}, beams = {}, hasGlassNode = false,
-            meshes = {}, looseNodes = {}, looseBeams = {} }
-          -- the pane's visible meshes: vanilla material.lua switches beam.deformSwitches[*].mesh per deformGroup
-          for _, sw in pairs(type(b.deformSwitches) == "table" and b.deformSwitches or {}) do
+            meshes = {}, mscs = {}, looseNodes = {}, looseBeams = {} }
+          -- the pane's visible meshes: vanilla material.lua switches beam.deformSwitches[msc] = { mesh,
+          -- deformGroup, dmgMat } per deformGroup (obj:switchMaterial(msc, dmgMat))
+          for msc, sw in pairs(type(b.deformSwitches) == "table" and b.deformSwitches or {}) do
             if type(sw) == "table" and sw.mesh and (sw.deformGroup == nil or sw.deformGroup == g) then
               pane.meshes[sw.mesh] = true
+              pane.mscs[msc] = true
+              if gk == "windshield" and type(sw.dmgMat) == "string" then
+                -- the cracked windshield look, reused as the first-hit spiderweb on side glass: prefer the
+                -- windshield's own damaged material (roamer: roamer_windshield -> roamer_windshield_dmg) over
+                -- helper meshes that switch to something else (glass_invisible -> glass_mirror)
+                local m = lower(sw.dmgMat)
+                local score = (m:find("windshield", 1, true) or m:find("windscreen", 1, true)) and 2
+                  or (m:find("dmg", 1, true) or m:find("damage", 1, true) or m:find("crack", 1, true)) and 1 or 0
+                if score > (spiderScore or 0) then spiderMat, spiderScore = sw.dmgMat, score end
+              end
             end
           end
           if brittle then
@@ -233,14 +245,18 @@ function M.build(src)
   for _, g in ipairs(paneNames) do
     local pane = glassPanes[g]
     table.sort(pane.beams)
-    local meshes, cids = {}, {}
+    local meshes, cids, mscs = {}, {}, {}
     for m in pairs(pane.meshes) do meshes[#meshes + 1] = m end
+    for m in pairs(pane.mscs) do mscs[#mscs + 1] = m end
+    table.sort(mscs, function(x, y) return tostring(x) < tostring(y) end)
     for c in pairs(pane.nodes) do cids[#cids + 1] = c end
     table.sort(meshes)
     table.sort(cids)
     model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup, meshes = meshes,
-      nodes = cids, brittle = pane.brittle, used = pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES }
+      mscs = mscs, nodes = cids, brittle = pane.brittle,
+      used = pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES }
   end
+  model.spiderMat = spiderMat
   -- A triangle is part of a pane when all three nodes are on the pane's glass beams (and, for panes
   -- with a glass-material centre node like a windshield's, one of them is that node: keeps the roof
   -- triangles next to the windshield out).
@@ -519,18 +535,23 @@ function M.trace(model, posOf, ray, round, speed, opts)
         local after = before + 0.5 * round.mass * speed * speed / threshold
         glassDmg[key] = after
         crossing.glassDamage = after
-        -- No beams are broken (run 3: on some cars that tore doors apart). Splinter = the pane's vanilla
-        -- damaged material (crazed glass); shatter = side glass meshes hidden on the GE side.
+        -- Splinter: side glass gets the windshield's cracked (spiderweb) material, a windshield its own.
+        -- Shatter: side glass breaks the vanilla way: its glass-only breakGroup (brittle beams; the door's
+        -- structure beams are never in it, run 3) gives the shard material, sound and glass particles. A pane
+        -- without such a group only switches to its damaged (shards) material. A windshield stays in place.
         local pane = bestTri.pane and model.glass and model.glass[bestTri.pane]
         if after >= 1 then
           crossing.shattered = true
           out.shatterNodes = out.shatterNodes or nodes
-          -- glass with its own triangles and a glass-only breakGroup (no pane) breaks the vanilla way
-          effect({ type = "glassShatter", kind = kind, pane = bestTri.pane, group = key,
-            meshes = (kind == "glass" and pane) and pane.meshes or nil,
-            breakGroup = (kind == "glass" and not bestTri.pane) and bestTri.group or nil })
+          local bg = nil
+          if kind == "glass" then
+            if pane then bg = pane.brittle and pane.breakGroup or nil else bg = bestTri.group end
+          end
+          effect({ type = "glassShatter", kind = kind, pane = bestTri.pane, group = key, breakGroup = bg })
         else
-          effect({ type = "glassCrack", kind = kind, pane = bestTri.pane, group = key, damage = after })
+          effect({ type = "glassCrack", kind = kind, pane = bestTri.pane, group = key, damage = after,
+            spiderMat = kind == "glass" and model.spiderMat or nil,
+            mscs = (kind == "glass" and pane) and pane.mscs or nil })
         end
       end
     elseif kind == "light" and comp and comp.deformGroup then
@@ -619,8 +640,10 @@ function M.probe(model, posOf, ray, opts)
   for _, c in ipairs(res.crossings) do
     first = first or c.kind
     dist = dist or c.t
-    if c.kind == "glass" or c.kind == "windshield" then
-      status = "glass"
+    if c.kind == "glass" then
+      status = "glass" -- side glass the round breaks on the way out
+    elseif c.kind == "windshield" then
+      return "blocked", first, dist -- laminated: it cracks but never opens, and nobody can see through it
     else
       return "blocked", first, dist
     end

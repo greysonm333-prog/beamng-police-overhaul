@@ -13,7 +13,8 @@ local vm, ext
 local function install()
   for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
   vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
-    deformed = {}, deflated = {}, deformGroups = {}, damage = 0, sounds = 0, particles = 0, engineDamage = {} }
+    deformed = {}, deflated = {}, deformGroups = {}, materials = {},
+    damage = 0, sounds = 0, particles = 0, engineDamage = {} }
   local nodes, tris, rel = {}, {}, {}
   local function node(p)
     local key = #nodes + 1
@@ -42,16 +43,33 @@ local function install()
   -- vanilla-style rear window (brittle beams, no own triangles) and a tailgate light (deformGroup only)
   local rw = quad(-0.85, 3.0, 4.0, 1.05, 1.5)
   beam(rw[1], rw[3], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break",
-    deformSwitches = { m = { mesh = "car_doorglass_RL", deformGroup = "doorglass_RL_break" } } })
+    deformSwitches = { [7] = { mesh = "car_doorglass_RL", deformGroup = "doorglass_RL_break",
+      dmgMat = "car_glass_dmg" } } })
   beam(rw[2], rw[4], { breakGroup = "doorglass_RL", deformGroup = "doorglass_RL_break" })
+  -- a windshield far away (x 8..9) only to give the car its cracked material
+  local ws = quad(-0.85, 8.0, 9.0, 1.05, 1.5)
+  local wsc = node(v3(8.5, -0.85, 1.27))
+  nodes[wsc].nodeMaterial = 5
+  beam(wsc, ws[1], { deformGroup = "windshield_break",
+    deformSwitches = { [3] = { mesh = "car_windshield", deformGroup = "windshield_break",
+      dmgMat = "car_windshield_dmg" } } })
+  -- the other side (y = +0.85): a front window for the passenger key
+  local fw = quad(0.85, 0.0, 1.0, 1.05, 1.5)
+  beam(fw[1], fw[3], { breakGroup = "doorglass_FL", deformGroup = "doorglass_FL_break",
+    deformSwitches = { [9] = { mesh = "car_doorglass_FL", deformGroup = "doorglass_FL_break", dmgMat = "g" } } })
+  -- the driver's eye: internal camera node, on the y < 0 side (the car faces +x, so that is its right)
+  local eyeKey = node(v3(0.3, -0.4, 1.2))
   local tg = quad(-0.85, 6.0, 6.3, 0.8, 1.0)
   beam(tg[1], tg[3], { deformGroup = "tailgatelight_L_break" })
   _G.vec3 = v3
-  _G.v = { data = { nodes = nodes, beams = beams, triangles = tris, wheels = { [0] = { pressureGroup = "tireFL",
+  _G.v = { data = { nodes = nodes, beams = beams, triangles = tris,
+    camerasInternal = { dash = { camNodeID = nodes[eyeKey].cid } }, wheels = { [0] = { pressureGroup = "tireFL",
     name = "FL" } }, pressureGroups = { tireFL = 7 } } }
   _G.obj = {
     getID = function() return 42 end,
     getPosition = function() return v3(100, 0, 0) end,
+    getDirectionVector = function() return v3(1, 0, 0) end,
+    getDirectionVectorUp = function() return v3(0, 0, 1) end,
     getNodePosition = function(_, cid) return rel[cid] end,
     queueGameEngineLua = function(_, chunk) vm.toGE[#vm.toGE + 1] = chunk end,
     breakBeam = function(_, cid) vm.broken[#vm.broken + 1] = cid end,
@@ -59,10 +77,13 @@ local function install()
     getGroupPressure = function(_, pg) return vm.pressures[pg] end,
     setGroupPressure = function(_, pg, p) vm.pressures[pg] = p end,
     addParticleByNodesRelative = function() vm.particles = vm.particles + 1 end,
+    switchMaterial = function(_, msc, mat) vm.materials[msc] = mat end,
+    resetMaterials = function(_, msc) vm.materials[msc] = nil end,
   }
   _G.beamstate = {
     breakBreakGroup = function(g) vm.groups[#vm.groups + 1] = g end,
     triggerDeformGroup = function(g) vm.deformGroups[#vm.deformGroups + 1] = g end,
+    brokenBreakGroups = {},
     deflateTire = function(w) vm.deflated[#vm.deflated + 1] = w end,
     isTriangleBroken = function() return false end,
     addDamage = function(d) vm.damage = vm.damage + d end,
@@ -87,12 +108,14 @@ end
 local function lastReply()
   local captured
   local savedMain = rawget(_G, "pog_weapons_main")
+  local savedGun = rawget(_G, "pog_weapons_gun")
   _G.pog_weapons_main = {
     onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
     onVehicleReset = function(id) captured = { reset = id } end,
   }
+  _G.pog_weapons_gun = { onProbe = function(r) captured = r end, onWindow = function(r) captured = r end }
   assert(loadstring(vm.toGE[#vm.toGE]))()
-  _G.pog_weapons_main = savedMain
+  _G.pog_weapons_main, _G.pog_weapons_gun = savedMain, savedGun
   return captured
 end
 
@@ -169,18 +192,25 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(second.crossings[1].shattered).toBe(true)
   end)
 
-  it("crazes a beam-built window once, then shatters it without breaking any beam or group", function()
+  it("spiderwebs a beam-built window with the windshield material, then breaks it the vanilla way", function()
     ext.hit(req(v3(103.5, -2, 1.3)))
-    expect(vm.deformGroups[1]).toBe("doorglass_RL_break")
-    ext.hit(req(v3(103.6, -2, 1.3)))
-    local second = lastReply()
-    uninstall()
-    expect(#vm.deformGroups).toBe(1) -- the damaged material is switched once
+    expect(vm.materials[7]).toBe("car_windshield_dmg")
+    expect(#vm.deformGroups).toBe(0)
     expect(#vm.groups).toBe(0)
+    ext.hit(req(v3(103.6, -2, 1.3)))
+    ext.hit(req(v3(103.7, -2, 1.3))) -- a third round flies through the open frame
+    uninstall()
+    expect(vm.deformGroups[1]).toBe("doorglass_RL_break") -- shard material
+    expect(#vm.groups).toBe(1)
+    expect(vm.groups[1]).toBe("doorglass_RL") -- glass-only breakGroup: vanilla particles + sound
     expect(#vm.broken).toBe(0)
-    local sh
-    for _, e in ipairs(second.effects) do if e.type == "glassShatter" then sh = e end end
-    expect(sh.meshes[1]).toBe("car_doorglass_RL")
+  end)
+
+  it("puts the window's own material back on a reset", function()
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    ext.onReset()
+    uninstall()
+    expect(vm.materials[7]).toBe(nil)
   end)
 
   it("breaks a tailgate light through its deform group", function()
@@ -218,7 +248,7 @@ describe("pog_ballistics (vehicle glue)", function()
   it("describes its hit model and tells GE about a reset", function()
     ext.describe()
     local info = lastReply()
-    expect(info.tris).toBe(10)
+    expect(info.tris).toBe(14)
     expect(info.counts.tire).toBe(2)
     ext.onReset()
     local reset = lastReply()
@@ -262,6 +292,58 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(played[4]).toBe(1.5)
   end)
 
+  it("plays the weapon's own gunshot file on a pooled source", function()
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file, desc, profile, node)
+      created[#created + 1] = { file = file, desc = desc, profile = profile, node = node }
+      return 100 + #created
+    end
+    _G.obj.setVolumePitch = function(_, snd, vol, pitch)
+      played[#played + 1] = { snd = snd, vol = vol, pitch = pitch }
+    end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true)
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true) -- the first is still ringing: a second voice
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", true, true)  -- camera inside: cabin version at the eye
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(vm.sounds).toBe(0)
+    expect(#created).toBe(3)
+    expect(created[1].file).toBe("/art/sound/pog/gun_rifle_ext.ogg")
+    expect(created[1].desc).toBe("AudioDefault3D")
+    expect(created[1].node).toBe(5)
+    expect(created[2].profile ~= created[1].profile).toBeTruthy()
+    expect(created[3].file).toBe("/art/sound/pog/gun_rifle_int.ogg")
+    expect(created[3].node).toBe(eyeNode)
+    expect(#played).toBe(3)
+    expect(played[1].vol).toBe(0.7)
+    expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
+  end)
+
+  it("falls back to the placeholder event when a sound file cannot be loaded, and stops retrying", function()
+    local tries = 0
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function() tries = tries + 1 return nil end
+    ext.shot("event:>Test", 0.7, 1.5, "pistol", false, true)
+    ext.shot("event:>Test", 0.7, 1.5, "pistol", false, true)
+    uninstall()
+    expect(tries).toBe(1)
+    expect(vm.sounds).toBe(2)
+    expect(vm.lastSound).toBe("event:>Test")
+  end)
+
+  it("uses the placeholder when files are switched off or the weapon has none", function()
+    local tries = 0
+    _G.obj.createSFXSource = function() tries = tries + 1 return 1 end
+    ext.shot("event:>Test", 0.7, 1.5, "rifle", false, false)
+    ext.shot("event:>Test", 0.7, 1.5, "nailgun", false, true)
+    uninstall()
+    expect(tries).toBe(0)
+    expect(vm.sounds).toBe(2)
+  end)
+
   it("survives a broken engine call and reports it", function()
     _G.obj.applyForceVectorTime = function() error("nope") end
     ext.hit(req(v3(100, -2, 0.5)))
@@ -270,5 +352,138 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(r.ok).toBe(true)
     expect(r.errors >= 1).toBeTruthy()
     expect(r.lastError).toContain("applyForceVectorTime")
+  end)
+end)
+
+describe("pog_ballistics: player gun support", function()
+  before_each(install)
+
+  it("toggles the driver window: the pane on the eye's side nearest along the car", function()
+    ext.toggleWindow("driver", 5)
+    local r = lastReply()
+    expect(r.id).toBe(5)
+    expect(r.found).toBe(true)
+    expect(r.pane).toBe("doorglass_RL_break")
+    expect(r.open).toBe(true)
+    expect(r.meshes[1]).toBe("car_doorglass_RL")
+    -- open: a round flies through without touching it
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    expect(#lastReply().crossings).toBe(0)
+    ext.toggleWindow("driver", 6)
+    local closed = lastReply()
+    uninstall()
+    expect(closed.open).toBe(false)
+  end)
+
+  it("picks the passenger window on the other side", function()
+    ext.toggleWindow("passenger", 7)
+    local r = lastReply()
+    uninstall()
+    expect(r.pane).toBe("doorglass_FL_break")
+  end)
+
+  it("will not open a broken window, whether we or a crash broke it", function()
+    vm.toGE = {}
+    _G.beamstate.brokenBreakGroups.doorglass_FL = true -- vanilla crash damage
+    ext.toggleWindow("passenger", 8)
+    local r = lastReply()
+    uninstall()
+    expect(r.broken).toBe(true)
+    expect(r.open).toBe(nil)
+  end)
+
+  it("lets rounds through a window a crash already broke", function()
+    _G.beamstate.brokenBreakGroups.doorglass_RL = true
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    local r = lastReply()
+    uninstall()
+    expect(#r.crossings).toBe(0)
+  end)
+
+  it("answers a first-person probe: own glass yellow, windshield and body grey", function()
+    ext.probe({ id = 1, origin = v3(103.5, -2, 1.3), dir = v3(0, 1, 0), length = 2 })
+    local r = lastReply()
+    expect(r.status).toBe("glass")
+    expect(r.mode).toBe("fp")
+    ext.probe({ id = 2, origin = v3(100, -2, 0.5), dir = v3(0, 1, 0), length = 2 })
+    expect(lastReply().status).toBe("blocked")
+    uninstall()
+    expect(#vm.deformGroups).toBe(0) -- a probe never damages anything
+    expect(next(vm.materials)).toBe(nil)
+  end)
+
+  it("answers a third-person probe with the best lean origin from the driver's eye", function()
+    -- straight up: the toy car has no roof
+    ext.probe({ id = 3, target = v3(100.3, -0.4, 10) })
+    local r = lastReply()
+    -- out of the driver's side (-y) the closed door glass (own triangles) is in the way: yellow
+    ext.probe({ id = 31, target = v3(100.3, -10, 1.2) })
+    local side = lastReply()
+    uninstall()
+    expect(side.status).toBe("glass")
+    expect(r.mode).toBe("tp")
+    expect(r.status).toBe("clear")
+    expect(r.lean).toBe(0)
+    expect(r.originRel.x).toBeNear(0.3, 1e-6)
+    expect(r.originRel.y).toBeNear(-0.4, 1e-6)
+  end)
+
+  it("leans towards the driver's side (here -y) when the seat has no line", function()
+    -- through the rear window (closed): yellow from the seat; leaning out the window does not avoid it
+    ext.probe({ id = 4, target = v3(103.5, -10, 1.3) })
+    local r = lastReply()
+    uninstall()
+    expect(r.status == "glass" or r.status == "clear").toBeTruthy()
+    if r.lean > 0 then expect(r.originRel.y < -0.4).toBeTruthy() end
+  end)
+
+  it("says so when the car has no internal camera (third person falls back on the GE side)", function()
+    _G.v.data.camerasInternal = nil
+    ext.probe({ id = 5, target = v3(100.3, -10, 1.2) })
+    local r = lastReply()
+    uninstall()
+    expect(r.noEye).toBe(true)
+  end)
+end)
+
+describe("pog_ballistics: choosePane", function()
+  local ax = { fwd = { x = 1, y = 0, z = 0 }, up = { x = 0, y = 0, z = 1 }, right = { x = 0, y = -1, z = 0 } }
+  local panes = {
+    doorglass_FR_break = { kind = "glass", c = { x = 0.4, y = -0.85, z = 1.2 } },
+    doorglass_RR_break = { kind = "glass", c = { x = -0.6, y = -0.85, z = 1.2 } },
+    doorglass_FL_break = { kind = "glass", c = { x = 0.4, y = 0.85, z = 1.2 } },
+    quarterglass_L_break = { kind = "glass", c = { x = -1.6, y = 0.85, z = 1.2 } },
+    windshield_break = { kind = "windshield", c = { x = 1.0, y = 0, z = 1.2 } },
+    bad_break = { kind = "glass", used = false, c = { x = 0.1, y = 0.85, z = 1.2 } },
+  }
+  local function centre(p) return p.c end
+  local ext2
+
+  before_each(function()
+    install()
+    ext2 = ext
+    uninstall()
+  end)
+
+  it("takes the front door glass beside the driver, and the one across for the passenger", function()
+    -- eye slightly behind the front door glass centre, on the right (-y) side: right-hand drive here
+    local eye = { x = 0.0, y = -0.4, z = 1.2 }
+    expect(ext2.choosePane(panes, centre, eye, 1, ax, "driver")).toBe("doorglass_FR_break")
+    expect(ext2.choosePane(panes, centre, eye, 1, ax, "passenger")).toBe("doorglass_FL_break")
+  end)
+
+  it("prefers a front door window over a rear one at the same distance", function()
+    local eye = { x = -0.1, y = -0.4, z = 1.2 } -- exactly between front (0.4) and rear (-0.6)
+    expect(ext2.choosePane(panes, centre, eye, 1, ax, "driver")).toBe("doorglass_FR_break")
+  end)
+
+  it("skips windshields and panes the model does not trust", function()
+    local eye = { x = 0.1, y = 0.4, z = 1.2 }
+    expect(ext2.choosePane(panes, centre, eye, -1, ax, "driver")).toBe("doorglass_FL_break")
+  end)
+
+  it("returns nil when that side has no side glass", function()
+    expect(ext2.choosePane({ windshield_break = panes.windshield_break }, centre, { x = 0, y = 0, z = 1 }, 1, ax,
+      "driver")).toBe(nil)
   end)
 end)

@@ -181,7 +181,7 @@ Greyson on the ETK 800 and the patrol car:
   beams' nodes); a hit triggers the deformGroup once.
 - The pieces on the road were the outer taillight lenses that vanilla drops when a light's breakGroup breaks.
 
-## Player gun from the car (R&D, unit-tested only)
+## Player gun from the car (R&D, unit-tested only; third person, colours and windows changed after run 4, see the run 4 section below)
 
 `pog_weapons_gun` + HUD app **POG Gun** + keys "POG gun: ..." (Greyson's direction, 2026-12-08): no gun model, no
 animations, immersive.
@@ -208,6 +208,46 @@ animations, immersive.
 - **Police reaction** comes when the chase integrates it: every shot already emits `weapons.shot` with
   `shooterId` = the player's car, which the chase can turn into a big heat jump.
 
+## Fourth in-game run (2026-12-08, PR 16 build) and the gun rework (unit-tested only)
+
+Run 4 showed: doors fixed, side glass breaks and disappears (setMeshAlpha per mesh works in game), first-person
+reticle good but too draggy, world sparks good. Problems and what changed:
+
+- **Glass looks like vanilla now.** Hiding the meshes left an empty frame. A pane's first hit now switches its
+  glass materials to the car's windshield damage material (`obj:switchMaterial(msc, windshieldDmgMat)`, the
+  spiderweb), the second (or a strong round) breaks it the vanilla way: `beamstate.breakBreakGroup(doorglass_X)`,
+  which gives the shard material, the glass sound and particles. Reset puts materials back
+  (`obj:resetMaterials`). The windshield keeps the vanilla cracked look (it never falls out in vanilla).
+- **Line-of-fire rules** (`pog_lib/line_of_fire`, both views): grey = your car's body, pillars, dash or the
+  windshield is in the way, firing refused; yellow = only side/rear glass (the shot breaks it); green = clear
+  (window down, already broken, or leaning out). Grace: grey only after 2 blocked answers in a row, and an old
+  answer (> 0.35 s) never refuses a shot.
+- **Keys.** "gun out / put away" toggles the gun; fire (left mouse suggested) only shoots while it is out, so it
+  does not clash with clicking otherwise. Every fire path (old POG fire keys too) goes through the gun: ammo
+  counts, empty clicks and reloads, and no gun fires faster than its rpm (held keys no longer spam).
+- **Windows.** The car is the only owner of window state (`pog_ballistics.toggleWindow`); it picks the front
+  door pane on the eye's side (driver) or the other side (passenger), answers open/closed/broken, and the gun
+  fades the meshes it names. Presses are ignored until the car answered (0.6 s at most). Broken = nothing to roll.
+- **Third person.** Hold right mouse to swing the camera (vanilla), release, aim with the cursor, left click.
+  The car tries three lean positions from the driver's eye (0, 0.3, 0.55 m out of the driver window, slightly up)
+  and uses the first with the best status for both the head path and the path to the target; the shot leaves from
+  there (visible only in Debug view). No muzzle flash or kick in third person. Without a fresh answer it falls back
+  to the roof line and cannot hit its own car.
+- **Tracers.** The orange fragments were per-frame segments drawn at full alpha. Now `weapons.tracers` is off; tracer
+  ammo (every 4th rifle round) draws the path covered since the last frame, fading in from 15 to 60 m.
+- **Reticle.** Stiffer spring (320/34), max lag 3 degrees: much less drag.
+- **Gun sounds.** No CC0 recordings were reachable from the build machine (opengameart/freesound blocked), so
+  `tools/make_gun_sounds.py` synthesizes them: N-wave blast, noise burst, gas-column sweep, supersonic crack for
+  rifle rounds, action tick; an outside version (ground slap-back + long outdoor tail) and an inside-the-car
+  version (dense cabin reflections, muffled tail, slight saturation) per weapon. The shooter's car plays them on
+  pooled sources (`obj:createSFXSource(file, "AudioDefault3D", profile, node)`, three voices per file, +-3 % pitch);
+  inside version at the driver's eye when the camera is in the shooter's car. If a source cannot be created the
+  old placeholder event plays (`weapons.gunSoundFiles` off forces it). "AudioDefault3D" is the non-looping
+  description modders use in SFXProfile json; vanilla's own file sources use the looping one.
+- **Performance.** Car hole decals (invisible on cars) were still drawn each frame (~2 ms in the run-4 log): now off
+  unless `weapons.carHoleDecals`.
+- Not done: Battlehawk rear quarter windows (needs its jbeam from Greyson's install; the PC was not connected).
+
 ## Performance design
 
 - Nothing runs while nothing is in flight: the step task starts on the first shot and stops when the last round
@@ -228,7 +268,6 @@ animations, immersive.
 - Rounds hand off to a car and fly on after its reply (usually the next frame); at very high closing speeds the
   car's movement since the request is compensated by shifting the ray (`vehPos`).
 - Interior parts (seats, occupants) have no triangles in most cars; rounds cross the cabin freely.
-- Sounds: the gunshot is a placeholder (vanilla `event:>Vehicle>Afterfire>01_Single_EQ1`, pitched per weapon,
-  played at the shooter's car through `sounds.playSoundOnceAtNode`). Vanilla has no gun sounds; a real one needs our
-  own audio. World impact and near-miss sounds are non-positional with distance-scaled volume (see above);
+- Sounds: the gunshot is our own synthesized file per weapon (see run 4); the old placeholder
+  (`event:>Vehicle>Afterfire>01_Single_EQ1`) is the fallback. World impact and near-miss sounds are non-positional with distance-scaled volume (see above);
   car hits play the vanilla part-impact sound at the hit node (positional).

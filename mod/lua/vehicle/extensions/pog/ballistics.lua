@@ -8,7 +8,7 @@
 --   pog_ballistics.hit(req)       trace one round through this car, apply damage, reply
 --   pog_ballistics.repair()       forget leaks and glass damage (after a reset)
 --   pog_ballistics.describe()     send the hit model summary to GE (debug panel)
---   pog_ballistics.shot(event, volume, pitch)   gunshot sound at this car (shooter)
+--   pog_ballistics.shot(event, volume, pitch, weapon, interior, useFiles)   gunshot sound at this car
 -- Reply: pog_weapons_main.onVehicleResult(result) through obj:queueGameEngineLua.
 --
 -- The geometry and damage choices are pure (pog/vehicle_hits, unit-tested). This file reads
@@ -50,7 +50,8 @@ local SPARK_PARTICLES = 4
 local SHATTER_PARTICLES = 20
 local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
-local B, D, H = nil, nil, nil
+local B, D, H, LOF = nil, nil, nil, nil
+local passPanes -- defined with the player gun code below
 local loadError = nil
 
 local model = nil
@@ -66,6 +67,7 @@ local function requireAll()
     B = require("pog_lib/ballistics")
     D = require("pog_lib/ballistics_data")
     H = require("pog_lib/vehicle_hits")
+    LOF = require("pog_lib/line_of_fire")
     -- a shadowed module path returns some other table: fail loudly instead of crashing later
     assert(type(B) == "table" and B.rng and B.impact, "pog_lib/ballistics is not the ballistics module")
     assert(type(D) == "table" and D.weapon, "pog_lib/ballistics_data is not the data module")
@@ -73,7 +75,7 @@ local function requireAll()
   end)
   if not ok then
     loadError = tostring(err)
-    B, D, H = nil, nil, nil
+    B, D, H, LOF = nil, nil, nil, nil
     return false
   end
   return true
@@ -81,6 +83,16 @@ end
 
 local function clock()
   return os.clock()
+end
+
+local GSmod = nil
+-- Loaded on first use so a missing data file can only cost the gunshot files, never the hit model.
+local function requireGunSound()
+  if GSmod == nil then
+    local ok, mod = pcall(require, "pog_lib/gun_sound")
+    GSmod = ok and type(mod) == "table" and mod.file and mod or false
+  end
+  return GSmod or nil
 end
 
 local function fail(what, err)
@@ -199,16 +211,40 @@ local function dent(e)
   stats.dentNodes = (stats.dentNodes or 0) + #e.nodes
 end
 
--- Glass never breaks beams (in-game run 3: on the ETK 800 that tore the doors apart). Splinter: the pane
--- switches to its vanilla damaged material (crazed glass) with beamstate.triggerDeformGroup, once.
--- Shatter: the same, plus the GE side hides side-glass meshes (setMeshAlpha) so the opening is empty.
--- Lights with no beams of their own (trunk/tailgate lights) break the same way: their deformGroup.
+-- Glass (Greyson, run 4): splinter = side glass gets the car's cracked-windshield material through
+-- obj:switchMaterial(msc, mat) [verified: vanilla material.lua], a windshield its own via triggerDeformGroup.
+-- Shatter = vanilla breaking: beamstate.breakBreakGroup on the pane's glass-only breakGroup (shard material,
+-- glass sound and particles), or only the damaged material if the pane has no such group. Never the door's
+-- structure beams (run 3). Lights with no beams of their own (trunk/tailgate lights) use their deformGroup.
 local triggered = {}       -- deformGroup -> true once switched (until repair)
 local function triggerOnce(group)
   if not group or triggered[group] then return end
   triggered[group] = true
   if beamstate and beamstate.triggerDeformGroup then
     guard("triggerDeformGroup", beamstate.triggerDeformGroup, group)
+  end
+end
+
+local spidered = {}        -- msc -> true while it shows our cracked material (vanilla resets don't know it)
+local brokenGroups = {}    -- breakGroup -> true once broken by a round
+local function spiderPane(e)
+  if not (e.spiderMat and e.mscs and #e.mscs > 0) then
+    triggerOnce(e.pane) -- no cracked windshield material on this car: its own damaged look
+    return
+  end
+  for _, msc in ipairs(e.mscs) do
+    if not spidered[msc] then
+      spidered[msc] = true
+      guard("switchMaterial", function() obj:switchMaterial(msc, e.spiderMat) end)
+    end
+  end
+end
+
+local function shatterPane(e)
+  triggerOnce(e.pane)
+  if e.breakGroup and not brokenGroups[e.breakGroup] then
+    brokenGroups[e.breakGroup] = true
+    guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
   end
 end
 
@@ -239,11 +275,10 @@ local function apply(e, settings)
     engineDamage(e)
   elseif e.type == "dent" then
     dent(e)
-  elseif e.type == "glassCrack" or e.type == "glassShatter" then
-    triggerOnce(e.pane)
-    if e.type == "glassShatter" and e.breakGroup and not e.pane then
-      guard("breakBreakGroup", beamstate.breakBreakGroup, e.breakGroup)
-    end
+  elseif e.type == "glassCrack" then
+    if e.kind == "glass" then spiderPane(e) else triggerOnce(e.pane) end
+  elseif e.type == "glassShatter" then
+    shatterPane(e)
   elseif e.type == "deformGroup" then
     triggerOnce(e.group)
   end
@@ -312,15 +347,81 @@ function M.hit(req)
   end
 end
 
---- Gunshot sound at this car (the shooter). Vanilla has no gun sounds; the default event is an exhaust
--- backfire crack as a placeholder (docs/weapons.md). Played at the camera node when the player is in
--- the car, else at the reference node.
-function M.shot(event, volume, pitch)
-  if not (sounds and sounds.playSoundOnceAtNode) then return end
-  local node = 0
+-- Gunshot sound ------------------------------------------------------------------------------------------
+
+local gunBank = {}   -- bank key -> { voices = { { snd, busyUntil } }, failed = bool }
+local wallClock = rawget(os, "clockhp") or os.clock -- BeamNG wall clock (vanilla inputTests.lua)
+
+local function refNode()
   local refs = v and v.data and v.data.refNodes and v.data.refNodes[0]
-  if refs then node = refs.ref or refs.leftCorner or 0 end
-  guard("shotSound", sounds.playSoundOnceAtNode, event, node, volume or 1, pitch or 1)
+  return refs and (refs.ref or refs.leftCorner) or 0
+end
+
+-- Driver's eye node (camerasInternal camNodeID, as vanilla sounds.lua picks its camera node), else ref.
+local function eyeNode()
+  local cams = v and v.data and v.data.camerasInternal
+  if cams then
+    local _, c = next(cams)
+    if c and c.camNodeID then return c.camNodeID end
+  end
+  return refNode()
+end
+
+-- Play one of our synthesized files on a pooled source. obj:createSFXSource(file, description, profile,
+-- node) is how vanilla sounds.lua builds sources from sound files (.sbeam banks, beam soundFile); it returns
+-- nil when the file or description is unusable, which marks this file failed so the caller falls back.
+-- Playback: setVolumePitch + cutSFX + playSFX, the pattern of vanilla playSoundSkipAI/radiator fan.
+-- [verified in game Lua 0.40.6: calls and nil check; unverified in game: "AudioDefault3D" with an .ogg]
+local function playGunFile(weapon, interior, volume)
+  local GS = requireGunSound()
+  if not GS then return false end
+  local file, length, key = GS.file(weapon, interior)
+  if not file then return false end
+  local entry = gunBank[key]
+  if not entry then
+    entry = { voices = {}, failed = false }
+    gunBank[key] = entry
+  end
+  if entry.failed then return false end
+  local t = wallClock()
+  local i = GS.pickVoice(entry, t)
+  if i == "new" then
+    local profile = string.format("pogGun_%s_%d_%d", key, #entry.voices + 1, obj:getID())
+    local node = interior and eyeNode() or refNode()
+    local snd = guard("createSFXSource", function()
+      return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
+    end)
+    if snd == nil then
+      entry.failed = true
+      stats.soundFailures = (stats.soundFailures or 0) + 1
+      fail("gunSound", "createSFXSource returned nil for " .. file)
+      return false
+    end
+    entry.voices[#entry.voices + 1] = { snd = snd, busyUntil = 0 }
+    i = #entry.voices
+  end
+  local snd = entry.voices[i].snd
+  local pitch = GS.pitch(math.random())
+  local ok = guard("playGunFile", function()
+    obj:setVolumePitch(snd, volume, pitch)
+    obj:cutSFX(snd)
+    obj:playSFX(snd)
+    return true
+  end)
+  if not ok then return false end
+  GS.occupy(entry, i, t, length, pitch)
+  stats.gunSounds = (stats.gunSounds or 0) + 1
+  return true
+end
+
+--- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, our synthesized file
+-- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
+-- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
+function M.shot(event, volume, pitch, weapon, interior, useFiles)
+  volume = volume or 1
+  if useFiles and weapon and playGunFile(weapon, interior, volume) then return end
+  if not (sounds and sounds.playSoundOnceAtNode) then return end
+  guard("shotSound", sounds.playSoundOnceAtNode, event, refNode(), volume, pitch or 1)
 end
 
 hitImpl = function(req)
@@ -342,7 +443,7 @@ hitImpl = function(req)
   end
   local opts = {
     rand = B.rng(req.seed or 1), thicknessScale = settings.thicknessScale, dentScale = settings.dentScale,
-    glassDamage = glassDamage, openPanes = openPanes, sideGlassShatterJ = settings.sideGlassShatterJ,
+    glassDamage = glassDamage, openPanes = passPanes(), sideGlassShatterJ = settings.sideGlassShatterJ,
     windshieldBreakJ = settings.windshieldBreakJ, smallDents = settings.smallDents,
     maxCrossings = settings.maxCrossings,
     isTriBroken = beamstate and beamstate.isTriangleBroken and function(cid)
@@ -379,8 +480,7 @@ hitImpl = function(req)
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do
-      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device,
-        meshes = e.meshes }
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
     end
     -- positions relative to the car so GE can place them on the car as it is when the reply lands
     reply.carPos = p
@@ -399,6 +499,9 @@ hitImpl = function(req)
 end
 
 function M.repair()
+  for msc in pairs(spidered) do guard("resetMaterials", function() obj:resetMaterials(msc) end) end
+  spidered = {}
+  brokenGroups = {}
   glassDamage = {}
   triggered = {}
   openPanes = {}
@@ -458,19 +561,87 @@ local function isTriBroken(cid)
   return ok and broken
 end
 
---- Line-of-fire check from inside this car (the player's): which of its own surfaces lie on the aim ray.
--- req = { id, origin, dir, length }. Replies pog_weapons_gun.onProbe({ id, vehId, status, kind, dist }).
+local function vec(t) return t and { x = t.x, y = t.y, z = t.z } or nil end
+
+--- Car axes: forward / up (obj:getDirectionVector / getDirectionVectorUp) and right = forward x up.
+local function axes()
+  local okD, d = pcall(function() return obj:getDirectionVector() end)
+  local okU, u = pcall(function() return obj:getDirectionVectorUp() end)
+  local f, up = okD and vec(d), okU and vec(u)
+  if not (f and up) then return nil end
+  local r = { x = f.y * up.z - f.z * up.y, y = f.z * up.x - f.x * up.z, z = f.x * up.y - f.y * up.x }
+  local l = math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z)
+  if l < 1e-6 then return nil end
+  return { fwd = f, up = up, right = { x = r.x / l, y = r.y / l, z = r.z / l } }
+end
+
+local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
+
+--- The driver's eye, relative to the car position: the first internal camera's node
+-- (v.data.camerasInternal[*].camNodeID, as vanilla sounds.lua reads it), with the side it sits on.
+-- Returns { rel, side (+1 right / -1 left of the car's centre line), axes } or nil.
+local function eye()
+  local ax = axes()
+  if not ax then return nil end
+  local cam = v.data.camerasInternal and select(2, next(v.data.camerasInternal))
+  local rel = cam and cam.camNodeID and obj:getNodePosition(cam.camNodeID)
+  if not rel then return nil end
+  rel = vec(rel)
+  local lat = dot(rel, ax.right)
+  return { rel = rel, side = lat >= 0 and 1 or -1, axes = ax }
+end
+
+local function paneBroken(name, pane)
+  if (glassDamage[name] or 0) >= 1 then return true end
+  local bb = beamstate and beamstate.brokenBreakGroups
+  return pane.breakGroup ~= nil and type(bb) == "table" and bb[pane.breakGroup] == true
+end
+
+--- Panes rounds fly through: the player's open windows and side windows already broken (by us or a crash).
+passPanes = function()
+  local out = {}
+  for name in pairs(openPanes) do out[name] = true end
+  for name, pane in pairs(model and model.glass or {}) do
+    if pane.kind == "glass" and paneBroken(name, pane) then out[name] = true end
+  end
+  return out
+end
+
+local function probeTrace(o, d, l)
+  local st = H.probe(model, posOf, { origin = o, dir = d, length = l },
+    { glassDamage = glassDamage, openPanes = passPanes(), isTriBroken = isTriBroken })
+  return st
+end
+
+--- Line-of-fire check against this car (the player's), see pog_lib/line_of_fire.
+-- First person: req = { id, origin, dir, length } from the camera.
+-- Third person: req = { id, target } (world): the best lean origin from the driver's eye.
+-- Replies pog_weapons_gun.onProbe({ id, vehId, status, kind, originRel, lean, tried }).
 function M.probe(req)
-  local reply = { id = req.id, vehId = obj:getID(), status = "clear" }
-  if ensureModel() then
-    refreshBase()
-    local okP, st, kind, dist = pcall(H.probe, model, posOf, { origin = req.origin, dir = req.dir,
-      length = req.length or 3 }, { glassDamage = glassDamage, openPanes = openPanes, isTriBroken = isTriBroken })
-    if okP then
-      reply.status, reply.kind, reply.dist = st, kind, dist
-    else
-      fail("probe", st)
-      reply.error = tostring(st)
+  local reply = { id = req.id, vehId = obj:getID(), status = "clear", mode = req.target and "tp" or "fp" }
+  if ensureModel() and LOF then
+    local p = refreshBase()
+    local ok, err = pcall(function()
+      if req.target then
+        local e = eye()
+        if not e then
+          reply.noEye = true
+          return
+        end
+        local eyeW = { x = p.x + e.rel.x, y = p.y + e.rel.y, z = p.z + e.rel.z }
+        local lean = { x = e.axes.right.x * e.side, y = e.axes.right.y * e.side, z = e.axes.right.z * e.side }
+        local best = LOF.best(probeTrace, eyeW, lean, e.axes.up, req.target)
+        reply.status, reply.lean, reply.tried = best.status, best.lean, best.tried
+        reply.originRel = { x = best.origin.x - p.x, y = best.origin.y - p.y, z = best.origin.z - p.z }
+      else
+        local st, kind, dist = H.probe(model, posOf, { origin = req.origin, dir = req.dir, length = req.length or 3 },
+          { glassDamage = glassDamage, openPanes = passPanes(), isTriBroken = isTriBroken })
+        reply.status, reply.kind, reply.dist = st, kind, dist
+      end
+    end)
+    if not ok then
+      fail("probe", err)
+      reply.error = tostring(err)
     end
   else
     reply.error = loadError or "no model"
@@ -479,33 +650,71 @@ function M.probe(req)
     or string.format("{id=%d,status=\"clear\"}", tonumber(req.id) or 0)))
 end
 
---- Side windows of this car for the window keys: name, centre (world), meshes, open/broken, plus the car's
--- forward and up vectors (obj:getDirectionVector / getDirectionVectorUp) so GE can tell left from right.
-function M.panes()
-  local info = { vehId = obj:getID(), panes = {} }
-  if ensureModel() then
-    refreshBase()
-    for name, pane in pairs(model.glass or {}) do
-      if pane.kind == "glass" then
-        local c = H.centreAndRadius(pane.nodes, posOf, 0, math.huge)
-        if c then
-          info.panes[#info.panes + 1] = { name = name, centre = c, meshes = pane.meshes,
-            open = openPanes[name] or false, broken = (glassDamage[name] or 0) >= 1 }
+M.FRONT_BONUS = 0.25 -- m: a pane named like a front door window wins over a rear one this much closer
+
+--- The driver's or front passenger's side window: the side glass on the eye's side (driver) or the other
+-- side, whose centre is nearest the eye along the car (front door glass sits beside the driver).
+-- All positions relative to the car position (its ref node, on the centre line). panes = { name -> pane },
+-- centreOf(pane) -> relative centre, eyeRel, side = +1/-1 (eye right/left of the centre line), ax = axes.
+function M.choosePane(panes, centreOf, eyeRel, side, ax, which)
+  local wantSide = which == "passenger" and -side or side
+  local best, bestD
+  local eyeF = dot(eyeRel, ax.fwd)
+  for name, pane in pairs(panes) do
+    if pane.kind == "glass" and pane.used ~= false then
+      local c = centreOf(pane)
+      if c then
+        if (dot(c, ax.right) >= 0 and 1 or -1) == wantSide then
+          local d = math.abs(dot(c, ax.fwd) - eyeF)
+          local n = name:lower()
+          if n:find("door", 1, true) and (n:find("_f", 1, true) or n:find("front", 1, true)) then
+            d = d - M.FRONT_BONUS
+          end
+          if not bestD or d < bestD or (d == bestD and name < best) then best, bestD = name, d end
         end
       end
     end
-    table.sort(info.panes, function(a, b) return a.name < b.name end)
-    local okD, d = pcall(function() return obj:getDirectionVector() end)
-    local okU, u = pcall(function() return obj:getDirectionVectorUp() end)
-    if okD and d then info.fwd = { x = d.x, y = d.y, z = d.z } end
-    if okU and u then info.up = { x = u.x, y = u.y, z = u.z } end
   end
-  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onPanes(%s) end", B and B.encode(info) or "{}"))
+  return best
 end
 
---- Window down (open = true) or up: rounds pass through an open pane. Visuals are faded on the GE side.
-function M.setPaneOpen(name, open)
-  openPanes[name] = open and true or nil
+--- Driver / passenger window down or up (the car decides which pane and whether it can).
+-- Replies pog_weapons_gun.onWindow({ id, vehId, which, found, pane, open, broken, meshes }).
+function M.toggleWindow(which, id)
+  local reply = { id = id, vehId = obj:getID(), which = which, found = false }
+  if ensureModel() then
+    local p = refreshBase()
+    local ok, err = pcall(function()
+      local e = eye()
+      local ax = (e and e.axes) or axes()
+      if not ax then return end
+      -- no internal camera: assume a left-hand-drive driver
+      local eyeRel = e and e.rel or { x = -ax.right.x * 0.4, y = -ax.right.y * 0.4, z = -ax.right.z * 0.4 }
+      local eyeW = { x = p.x + eyeRel.x, y = p.y + eyeRel.y, z = p.z + eyeRel.z }
+      local name = M.choosePane(model.glass or {}, function(pane)
+        local c = H.centreAndRadius(pane.nodes, posOf, 0, math.huge)
+        return c and { x = c.x - p.x, y = c.y - p.y, z = c.z - p.z }
+      end, eyeRel, e and e.side or -1, ax, which)
+      if not name then return end
+      local pane = model.glass[name]
+      reply.found, reply.pane, reply.meshes = true, name, pane.meshes
+      if paneBroken(name, pane) then
+        reply.broken = true
+        openPanes[name] = nil
+        return
+      end
+      openPanes[name] = (not openPanes[name]) or nil
+      reply.open = openPanes[name] == true
+      reply.eyeW = eyeW
+    end)
+    if not ok then
+      fail("toggleWindow", err)
+      reply.error = tostring(err)
+    end
+  else
+    reply.error = loadError or "no model"
+  end
+  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onWindow(%s) end", B and B.encode(reply) or "{}"))
 end
 
 function M.onReset()

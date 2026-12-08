@@ -6,6 +6,20 @@ local function run(s, seconds, yaw, pitch, ar, au)
 end
 
 describe("aim model", function()
+  it("catches up with a quick 10 degree turn within 0.2 s and does not overshoot (run 4: less drag)", function()
+    local s = A.new()
+    A.update(s, 1 / 60, 0, 0)
+    A.update(s, 1 / 60, 10, 0) -- the view snaps 10 deg right
+    local worstOvershoot = 0
+    for _ = 1, 12 do -- 0.2 s
+      A.update(s, 1 / 60, 10, 0)
+      local y = A.offset(s)
+      if y > worstOvershoot then worstOvershoot = y end
+    end
+    expect(math.abs((A.offset(s))) < 0.3).toBeTruthy()
+    expect(worstOvershoot < 0.3).toBeTruthy()
+  end)
+
   it("points at the view centre when nothing moves", function()
     local s = A.new()
     run(s, 1, 30, 5)

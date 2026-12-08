@@ -24,6 +24,7 @@ local function requestsTo(id)
 end
 
 before_each(function()
+  _G.pog_weapons_gun = nil -- the gun spec leaves its module behind; main's keys must use their own path here
   Fake.uninstall()
   engine = Fake.install()
   core = Fake.loadCore()
@@ -235,7 +236,22 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().pending).toBe(1)
   end)
 
+  it("records car holes but draws no car decals by default (invisible on cars in 0.40.6, ~2 ms)", function()
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
+        speedOut = 0 } },
+      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 } } })
+    engine.decals = {}
+    frames(2)
+    expect(main.pogStatus().holes.carHoles).toBe(1)
+    expect(#engine.decals).toBe(0)
+  end)
+
   it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
+    core.config.set("weapons.carHoleDecals", true)
     main.fireFromCamera()
     frames(3)
     local r = requestsTo(car)[1]
@@ -324,12 +340,15 @@ describe("weapons main: cars", function()
     local shots = {}
     local savedExt = rawget(_G, "pog_ballistics")
     _G.pog_ballistics = { hit = function() end,
-      shot = function(ev, vol, pitch) shots[#shots + 1] = { ev, vol, pitch } end }
+      shot = function(...) shots[#shots + 1] = { ... } end }
     for _, chunk in ipairs(engine.lua[shooter] or {}) do assert(loadstring(chunk))() end
     _G.pog_ballistics = savedExt
     expect(#shots).toBe(1)
     expect(shots[1][1]).toContain("event:>")
-    expect(shots[1][3]).toBe(1.6) -- pistol pitch
+    expect(shots[1][3]).toBe(1.6) -- placeholder pitch for the pistol
+    expect(shots[1][4]).toBe("pistol") -- the car plays this weapon's own file
+    expect(shots[1][5]).toBe(false)    -- not fired from inside the camera's car
+    expect(shots[1][6]).toBe(true)     -- weapons.gunSoundFiles default
     core.config.set("weapons.shotSound", false)
     engine.lua[shooter] = {}
     main.fireFromVehicle(shooter, car)
@@ -347,21 +366,15 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().holes.carHoles).toBe(0)
   end)
 
-  it("hides a shattered side window's meshes and shows them again when the car resets", function()
+  it("leaves a shattered window to the vanilla break (no meshes hidden)", function()
     main.fireFromCamera()
     frames(3)
     local r = requestsTo(car)[1]
-    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = false,
-      crossings = { { pos = { x = 0, y = 8, z = 1.3 }, kind = "glass", result = "penetrate", speedIn = 350,
-        speedOut = 330, shattered = true } },
-      holes = {}, exit = { pos = { x = 0, y = 12.6, z = 1.3 }, dir = { x = 0, y = 1, z = 0 }, speed = 330 },
-      effects = { { type = "glassShatter", kind = "glass", group = "doorglass_RR_break",
-        meshes = { "car_doorglass_RR", "car_doorglass_RR_trim" } } } })
-    local veh = engine.vehicle(car)
-    expect(veh.meshAlpha.car_doorglass_RR).toBe(0)
-    expect(veh.meshAlpha.car_doorglass_RR_trim).toBe(0)
-    main.onVehicleReset(car)
-    expect(veh.meshAlpha.car_doorglass_RR).toBe(1)
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true,
+      crossings = { { pos = { x = 0, y = 8, z = 1.3 }, kind = "glass", result = "stop", speedIn = 350,
+        speedOut = 0, shattered = true } },
+      holes = {}, effects = { { type = "glassShatter", kind = "glass", group = "doorglass_RR_break" } } })
+    expect(next(engine.vehicle(car).meshAlpha)).toBe(nil)
   end)
 
   it("treats an error reply as a miss", function()
@@ -452,12 +465,47 @@ describe("weapons main: ui and lifecycle", function()
     expect(engine.files[main.REPORT_FILE]).toBeNil()
   end)
 
-  it("draws a tracer for every round in flight by default", function()
+  it("draws no tracer on ball rounds by default (realistic)", function()
+    core.config.set("weapons.weapon", "pistol")
     main.fireFromCamera()
-    frames(1)
+    frames(4)
     local lines = 0
     for _, d in ipairs(engine.draws) do if d[1] == "line" then lines = lines + 1 end end
-    expect(lines >= 1).toBeTruthy()
+    expect(lines).toBe(0)
+  end)
+
+  it("draws tracers as the path covered each frame, invisible near the muzzle", function()
+    core.config.set("weapons.tracers", true)
+    core.config.set("weapons.weapon", "pistol")
+    main.fireFromCamera()
+    local segs = {}
+    for _ = 1, 8 do
+      engine.draws = {}
+      frames(1)
+      for _, d in ipairs(engine.draws) do if d[1] == "line" then segs[#segs + 1] = d end end
+    end
+    expect(#segs >= 3).toBeTruthy()
+    -- consecutive streaks join up: no gaps between frames
+    for i = 2, #segs do
+      expect(segs[i][2].y).toBeNear(segs[i - 1][3].y, 1e-6)
+    end
+    -- nothing drawn until the round is 15 m from the muzzle
+    local muzzleY = engine.camera.pos.y + 0.6
+    expect(segs[1][3].y - muzzleY > 15).toBeTruthy()
+    expect(main.tracerAlpha(5)).toBe(0)
+    expect(main.tracerAlpha(37.5)).toBeNear(0.5, 1e-9)
+    expect(main.tracerAlpha(100)).toBe(1)
+  end)
+
+  it("refuses a rate-limited shot sooner than the weapon cycles", function()
+    core.config.set("weapons.weapon", "pistol")
+    local cam = rawget(_G, "pog_adapter").camera()
+    local spec = { origin = cam.pos, dir = cam.fwd, rateLimit = true }
+    expect(main.fire(spec)).toBeTruthy()
+    local _, why = main.fire(spec)
+    expect(why).toBe("cycling")
+    frames(30) -- 0.5 s: a pistol cycles in 0.15 s
+    expect(main.fire(spec)).toBeTruthy()
   end)
 
   it("keeps drawing holes when a debug label fails, and logs the failure once", function()
