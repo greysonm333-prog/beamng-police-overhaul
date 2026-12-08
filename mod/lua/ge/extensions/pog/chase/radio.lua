@@ -59,6 +59,12 @@ M.TEMPLATES = {
   pitSpun = "{unit}, PIT successful, vehicle is spun out.",
   pitMissed = "{unit}, PIT unsuccessful, still in pursuit.",
   offroad = "{unit}, suspect is off-road, I'm following.",
+  backupRequest = "{unit}, requesting backup, vehicle {dir}.",
+  backupResponding = "{unit}, responding, I'll come in ahead of it.",
+  boxForm = "{unit}, units, set up a rolling box.",
+  boxSqueeze = "{unit}, box is set, slowing it down.",
+  boxPinned = "{unit}, vehicle is boxed in and stopped.",
+  boxBroken = "{unit}, box is broken, continuing pursuit.",
 }
 
 --- Fill a template. Returns the text.

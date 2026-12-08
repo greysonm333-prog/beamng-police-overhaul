@@ -29,7 +29,7 @@ local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
-  "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics" }
+  "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -41,6 +41,10 @@ M.SETTINGS = {
     description = "How hard vanilla AI drives in a pursuit (0.3 normal traffic .. 1 limit of grip)." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
     description = "Units may PIT you in realistic situations (serious chase, moderate speed, straight road)." },
+  ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
+    description = "Backup units dispatch sends into a serious pursuit (on top of the first unit)." },
+  ["chase.boxEnabled"] = { type = "boolean", default = true,
+    description = "Three units may box you in at moderate speed and slow you to a stop (rolling box)." },
   ["chase.spawnMinM"] = { type = "number", default = 150, min = 50, max = 1000,
     description = "Closest a unit is placed to the player, m." },
   ["chase.spawnMaxM"] = { type = "number", default = 300, min = 80, max = 1500,
@@ -95,6 +99,18 @@ local UNIT_ROAD_LOOKUP_S = 0.5     -- s between closest-road lookups at the unit
 local PIT_STRAIGHT_M = 80          -- m of road ahead of the suspect that must be straight for a PIT ...
 local PIT_MAX_CURVATURE = 1 / 150  -- 1/m: ... gentler than a 150 m radius
 local YAW_MIN_DT = 0.05            -- s: shorter steps give no usable yaw rate
+local BACKUP_AHEAD_M = 300         -- m along the predicted road where backup is placed (ahead of the suspect)
+local BACKUP_MIN_M, BACKUP_MAX_M = 40, 180    -- m around that point
+local BACKUP_FALLBACK_MIN_M, BACKUP_FALLBACK_MAX_M = 200, 350 -- m from the suspect when no prediction fits
+local BACKUP_LEAVE_MAX_S = 60      -- s a released backup may drive away in view before it is removed anyway
+local BACKUP_LEAVE_HIDE_M = 120    -- m: a leaving backup this far away and out of view is removed
+local BOX_SIDE_ALONG = 4.5         -- m: side unit's front bumper ahead of the suspect's rear bumper
+local BOX_REAR_GAP = 5.0           -- m behind the suspect in the box
+local PARK_SPEED = 1.5             -- m/s: a suspect slower than this is pulled over ...
+local PARK_RESUME_SPEED = 4.0      -- m/s: ... until it is faster than this again
+local PARK_RANGE_M = 60            -- m: the unit pulls in behind when this close
+local PARK_GAP_M = 7.0             -- m behind the stopped car
+local PARK_OFFSET_M = 1.0          -- m to the left of its centre line (officer safety, US practice)
 local CALLSIGN_NAMES = { "Adam", "Lincoln", "Mary", "King", "Edward", "Tom" }
 local ACK_KEYS = { radarHit = true, failToYield = true, lostSight = true, searching = true, disabled = true }
 local DISPATCH = "Dispatch"
@@ -112,6 +128,9 @@ local state = {
   lastUi = nil, seen = false, lastLights = nil,
   tactics = nil, playerRoad = nil, unitRoad = nil, prediction = nil, pursuitSince = nil,
   playerYaw = nil, controllerAbort = nil, lastTactic = nil,
+  backups = {},        -- { vehId, slot, eye, applied, tactics, callsign, slowFor, lastLights, lastHeadlights, leaving }
+  squad = nil, boxState = nil, boxAbort = false, parking = false, lastBackupTry = -math.huge,
+  backupCalled = false, unitSeen = {},
 }
 
 local function g(name) return rawget(_G, name) end
@@ -126,6 +145,7 @@ local function B() return g("pog_chase_brain") end
 local function Roads() return g("pog_chase_roads") end
 local function Pred() return g("pog_chase_predict") end
 local function T() return g("pog_chase_tactics") end
+local function S() return g("pog_chase_squad") end
 local function pool() return g("pog_police_pool") end
 local function drivers() return g("pog_police_drivers") end
 
@@ -143,9 +163,20 @@ end
 
 -- Police state ---------------------------------------------------------------------------------
 
+local CALLSIGN_TRIES = 20
+
+-- A random callsign ("Adam-12") that no unit on the map uses.
 local function newCallsign()
   local rng = state.ctx.rng
-  return string.format("%s-%d", rng:pick(CALLSIGN_NAMES), rng:int(10, 39))
+  local used = {}
+  if state.brain then used[state.brain.callsign] = true end
+  for _, b in ipairs(state.backups or {}) do used[b.callsign] = true end
+  local name
+  for _ = 1, CALLSIGN_TRIES do
+    name = string.format("%s-%d", rng:pick(CALLSIGN_NAMES), rng:int(10, 39))
+    if not used[name] then break end
+  end
+  return name
 end
 
 local function resetChase()
@@ -155,7 +186,9 @@ local function resetChase()
   state.channel = R().newChannel()
   state.episode, state.searchWp, state.pendingAbort = nil, nil, nil
   state.tactics = T().new()
-  state.prediction, state.pursuitSince, state.controllerAbort, state.lastTactic = nil, nil, nil, nil
+  state.prediction, state.pursuitSince, state.lastTactic = nil, nil, nil
+  state.squad = S().new()
+  state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
 end
 
 local function vehicleLabel(id)
@@ -262,6 +295,15 @@ local function onMaterialized(p)
     return
   end
   state.pending = nil
+  if pend.purpose == "backup" then
+    local n = #state.backups + 1
+    local b = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(), slowFor = 0,
+      tactics = T().new(), callsign = newCallsign(), leaving = false }
+    state.backups[n] = b
+    state.spawns = state.spawns + 1
+    say(b.callsign, "backupResponding", { unit = b.callsign }, 2)
+    return
+  end
   state.unit = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(),
     slowFor = 0, farFor = 0 }
   state.lastLights, state.searchWp, state.pendingAbort = nil, nil, nil
@@ -276,6 +318,9 @@ local function onMaterialized(p)
 end
 
 local function onDematerialized(p)
+  for i = #state.backups, 1, -1 do
+    if state.backups[i].vehId == p.vehId then table.remove(state.backups, i) end
+  end
   if state.unit and p.vehId == state.unit.vehId then
     state.unit, state.lastLights = nil, nil
     state.lastHeadlights = nil
@@ -284,15 +329,19 @@ end
 
 -- Driving --------------------------------------------------------------------------------------
 
-local function command(cmd)
-  local u = state.unit
+local function commandUnit(u, cmd)
   local ok, err = drivers().command(u.vehId, cmd)
   if not ok then
     log().warn("chase", "driver command %s refused: %s", cmd.mode, tostring(err))
     return false
   end
-  u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, side = cmd.side, t = now() }
+  u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, side = cmd.side, squeeze = cmd.squeeze,
+    offset = cmd.offset, t = now() }
   return true
+end
+
+local function command(cmd)
+  return commandUnit(state.unit, cmd)
 end
 
 -- Road node nearest to `pos` (the closer end of the closest road), or nil.
@@ -321,10 +370,9 @@ local function searchGoal(center, unitPos)
   return state.searchWp.pos
 end
 
-local function driveGoto(pos, speedCap)
-  local u = state.unit
+local function gotoUnit(u, pos, speedCap)
   if not pos then
-    if u.applied.mode ~= "stop" then command({ mode = "stop" }) end
+    if u.applied.mode ~= "stop" then commandUnit(u, { mode = "stop" }) end
     return
   end
   local t = now()
@@ -336,19 +384,23 @@ local function driveGoto(pos, speedCap)
     return
   end
   if u.applied.mode ~= "aiGoto" or node ~= u.applied.node then
-    command({ mode = "aiGoto", node = node, speedCap = speedCap })
+    commandUnit(u, { mode = "aiGoto", node = node, speedCap = speedCap })
   end
+end
+
+local function driveGoto(pos, speedCap)
+  gotoUnit(state.unit, pos, speedCap)
 end
 
 -- Pursuit tactics ------------------------------------------------------------------------------
 
 -- How far the unit is outside the closest road (m, nil if unknown), refreshed every UNIT_ROAD_LOOKUP_S.
-local function unitRoadDist(pos)
-  local t, c = now(), state.unitRoad
+local function unitRoadDist(u, pos)
+  local t, c = now(), u.road
   if not c or t - c.t >= UNIT_ROAD_LOOKUP_S then
     local n1, n2 = adapter().closestRoad(pos)
     c = { t = t, dist = n1 and Roads().offRoadDistance(state.index, n1, n2, pos) or nil }
-    state.unitRoad = c
+    u.road = c
   end
   return c.dist
 end
@@ -384,6 +436,7 @@ local function predictAhead(pp, up)
       { horizonS = PREDICT_HORIZON_S, yawRate = state.playerYaw and state.playerYaw.rate or 0 })
     if not path.standing and #path.points > 1 then
       local unitSpeed = math.max(up.speed, cfg("chase.responseSpeed"))
+      pr.path, pr.suspectSpeed = path, pp.speed
       pr.intercept = Pred().intercept(path, pp.speed, up.pos, unitSpeed)
       pr.straight = path.length >= PIT_STRAIGHT_M and Pred().maxCurvature(path, 0, PIT_STRAIGHT_M) < PIT_MAX_CURVATURE
     end
@@ -392,81 +445,117 @@ local function predictAhead(pp, up)
   return pr
 end
 
-local function tacticInputs(up, pp)
-  local u, tac = state.unit, state.tactics
+local function tacticInputs(u, tac, up, pp, pitAllowed)
   local pr = predictAhead(pp, up)
+  local intercept = pr.intercept
+  if u ~= state.unit and pr.path then
+    -- The shared prediction's intercept is for the primary; each backup gets its own.
+    intercept = Pred().intercept(pr.path, pr.suspectSpeed, up.pos, math.max(up.speed, cfg("chase.responseSpeed")))
+  end
   local along, lateral = T().frame(pp.pos, pp.dir, up.pos)
   local tel, telAt = drivers().telemetry(u.vehId)
   local started = tac.pit.startedAt
   local fresh = tel and started and telAt and telAt > started and tel.mode == "pit"
-  local abort = state.controllerAbort
-  state.controllerAbort = nil
+  local abort = u.controllerAbort
+  u.controllerAbort = nil
   return {
     t = now(), seen = state.seen, dist = dist2d(up.pos, pp.pos),
     suspectSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
-    suspectRoadDist = state.playerRoad and state.playerRoad.dist, unitRoadDist = unitRoadDist(up.pos),
-    intercept = pr.intercept, along = along, lateral = lateral,
+    suspectRoadDist = state.playerRoad and state.playerRoad.dist, unitRoadDist = unitRoadDist(u, up.pos),
+    intercept = intercept, along = along, lateral = lateral,
     relHeading = T().headingDiff(up.dir, pp.dir), straightAhead = pr.straight == true,
     heatLevel = H().level(state.heat), pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0,
-    pitEnabled = cfg("chase.pitEnabled") == true,
+    pitEnabled = pitAllowed and cfg("chase.pitEnabled") == true,
     pitPhase = fresh and tel.pitPhase or nil, pitResult = fresh and tel.pitResult or nil,
     controllerFailed = abort ~= nil,
   }
 end
 
-local function trailCommand(gap)
-  local u = state.unit
-  local stale = u.applied.mode ~= "follow" or (gap and math.abs(gap - (u.applied.gap or 0)) > GAP_RESEND_M
-    and now() - u.applied.t >= GAP_RESEND_S)
-  if stale then command({ mode = "follow", targetId = state.playerId, gap = gap }) end
+local function trailCommand(u, gap)
+  local stale = u.applied.mode ~= "follow" or u.applied.offset ~= nil
+    or (gap and math.abs(gap - (u.applied.gap or 0)) > GAP_RESEND_M and now() - u.applied.t >= GAP_RESEND_S)
+  if stale then commandUnit(u, { mode = "follow", targetId = state.playerId, gap = gap }) end
 end
 
-local function aiFollowCommand()
-  if state.unit.applied.mode ~= "aiFollow" then
+local function aiFollowCommand(u)
+  if u.applied.mode ~= "aiFollow" then
     local cap = cfg("chase.pursuitSpeedCap")
-    command({ mode = "aiFollow", targetId = state.playerId, speedCap = cap > 0 and cap or nil,
+    commandUnit(u, { mode = "aiFollow", targetId = state.playerId, speedCap = cap > 0 and cap or nil,
       aggression = cfg("chase.pursuitAggression") })
   end
 end
 
 -- Radio lines for tactic changes worth hearing.
-local function tacticRadio(dec)
-  local unitName = state.brain.callsign
+local function tacticRadio(unitName, dec)
   if dec.mode == "pit" and dec.changed then
     say(unitName, "pitAttempt", { unit = unitName }, 2)
   elseif dec.pitEnded == "spun" then
     say(unitName, "pitSpun", { unit = unitName }, 3)
   elseif dec.pitEnded == "pushed" or dec.pitEnded == "alignTimeout" then
     say(unitName, "pitMissed", { unit = unitName }, 2)
-  elseif dec.mode == "trail" and dec.changed and dec.reason == "suspect off-road" then
+  elseif dec.mode == "trail" and dec.changed and dec.reason == "suspect off-road"
+    and unitName == state.brain.callsign then
     say(unitName, "offroad", { unit = unitName }, 2)
   end
 end
 
 -- Pro pursuit: pog_chase_tactics picks intercept / follow / trail / pit; this turns it into driver commands.
-local function applyPro(d, up, pp)
-  local u = state.unit
-  local dec = T().decide(state.tactics, tacticInputs(up, pp))
+local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed)
+  local dec = T().decide(tac, tacticInputs(u, tac, up, pp, pitAllowed))
   if dec.changed then
-    log().info("chase", "%s tactic: %s (%s)", state.brain.callsign, dec.mode, tostring(dec.reason))
-    tacticRadio(dec)
+    log().info("chase", "%s tactic: %s (%s)", callsign, dec.mode, tostring(dec.reason))
+    tacticRadio(callsign, dec)
   end
-  state.lastTactic = dec
+  u.lastTactic = dec
   if dec.mode == "intercept" then
     local t = now()
     local wantNew = u.applied.mode ~= "aiGoto" or dec.node ~= u.applied.node
     if wantNew and (u.applied.mode ~= "aiGoto" or t - u.applied.t >= GOTO_MIN_INTERVAL_S) then
-      command({ mode = "aiGoto", node = dec.node, hot = true, aggression = cfg("chase.pursuitAggression") })
+      commandUnit(u, { mode = "aiGoto", node = dec.node, hot = true, aggression = cfg("chase.pursuitAggression") })
     end
   elseif dec.mode == "trail" then
-    trailCommand(d.gap)
+    trailCommand(u, gap)
   elseif dec.mode == "pit" then
     if u.applied.mode ~= "pit" or u.applied.side ~= dec.side then
-      command({ mode = "pit", targetId = state.playerId, side = dec.side })
+      commandUnit(u, { mode = "pit", targetId = state.playerId, side = dec.side })
     end
   else
-    aiFollowCommand()
+    aiFollowCommand(u)
   end
+end
+
+-- Rolling box slot for a unit: lead (in front, squeezing once formed), side, rear.
+local function boxCommand(u, role, phase)
+  local a = u.applied
+  if role.role == "lead" then
+    local squeeze = phase ~= "form"
+    if a.mode ~= "boxLead" or (a.squeeze == true) ~= squeeze then
+      commandUnit(u, { mode = "boxLead", targetId = state.playerId, box = true, squeeze = squeeze })
+    end
+  elseif role.role == "side" then
+    if a.mode ~= "holdBeside" or a.side ~= role.side then
+      commandUnit(u, { mode = "holdBeside", targetId = state.playerId, side = role.side, along = BOX_SIDE_ALONG,
+        box = true })
+    end
+  elseif a.mode ~= "follow" or a.gap ~= BOX_REAR_GAP then
+    commandUnit(u, { mode = "follow", targetId = state.playerId, gap = BOX_REAR_GAP, box = true })
+  end
+end
+
+-- Pull in behind a stopped car, offset to the left, with our precise driver.
+local function parkCommand(u)
+  local a = u.applied
+  if a.mode ~= "follow" or a.offset ~= PARK_OFFSET_M then
+    commandUnit(u, { mode = "follow", targetId = state.playerId, gap = PARK_GAP_M, offset = PARK_OFFSET_M })
+  end
+end
+
+-- Is the suspect stopped close to the unit (pull in behind it)? Hysteresis on its speed.
+local function updateParking(pp, up)
+  local v = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
+  local near = dist2d(up.pos, pp.pos) < PARK_RANGE_M
+  state.parking = near and v < (state.parking and PARK_RESUME_SPEED or PARK_SPEED)
+  return state.parking
 end
 
 local function applyDriver(d, unitPose, playerPose)
@@ -475,13 +564,18 @@ local function applyDriver(d, unitPose, playerPose)
   if mode == "patrol" then
     if u.applied.mode ~= "aiTraffic" then command({ mode = "aiTraffic" }) end
   elseif mode == "pursue" then
+    local role = S().roleOf(state.squad, u.vehId)
     local driver = cfg("chase.pursuitDriver")
-    if driver == "trail" then
-      trailCommand(d.gap)
+    if role then
+      boxCommand(u, role, state.boxState)
+    elseif updateParking(playerPose, unitPose) then
+      parkCommand(u)
+    elseif driver == "trail" then
+      trailCommand(u, d.gap)
     elseif driver == "aiFollow" or state.brain.state ~= "pursuit" then
-      aiFollowCommand() -- a traffic stop is a plain follow: no intercepts, no PIT
+      aiFollowCommand(u) -- a traffic stop is a plain follow: no intercepts, no PIT
     else
-      applyPro(d, unitPose, playerPose)
+      applyPro(u, state.tactics, state.brain.callsign, d.gap, unitPose, playerPose, state.boxState == nil)
     end
   elseif mode == "goto" then
     if state.brain.state == "search" and d.pos then
@@ -579,6 +673,197 @@ local function finishEpisode(outcome)
   state.episode, state.searchWp = nil, nil
 end
 
+-- Backup units and the rolling box ------------------------------------------------------------
+
+local function canSpawn()
+  local p = pool()
+  return state.index and state.index.done and p and not state.pending
+end
+
+
+local CHASE_ACTIVE = { pursuit = true, lost = true, search = true }
+local CONTROLLER_MODES = { follow = true, pit = true, boxLead = true, holdBeside = true }
+
+local function releaseBackup(i)
+  local b = table.remove(state.backups, i)
+  if b and pool() then pool().dematerialize(b.vehId) end
+end
+
+local function releaseAllBackups()
+  for i = #state.backups, 1, -1 do releaseBackup(i) end
+end
+
+local function backupById(vehId)
+  for _, b in ipairs(state.backups) do
+    if b.vehId == vehId then return b end
+  end
+  return nil
+end
+
+local function unitLights(b, n)
+  if n ~= b.lastLights and drivers().setLights(b.vehId, n) then b.lastLights = n end
+end
+
+local function unitHeadlights(b, n)
+  if n ~= b.lastHeadlights and drivers().setHeadlights(b.vehId, n) then b.lastHeadlights = n end
+end
+
+-- Ask the pool for one more backup car: ahead of the suspect on its predicted road if possible.
+local function requestBackup(pp)
+  local t = now()
+  if not canSpawn() or t - state.lastBackupTry < SPAWN_RETRY_S then
+    return
+  end
+  state.lastBackupTry = t
+  if not state.backupCalled then
+    state.backupCalled = true
+    local unitName = state.brain.callsign
+    say(unitName, "backupRequest", { unit = unitName, dir = R().compass(pp.vel.x, pp.vel.y) }, 2)
+  end
+  local pr = state.prediction
+  local ok = false
+  if pr and pr.path and pr.path.length > BACKUP_MIN_M then
+    local ahead = Pred().pointAt(pr.path, math.min(BACKUP_AHEAD_M, pr.path.length))
+    ok = spawnNear(ahead, BACKUP_MIN_M, BACKUP_MAX_M, "backup")
+  end
+  if not ok then
+    spawnNear(pp.pos, BACKUP_FALLBACK_MIN_M, BACKUP_FALLBACK_MAX_M, "backup")
+  end
+end
+
+-- Backup perception (before the brain ticks): any unit that sees the suspect keeps the pursuit alive.
+-- Returns seen, distance of the closest seeing unit.
+local function lookBackups(dt, pp)
+  local seenAny, minDist = false, nil
+  for _, b in ipairs(state.backups) do
+    local bp = adapter().exists(b.vehId) and adapter().pose(b.vehId) or nil
+    b.pose = bp and bp.valid and bp or nil
+    b.seen = false
+    if b.pose and not b.leaving then
+      local seen, _, dist = P().look(b.eye, dt, b.pose, pp, { ray = ray, night = isNight() })
+      b.seen = seen
+      if seen then
+        seenAny = true
+        minDist = math.min(minDist or math.huge, dist or dist2d(b.pose.pos, pp.pos))
+      end
+    end
+  end
+  return seenAny, minDist
+end
+
+local function boxUnits(pp, up)
+  local list = {}
+  local function add(u, pose)
+    if u and pose then
+      local along, lateral = T().frame(pp.pos, pp.dir, pose.pos)
+      list[#list + 1] = { id = u.vehId, along = along, lateral = lateral, dist = dist2d(pose.pos, pp.pos) }
+    end
+  end
+  add(state.unit, up)
+  for _, b in ipairs(state.backups) do
+    if not b.leaving then add(b, b.pose) end
+  end
+  return list
+end
+
+local BOX_RADIO = { form = "boxForm", squeeze = "boxSqueeze", pinned = "boxPinned" }
+
+-- Plan the rolling box for this tick (pursuit only).
+local function updateBox(dt, pp, up)
+  local sq = state.squad
+  if state.brain.state ~= "pursuit" then
+    if sq.box then
+      sq.box = nil
+      state.boxState = nil
+    end
+    return
+  end
+  if up then predictAhead(pp, up) end
+  local abort = state.boxAbort
+  state.boxAbort = false
+  local before = sq.box and sq.box.roles
+  local box = S().box(sq, {
+    t = now(), dt = dt, enabled = cfg("chase.boxEnabled") == true, heatLevel = H().level(state.heat),
+    pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0,
+    suspectSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
+    suspectOffroad = (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM,
+    straightAhead = state.prediction and state.prediction.straight == true,
+    pitActive = state.tactics.pit.startedAt ~= nil, driverAbort = abort, units = boxUnits(pp, up),
+  })
+  state.boxState = box.phase
+  local lead = state.brain.callsign
+  if box.changed and box.phase then
+    log().info("chase", "rolling box: %s", box.phase)
+    say(lead, BOX_RADIO[box.phase], { unit = lead }, 2)
+  elseif box.ended then
+    log().info("chase", "rolling box ended: %s", box.ended)
+    say(lead, "boxBroken", { unit = lead }, 2)
+    -- The slot commands are replaced by each unit's tactics on the next tick.
+    for id in pairs(before or {}) do
+      local u = (state.unit and state.unit.vehId == id) and state.unit or backupById(id)
+      if u then u.applied = { mode = "boxEnded", t = now() } end
+    end
+  end
+end
+
+-- Backup driving (after the brain ticks): dispatch more, drive each, send them away when it is over.
+local function driveBackups(dt, pp)
+  local bstate = state.brain.state
+  local want = S().backupsWanted(state.squad, { state = bstate, heatLevel = H().level(state.heat),
+    pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0, maxBackups = cfg("chase.maxBackups") })
+  local active = 0
+  for i = #state.backups, 1, -1 do
+    local b = state.backups[i]
+    if not adapter().exists(b.vehId) then
+      table.remove(state.backups, i)
+    elseif not b.leaving then
+      active = active + 1
+    end
+  end
+  for _, b in ipairs(state.backups) do
+    if not b.leaving and (not CHASE_ACTIVE[bstate] or active > want) then
+      b.leaving, b.leftAt, active = true, now(), active - 1
+      commandUnit(b, { mode = "aiTraffic" })
+      unitLights(b, 0)
+    end
+  end
+  if active < want then
+    requestBackup(pp)
+  end
+  local est = K().estimate(state.track, now())
+  local night = isNight()
+  for i = #state.backups, 1, -1 do
+    local b = state.backups[i]
+    local bp = b.pose
+    if b.leaving then
+      unitHeadlights(b, night and 1 or 0)
+      local gone = bp and dist2d(bp.pos, pp.pos) > BACKUP_LEAVE_HIDE_M or now() - b.leftAt > BACKUP_LEAVE_MAX_S
+      if not bp or (gone and hiddenFromPlayer(bp.pos)) then releaseBackup(i) end
+    elseif bp then
+      unitLights(b, 2)
+      unitHeadlights(b, night and 2 or 0)
+      local role = S().roleOf(state.squad, b.vehId)
+      local goal
+      if role then
+        boxCommand(b, role, state.boxState)
+        goal = pp.pos
+      elseif bstate == "pursuit" then
+        applyPro(b, b.tactics, b.callsign, nil, bp, pp, false)
+        goal = pp.pos
+      else
+        goal = est.pos
+        gotoUnit(b, goal, cfg("chase.responseSpeed"))
+      end
+      local far = goal and dist2d(bp.pos, goal) > STUCK_MIN_DIST_M
+      b.slowFor = (far and bp.speed < STUCK_SPEED) and b.slowFor + dt or 0
+      if b.slowFor >= STUCK_S then
+        log().warn("chase", "backup %s not moving for %.0f s; releasing it", b.callsign, STUCK_S)
+        releaseBackup(i)
+      end
+    end
+  end
+end
+
 -- Tick -----------------------------------------------------------------------------------------
 
 local function speedLimitAt(pos)
@@ -590,11 +875,6 @@ local function speedLimitAt(pos)
     state.playerRoad = n1 and { n1 = n1, n2 = n2, dist = Roads().offRoadDistance(state.index, n1, n2, pos) } or nil
   end
   return state.limit
-end
-
-local function canSpawn()
-  local p = pool()
-  return state.index and state.index.done and p and not state.pending
 end
 
 local function maintainUnit(playerPose)
@@ -665,6 +945,10 @@ local function tick(dt)
   -- No car on the map (being replaced): the brain still runs, blind, so a chase moves on to search and
   -- escape instead of freezing.
   if not u and (state.brain.state == "patrol" or state.brain.state == "clear") then
+    if #state.backups > 0 then
+      lookBackups(dt, pp)
+      driveBackups(dt, pp)
+    end
     return
   end
   local t = now()
@@ -673,6 +957,12 @@ local function tick(dt)
     local why
     seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight() })
     state.lastSightReason = why
+  end
+  local backupSeen, backupDist = lookBackups(dt, pp)
+  if backupSeen then
+    -- The brain is the primary's, but any unit's eyes count: the closest seeing unit gives the distance.
+    dist = (seen and dist) and math.min(dist, backupDist or dist) or backupDist
+    seen = true
   end
   state.seen = seen
   local limit = speedLimitAt(pp.pos)
@@ -737,6 +1027,11 @@ local function tick(dt)
   if out.outcome then
     finishEpisode(out.outcome)
   end
+  if out.state == "pursuit" then
+    state.parking = false
+  end
+  updateBox(dt, pp, (not out.respawn) and up or nil)
+  driveBackups(dt, pp)
   if out.respawn or not u then
     releaseUnit() -- the replacement is counted when it arrives (no-op while there is no car)
     return
@@ -789,7 +1084,8 @@ local function uiState()
     enabled = cfg("chase.enabled"), state = b and b.state or "off", callsign = b and b.callsign,
     level = state.heat and H().level(state.heat) or 0, points = state.heat and state.heat.points or 0,
     risk = state.heat and math.floor(state.heat.risk * 100 + 0.5) / 100 or 0, seen = state.seen,
-    picture = est.status, unit = state.unit ~= nil,
+    picture = est.status, unit = state.unit ~= nil, backups = #state.backups,
+    box = state.boxState,
   }
 end
 
@@ -823,6 +1119,7 @@ end
 --- Forget the chase and the record; the unit goes back to patrol.
 function M.reset()
   if not state.ctx then return false end
+  releaseAllBackups()
   resetChase()
   if state.unit then state.unit.applied = {} end
   state.lastLights = nil
@@ -863,18 +1160,33 @@ function M.pogStart(ctx)
       -- over for a while. Any other driver abort takes the unit out until it is replaced.
       local applied = state.unit.applied.mode
       local reason = tostring(p.reason)
-      local pro = cfg("chase.pursuitDriver") == "pro" and (applied == "follow" or applied == "pit")
+      local pro = cfg("chase.pursuitDriver") == "pro" and CONTROLLER_MODES[applied]
       if pro and state.brain.state == "pursuit" and reason:sub(1, 5) ~= "stuck" then
         log().info("chase", "%s driver gave up in %s (%s); vanilla AI follows", state.brain.callsign, applied, reason)
-        state.controllerAbort = reason
+        state.unit.controllerAbort = reason
         state.unit.applied = { mode = "abortedController", t = now() }
+        if S().roleOf(state.squad, state.unit.vehId) then state.boxAbort = true end
       else
         state.pendingAbort = "stuck"
+      end
+    else
+      local b = backupById(p.vehId)
+      local reason = tostring(p.reason)
+      if b and reason:sub(1, 5) == "stuck" then
+        log().warn("chase", "backup %s stuck; releasing it", b.callsign)
+        for i, x in ipairs(state.backups) do
+          if x == b then releaseBackup(i) break end
+        end
+      elseif b then
+        b.controllerAbort = reason
+        b.applied = { mode = "abortedController", t = now() }
+        if S().roleOf(state.squad, b.vehId) then state.boxAbort = true end
       end
     end
   end, OWNER)
   ctx.events.on("config.changed", function(change)
     if change.key == "chase.enabled" and not change.value then
+      releaseAllBackups()
       releaseUnit()
       resetChase()
     end
@@ -896,10 +1208,12 @@ function M.pogLevelEnd(ctx)
   state.unit, state.pending, state.lastLights, state.playerId, state.vehicleLabel = nil, nil, nil, nil, nil
   state.lastHeadlights = nil
   state.index, state.graphNodes = nil, nil
+  state.backups = {}
   resetChase()
 end
 
 function M.pogStop(ctx)
+  releaseAllBackups()
   releaseUnit()
   M.pogLevelEnd(ctx)
   ctx.scheduler.cancelOwner(OWNER)
@@ -932,6 +1246,13 @@ function M.pogStatus()
   s.radioDropped = state.channel.dropped
   s.scorecards = state.scorecards
   s.tactics = state.tactics and T().status(state.tactics) or nil
+  s.squad = state.squad and S().status(state.squad) or nil
+  s.backupUnits = {}
+  for _, bu in ipairs(state.backups) do
+    local role = state.squad and S().roleOf(state.squad, bu.vehId)
+    s.backupUnits[#s.backupUnits + 1] = { vehId = bu.vehId, callsign = bu.callsign, leaving = bu.leaving,
+      driverMode = bu.applied.mode, tactic = bu.lastTactic and bu.lastTactic.mode, role = role and role.role }
+  end
   s.prediction = state.prediction and {
     interceptNode = state.prediction.intercept and state.prediction.intercept.node,
     interceptReachable = state.prediction.intercept and state.prediction.intercept.reachable or false,
