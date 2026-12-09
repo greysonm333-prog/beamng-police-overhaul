@@ -40,6 +40,8 @@ M.ROOM_STEP_M = 0.5           -- m between coarse samples along a station's norm
 M.ROOM_BISECTIONS = 3         -- ... refined by this many halvings (6 cm)
 M.REFINE_ROUNDS = 2           -- times the line is re-stationed along itself and fitted again
 M.MIN_ROOM_M = 0.3            -- m of room every corridor keeps on each side, however narrow it is
+M.REPLAN_STEP = 0.6           -- share of the way a replan moves from the previous line to the new fit
+M.REPLAN_NEAR_STATIONS = 8    -- stations from the car over which that damping fades in
 M.TAIL_BLEND_M = 40.0         -- m over which a re-used line's last offset fades into the new corridor's centre
 M.ROOM_REACH = 1.6            -- samples reach this many half-widths out (a corner's inside is w / cos(turn/2))
 M.ROOM_SEGMENTS = 3           -- centre segments on each side of a station that can hold its room
@@ -432,6 +434,13 @@ function M.replan(C, prev, opts)
   finishStations(C, st, shrink)
   if opts.prepare then opts.prepare(st) end
   M.fit(st, { o1 = opts.o1 or 0, o2 = opts.o2 or opts.o1 or 0 })
+  -- Move only part of the way from the previous line to the new fit: fitting on the previous line's
+  -- normals overshoots a little, and undamped the line would flip between two shapes call after call.
+  -- Not near the car: there the line must lead back from where the car really is.
+  for i = 3, st.n do
+    local step = 1 - (1 - M.REPLAN_STEP) * clamp((i - 3) / M.REPLAN_NEAR_STATIONS, 0, 1)
+    st.o[i] = clamp(step * st.o[i], st.lo[i], st.hi[i])
+  end
   return st
 end
 
