@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "command", "gunfire", "lightbar", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -762,7 +762,9 @@ describe("gunfire", function()
   end
 
   it("sends a patrol unit that hears shots hot to them; heat jumps and the radio says so", function()
-    hidden()
+    -- One pool car: an armed suspect gets a backup at once, and a backup that happens to see the player
+    -- rightly ends the silent approach for everyone (that made this test flaky).
+    hidden({ poolSize = 1 })
     expect(chase.pogStatus().state).toBe("patrol")
     fire()
     step(0.2)
@@ -1091,5 +1093,28 @@ describe("POG Cops app data", function()
     expect(#d.units).toBe(1)
     expect(d.settings.maxBackups).toBe(0)
     expect(type(d.units[1].callsign)).toBe("string")
+    local prof = chase.pogStatus().tickProfile -- where the tick spends its time, for the next run's report
+    expect(prof.ticks > 0).toBe(true)
+    expect(prof.sections.look ~= nil).toBe(true)
+  end)
+end)
+
+describe("player changes vehicle", function()
+  it("keeps the police picture when the player gets out on foot, clears it after a switch far away", function()
+    start()
+    step(3)
+    stage(20, 0)
+    step(1)
+    expect(chase.pogStatus().picture).toBe("visual")
+    local p = engine.vehicle(player)
+    local walker = engine.addVehicle({ pos = { x = p.pos.x + 2, y = p.pos.y + 1, z = 0 }, dir = { x = 1, y = 0, z = 0 },
+      model = "unicycle" })
+    engine.playerId = walker
+    step(0.2)
+    expect(chase.pogStatus().picture ~= "none").toBe(true)
+    local far = engine.addVehicle({ pos = { x = -550, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 }, model = "covet" })
+    engine.playerId = far
+    step(0.1)
+    expect(chase._state().track.last).toBeNil()
   end)
 end)
