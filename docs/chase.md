@@ -174,10 +174,14 @@ officers do it, instead of units driving into it:
 
 - **Low damage**: slots are approached at 2.5 m/s at most; a unit still too fast to stop short gets no slot until it
   has braked (a head-on one brakes at once); nobody is sent through the car's side.
-- **Armed suspect** (shots on record): nobody goes to the bumpers. Units behind hold cover 22 m back, 3 m apart;
-  units ahead or to the side within 40 m stop where they are.
+- **Armed suspect** (shots on record): boxed in the same way, and the units that pin it return fire while it is
+  a threat ("Fire discipline" below; Greyson 2026-12-09: "block in my car then while I'm trapped they shoot").
+  Only under `chase.armedResponse = cautious` nobody goes to the bumpers: units behind hold cover 22 m back, 3 m
+  apart; units ahead or to the side within 40 m stop where they are.
 - **Pinned**: both ends blocked (unit within 7 m in its lane, or a wall) and the car at rest for 1.5 s: radio "boxed
-  in and stopped". The arrest rule of the brain is unchanged (stopped 5 s with a unit within 14 m).
+  in and stopped". The arrest rule of the brain (stopped 5 s with a unit within 14 m) waits while the suspect is
+  a threat (a shot the police perceived in the last 20 s, `pog_chase_shooting.threat`): nobody walks up to a car
+  that is still shooting. The 5 s start when the threat is over.
 - It ends when the car is faster than 6 m/s again ("box is broken", the direction is remembered), when sight is
   lost, or when a rolling box or PIT takes over. `pogStatus().contain` = `{active, pForward, escape, why, pinned,
   lastEscape, slots, rooms}`; log lines `blockade:`.
@@ -254,8 +258,10 @@ car our rounds hit is reset before it is parked, so it comes back undamaged. Set
 the police saw or heard the player fire (or took a round) within the last 20 s. Never for driving offenses,
 fleeing or ramming; an armed suspect who stops shooting and drives off is chased, not shot at. Each officer
 also needs eyes on the player, range (duty pistol 45 m; 35 % of cars carry a patrol rifle, used beyond 25 m,
-out to 150 m) and a clear line of fire: no static geometry and no other car within 1.5 m of the line or up to
-15 m past the player. Greyson chose (2026-12-08) **only from a stopped car** (at most 3 m/s, real policy) as
+out to 150 m) and a clear line of fire: no static geometry and no bystander's car within 1.5 m of the line or up
+to 15 m past the player. A police car is in the way only where the line really passes through it: police rounds
+pass police cars (`ignoreIds` of `pog_weapons_main.fire`, no friendly fire), so the units of a box can fire
+with a colleague's car beside or behind the suspect. Greyson chose (2026-12-08) **only from a stopped car** (at most 3 m/s, real policy) as
 the default: `chase.policeFireMode = realistic`; `action` also fires on the move, the car's motion widening
 the spread (`pog_lib/gun_steadiness`). Officers draw first (0.8-1.6 s, also while still moving), fire
 controlled pairs (0.3 s apart), pause 1.2-2.2 s. Spread = weapon spread x 2 (stress) x (1 + up to 1.5 for a
@@ -280,8 +286,9 @@ the gunshot plays at that car), so they damage the player's car like any round; 
   design: since officers only shoot from a stopped car, racing units keep 30 m (lead) and 45 m (others), which
   also puts the lead outside the 25 m a PIT needs, no rolling box (`"armed"`), no ramming `chase` mode.
   The one place this is decided is `pog_chase_heat.standsOff`.
-- **Stopped**: the blockade (above) puts units in cover 22 m back, 3 m apart, where they stand still and the
-  fire team can return fire; nobody goes to the bumpers.
+- **Stopped**: the blockade (above) boxes the car in, and the fire team (the two nearest units, so the ones at
+  its bumpers) returns fire from there as long as it is a threat; no arrest meanwhile. Under `cautious` units
+  take cover 22 m back, 3 m apart, and the fire team fires from there.
 
 **Bystanders and 911 calls** (`witness.lua`). Traffic within 120 m of a shot reacts with vanilla traffic's own
 crash reactions: 60 % flee from the player (`fleePostCrash`), the rest pull over, 30 % honk; a car that takes

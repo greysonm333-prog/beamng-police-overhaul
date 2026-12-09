@@ -22,6 +22,8 @@
 --   verdict,                      -- nil or the supervisor's verdict this tick
 --   driverAbort,                  -- nil or a reason the unit's driver stopped by itself ("stuck", ...)
 --   vehicle,                      -- suspect description for the radio ("white Covet")
+--   threat,                       -- true while the suspect's last shot is recent enough to be a threat
+--                                 -- (nobody walks up to a car that is still shooting: no arrest meanwhile)
 --   alert,                        -- nil or { saw, why } when gunfire reached the police this tick
 --                                 -- (pog_chase_gunfire; main has put its position in the picture)
 -- }
@@ -187,7 +189,9 @@ function TICK.pursuit(b, inp, out)
     out.offenses[#out.offenses + 1] = "evading"
     b.evadingBooked = true
   end
-  if stoppedTimer(b, inp, b.cfg.surrenderNearM) >= b.cfg.arrestHoldS then
+  if inp.threat then
+    b.stoppedFor = 0 -- still shooting: it has not given up, however still its car stands
+  elseif stoppedTimer(b, inp, b.cfg.surrenderNearM) >= b.cfg.arrestHoldS then
     if (inp.dist or 1e9) <= b.cfg.arrestNearM then
       radio(out, "arrest", fields(b, inp), 3)
       finish(b, out, "arrest", "stopped with the unit alongside")

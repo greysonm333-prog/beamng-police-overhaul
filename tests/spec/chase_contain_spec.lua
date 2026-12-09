@@ -285,9 +285,17 @@ describe("units that come from the front or the side", function()
   end)
 end)
 
-describe("an armed suspect is not pinned", function()
-  it("units hold cover well back and apart; nobody goes to the bumpers", function()
+describe("an armed suspect is not pinned while officers stand off (cautious armed response)", function()
+  it("is boxed in like any other car when they do not stand off", function()
     local plan = settle(Ct.new(), suspect(0), { unit(1, -20), unit(2, -30), unit(3, -40) }, { violent = true })
+    local slots = {}
+    for id = 1, 3 do slots[plan.roles[id].slot] = true end
+    expect(slots.front).toBe(true)
+    expect(slots.rear).toBe(true)
+  end)
+
+  it("units hold cover well back and apart; nobody goes to the bumpers", function()
+    local plan = settle(Ct.new(), suspect(0), { unit(1, -20), unit(2, -30), unit(3, -40) }, { standOff = true })
     local offsets = {}
     for id = 1, 3 do
       local r = plan.roles[id]
@@ -301,7 +309,7 @@ describe("an armed suspect is not pinned", function()
   end)
 
   it("a unit in front of it stops where it is", function()
-    local plan = settle(Ct.new(), suspect(0), { unit(1, 30, 0, 180, 8) }, { violent = true })
+    local plan = settle(Ct.new(), suspect(0), { unit(1, 30, 0, 180, 8) }, { standOff = true })
     expect(plan.roles[1].slot).toBe("hold")
   end)
 end)

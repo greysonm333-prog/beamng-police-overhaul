@@ -122,6 +122,17 @@ describe("pursuit", function()
     expect(o.kind).toBe("surrender")
   end)
 
+  it("takes nobody into custody who is still shooting; the wait starts when the threat is over", function()
+    local b = B.new()
+    B.force(b, "pursuit", 0)
+    local stopped = function(threat)
+      return function() return { seen = true, dist = 8, suspectSpeed = 0, limit = LIMIT, threat = threat } end
+    end
+    expect(outcomeOf(run(b, 8, stopped(true)))).toBeNil()
+    expect(outcomeOf(run(b, 4, stopped(false)))).toBeNil() -- the 5 s only begin now
+    expect(outcomeOf(run(b, 2, stopped(false))).kind).toBe("arrest")
+  end)
+
   it("drives to the believed position after losing sight, and searches when the track is lost", function()
     local b = B.new()
     B.force(b, "pursuit", 0)

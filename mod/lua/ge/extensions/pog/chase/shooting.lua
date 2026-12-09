@@ -58,6 +58,12 @@ M.RELOAD_S = 2.8               -- s to change a magazine under stress
 M.SIDEARMS = { "pistol", "pistol40" }
 M.RIFLE = "rifle"
 
+--- Whether the suspect is a threat to life at time t: the police perceived a shot (lastThreatT) no longer
+-- than THREAT_RECENT_S ago. Officers may fire only then, and nobody is taken into custody meanwhile.
+function M.threat(lastThreatT, t)
+  return lastThreatT ~= nil and lastThreatT ~= false and t - lastThreatT <= M.THREAT_RECENT_S
+end
+
 --- A new officer. opts = { rifle (carries a patrol rifle), sidearm (weapon id) }.
 function M.newOfficer(opts)
   opts = opts or {}
@@ -94,7 +100,7 @@ function M.decide(officer, inp)
   local rand = inp.rand or function() return 0.5 end
   local t = inp.t
   if not inp.enabled then return hold(officer, "off") end
-  if not inp.lastThreatT or t - inp.lastThreatT > M.THREAT_RECENT_S then return hold(officer, "no threat") end
+  if not M.threat(inp.lastThreatT, t) then return hold(officer, "no threat") end
   if not inp.sees then return hold(officer, "no sight") end
   local weapon, range = M.weaponFor(officer, inp.dist or math.huge)
   if (inp.dist or math.huge) > range then return hold(officer, "too far") end

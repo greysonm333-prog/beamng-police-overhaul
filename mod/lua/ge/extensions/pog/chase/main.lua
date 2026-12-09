@@ -1358,8 +1358,11 @@ end
 
 -- Police fire ---------------------------------------------------------------------------------
 
--- Nothing static and no other car (civilian or police) in the line of fire or just past the target.
-local function lineOfFireClear(fromId, from, to, targetId)
+-- Nothing static and no other car in the line of fire, and no bystander's car just past the target.
+-- police = set of police car ids. Those block the line only where it really passes through them: police
+-- rounds pass police cars (officerFire), so the units that have boxed a car in can fire with a colleague's
+-- car close beside or behind it. Without that, each car of a box would be in the other's backdrop.
+local function lineOfFireClear(fromId, from, to, targetId, police)
   if adapter().castRay(from, to) then return false end
   local d = B3.sub(to, from)
   local len = B3.len(d)
@@ -1368,14 +1371,18 @@ local function lineOfFireClear(fromId, from, to, targetId)
   for _, id in ipairs(adapter().vehicleIds() or {}) do
     if id ~= fromId and id ~= targetId and adapter().isActive(id) ~= false then
       local box = adapter().objectBox(id)
-      if box and B3.rayBox(from, dir, len + LINE_PAST_M, box, LINE_MARGIN_M) then return false end
+      local own = police and police[id]
+      if box and B3.rayBox(from, dir, own and len or len + LINE_PAST_M, box, own and 0 or LINE_MARGIN_M) then
+        return false
+      end
     end
   end
   return true
 end
 
--- One officer's decision this tick, and the shot when the rules allow one.
-local function officerFire(u, callsign, pose, sees, pp, dt)
+-- One officer's decision this tick, and the shot when the rules allow one. police = { ids = list, set = set }
+-- of every police car in the chase (see lineOfFireClear).
+local function officerFire(u, callsign, pose, sees, pp, dt, police)
   local o = u.officer
   if not o or not pose then return end
   local t = now()
@@ -1388,8 +1395,8 @@ local function officerFire(u, callsign, pose, sees, pp, dt)
   local lineClear = false
   local lastThreatT = state.gunfire and state.gunfire.lastThreatT
   -- the line check costs a few rays and box tests: only when everything else would allow a shot
-  if enabled and sees and lastThreatT and t - lastThreatT <= F().THREAT_RECENT_S then
-    lineClear = lineOfFireClear(u.vehId, from, target, state.playerId)
+  if enabled and sees and F().threat(lastThreatT, t) then
+    lineClear = lineOfFireClear(u.vehId, from, target, state.playerId, police.set)
   end
   local rng = state.ctx.rng
   -- how fast the distance grows (a car that leaves is not shot at once it has stopped shooting)
@@ -1406,7 +1413,7 @@ local function officerFire(u, callsign, pose, sees, pp, dt)
   local aim = { x = target.x + pp.vel.x * flight * d.lead, y = target.y + pp.vel.y * flight * d.lead,
     z = target.z + AIM_HEIGHT_M + pp.vel.z * flight * d.lead }
   local shot, err = weapons().fireFromVehicle(u.vehId, aim, d.weapon,
-    { spreadScale = d.spreadScale, tag = "police:" .. callsign })
+    { spreadScale = d.spreadScale, tag = "police:" .. callsign, ignoreIds = police.ids })
   if not shot then
     log().warn("chase", "%s could not fire: %s", callsign, tostring(err))
     return
@@ -1436,9 +1443,17 @@ local function policeFire(dt, pp, up)
     if not b.leaving then add(b, b.callsign, b.pose, b.seen) end
   end
   local team = F().fireTeam(cands, { mode = cfg("chase.policeFireMode"), size = cfg("chase.policeFireTeam") })
+  -- every police car in the chase, also the ones leaving and the shot-up ones parked at the roadside
+  local police = { ids = {}, set = {} }
+  local function own(id)
+    police.ids[#police.ids + 1], police.set[id] = id, true
+  end
+  if state.unit then own(state.unit.vehId) end
+  for _, b in ipairs(state.backups) do own(b.vehId) end
+  for _, w in ipairs(state.wrecks) do own(w.vehId) end
   for _, e in ipairs(list) do
     e.u.onFireTeam = team[e.u.vehId] == true
-    officerFire(e.u, e.callsign, e.pose, e.sees, pp, dt)
+    officerFire(e.u, e.callsign, e.pose, e.sees, pp, dt, police)
   end
 end
 
@@ -1710,6 +1725,7 @@ local function tickInner(dt)
     est = est, radar = u and bstate == "patrol" and P().radar(up, pp, { ray = ray }) or nil, limit = limit,
     heatLevel = H().level(state.heat), verdict = verdict, driverAbort = abort,
     vehicle = state.vehicleLabel, alert = state.pendingAlert, noPlates = seen and noPlates() or nil,
+    threat = F().threat(state.gunfire and state.gunfire.lastThreatT, t),
   }
   state.pendingAlert = nil
   if seen and not state.vehicleLabel then
@@ -1772,7 +1788,8 @@ local function tickInner(dt)
     local lead = state.brain.callsign
     state.contained = g("pog_chase_blockade").update(state.blockade, {
       t = now(), dt = dt, enabled = cfg("chase.containEnabled") == true, pursuit = out.state == "pursuit",
-      seen = seen, violent = state.heat.violent == true, boxActive = state.boxState ~= nil,
+      seen = seen, standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
+      boxActive = state.boxState ~= nil,
       pitActive = state.tactics.pit.startedAt ~= nil, spun = state.spunUntil ~= nil and now() < state.spunUntil,
       playerId = state.playerId, pp = pp, units = list,
       command = commandUnit, say = function(key) say(lead, key, { unit = lead }, 2) end,

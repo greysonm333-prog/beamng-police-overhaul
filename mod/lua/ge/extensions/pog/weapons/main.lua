@@ -270,7 +270,8 @@ end
 --          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin),
 --          rateLimit (refuse a shot sooner than the weapon cycles: "cycling"),
 --          interior (the camera is inside the shooter's car: the muffled cabin version of the gunshot),
---          outsideMix (0..1: inside/outside gunshot cross-fade, overrides interior) }
+--          outsideMix (0..1: inside/outside gunshot cross-fade, overrides interior),
+--          ignoreIds (cars the round passes as if they were not there: police rounds and police cars) }
 -- Returns the shot id, or nil and an error.
 function M.fire(spec)
   if not state.ctx then return nil, "weapons not running" end
@@ -316,6 +317,7 @@ function M.fire(spec)
     }
     -- the player's gun fires from inside its own car: that car stays in play (own glass breaks, a door blocks)
     if spec.shooterId and not spec.hitOwnCar then b.ignore[spec.shooterId] = math.huge end
+    for _, id in ipairs(spec.ignoreIds or {}) do b.ignore[id] = math.huge end
     state.bullets[#state.bullets + 1] = b
     addTrail(b)
     state.stats.rounds = state.stats.rounds + 1
@@ -369,7 +371,7 @@ function M.fireAtMouse(weapon)
 end
 
 --- From the shooter car's roof edge toward the target car's box centre (or a point).
--- opts (optional): { spreadScale, tag } passed on to M.fire (police officers use both).
+-- opts (optional): { spreadScale, tag, ignoreIds } passed on to M.fire (police officers use them).
 function M.fireFromVehicle(shooterId, target, weapon, opts)
   local a = adapter()
   local sbox = a.objectBox(shooterId)
@@ -388,7 +390,7 @@ function M.fireFromVehicle(shooterId, target, weapon, opts)
   local tIn, tOut = B.rayBox(from, dir, 50, sbox, 0)
   local origin = B.add(from, B.scale(dir, (tOut or tIn or 0) + MUZZLE_OFFSET * 0.5))
   return M.fire({ origin = origin, dir = dir, weapon = weapon, shooterId = shooterId,
-    spreadScale = opts and opts.spreadScale, tag = opts and opts.tag })
+    spreadScale = opts and opts.spreadScale, tag = opts and opts.tag, ignoreIds = opts and opts.ignoreIds })
 end
 
 local function interval(weapon)
