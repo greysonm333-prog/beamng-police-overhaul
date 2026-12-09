@@ -1093,7 +1093,8 @@ describe("race driver in a pursuit", function()
     expect(fed >= 3 and fed <= 5).toBe(true)
     local last = corridors(unitId())
     last = last[#last]
-    expect(last).toContain("flat={92,0,0,4,4,0,150,0,0,4,4,0,") -- 8 m behind the cop at x = 100, then the next node
+    -- 8 m behind the cop, the road node it stands on (x = 100), then the next node
+    expect(last).toContain("flat={92,0,0,4,4,0,100,0,0,4,4,0,150,0,0,4,4,0,")
     expect(last).toContain(",220,0,0,4,4,0}")                   -- 120 m ahead of the unit, well past the suspect
   end)
 

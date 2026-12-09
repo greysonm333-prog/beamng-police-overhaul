@@ -137,9 +137,11 @@ end)
 
 describe("world", function()
   it("converts tables to vec3 for findClosestRoad (M0 bug 1)", function()
-    local n1, _, dist = adapter.closestRoad({ x = 90, y = 3, z = 0 })
-    expect(n1).toBe("b")
-    expect(dist).toBeNear(math.sqrt(100 + 9), 1e-9)
+    -- Like the game (map.lua findClosestRoad): the two nodes of the closest edge, the distance to it.
+    local n1, n2, dist = adapter.closestRoad({ x = 90, y = 3, z = 0 })
+    expect(n1).toBe("a")
+    expect(n2).toBe("b")
+    expect(dist).toBeNear(3, 1e-9)
   end)
 
   it("finds the ground and reports clear rays as nil", function()
