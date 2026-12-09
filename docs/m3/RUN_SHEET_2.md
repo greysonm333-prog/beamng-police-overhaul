@@ -40,6 +40,6 @@ pog_core_main.setSetting("chase.pressMode", "follow")      -- primary uses vanil
 pog_core_main.setSetting("chase.maxBackups", 3)            -- one more unit (more cutoffs)
 ```
 
-What I check afterwards: `pursuit setup:` and `role:` lines in `beamng.log` (who had which job and when it
+What I check afterwards: `pursuit driver:` and `role:` lines in `beamng.log` (who had which job and when it
 changed), `tactic:` lines for the primary, "stuck" / "disabled" lines, `chase.roles` in `status.json`, and any
 "reports engine error" line (for example if the vanilla `chase` mode is not accepted).
