@@ -1,0 +1,201 @@
+-- pog_chase_racing: keeps racing units fed. Engine glue between the chase and the race driver.
+--
+-- A unit in driver mode "race" drives a corridor on its own racing line (pog_lib/race_driver, in the
+-- car). This module builds that corridor about twice a second per unit (pog_chase_corridor), adds the
+-- cars on its road and sends both (pog_police_drivers.setCorridor). It also keeps what corridors need
+-- between calls: the suspect's tracks, walls found inside road widths, the cars around the chase.
+--
+-- When there is no corridor (the way starts behind the unit, no road near it, no tracks, the driver
+-- gave up), drive() returns false for a few seconds and the chase drives the unit with the game's AI,
+-- which can turn a car round in the road; then it is tried again.
+--
+--   local rs = pog_chase_racing.new()                      -- per level
+--   pog_chase_racing.recordTrail(rs, pos, speed)           -- every tick the suspect is seen in a chase
+--   if not pog_chase_racing.drive(rs, unit, unitPose, suspectPose, env) then ... game AI ... end
+--
+-- Engine calls (through pog_adapter): closestRoad [verified], pose [verified], trafficIds [verified],
+-- castRay [verified, 7 us per ray]. Everything here is unit-tested only; no in-game run yet.
+
+local M = {}
+
+M.dependencies = { "pog_adapter", "pog_core_log", "pog_chase_corridor", "pog_chase_roads", "pog_police_drivers" }
+
+M.FEED_S = 0.5              -- s between corridors for a racing unit
+M.RETRY_S = 3.0             -- s with the game's AI after no corridor could be built
+M.SKIP_S = 1.0              -- s before the next try when the intercept logic keeps the unit for now
+M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
+M.BACK_M = 8.0              -- m of corridor behind the unit
+M.LEAD_GAP_M = 7.0          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed)
+M.SUPPORT_GAP_M = 25.0      -- m for every other unit
+M.MAX_CHASE_M = 700         -- m of road to the suspect beyond which the intercept logic keeps a unit
+M.HORIZON_MIN_M, M.HORIZON_MAX_M = 120, 400
+M.HORIZON_DECEL = 8.0       -- m/s^2: the corridor reaches past the distance to stop at this, ...
+M.HORIZON_MARGIN = 1.2      -- ... times this, ...
+M.HORIZON_EXTRA_M = 80      -- ... plus this
+M.CARS_S = 0.25             -- s the list of cars around the chase is reused
+M.CARS_RANGE_M = 450        -- m from the suspect within which cars are listed
+M.TRAIL_SPACING_M = 6.0     -- m between crumbs of the suspect's tracks
+M.TRAIL_MAX = 120           -- crumbs kept (720 m)
+M.WALL_HEADING_BINS = 8     -- a node's walls are remembered per direction of travel, in 1/8 turns
+
+local function g(name) return rawget(_G, name) end
+local function adapter() return g("pog_adapter") end
+local function log() return g("pog_core_log") end
+local function Cor() return g("pog_chase_corridor") end
+local function Roads() return g("pog_chase_roads") end
+local function drivers() return g("pog_police_drivers") end
+local function pool() return g("pog_police_pool") end
+
+local function dist2d(a, b)
+  return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+end
+
+--- State for one level: { trail, walls, wallsProbed, cars }.
+function M.new()
+  return { trail = {}, walls = {}, wallsProbed = 0, cars = nil }
+end
+
+--- A new chase: the last suspect's tracks are no use (walls stay: the world has not changed).
+function M.newChase(rs)
+  rs.trail, rs.cars = {}, nil
+end
+
+--- The suspect's tracks: one crumb every TRAIL_SPACING_M, with the speed it drove there. Call it only
+-- while a unit sees the suspect: police know its tracks only where they watched it drive.
+function M.recordTrail(rs, pos, speed)
+  local trail = rs.trail
+  local last = trail[#trail]
+  if last and dist2d(last, pos) < M.TRAIL_SPACING_M then
+    return false
+  end
+  trail[#trail + 1] = { x = pos.x, y = pos.y, z = pos.z, v = speed }
+  if #trail > M.TRAIL_MAX then table.remove(trail, 1) end
+  return true
+end
+
+-- Walls inside a road node's width: probed once per direction of travel, then remembered.
+local function wallRoom(rs, node, tx, ty)
+  local bins = M.WALL_HEADING_BINS
+  local bin = math.floor(math.atan2(ty, tx) / (2 * math.pi) * bins + 0.5) % bins
+  local key = node.name .. "#" .. bin
+  local w = rs.walls[key]
+  if not w then
+    local l, r = Cor().probeRoom(adapter().castRay, node, tx, ty)
+    w = { l, r }
+    rs.walls[key] = w
+    rs.wallsProbed = rs.wallsProbed + 1
+  end
+  return w[1], w[2]
+end
+
+-- Every car near the chase that a racing unit may meet: police units and wrecks (env.police), traffic.
+-- Shared by all racing units for CARS_S. Entries: { id, x, y, vx, vy, length, width }.
+local function carsAround(rs, pp, env)
+  local cache = rs.cars
+  if cache and env.t - cache.t < M.CARS_S then
+    return cache.list
+  end
+  local a, list, seen = adapter(), {}, {}
+  local p = pool()
+  local function add(id, dims)
+    if seen[id] or id == env.playerId then return end
+    seen[id] = true
+    local pose = a.pose(id)
+    if pose and pose.valid and dist2d(pose.pos, pp.pos) <= M.CARS_RANGE_M then
+      list[#list + 1] = { id = id, x = pose.pos.x, y = pose.pos.y, vx = pose.vel.x, vy = pose.vel.y,
+        length = dims and dims.length, width = dims and dims.width }
+    end
+  end
+  for _, id in ipairs(env.police or {}) do
+    add(id, p and p.dimsOf and p.dimsOf(id) or nil)
+  end
+  for _, id in ipairs(a.trafficIds()) do
+    if not (p and p.isPoolVehicle(id)) then add(id) end
+  end
+  rs.cars = { t = env.t, list = list }
+  return list
+end
+
+local function off(u, t, seconds, reason)
+  local r = u.race
+  r.offUntil, r.reason, r.kind = t + seconds, reason, nil
+  if r.logged ~= reason then
+    r.logged = reason
+    log().info("chase", "unit %d: no race corridor (%s); the game's AI drives", u.vehId, tostring(reason))
+  end
+  return false, reason
+end
+
+--- Keep unit u racing after the suspect.
+--   u   = the chase's unit record ({ vehId, applied, ... }; this module keeps its notes in u.race)
+--   up, pp = poses of the unit and the suspect ({ pos, dir, vel, speed })
+--   env = { t, index (pog_chase_roads), playerId, playerRoad = { n1, n2, dist }, path = predicted road
+--     ahead of the suspect (pog_chase_predict.path) or nil, police = ids of every police car and wreck,
+--     lead (true: the lead unit's short gap), intercept (true: the tactic is an intercept, so an oncoming
+--     or far-away suspect is left to it), aggression, wallCheck, command = function(u, cmd) -> ok }
+-- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
+-- fresh); false and a reason when the caller must drive it another way for now.
+function M.drive(rs, u, up, pp, env)
+  local t = env.t
+  u.race = u.race or {}
+  local r = u.race
+  if t < (r.offUntil or -math.huge) then
+    return false, r.reason
+  end
+  local racing = u.applied.mode == "race"
+  if racing and t - (r.fedAt or -math.huge) < M.FEED_S then
+    return true
+  end
+  local n1, n2 = adapter().closestRoad(up.pos)
+  local road = env.playerRoad
+  local speed = up.speed or 0
+  local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
+    speed * speed / (2 * M.HORIZON_DECEL) * M.HORIZON_MARGIN + M.HORIZON_EXTRA_M))
+  local flat, meta = Cor().build(env.index, {
+    unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
+      roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil },
+    suspect = { pos = pp.pos, dir = pp.dir, vel = pp.vel, speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
+      n1 = road and road.n1, n2 = road and road.n2, roadDist = road and road.dist, ahead = env.path },
+    trail = rs.trail, horizon = horizon, back = M.BACK_M,
+    room = env.wallCheck and function(node, tx, ty) return wallRoom(rs, node, tx, ty) end or nil,
+  })
+  if not flat then
+    return off(u, t, M.RETRY_S, meta)
+  end
+  if env.intercept and (meta.headOn or (meta.toSuspect or 0) > M.MAX_CHASE_M) then
+    return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
+  end
+  local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
+  if not racing or u.applied.gap ~= gap then
+    if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
+      return off(u, t, M.RETRY_S, "command")
+    end
+  end
+  local cars = {}
+  for _, car in ipairs(carsAround(rs, pp, env)) do
+    if car.id ~= u.vehId then cars[#cars + 1] = car end
+  end
+  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd,
+    obstacles = Cor().obstacles(flat, cars, up.pos) })
+  if not ok then
+    return off(u, t, M.RETRY_S, why)
+  end
+  r.fedAt, r.kind, r.reason, r.logged, r.length = t, meta.kind, nil, nil, meta.length
+  r.corridors = (r.corridors or 0) + 1
+  return true
+end
+
+--- The car's race driver gave up (off its line, overspeed): the game's AI drives for BACKOFF_S.
+function M.gaveUp(u, t)
+  u.race = u.race or {}
+  u.race.offUntil, u.race.reason, u.race.kind = t + M.BACKOFF_S, "driver", nil
+end
+
+--- For status pages: { kind, reason, corridors, length, wallsProbed, trail } of a unit (may be nil).
+function M.status(rs, u)
+  local r = u and u.race
+  return { kind = r and r.kind, reason = r and r.reason, corridors = r and r.corridors or 0,
+    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail }
+end
+
+return M

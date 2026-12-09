@@ -34,7 +34,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
   "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad",
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar",
-  "pog_chase_shooting", "pog_chase_witness" }
+  "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -47,6 +47,11 @@ M.SETTINGS = {
     description = "How hard the lead unit drives in a pursuit (0.3 normal traffic .. 1 limit of grip)." },
   ["chase.pressMode"] = { type = "enum", values = { "chase", "follow" }, default = "chase",
     description = "How the lead unit drives close behind you: vanilla chase mode (presses you) or follow mode." },
+  ["chase.raceDriver"] = { type = "boolean", default = true,
+    description = "Units chasing you drive with our race driver (racing line through corners, late braking, "
+      .. "around traffic, on your tracks off-road). Off: the game's AI drives them." },
+  ["chase.raceWallCheck"] = { type = "boolean", default = true,
+    description = "The race driver's road is checked for walls and barriers inside the road's width." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
     description = "Units may PIT you in realistic situations (serious chase, moderate speed, straight road)." },
   ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
@@ -182,6 +187,7 @@ local state = {
   command = nil, roles = {}, routes = nil,
   gunfire = nil, pendingAlert = nil, unitSeesPlayer = false,
   wrecks = {},         -- shot-up units pulled over: { vehId, since, callsign }
+  racing = nil,        -- pog_chase_racing state: the suspect's tracks, walls found, cars around the chase
 }
 
 local function g(name) return rawget(_G, name) end
@@ -202,6 +208,7 @@ local function Lb() return g("pog_chase_lightbar") end
 local function G() return g("pog_chase_gunfire") end
 local function F() return g("pog_chase_shooting") end
 local function W() return g("pog_chase_witness") end
+local function Rc() return g("pog_chase_racing") end
 local function weapons() return g("pog_weapons_main") end
 local function pool() return g("pog_police_pool") end
 local function drivers() return g("pog_police_drivers") end
@@ -250,6 +257,7 @@ local function resetChase()
   state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
   state.gunfire, state.pendingAlert = G().new(), nil
   state.witness = W().new()
+  if state.racing and Rc() then Rc().newChase(state.racing) end
 end
 
 -- The player's car has no license plates (pog_parts_main, POG parts kit; absent before that mod part is in).
@@ -588,6 +596,25 @@ local function tacticRadio(unitName, dec)
   end
 end
 
+-- Race driver: a racing unit drives a corridor on its own racing line (pog_chase_racing builds and sends
+-- it). Returns true when unit u is racing after the suspect, false when it must be driven another way
+-- (no corridor: the way starts behind it, no road, the driver gave up; then the game's AI drives).
+local function raceDrive(u, up, pp, lead, intercept)
+  if not cfg("chase.raceDriver") or not Rc() or not (state.index and state.index.done) then
+    return false
+  end
+  local police = {}
+  if state.unit then police[#police + 1] = state.unit.vehId end
+  for _, b in ipairs(state.backups) do police[#police + 1] = b.vehId end
+  for _, w in ipairs(state.wrecks) do police[#police + 1] = w.vehId end
+  return Rc().drive(state.racing, u, up, pp, {
+    t = now(), index = state.index, playerId = state.playerId, playerRoad = state.playerRoad,
+    path = predictAhead(pp, up).path, police = police, lead = lead, intercept = intercept,
+    aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
+    command = commandUnit,
+  })
+end
+
 -- Pro pursuit: pog_chase_tactics picks intercept / follow / trail / pit; this turns it into driver commands.
 -- Lead unit close behind the suspect: vanilla chase mode presses it (follow mode only matches its speed).
 local function chaseCommand(u)
@@ -603,6 +630,9 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     tacticRadio(callsign, dec)
   end
   u.lastTactic = dec
+  if dec.mode ~= "pit" and raceDrive(u, up, pp, press, dec.mode == "intercept") then
+    return
+  end
   if dec.mode == "intercept" then
     local t = now()
     local wantNew = u.applied.mode ~= "aiGoto" or dec.node ~= u.applied.node
@@ -674,7 +704,9 @@ local function driveRole(u, r, up, pp, tac, callsign, gap, searchPos)
     applyPro(u, tac, callsign, gap, up, pp, state.boxState == nil, true)
   elseif role == "secondary" then
     local leader = (r.followId and adapter().exists(r.followId)) and r.followId or state.playerId
-    if (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM then
+    if raceDrive(u, up, pp, false, false) then
+      return
+    elseif (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM then
       trailCommand(u, SECONDARY_TRAIL_GAP)
     elseif u.applied.mode ~= "aiFollow" or u.applied.targetId ~= leader then
       commandUnit(u, { mode = "aiFollow", targetId = leader, aggression = SECONDARY_AGGRESSION })
@@ -846,7 +878,7 @@ end
 
 
 local CHASE_ACTIVE = { pursuit = true, lost = true, search = true }
-local CONTROLLER_MODES = { follow = true, pit = true, boxLead = true, holdBeside = true }
+local CONTROLLER_MODES = { follow = true, pit = true, boxLead = true, holdBeside = true, race = true }
 
 local function releaseBackup(i)
   local b = table.remove(state.backups, i)
@@ -1531,6 +1563,9 @@ local function tick(dt)
   end
   local est = K().estimate(state.track, t)
   local bstate = state.brain.state
+  if seen and state.racing and (bstate == "pursuit" or bstate == "lost") then
+    Rc().recordTrail(state.racing, pp.pos, speed) -- police know the suspect's tracks only where they saw it drive
+  end
   local active = bstate == "pursuit" or bstate == "lost"
   local verdict
   if active then
@@ -1772,6 +1807,7 @@ end
 local function startLevel(ctx)
   state.levelReady = true
   state.index, state.graphNodes = Roads().newIndex(), nil
+  state.racing = Rc() and Rc().new() or nil
   ctx.scheduler.cancelOwner("chase.index")
   ctx.scheduler.every("chase.index", INDEX_HZ, indexStep, { owner = "chase.index", immediate = true })
 end
@@ -1798,7 +1834,11 @@ function M.pogStart(ctx)
       local pro = cfg("chase.pursuitDriver") == "pro" and CONTROLLER_MODES[applied]
       if pro and state.brain.state == "pursuit" and reason:sub(1, 5) ~= "stuck" then
         log().info("chase", "%s driver gave up in %s (%s); vanilla AI follows", state.brain.callsign, applied, reason)
-        state.unit.controllerAbort = reason
+        if applied == "race" then
+          Rc().gaveUp(state.unit, now())
+        else
+          state.unit.controllerAbort = reason
+        end
         state.unit.applied = { mode = "abortedController", t = now() }
         if S().roleOf(state.squad, state.unit.vehId) then state.boxAbort = true end
       else
@@ -1812,6 +1852,9 @@ function M.pogStart(ctx)
         for i, x in ipairs(state.backups) do
           if x == b then releaseBackup(i) break end
         end
+      elseif b and b.applied.mode == "race" then
+        Rc().gaveUp(b, now())
+        b.applied = { mode = "abortedController", t = now() }
       elseif b then
         b.controllerAbort = reason
         b.applied = { mode = "abortedController", t = now() }
@@ -1898,6 +1941,8 @@ function M.pogStatus()
   s.trafficReactFailures = state.reactFailures or 0
   s.officer = state.unit and state.unit.officer and { reason = state.unit.officer.lastReason,
     shots = state.unit.officer.shots, rifle = state.unit.officer.rifle ~= nil } or nil
+  s.race = (state.racing and Rc()) and Rc().status(state.racing, state.unit) or {}
+  s.race.on = cfg("chase.raceDriver") == true
   s.backupUnits = {}
   for _, bu in ipairs(state.backups) do
     local role = state.squad and S().roleOf(state.squad, bu.vehId)

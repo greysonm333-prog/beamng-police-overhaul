@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "command", "gunfire", "lightbar", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "lightbar", "shooting", "witness", "corridor", "racing" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -72,6 +72,7 @@ local function start(opts)
   chase.onExtensionLoaded()
   core.config.set("pool.size", opts.poolSize or 2)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
+  core.config.set("chase.raceDriver", false) -- the game's AI drives, as before; the race tests turn it on
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -1043,5 +1044,183 @@ describe("POG Cops app data", function()
     expect(#d.units).toBe(1)
     expect(d.settings.maxBackups).toBe(0)
     expect(type(d.units[1].callsign)).toBe("string")
+  end)
+end)
+
+describe("race driver in a pursuit", function()
+  local function corridors(id)
+    local list = {}
+    for _, c in ipairs(lua(id)) do
+      if c:find("pog_driver.setCorridor(", 1, true) then list[#list + 1] = c end
+    end
+    return list
+  end
+
+  -- Wanted and forced into a pursuit with the cop `gap` m behind the player (negative: ahead of it),
+  -- cop heading +x at `speed`, the player heading +x or -x.
+  local function chaseFrom(gap, speed, playerHeading, config)
+    config = config or {}
+    if config["chase.raceDriver"] == nil then config["chase.raceDriver"] = true end
+    start({ config = config })
+    step(3)
+    local cop, p = stage(gap, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel = { x = speed, y = 0, z = 0 }
+    p.vel = { x = speed * (playerHeading or 1), y = 0, z = 0 }
+    p.dir = { x = playerHeading or 1, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("drives the lead unit with the race driver, close behind the suspect", function()
+    chaseFrom(20, 15)
+    step(0.6)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="race"')
+    expect(cmd).toContain("gap=7")
+    expect(anyLua(unitId(), "pog_driver.setTarget(")).toBe(true) -- the suspect's pose, for the gap
+    expect(cmd).toContain("aggression=0.75")
+    expect(chase.pogStatus().race.kind).toBe("road")
+  end)
+
+  it("feeds it the road ahead about twice a second: from behind the unit, through the suspect and beyond", function()
+    chaseFrom(20, 15)
+    step(0.3)
+    local before = #corridors(unitId())
+    step(2.0)
+    local fed = #corridors(unitId()) - before
+    expect(fed >= 3 and fed <= 5).toBe(true)
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain("flat={92,0,0,4,4,0,150,0,0,4,4,0,") -- 8 m behind the cop at x = 100, then the next node
+    expect(last).toContain(",220,0,0,4,4,0}")                   -- 120 m ahead of the unit, well past the suspect
+  end)
+
+  it("uses the race driver from far behind too, as long as the suspect is ahead on the road", function()
+    chaseFrom(150, 20)
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+  end)
+
+  it("leaves an oncoming suspect to the intercept logic", function()
+    chaseFrom(150, 20, -1)
+    step(0.6)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="aiGoto"')
+    expect(chase.pogStatus().race.reason).toBe("headOn")
+  end)
+
+  it("lets the game's AI turn the car round when the suspect is behind, then races again", function()
+    local cop = chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false }) -- just behind the cop, driving away
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    expect(chase.pogStatus().race.reason).toBe("uTurn")
+    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -8, y = 0, z = 0 } -- the AI has turned it round
+    step(3.5)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+    expect(chase.pogStatus().race.reason).toBeNil()
+  end)
+
+  it("hands over to the game's AI for a while when the race driver gives up", function()
+    chaseFrom(20, 15, 1, { ["chase.pitEnabled"] = false })
+    step(0.6)
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "offLine (error 9.0 m)" })
+    step(0.3)
+    expect(chase.pogStatus().state).toBe("pursuit")
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    expect(chase.pogStatus().race.reason).toBe("driver")
+    step(9)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+  end)
+
+  it("still takes a stuck car out of the chase", function()
+    chaseFrom(20, 15)
+    step(0.6)
+    core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck (at s 1.0 y 0.0, 0.0 m/s)" })
+    step(0.3)
+    expect(chase.pogStatus().state).toBe("disabled")
+  end)
+
+  it("follows a suspect that left the road on its tracks", function()
+    local _, p = chaseFrom(20, 15)
+    step(0.6)
+    for i = 1, 30 do -- the player drives off north-east across the field, the cop sees it all
+      p.pos = { x = 120 + i * 3, y = i * 2.5, z = 0 }
+      p.vel, p.dir = { x = 12, y = 10, z = 0 }, { x = 0.77, y = 0.64, z = 0 }
+      step(0.2)
+    end
+    expect(chase.pogStatus().tactics.mode).toBe("trail")
+    expect(lastCommand(unitId())).toContain('mode="race"')
+    expect(chase.pogStatus().race.kind).toBe("trail")
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain(",3,3,") -- the narrow room of tracks
+  end)
+
+  it("tells the race driver about traffic and other police cars on its road", function()
+    chaseFrom(60, 15)
+    local car = engine.addVehicle({ pos = { x = 130, y = -1.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 8, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    local parked = engine.addVehicle({ pos = { x = 140, y = 40, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.traffic[parked] = { role = { name = "standard" } }
+    step(1.2)
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain("obstacles={{x=130,y=-1.5,vx=8,vy=0,length=4.6,width=1.9}}")
+  end)
+
+  it("narrows the corridor where a wall stands inside the road's width, and remembers it", function()
+    chaseFrom(20, 15)
+    engine.walls = { { 140, 2.5, 160, 2.5 } } -- a barrier along the left side of the road at x = 150
+    step(1.2)
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain("150,0,0,2.2,4,0,")
+    expect(chase.pogStatus().race.wallsProbed > 0).toBe(true)
+  end)
+
+  it("can be told not to probe for walls", function()
+    chaseFrom(20, 15, 1, { ["chase.raceWallCheck"] = false })
+    engine.walls = { { 140, 2.5, 160, 2.5 } }
+    step(1.2)
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain("150,0,0,4,4,0,")
+  end)
+
+  it("keeps the game's AI when the race driver is switched off", function()
+    chaseFrom(20, 15, 1, { ["chase.raceDriver"] = false })
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    expect(#corridors(unitId())).toBe(0)
+  end)
+
+  it("races backup units too, further back", function()
+    chaseFrom(20, 15, 1, { ["chase.maxBackups"] = 1 })
+    step(0.6)
+    local s = chase._state()
+    for _ = 1, 100 do
+      if #s.backups > 0 and s.backups[1].pose then break end
+      step(0.5)
+    end
+    expect(#s.backups).toBe(1)
+    local b = s.backups[1]
+    local bv = engine.vehicle(b.vehId)
+    local pv = engine.vehicle(player)
+    bv.pos, bv.dir, bv.vel = { x = pv.pos.x - 60, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    local cop = engine.vehicle(unitId())
+    cop.pos = { x = pv.pos.x - 20, y = 0, z = 0 }
+    step(4)
+    if b.applied.mode == "race" then
+      expect(lastCommand(b.vehId)).toContain("gap=25")
+      local last = corridors(b.vehId)
+      last = last[#last]
+      expect(last).toContain("obstacles={{x=") -- the lead unit is on its road
+    else
+      -- the commander gave it a cut-off or a post: that is driven to with the game's AI
+      expect(b.applied.mode).toBe("aiGoto")
+    end
   end)
 end)

@@ -228,3 +228,81 @@ describe("stuck report", function()
     expect(found).toContain("stuck (at s -30.0 y 0.2, 0.1 m/s)")
   end)
 end)
+
+describe("race mode", function()
+  local FLAT = { 0, -30, 0, 3.5, 3.5, 0, 0, 20.123456, 0, 3.5, 3.5, 22.5 }
+
+  it("tells the car its race speed cap", function()
+    drivers.attach(cop)
+    expect(lua(cop)[2]).toContain("raceMaxSpeed=60")
+  end)
+
+  it("commands race without a target, with gap, pass and aggression", function()
+    expect(drivers.command(cop, { mode = "race", gap = 9, pass = true, aggression = 0.8 })).toBe(true)
+    expect(last(cop)).toContain('mode="race"')
+    expect(last(cop)).toContain("pass=true")
+    expect(last(cop)).toContain("gap=9")
+    for _ = 1, 12 do core.scheduler.update(1 / 60) end
+    expect(count(cop, "pog_driver.setTarget(")).toBe(0)
+  end)
+
+  it("feeds the suspect's pose when race is given one, and needs it to exist", function()
+    expect(drivers.command(cop, { mode = "race", targetId = 424242 })).toBe(false)
+    expect(drivers.command(cop, { mode = "race", targetId = player, gap = 9 })).toBe(true)
+    expect(last(cop)).toContain("pog_driver.setTarget(")
+    for _ = 1, 60 do core.scheduler.update(1 / 60) end
+    expect(count(cop, "pog_driver.setTarget(") > 20).toBe(true)
+  end)
+
+  it("stops a racing car whose suspect disappears", function()
+    drivers.command(cop, { mode = "race", targetId = player })
+    engine.vehicles[player] = nil
+    core.scheduler.update(0.6)
+    expect(drivers.pogStatus().units[cop].abortReason).toBe("targetGone")
+  end)
+
+  it("sends a corridor to a racing car, compactly and numbered", function()
+    drivers.command(cop, { mode = "race" })
+    expect(drivers.setCorridor(cop, FLAT, { vEnd = 12, obstacles = { { x = 5, y = 60, vx = 0, vy = 3, length = 4.5,
+      width = 1.8 } } })).toBe(true)
+    local chunk = last(cop)
+    expect(chunk).toContain("if pog_driver then pog_driver.setCorridor({seq=1,vEnd=12.0,flat={0,-30,0,3.5,3.5,0,")
+    expect(chunk).toContain("20.12,0,3.5,3.5,22.5}")
+    expect(chunk).toContain("obstacles={{x=5,y=60,vx=0,vy=3,length=4.5,width=1.8}}")
+    expect(assert(loadstring("pog_driver = nil " .. chunk))).toBeTruthy()
+    drivers.setCorridor(cop, FLAT)
+    expect(last(cop)).toContain("seq=2,vEnd=0.0,")
+    expect(drivers.pogStatus().units[cop].corridors).toBe(2)
+  end)
+
+  it("refuses a corridor for a car that is not racing, or a malformed one", function()
+    expect(drivers.setCorridor(cop, FLAT)).toBe(false)
+    drivers.command(cop, { mode = "follow", targetId = player })
+    expect(select(2, drivers.setCorridor(cop, FLAT))).toContain("not racing")
+    drivers.command(cop, { mode = "race" })
+    expect(drivers.setCorridor(cop, { 1, 2, 3 })).toBe(false)
+    expect(drivers.setCorridor(cop, { 0, 0, 0, 3, 3, 0, 0 / 0, 10, 0, 3, 3, 0 })).toBe(false)
+    expect(drivers.setCorridor(cop, "road")).toBe(false)
+    expect(count(cop, "setCorridor")).toBe(0)
+  end)
+
+  it("drops obstacles it cannot read and keeps at most eight", function()
+    drivers.command(cop, { mode = "race" })
+    local obstacles = { { x = 0 / 0, y = 1 }, "car" }
+    for i = 1, 12 do obstacles[#obstacles + 1] = { x = i, y = 0 } end
+    drivers.setCorridor(cop, FLAT, { obstacles = obstacles })
+    local _, n = last(cop):gsub("{x=", "")
+    expect(n).toBe(8)
+  end)
+
+  it("shows the race state the car reports", function()
+    drivers.command(cop, { mode = "race" })
+    drivers.onTelemetry(cop, { mode = "race", raceState = "drive", gap = 14.5, grip = 0.9, gripScale = 0.8,
+      remaining = 180, corridorSeq = 3, stale = false })
+    local u = drivers.pogStatus().units[cop]
+    expect(u.raceState).toBe("drive")
+    expect(u.gap).toBe(14.5)
+    expect(u.gripScale).toBe(0.8)
+    expect(u.remaining).toBe(180)
+  end)
+end)
