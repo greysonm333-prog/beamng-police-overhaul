@@ -62,11 +62,18 @@ local function partHook(part, ioCtx, getPart)
   end
   local k = kit()
   if not k.isMainPart(part) or not kitAvailable(ioCtx, getPart) then return end
+  if type(part.partName) == "string" then state.mainParts[part.partName] = true end
   if k.addSlot(part) then state.slotsAdded = state.slotsAdded + 1 end
 end
 
+-- The slot label goes on the folder's main part and on every main part the getPart hook gave the
+-- slot to (the parts editor reads the vehicle's own main part, which can be a folder's second one).
 local function availableHook(result, mainName)
-  return kit().addSlotInfo(result, mainName)
+  local names = { mainName }
+  for name in pairs(state.mainParts) do
+    if type(result) == "table" and result[name] ~= nil and name ~= mainName then names[#names + 1] = name end
+  end
+  return kit().addSlotInfo(result, names)
 end
 
 -- Runs inside the vehicle loader for every car; only cars with a POG item that needs a mount
@@ -168,6 +175,7 @@ function M.pogStart(ctx)
   state.items = kit().items()
   state.kitByCtx = setmetatable({}, { __mode = "k" })
   state.plateParts = state.plateParts or {} -- plate part names seen; names are stable, keep them
+  state.mainParts = state.mainParts or {}   -- main parts that got the slot
   state.vehId, state.signature, state.loadout, state.spawn = nil, nil, nil, nil
   if ctx.config.get("parts.slot") ~= false then installHook() end
   ctx.scheduler.every("parts.poll", POLL_HZ, poll, { owner = OWNER, budgetMs = POLL_BUDGET_MS })

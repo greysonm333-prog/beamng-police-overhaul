@@ -68,6 +68,7 @@ Built as `pog_parts_mount` + `pog_adapter.installJbeamPartHook({ table = ... })`
 vanilla `addNodeWithOptions`. Gap cam: cups 22 cm apart, knuckle, pole mid and tip nodes (10 pole beams, 18 kN), each
 cup and the knuckle tied to up to 3 car nodes within 0.6 m (2.5 kN, so the pole snaps off in a crash). Assumptions
 to check in game: -Y forward, flexbody rotation order, nodes this light being stable.
+In game 2026-12-09 two load bugs showed up and are fixed. First, new beams must use the link keys `id1:` / `id2:`. Plain names reached the vehicle VM unresolved and crashed it in stage2 `processBeams`. Second, each mesh's group needs at least 3 nodes that are not in a line (flexbody "VX node not found"), so the gap cam has a side node at the tip and each dash cam has 3 helper nodes.
 
 Event: `parts.loadoutChanged` `{ vehId, loadout = { kit = bool, <item> = choice } }`. Setting: `parts.slot`.
 

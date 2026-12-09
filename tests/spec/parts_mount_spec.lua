@@ -70,13 +70,14 @@ describe("parts mount: gap camera", function()
       if i > 2 then
         if b.beamStrength == mount.BEAM.attach.beamStrength then
           ties = ties + 1
-          expect(b.id2:sub(1, 4) ~= "pog_").toBe(true)
+          expect(b["id2:"]:sub(1, 4) ~= "pog_").toBe(true)
+          expect(b.id1).toBeNil() -- link keys only, resolved to cids by jbeam/links
         else
           poles = poles + 1
         end
       end
     end
-    expect(poles).toBe(10)
+    expect(poles).toBe(14)
     expect(ties).toBe(8) -- cups to 3 car nodes each, the knuckle to the 2 within reach
     expect(#report.mounts.gapcam.attached).toBe(8)
   end)
@@ -152,10 +153,10 @@ describe("parts mount: dash cams", function()
     expect(f.posZ).toBeNear(1.40 + mount.DASHCAM.front.insetZ, 1e-9)
     expect(r.posY).toBeNear(0.30 + mount.DASHCAM.rear.insetY, 1e-9)
     expect(f.collision).toBe(false)
-    expect(#report.mounts.dashcamFront.attached).toBe(mount.ATTACH_COUNT)
+    expect(#report.mounts.dashcamFront.attached >= mount.ATTACH_COUNT + 3).toBe(true) -- cam + 3 helpers
     local ties = 0
     for _, b in pairs(v.beams) do
-      if b.id1 == "pog_dcf" or b.id1 == "pog_dcr" then
+      if (b["id1:"] == "pog_dcf" or b["id1:"] == "pog_dcr") and b["id2:"]:sub(1, 4) ~= "pog_" then
         ties = ties + 1
         expect(b.beamStrength).toBe(mount.BEAM.attach.beamStrength)
       end
@@ -192,12 +193,71 @@ describe("parts mount: drag pack", function()
     expect(bag.posZ).toBeNear(0.35 + mount.DRAGPACK.rise, 1e-9)
     local frame, ties = 0, 0
     for _, b in pairs(v.beams) do
-      if b.id1:sub(1, 7) == "pog_dp_" and b.id2:sub(1, 7) == "pog_dp_" then frame = frame + 1
-      elseif b.id1:sub(1, 7) == "pog_dp_" then ties = ties + 1 end
+      local a, c = b["id1:"] or b.id1, b["id2:"] or b.id2
+      if a:sub(1, 7) == "pog_dp_" and c:sub(1, 7) == "pog_dp_" then frame = frame + 1
+      elseif a:sub(1, 7) == "pog_dp_" then ties = ties + 1 end
     end
     expect(frame).toBe(6)            -- tetrahedron
     expect(ties >= 3 * mount.ATTACH_COUNT).toBe(true)
     expect(v.flexbodies[2].pos.y).toBeNear(bag.posY, 1e-9)
+  end)
+end)
+
+-- What the game checks later: every beam end names a node, and every POG mesh has at least three
+-- nodes of its group that are not in a line (flexbody binding, "VX node not found" in game).
+describe("parts mount: loads in the game's terms", function()
+  local function notInLine(pts)
+    for i = 1, #pts do
+      for j = i + 1, #pts do
+        for k = j + 1, #pts do
+          local a, b, c = pts[i], pts[j], pts[k]
+          local ux, uy, uz = b.x - a.x, b.y - a.y, b.z - a.z
+          local vx, vy, vz = c.x - a.x, c.y - a.y, c.z - a.z
+          local cx, cy, cz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+          if math.sqrt(cx * cx + cy * cy + cz * cz) > 1e-4 then return true end
+        end
+      end
+    end
+    return false
+  end
+
+  local mounts = {
+    gapcam = { kind = "gapcam", length = 1.6, tilt = 35, yaw = 20 },
+    dashcamFront = { kind = "dashcamFront" }, dashcamRear = { kind = "dashcamRear" },
+    dragpack = { kind = "dragpack" },
+  }
+  local meshes = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head", "pog_dashcam_front",
+    "pog_dashcam_rear", "pog_dragpack_frame", "pog_dragpack_bag" }
+
+  it("links every new beam to existing nodes with id1: / id2:", function()
+    local v = vehicle()
+    v.pogMounts = mounts
+    mount.apply(v)
+    for i, b in pairs(v.beams) do
+      if i > 2 then
+        expect(v.nodes[b["id1:"]] ~= nil).toBe(true)
+        expect(v.nodes[b["id2:"]] ~= nil).toBe(true)
+        expect(b.id1 == nil and b.id2 == nil).toBe(true)
+      end
+    end
+  end)
+
+  it("gives every POG mesh three or more group nodes that are not in a line", function()
+    local v = vehicle()
+    v.pogMounts = mounts
+    mount.apply(v)
+    for _, mesh in ipairs(meshes) do
+      local pts = {}
+      for name, n in pairs(v.nodes) do
+        if name:sub(1, 4) == "pog_" then
+          for _, g in ipairs(type(n.group) == "table" and n.group or { n.group }) do
+            if g == mesh then pts[#pts + 1] = { x = n.posX, y = n.posY, z = n.posZ } end
+          end
+        end
+      end
+      expect(#pts >= 3).toBe(true)
+      expect(notInLine(pts)).toBe(true)
+    end
   end)
 end)
 

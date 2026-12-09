@@ -38,7 +38,9 @@ M.BEAM = {
 M.GAPCAM = {
   cupHalfSpacing = 0.11, knuckleUp = 0.09, knuckleBack = 0.03,
   minLength = 0.6, maxLength = 2.6, minTilt = 0, maxTilt = 85, maxYaw = 90,
-  weights = { cup = 0.25, knuckle = 0.2, mid = 0.15, tip = 0.3 },
+  weights = { cup = 0.25, knuckle = 0.2, mid = 0.15, tip = 0.3, side = 0.1 },
+  sideOffset = 0.06, -- m, node beside the tip: pole nodes alone are in a line, and a flexbody
+                     -- needs three nodes not in a line to bind to ("VX node not found", in game)
   meshes = { mount = "pog_gapcam_mount", pole = "pog_gapcam_pole", head = "pog_gapcam_head" },
 }
 
@@ -192,20 +194,23 @@ function M.gapcam(spec, base)
   local dir = M.poleDir(tilt, yaw)
   local knuckle = add(b, { x = 0, y = G.knuckleBack, z = G.knuckleUp })
   local P = M.PREFIX .. "gc_"
+  local side = { x = math.cos(math.rad(yaw)) * G.sideOffset, y = math.sin(math.rad(yaw)) * G.sideOffset, z = 0 }
+  local all = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head" }
+  local poleHead = { "pog_gapcam_pole", "pog_gapcam_head" }
   local nodes = {
     { name = P .. "c1", pos = add(b, { x = -G.cupHalfSpacing, y = 0, z = 0 }), weight = G.weights.cup,
-      groups = { "pog_gapcam_mount" }, attach = true },
+      groups = all, attach = true },
     { name = P .. "c2", pos = add(b, { x = G.cupHalfSpacing, y = 0, z = 0 }), weight = G.weights.cup,
-      groups = { "pog_gapcam_mount" }, attach = true },
-    { name = P .. "k", pos = knuckle, weight = G.weights.knuckle,
-      groups = { "pog_gapcam_mount", "pog_gapcam_pole" }, attach = true },
-    { name = P .. "m", pos = add(knuckle, dir, length / 2), weight = G.weights.mid, groups = { "pog_gapcam_pole" } },
-    { name = P .. "t", pos = add(knuckle, dir, length), weight = G.weights.tip,
-      groups = { "pog_gapcam_pole", "pog_gapcam_head" } },
+      groups = all, attach = true },
+    { name = P .. "k", pos = knuckle, weight = G.weights.knuckle, groups = all, attach = true },
+    { name = P .. "m", pos = add(knuckle, dir, length / 2), weight = G.weights.mid, groups = poleHead },
+    { name = P .. "t", pos = add(knuckle, dir, length), weight = G.weights.tip, groups = poleHead },
+    { name = P .. "s", pos = add(add(knuckle, dir, length), side), weight = G.weights.side, groups = poleHead },
   }
   local pairsList = {
     { "c1", "c2" }, { "c1", "k" }, { "c2", "k" }, { "k", "m" }, { "c1", "m" }, { "c2", "m" },
-    { "m", "t" }, { "k", "t" }, { "c1", "t" }, { "c2", "t" },
+    { "m", "t" }, { "k", "t" }, { "c1", "t" }, { "c2", "t" }, { "s", "t" }, { "s", "m" }, { "s", "k" },
+    { "s", "c1" },
   }
   local beams = {}
   for _, p in ipairs(pairsList) do
@@ -230,6 +235,9 @@ M.DASHCAM = {
   rear = { node = "pog_dcr", mesh = "pog_dashcam_rear", group = "pog_dashcam_rear", insetY = -0.12,
     insetZ = -0.08, yaw = 180 },
   maxOffset = 0.4, weight = 0.2,
+  -- Three light helper nodes above the cam make a small rigid tetrahedron: a flexbody needs three
+  -- nodes not in a line to bind to, and the mount must not spin around a single node.
+  helper = { spread = 0.05, rise = 0.03, weight = 0.1 },
 }
 
 local function dashcam(which, spec, base)
@@ -237,10 +245,24 @@ local function dashcam(which, spec, base)
   local dy = clamp(num(spec.dy, 0), -D.maxOffset, D.maxOffset)
   local dz = clamp(num(spec.dz, 0), -D.maxOffset, D.maxOffset)
   local p = { x = base.x, y = base.y + c.insetY + dy, z = base.z + c.insetZ + dz }
+  local H = D.helper
+  local back = c.insetY > 0 and 1 or -1 -- helpers lean towards the cabin
+  local nodes = { { name = c.node, pos = p, weight = D.weight, groups = { c.group }, attach = true,
+    minTies = M.ATTACH_COUNT } }
+  for i, off in ipairs({ { x = -H.spread, y = 0, z = H.rise }, { x = H.spread, y = 0, z = H.rise },
+    { x = 0, y = H.spread * back, z = H.rise } }) do
+    nodes[#nodes + 1] = { name = c.node .. "_" .. i, pos = add(p, off), weight = H.weight, groups = { c.group },
+      attach = true, minTies = 1 }
+  end
+  local beams = {}
+  for i = 1, #nodes - 1 do
+    for j = i + 1, #nodes do
+      beams[#beams + 1] = { id1 = nodes[i].name, id2 = nodes[j].name, kind = "pole" }
+    end
+  end
   return {
-    nodes = { { name = c.node, pos = p, weight = D.weight, groups = { c.group }, attach = true,
-      minTies = M.ATTACH_COUNT } },
-    beams = {},
+    nodes = nodes,
+    beams = beams,
     flex = { [c.mesh] = { pos = p, rot = { x = 0, y = 0, z = c.yaw }, scale = { x = 1, y = 1, z = 1 } } },
     tip = p, base = base,
   }
@@ -263,7 +285,7 @@ function M.dragpack(spec, base)
     z = base.z + clamp(num(spec.dz, 0), -D.maxOffset, D.maxOffset) }
   local P = M.PREFIX .. "dp_"
   local bag = add(b, { x = 0, y = D.reach, z = D.rise })
-  local groups = { "pog_dragpack_frame" }
+  local groups = { "pog_dragpack_frame", "pog_dragpack_bag" } -- the bag binds to the frame nodes too
   local nodes = {
     { name = P .. "a1", pos = add(b, { x = -D.halfSpacing, y = 0, z = 0 }), weight = D.weights.mount,
       groups = groups, attach = true, minTies = M.ATTACH_COUNT },
@@ -312,9 +334,15 @@ local function nodeRow(options, n)
   return row
 end
 
+-- Beam ends use the link keys "id1:" / "id2:" like rows from a jbeam "beams" table: jbeam/links
+-- turns every "<field>:" cell into a node cid after this point (vanilla 0.40.6 jbeam/links.lua).
+-- Plain id1/id2 strings reach the vehicle VM unresolved and crash it (stage2 processBeams, in game
+-- 2026-12-09).
+M.LINK_ID1, M.LINK_ID2 = "id1:", "id2:"
+
 local function beamRow(options, id1, id2, numbers)
   local row = fromOptions(options)
-  row.id1, row.id2, row.partOrigin = id1, id2, "pog_mount"
+  row[M.LINK_ID1], row[M.LINK_ID2], row.partOrigin = id1, id2, "pog_mount"
   for k, v in pairs(numbers) do row[k] = v end
   return row
 end
