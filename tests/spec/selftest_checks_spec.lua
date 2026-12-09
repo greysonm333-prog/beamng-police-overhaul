@@ -203,6 +203,21 @@ describe("selftest checks: readback", function()
     expect(r.detail).toContain("boom")
     expect(C.evalErrors(nil, nil).status).toBe(C.SKIP)
   end)
+
+  it("reports whether the mod's impact sound files played in the car", function()
+    local played = C.evalImpactSounds({ impactSounds = 1, soundFailures = 0 }, { impactSounds = 4, soundFailures = 0 },
+      true)
+    expect(played.id).toBe("car.impactSounds")
+    expect(played.status).toBe(C.PASS)
+    expect(played.detail).toContain("3 played")
+    local failed = C.evalImpactSounds({ impactSounds = 0, soundFailures = 0 }, { impactSounds = 1, soundFailures = 2 },
+      true)
+    expect(failed.status).toBe(C.FAIL)
+    expect(failed.detail).toContain("2")
+    expect(C.evalImpactSounds({}, {}, true).status).toBe(C.NOTE)
+    expect(C.evalImpactSounds({}, { impactSounds = 3 }, false).status).toBe(C.SKIP)
+    expect(C.evalImpactSounds(nil, nil, true).status).toBe(C.SKIP)
+  end)
 end)
 
 describe("selftest checks: health and totals", function()

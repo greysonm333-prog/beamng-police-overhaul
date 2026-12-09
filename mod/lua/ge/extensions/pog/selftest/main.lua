@@ -324,6 +324,7 @@ local function readbackStep()
       push(run, C.evalReadback(step, run.shotResults[step.id], run.before, run.after, cfg("weapons.applyDamage")))
     end
     push(run, C.evalErrors(run.before, run.after))
+    push(run, C.evalImpactSounds(run.before, run.after, cfg("weapons.impactSoundFiles") == true))
   end }
 end
 

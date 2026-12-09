@@ -517,6 +517,17 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(#created <= 4).toBeTruthy()                       -- at most once per variant
   end)
 
+  it("reports how many impact files played and failed in its self-test state", function()
+    recordSources()
+    ext.hit(req(DOOR, withFiles()))
+    ext.selfTestState(1, {})
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(r.impactSounds).toBe(1)
+    expect(r.soundFailures).toBe(0)
+  end)
+
   it("plays a named impact sound for the game engine side: a near-miss snap, a world hit", function()
     local created, played = recordSources()
     ext.impactSound("snap", 0.5, 1, false)

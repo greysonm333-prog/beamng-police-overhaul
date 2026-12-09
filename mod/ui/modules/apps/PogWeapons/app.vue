@@ -138,6 +138,9 @@ export default defineComponent({
         button("Stop", () => action("stopTurrets")),
       ]))
       out.push(h("div", [
+        button("Police volley at my car (10 rifle rounds)", () => action("policeTest", "10"), S.hot),
+      ]))
+      out.push(h("div", [
         button("Clear holes", () => action("clearHoles")),
         button("Debug view " + (setting(d, "weapons.debug") ? "on" : "off"), () => action("toggleDebug"),
           setting(d, "weapons.debug") ? S.on : ""),

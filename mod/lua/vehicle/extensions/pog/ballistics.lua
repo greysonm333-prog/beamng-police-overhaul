@@ -966,6 +966,7 @@ function M.selfTestState(reqId, groups)
     for kind, n in pairs(stats.effects) do reply.effects[#reply.effects + 1] = { type = kind, n = n } end
     table.sort(reply.effects, function(a, b) return a.type < b.type end)
     reply.errors, reply.lastError = stats.errors, stats.lastError
+    reply.impactSounds, reply.soundFailures = stats.impactSounds or 0, stats.soundFailures or 0
     reply.ok = true
   end)
   if not ok then

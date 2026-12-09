@@ -23,3 +23,23 @@ a synthesized outdoor tail (see the script's header).
 Rebuild: check out the files above (`git clone --filter=blob:none --no-checkout`, then `git checkout HEAD -- <file>`;
 the whole library is ~3.4 GB) and run `python3 -I tools/import_gun_sounds.py <library folder>`. The script writes
 the .ogg files and `mod/lua/common/pog_lib/gun_sound_data.lua`.
+
+## Impact sounds (2026-12-09)
+
+`mod/art/sound/pog/hit_<name>_<n>.ogg` are **synthesized** by `tools/make_impact_sounds.py`: every sample is
+computed (filtered noise bursts, decaying partials, sliding tones), no recording is used, so there is nothing
+to credit or license. Rerun the script to rebuild them (fixed seeds, the output is the same every time).
+
+| Name | Variants | What it is |
+|---|---|---|
+| `metal_ext` | 4 | round into sheet steel, heard from outside |
+| `metal_int` | 3 | the same hit heard inside the car that is hit (thump, longer dull ring, cabin reflections) |
+| `ricochet` | 4 | ping and falling whine |
+| `plastic` | 2 | dull knock |
+| `tire` | 2 | thud and hiss |
+| `world` | 3 | round stopped by concrete or asphalt |
+| `snap` | 3 | supersonic crack of a near miss |
+
+Glass, lights and mirrors keep the game's own glass recordings. Not listened to by a person yet: expect a
+tuning pass after the first in-game run.
+
