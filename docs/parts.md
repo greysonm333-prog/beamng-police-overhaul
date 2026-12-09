@@ -56,6 +56,10 @@ Greyson's list (2026-12-08; all free for now; only "no plate" gives cops a reaso
 | Run-flat tyres | Built (unit-tested): Tyres "Run-flat tyres". The vehicle extension `pog_runflat` learns each tyre's normal pressure and, once one drops below half of it (bullet leak, vanilla spike-strip puncture, one-beam `deflateTire`), holds it at half for 16 km (counted double above 80 mph), then lets it go flat (`pog_lib/runflat`). Runs after vanilla `wheels.updateGFX`, so it wins each frame. A torn tyre (`deflatePressureGroup`) may not hold air [unverified]. |
 | Drag beadlock wheels | Built (unit-tested): not in the POG slot but in the normal **Rear Wheels** list of every car with 5-lug rear wheels (`slotType wheel_R_5`): "POG Beadlock Dragger Rear Wheels" 15x10 / 15x12 / 15x14. Each part is the vanilla Alder Dragger rear (`wheel_09a_*_R` in `wheels_R_5.jbeam`, read from common.zip 0.40.6) with the same hub nodes, beam, pressureWheels hub and drag tyre slot, plus a `pog_beadlock_ring` flexbody (machined ring over the tyre bead, r 168-224 mm, 24 hex bolts) whose back face sits on the measured rim lip, and 1 kg more per hub node. Data in `tools/beadlock_wheels.lua`, written by `luajit tools/make_pog_parts.lua` to `pog_wheels.jbeam`; preview `/mnt/project-files/parts/previews/beadlock_15x10.png`. No vanilla wheel is a beadlock, and BeamNG models no bead slip, so the ring is looks plus weight. |
 
+## Models
+
+All item models are scripted (`tools/make_pog_meshes.py`, shapes in `tools/pog_mesh_lib.py`): rounded boxes, lathed profiles (lenses, suction cups, knobs, bolts), spheres and tubes with smooth normals; about 1-4.5k triangles per item (2026-12-09, Greyson asked for higher quality). Preview: `/mnt/project-files/parts/previews/pog_models_v2.png`.
+
 ## Universal mount (gap cam, drag pack, dash cams)
 
 To be flush, adjustable and breakable on every car, the item needs its own nodes and beams tied to the car's

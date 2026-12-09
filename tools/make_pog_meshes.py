@@ -48,8 +48,14 @@ from __future__ import annotations
 import json
 import math
 import struct
+import sys
 import zlib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pog_mesh_lib import (  # noqa: E402  (tools/ is not a package)
+    Mesh, add, box, cross, dome, hex_bolt, lathe, norm, rounded_box, sphere, sub, tube,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO / "mod" / "vehicles" / "common" / "pog"
@@ -84,6 +90,7 @@ MATERIAL_DEFS = {
     "pog_led_red": ((0.8, 0.05, 0.03, 1.0), 0.3, 0.0),
     "pog_billet": ((0.78, 0.78, 0.8, 1.0), 0.16, 1.0),
     "pog_bolt": ((0.32, 0.32, 0.34, 1.0), 0.35, 1.0),
+    "pog_button": ((0.07, 0.07, 0.075, 1.0), 0.6, 0.0),
 }
 
 # Beadlock ring, metres. The Dragger's rim lip reaches r 0.2076 and the drag tyre's bead sits at r 0.2025,
@@ -91,109 +98,80 @@ MATERIAL_DEFS = {
 BEADLOCK_INNER_R = 0.168
 BEADLOCK_OUTER_R = 0.224
 BEADLOCK_THICK = 0.009
-BEADLOCK_SEGMENTS = 48
+BEADLOCK_SEGMENTS = 72
 BEADLOCK_BOLTS = 24
 BEADLOCK_BOLT_R = 0.198  # bolt circle radius
 BEADLOCK_BOLT_SIZE = 0.0055  # hex head radius
 BEADLOCK_BOLT_HEIGHT = 0.005
 
 
-class Mesh:
-    """Triangles grouped by material, with flat normals."""
-
-    def __init__(self, name: str):
-        self.name = name
-        self.parts: dict[str, list[tuple]] = {}
-
-    def tri(self, material: str, a, b, c):
-        self.parts.setdefault(material, []).append((a, b, c))
-
-    def quad(self, material: str, a, b, c, d):
-        self.tri(material, a, b, c)
-        self.tri(material, a, c, d)
-
-
-def add(a, b):
-    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
-
-
-def scale(v, s):
-    return (v[0] * s, v[1] * s, v[2] * s)
-
-
-def sub(a, b):
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def norm(v):
-    length = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
-    return (0.0, 0.0, 1.0) if length < 1e-12 else (v[0] / length, v[1] / length, v[2] / length)
-
-
-def box(mesh: Mesh, material: str, center, size):
-    cx, cy, cz = center
-    hx, hy, hz = size[0] / 2, size[1] / 2, size[2] / 2
-    p = [(cx + sx * hx, cy + sy * hy, cz + sz * hz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
-    # index = (sx>0)*4 + (sy>0)*2 + (sz>0); faces wound counter-clockwise seen from outside
-    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    for f in faces:
-        mesh.quad(material, p[f[0]], p[f[1]], p[f[2]], p[f[3]])
-
-
 def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None, segments=SEGMENTS):
-    axis = norm(sub(b, a))
-    helper = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
-    u = norm(cross(axis, helper))
-    v = cross(axis, u)
-    ring_a, ring_b = [], []
-    for i in range(segments):
-        ang = 2 * math.pi * i / segments
-        off = add(scale(u, math.cos(ang) * radius), scale(v, math.sin(ang) * radius))
-        ring_a.append(add(a, off))
-        ring_b.append(add(b, off))
-    for i in range(segments):
-        j = (i + 1) % segments
-        mesh.quad(material, ring_a[i], ring_a[j], ring_b[j], ring_b[i])
-    if caps:
-        cm = cap_material or material
-        for i in range(segments):
-            j = (i + 1) % segments
-            mesh.tri(cm, a, ring_a[j], ring_a[i])
-            mesh.tri(cm, b, ring_b[i], ring_b[j])
+    """Smooth round bar (kept for callers of the old helper; cap_material is ignored)."""
+    tube(mesh, material, a, b, radius, segments, caps)
+
+
+def suction_cup(mesh: Mesh, base, lever_dir=(1.0, 0.0, 0.0)):
+    """Rubber suction cup with its plastic hub and lock lever, standing on `base` (cup face down)."""
+    lathe(mesh, "pog_rubber", base, (0.0, 0.0, 1.0),
+          [(0.0, 0.0), (0.055, 0.0), (0.0565, 0.003), (0.05, 0.009), (0.036, 0.016), (0.026, 0.02), (0.0, 0.02)], 32)
+    hub = add(base, (0.0, 0.0, 0.018))
+    lathe(mesh, "pog_black_plastic", hub, (0.0, 0.0, 1.0),
+          [(0.0, 0.0), (0.028, 0.0), (0.028, 0.012), (0.024, 0.016), (0.0, 0.016)], 28)
+    lever = add(hub, (lever_dir[0] * 0.012, lever_dir[1] * 0.012, 0.02))
+    rounded_box(mesh, "pog_black_plastic", lever, (0.05, 0.022, 0.008), 0.004, 2)
 
 
 def gapcam_meshes() -> list[Mesh]:
     mount = Mesh("pog_gapcam_mount")
-    cup_z, cup_y = -0.09, -0.03
+    cup_z, cup_y = -0.102, -0.03
     for x in (-0.11, 0.11):
-        cylinder(mount, "pog_rubber", (x, cup_y, cup_z - 0.012), (x, cup_y, cup_z + 0.006), 0.055)
-        cylinder(mount, "pog_black_plastic", (x, cup_y, cup_z + 0.006), (x, cup_y, cup_z + 0.03), 0.03)
-        cylinder(mount, "pog_metal", (x, cup_y, cup_z + 0.03), (0.0, 0.0, -0.01), 0.009)
-    box(mount, "pog_black_plastic", (0.0, 0.0, 0.0), (0.045, 0.045, 0.04))
+        suction_cup(mount, (x, cup_y, cup_z), (1.0 if x < 0 else -1.0, 0.0, 0.0))
+        top = (x, cup_y, cup_z + 0.036)
+        sphere(mount, "pog_metal", top, 0.009, 14, 7)
+        tube(mount, "pog_metal", top, (x * 0.18, -0.004, -0.03), 0.0065, 14)
+        sphere(mount, "pog_metal", (x * 0.18, -0.004, -0.03), 0.008, 14, 7)
+    rounded_box(mount, "pog_black_plastic", (0.0, 0.0, -0.02), (0.05, 0.04, 0.03), 0.007, 3)
+    lathe(mount, "pog_black_plastic", (0.0, -0.012, 0.0), (0.0, 1.0, 0.0),  # pole clamp collar
+          [(0.0, 0.0), (0.019, 0.0), (0.02, 0.003), (0.02, 0.027), (0.019, 0.03), (0.0, 0.03)], 24)
+    rounded_box(mount, "pog_metal", (0.024, 0.003, 0.0), (0.012, 0.012, 0.02), 0.003, 2)  # clamp screw
 
     pole = Mesh("pog_gapcam_pole")
-    cylinder(pole, "pog_carbon", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.0125)
+    tube(pole, "pog_carbon", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.0125, 24)
 
     head = Mesh("pog_gapcam_head")
-    box(head, "pog_black_plastic", (0.0, 0.0, 0.05), (0.046, 0.03, 0.115))
-    for y in (-0.015, 0.015):
-        tip = (0.0, y + (0.012 if y > 0 else -0.012), 0.085)
-        cylinder(head, "pog_lens", (0.0, y, 0.085), tip, 0.017)
-    cylinder(head, "pog_metal", (0.0, 0.0, -0.012), (0.0, 0.0, 0.0), 0.01)
+    base_h, body_h, body_w, body_d = 0.012, 0.115, 0.046, 0.03
+    lathe(head, "pog_metal", (0.0, 0.0, -0.012), (0.0, 0.0, 1.0),  # 1/4 inch mount stud
+          [(0.0, 0.0), (0.01, 0.0), (0.01, base_h + 0.012), (0.0, base_h + 0.012)], 20)
+    rounded_box(head, "pog_black_plastic", (0.0, 0.0, base_h + body_h / 2), (body_w, body_d, body_h), 0.011, 4)
+    lens_z = base_h + body_h - 0.026
+    for side in (-1, 1):
+        face = (0.0, side * body_d / 2, lens_z)
+        axis = (0.0, side, 0.0)
+        lathe(head, "pog_black_plastic", face, axis,
+              [(0.0, 0.0), (0.0205, 0.0), (0.0205, 0.003), (0.0185, 0.0045), (0.0, 0.0045)], 32)
+        dome(head, "pog_lens", add(face, (0.0, side * 0.0035, 0.0)), axis, 0.0172, 0.0105, 32, 6)
+    box(head, "pog_screen", (0.0, body_d / 2 + 0.0004, base_h + 0.048), (0.032, 0.0012, 0.03))
+    lathe(head, "pog_button", (0.0, body_d / 2, base_h + 0.02), (0.0, 1.0, 0.0),
+          [(0.0, 0.0), (0.0055, 0.0), (0.0055, 0.0015), (0.0045, 0.0022), (0.0, 0.0022)], 18)
     return [mount, pole, head]
 
 
 def dashcam_mesh(name: str, width: float, height: float, depth: float, lens_r: float) -> Mesh:
     mesh = Mesh(name)
-    box(mesh, "pog_black_plastic", (0.0, 0.0, -0.004), (0.035, 0.03, 0.008))  # pad
-    box(mesh, "pog_black_plastic", (0.0, 0.0, -0.014), (0.012, 0.012, 0.012))  # neck
+    rounded_box(mesh, "pog_black_plastic", (0.0, 0.0, -0.003), (0.036, 0.03, 0.006), 0.0025, 2)  # adhesive pad
+    tube(mesh, "pog_black_plastic", (0.0, 0.0, -0.005), (0.0, 0.0, -0.014), 0.0045, 14)
+    sphere(mesh, "pog_black_plastic", (0.0, 0.0, -0.016), 0.0065, 14, 7)  # ball joint
     cz = -0.02 - height / 2
-    box(mesh, "pog_black_plastic", (0.0, 0.0, cz), (width, depth, height))
-    cylinder(mesh, "pog_lens", (0.0, -depth / 2, cz), (0.0, -depth / 2 - 0.01, cz), lens_r)
+    rounded_box(mesh, "pog_black_plastic", (0.0, 0.0, cz), (width, depth, height), min(width, height) * 0.14, 3)
+    front = (0.0, -depth / 2, cz)
+    lathe(mesh, "pog_black_plastic", front, (0.0, -1.0, 0.0),  # lens barrel
+          [(0.0, 0.0), (lens_r * 1.35, 0.0), (lens_r * 1.35, 0.006), (lens_r * 1.15, 0.0085), (0.0, 0.0085)], 28)
+    lathe(mesh, "pog_metal", add(front, (0.0, -0.0085, 0.0)), (0.0, -1.0, 0.0),
+          [(lens_r * 1.12, 0.0), (lens_r * 1.12, 0.0008), (lens_r * 1.02, 0.0008), (lens_r * 1.02, 0.0)], 28)
+    dome(mesh, "pog_lens", add(front, (0.0, -0.0085, 0.0)), (0.0, -1.0, 0.0), lens_r, lens_r * 0.35, 28, 5)
+    box(mesh, "pog_screen", (0.0, depth / 2 + 0.0004, cz), (width - 0.014, 0.0012, height - 0.012))
+    box(mesh, "pog_led_red", (width / 2 - 0.006, -depth / 2 - 0.0004, cz + height / 2 - 0.006),
+        (0.003, 0.0012, 0.003))
     return mesh
 
 
@@ -209,68 +187,84 @@ def dragpack_meshes() -> list[Mesh]:
     bag_at = (0.0, 0.35, 0.18)
     r = 0.011
     for a in ((-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), (0.0, 0.0, -0.12)):
-        cylinder(frame, "pog_metal", a, bag_at, r)
-    cylinder(frame, "pog_metal", (-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), r)
-    for x in (-0.15, 0.15):
-        box(frame, "pog_black_plastic", (x, 0.0, 0.0), (0.05, 0.03, 0.04))  # bumper clamps
-    box(frame, "pog_black_plastic", (0.0, 0.0, -0.12), (0.05, 0.03, 0.04))
+        tube(frame, "pog_metal", a, bag_at, r, 18)
+        sphere(frame, "pog_metal", a, r * 1.25, 16, 8)
+    sphere(frame, "pog_metal", bag_at, r * 1.6, 18, 9)
+    tube(frame, "pog_metal", (-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), r, 18)
+    for x in (-0.15, 0.15):  # bumper clamps
+        rounded_box(frame, "pog_black_plastic", (x, 0.0, 0.0), (0.05, 0.034, 0.044), 0.006, 2)
+        hex_bolt(frame, "pog_metal", (x, 0.0, 0.022), (0.0, 0.0, 1.0), 0.006, 0.005)
+    rounded_box(frame, "pog_black_plastic", (0.0, 0.0, -0.12), (0.05, 0.034, 0.044), 0.006, 2)
 
     bag = Mesh("pog_dragpack_bag")
-    box(bag, "pog_fabric", (0.0, 0.07, 0.1), (0.28, 0.14, 0.22))
-    box(bag, "pog_fabric", (0.0, 0.07, 0.215), (0.24, 0.12, 0.03))  # rounded-looking top
+    rounded_box(bag, "pog_fabric", (0.0, 0.07, 0.1), (0.28, 0.14, 0.22), 0.035, 4)
+    rounded_box(bag, "pog_fabric", (0.0, 0.07, 0.212), (0.25, 0.125, 0.03), 0.012, 3)  # top flap
+    for x in (-0.1, 0.1):  # webbing straps over the bag
+        rounded_box(bag, "pog_black_plastic", (x, 0.07, 0.1), (0.022, 0.146, 0.226), 0.008, 2)
     for x in (-0.06, 0.06):  # release strap loop hanging under the bag
-        box(bag, "pog_fabric", (x, 0.15, -0.16), (0.03, 0.008, 0.32))
-    box(bag, "pog_fabric", (0.0, 0.15, -0.32), (0.15, 0.008, 0.03))
+        rounded_box(bag, "pog_led_red", (x, 0.15, -0.16), (0.03, 0.006, 0.32), 0.002, 1)
+    rounded_box(bag, "pog_led_red", (0.0, 0.15, -0.32), (0.15, 0.006, 0.03), 0.002, 1)
+    lathe(bag, "pog_metal", (0.0, 0.142, -0.006), (0.0, 1.0, 0.0),  # D-ring where the strap leaves the bag
+          [(0.016, 0.0), (0.02, 0.0), (0.02, 0.004), (0.016, 0.004), (0.016, 0.0)], 20)
     return [frame, bag]
 
 
 def small_item_meshes() -> list[Mesh]:
     detector = Mesh("pog_detector")
-    box(detector, "pog_black_plastic", (0.0, 0.0, -0.006), (0.04, 0.02, 0.012))  # suction mount
-    box(detector, "pog_black_plastic", (0.0, 0.0, -0.03), (0.115, 0.075, 0.035))
-    box(detector, "pog_screen", (0.0, 0.038, -0.03), (0.085, 0.002, 0.022))
+    rounded_box(detector, "pog_black_plastic", (0.0, 0.0, -0.005), (0.032, 0.05, 0.01), 0.003, 2)  # mount bracket
+    body_c, body = (0.0, 0.0, -0.031), (0.115, 0.08, 0.034)
+    rounded_box(detector, "pog_black_plastic", body_c, body, 0.009, 4)
+    hood_y = body[1] / 2
+    rounded_box(detector, "pog_black_plastic", (0.0, hood_y + 0.004, -0.031), (0.094, 0.012, 0.03), 0.005, 3)
+    box(detector, "pog_screen", (0.0, hood_y + 0.0102, -0.031), (0.074, 0.0012, 0.02))
+    for i, x in enumerate((-0.03, -0.01, 0.01, 0.03)):  # MENU - + power
+        rounded_box(detector, "pog_button", (x, hood_y - 0.012, -0.0135), (0.018, 0.012, 0.004), 0.0018, 2)
+    box(detector, "pog_lens", (0.0, -body[1] / 2 - 0.0004, -0.032), (0.07, 0.0012, 0.016))  # front radar window
+    rounded_box(detector, "pog_button", (0.0, 0.006, -0.0135), (0.03, 0.006, 0.003), 0.0014, 2)  # mute bar
 
     jammer = Mesh("pog_jammer")
-    cylinder(jammer, "pog_metal", (-0.3, 0.02, 0.0), (0.3, 0.02, 0.0), 0.006)
+    tube(jammer, "pog_metal", (-0.3, 0.02, 0.0), (0.3, 0.02, 0.0), 0.005, 14)
     for x in (-0.3, 0.3):
-        box(jammer, "pog_black_plastic", (x, 0.0, 0.0), (0.06, 0.03, 0.04))
+        rounded_box(jammer, "pog_black_plastic", (x, 0.0, 0.0), (0.06, 0.032, 0.04), 0.008, 3)
+        rounded_box(jammer, "pog_black_plastic", (x, 0.02, 0.0), (0.02, 0.016, 0.026), 0.003, 2)  # bracket
         for dx in (-0.014, 0.014):
-            cylinder(jammer, "pog_lens", (x + dx, -0.015, 0.0), (x + dx, -0.019, 0.0), 0.009)
+            face = (x + dx, -0.016, 0.0)
+            lathe(jammer, "pog_metal", face, (0.0, -1.0, 0.0),
+                  [(0.0, 0.0), (0.0115, 0.0), (0.0115, 0.0015), (0.0, 0.0015)], 24)
+            dome(jammer, "pog_lens", add(face, (0.0, -0.0015, 0.0)), (0.0, -1.0, 0.0), 0.0095, 0.004, 24, 4)
 
     scanner = Mesh("pog_scanner")
-    box(scanner, "pog_black_plastic", (0.0, 0.0, 0.03), (0.07, 0.04, 0.06))
-    box(scanner, "pog_screen", (0.0, 0.021, 0.04), (0.05, 0.002, 0.02))
-    cylinder(scanner, "pog_rubber", (0.025, 0.0, 0.06), (0.025, 0.0, 0.17), 0.005)
+    sw, sd, sh = 0.058, 0.032, 0.115
+    rounded_box(scanner, "pog_black_plastic", (0.0, 0.0, sh / 2), (sw, sd, sh), 0.009, 4)
+    box(scanner, "pog_screen", (0.0, sd / 2 + 0.0004, 0.088), (0.042, 0.0012, 0.026))
+    for row in range(4):
+        for col in range(3):
+            rounded_box(scanner, "pog_button", (-0.014 + col * 0.014, sd / 2 + 0.0008, 0.064 - row * 0.012),
+                        (0.011, 0.003, 0.008), 0.0015, 2)
+    lathe(scanner, "pog_rubber", (0.017, 0.0, sh), (0.0, 0.0, 1.0),  # rubber duck antenna
+          [(0.0, 0.0), (0.0065, 0.0), (0.0065, 0.012), (0.0048, 0.016), (0.004, 0.105), (0.0052, 0.11),
+           (0.0, 0.115)], 18)
+    lathe(scanner, "pog_black_plastic", (-0.014, 0.0, sh), (0.0, 0.0, 1.0),  # volume knob
+          [(0.0, 0.0), (0.0065, 0.0), (0.0065, 0.011), (0.0055, 0.012), (0.0, 0.012)], 18)
 
     dragy = Mesh("pog_dragybox")
-    box(dragy, "pog_black_plastic", (0.0, 0.0, 0.012), (0.06, 0.06, 0.024))
-    box(dragy, "pog_led_red", (0.0, 0.031, 0.016), (0.008, 0.002, 0.004))
+    rounded_box(dragy, "pog_black_plastic", (0.0, 0.0, 0.011), (0.06, 0.06, 0.022), 0.009, 4)
+    rounded_box(dragy, "pog_carbon", (0.0, 0.0, 0.0215), (0.044, 0.044, 0.002), 0.003, 2)  # top panel
+    box(dragy, "pog_led_red", (0.0, 0.0302, 0.013), (0.012, 0.0012, 0.003))
     return [detector, jammer, scanner, dragy]
-
-
-def ring_x(mesh: Mesh, material: str, x0: float, x1: float, r_in: float, r_out: float, segments: int):
-    """Flat ring around the X axis from x0 (back) to x1 (front): front/back faces and both rims."""
-
-    def pt(x, r, i):
-        ang = 2 * math.pi * i / segments
-        return (x, r * math.cos(ang), r * math.sin(ang))
-
-    for i in range(segments):
-        j = (i + 1) % segments
-        mesh.quad(material, pt(x1, r_in, i), pt(x1, r_out, i), pt(x1, r_out, j), pt(x1, r_in, j))  # front (+X)
-        mesh.quad(material, pt(x0, r_in, i), pt(x0, r_in, j), pt(x0, r_out, j), pt(x0, r_out, i))  # back (-X)
-        mesh.quad(material, pt(x0, r_out, i), pt(x0, r_out, j), pt(x1, r_out, j), pt(x1, r_out, i))  # outer rim
-        mesh.quad(material, pt(x0, r_in, i), pt(x1, r_in, i), pt(x1, r_in, j), pt(x0, r_in, j))  # inner rim
 
 
 def beadlock_meshes() -> list[Mesh]:
     ring = Mesh("pog_beadlock_ring")
-    ring_x(ring, "pog_billet", 0.0, BEADLOCK_THICK, BEADLOCK_INNER_R, BEADLOCK_OUTER_R, BEADLOCK_SEGMENTS)
+    c = 0.0025  # chamfer on the machined edges
+    ri, ro, t = BEADLOCK_INNER_R, BEADLOCK_OUTER_R, BEADLOCK_THICK
+    lathe(ring, "pog_billet", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0),
+          [(ri, 0.0), (ro, 0.0), (ro, t - c), (ro - c, t), (ri + c, t), (ri, t - c), (ri, 0.0)], BEADLOCK_SEGMENTS)
     for i in range(BEADLOCK_BOLTS):
         ang = 2 * math.pi * (i + 0.5) / BEADLOCK_BOLTS
         y, z = BEADLOCK_BOLT_R * math.cos(ang), BEADLOCK_BOLT_R * math.sin(ang)
-        cylinder(ring, "pog_bolt", (BEADLOCK_THICK, y, z), (BEADLOCK_THICK + BEADLOCK_BOLT_HEIGHT, y, z),
-                 BEADLOCK_BOLT_SIZE, segments=6)
+        hex_bolt(ring, "pog_bolt", (t, y, z), (1.0, 0.0, 0.0), BEADLOCK_BOLT_SIZE, BEADLOCK_BOLT_HEIGHT,
+                 washer=BEADLOCK_BOLT_SIZE * 1.35, washer_material="pog_billet")
     return [ring]
 
 
@@ -301,11 +295,12 @@ def collada(meshes: list[Mesh]) -> str:
         positions, normals, prims = [], [], []
         for material, tris in sorted(mesh.parts.items()):
             indices = []
-            for a, b, c in tris:
-                n = norm(cross(sub(b, a), sub(c, a)))
-                for p in (a, b, c):
+            for t in tris:
+                a, b, c = t[0], t[1], t[2]
+                face = norm(cross(sub(b, a), sub(c, a)))
+                for k, p in enumerate((a, b, c)):
                     positions.append(p)
-                    normals.append(n)
+                    normals.append(norm(t[3][k]) if len(t) > 3 else face)
                     i = len(positions) - 1
                     indices += [i, i]
             prims.append((material, len(tris), indices))
