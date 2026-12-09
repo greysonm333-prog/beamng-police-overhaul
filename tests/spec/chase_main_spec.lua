@@ -62,7 +62,8 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "command", "gunfire", "lightbar", "shooting", "witness", "corridor", "racing" }) do
+    "squad", "command", "gunfire", "lightbar", "shooting", "witness", "corridor", "racing", "contain",
+    "blockade" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -73,6 +74,7 @@ local function start(opts)
   core.config.set("pool.size", opts.poolSize or 2)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
   core.config.set("chase.raceDriver", false) -- the game's AI drives, as before; the race tests turn it on
+  core.config.set("chase.containEnabled", false) -- a stopped car is pulled in behind, as before; see "boxing in"
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -1223,5 +1225,105 @@ describe("race driver in a pursuit", function()
       -- the commander gave it a cut-off or a post: that is driven to with the game's AI
       expect(b.applied.mode).toBe("aiGoto")
     end
+  end)
+end)
+
+describe("boxing in a slow or stopped car", function()
+  -- A pursuit with the player standing `gap` m ahead of the cop (both heading +x).
+  local function stopped(gap, config)
+    config = config or {}
+    if config["chase.containEnabled"] == nil then config["chase.containEnabled"] = true end
+    config["chase.pitEnabled"] = false
+    start({ config = config })
+    step(3)
+    local cop, p = stage(gap, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    p.vel = { x = 0, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("the unit behind goes round it and across its nose, gently", function()
+    stopped(25)
+    step(1.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="boxLead"')
+    expect(cmd).toContain("closing=2.5")
+    expect(cmd).toContain("box=true")
+    expect(cmd).toContain('side="left"')
+    expect(cmd).toContain("gap=2")
+    local s = chase.pogStatus().contain
+    expect(s.active).toBe(true)
+    expect(s.escape).toBe("front")
+    expect(s.slots[unitId()]).toBe("front")
+    step(2.5) -- the radio takes its turn
+    expect(messages("block it in")).toBe(1)
+  end)
+
+  it("sends the command once, not every tick", function()
+    stopped(25)
+    step(1.5)
+    local n = 0
+    for _, c in ipairs(lua(unitId())) do
+      if c:find('mode="boxLead"', 1, true) then n = n + 1 end
+    end
+    expect(n).toBe(1)
+  end)
+
+  it("goes for the rear bumper when a wall stands in front of the car", function()
+    local _, p = stopped(25)
+    engine.walls = { { p.pos.x + 4, -10, p.pos.x + 4, 10 } } -- across the road, under 2 m from its nose
+    step(1.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="follow"')
+    expect(cmd).toContain("gap=2")
+    expect(cmd).toContain("closing=2.5")
+    expect(chase.pogStatus().contain.escape).toBe("rear")
+  end)
+
+  it("a unit that comes head-on gets a short straight road to its nose", function()
+    local cop, p = stopped(25)
+    cop.pos, cop.dir = { x = p.pos.x + 45, y = 0, z = 0 }, { x = -1, y = 0, z = 0 }
+    step(1.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="race"')
+    expect(cmd).toContain("pass=true")
+    expect(cmd).toContain("speedCap=6")
+    expect(anyLua(unitId(), "pog_driver.setCorridor(")).toBe(true)
+    expect(chase.pogStatus().contain.slots[unitId()]).toBe("nose")
+  end)
+
+  it("pulls in behind as before when switched off", function()
+    stopped(25, { ["chase.containEnabled"] = false })
+    step(1.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="follow"')
+    expect(cmd).toContain("gap=7")
+    expect(chase.pogStatus().contain.active).toBe(false)
+  end)
+
+  it("goes back to the chase when the car drives off, and says so", function()
+    local _, p = stopped(25)
+    p.vel = { x = 2, y = 0, z = 0 } -- crawling: boxed in, but not "stopped" for an arrest
+    step(7) -- long enough for the first radio call to be over
+    expect(chase.pogStatus().contain.active).toBe(true)
+    p.vel = { x = 12, y = 0, z = 0 }
+    step(1.0)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    expect(chase.pogStatus().contain.active).toBe(false)
+    expect(chase.pogStatus().contain.lastEscape).toBe("forward")
+    step(3) -- the radio takes its turn
+    expect(messages("box is broken")).toBe(1)
+  end)
+
+  it("holds cover instead when the suspect has been shooting", function()
+    stopped(40)
+    chase._state().heat.violent = true
+    step(1.5)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="follow"')
+    expect(cmd).toContain("gap=22")
+    expect(chase.pogStatus().contain.slots[unitId()]).toBe("cover")
   end)
 end)

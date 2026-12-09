@@ -127,6 +127,37 @@ three units within 60 m. Most-ahead unit = lead (our `boxLead`: in front, 3 m bu
 suspect goes faster than 25 m/s or off-road, a unit is lost or its driver aborts, forming takes over 30 s,
 squeezing over 45 s, or a pinned car breaks out; 30 s cooldown, 2 per pursuit.
 
+### Boxing in a slow or stopped car (`contain.lua`, `blockade.lua`; `chase.containEnabled`, default on; unit-tested only)
+
+A car that stops or crawls in a pursuit (under 2.5 m/s for half a second, a unit within 60 m) is contained the way
+officers do it, instead of units driving into it:
+
+- **Which way will it go** (`contain.predict`, 0..1 forward): what it is doing (rolling forward 0.9, rolling back
+  0.1); standing 0.62; just backed up to make room 0.78 for 8 s; police only behind +0.15, only ahead -0.25; a wall
+  or a police car within 2.5 m of an end rules that end out. Rooms come from four rays around the car (0.5 s).
+- **Slots**, filled in this order by the best-placed unit for each: the end it will go for, the other end, the
+  driver's side (or the open side), one unit in cover, the other side, more cover. An end or side a wall already
+  blocks is left out. Units keep a slot they stand in; jobs are not swapped unless another unit is 6 m better.
+
+  | Slot | Who | Driver command |
+  |---|---|---|
+  | `front` | from behind with room to pull out (8 m), or already ahead | `boxLead`, gap 2 m, closing 2.5 m/s, pass side = where it is / away from a wall: round the car and across its nose |
+  | `nose` | a unit that comes head-on | `race` on a short straight corridor that ends 2.5 m from the nose (cap 6 m/s); `stop` once close |
+  | `rear` | from behind | `follow`, gap 2 m, closing 2.5 m/s |
+  | `left` / `right` | from behind | `holdBeside`, front bumpers level |
+  | `cover` | from behind | `follow`, gap 12 m, 2.2 m to one side |
+  | `hold` | a unit crossing the car's side within 20 m | `stop` (it would otherwise drive into the door) |
+
+- **Low damage**: slots are approached at 2.5 m/s at most; a unit still too fast to stop short gets no slot until it
+  has braked (a head-on one brakes at once); nobody is sent through the car's side.
+- **Armed suspect** (shots on record): nobody goes to the bumpers. Units behind hold cover 22 m back, 3 m apart;
+  units ahead or to the side within 40 m stop where they are.
+- **Pinned**: both ends blocked (unit within 7 m in its lane, or a wall) and the car at rest for 1.5 s: radio "boxed
+  in and stopped". The arrest rule of the brain is unchanged (stopped 5 s with a unit within 14 m).
+- It ends when the car is faster than 6 m/s again ("box is broken", the direction is remembered), when sight is
+  lost, or when a rolling box or PIT takes over. `pogStatus().contain` = `{active, pForward, escape, why, pinned,
+  lastEscape, slots, rooms}`; log lines `blockade:`.
+
 ### Stuck units
 
 A unit that stops moving for 8 s while it should drive, or whose driver aborts outside the cases above, is
@@ -211,13 +242,15 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
 `chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
 `chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (60 m/s),
-`chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
+`chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
+- Boxing in: everything. In particular `boxLead` round a standing car (pull-out room, the angle it ends at),
+  whether 2 m bumper gaps hold a car, `be:getObjectOOBB*` for the suspect's size, rays at 0.5 m for the rooms.
 - Race driver (everything): `FILTER_AI` inputs from our own driver, `obj:getStaticFrictionCoef`, wheel
   `lastSlip`/`downForceRaw`, `sensors.gz`, node radius as half the road width, wall rays at 0.8 m above the node,
   hand-overs between the race driver and the game's AI, the cost of a corridor on the real map.

@@ -1,8 +1,8 @@
 # Milestone 3 run sheet 3 (race driver)
 
-About 20 minutes. Nothing to send back: say "done" in the thread (videos help a lot) and the results are read from
+About 30 minutes. Nothing to send back: say "done" in the thread (videos help a lot) and the results are read from
 your user folder (`settings/pog/status.json`, `beamng.log`). **Unit-tested only: this is the first time this driver
-runs in the game**, so the first two runs are about "does it drive at all".
+runs in the game**, so the first two runs are about "does it drive at all". Runs 7-10 are the new boxing-in logic (also first time in game).
 
 What changed: the cop on your tail and the one behind it no longer use the game's AI (which rams you on purpose or
 sits at your speed). They get the road ahead from the police picture (route to you, the road you will probably
@@ -26,7 +26,11 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 | 4 | Juke | In town, fake one way at a junction and take the other at the last moment; then a U-turn | It slows for the junction with you and takes your turn. After your U-turn it turns round (game AI for a moment, clumsier) and races again | 4 min |
 | 5 | Off-road | Leave the road across a field and come back on | It follows your tracks over the grass at a sane speed and goes back to racing on the road | 3 min |
 | 6 | Traffic and backup | Traffic on, backups on (POG Cops switch), one normal chase | Racing cops pass traffic instead of hitting it, the second cop hangs back about 25 m and does not hit the first one | 4 min |
-| 7 | Status | `pog_core_main.dumpStatus()` | | 10 s |
+| 7 | Stop, one cop | 1 cop behind me, drive 30 mph, then stop in the road and stay stopped | Radio "block it in". The cop does **not** hit you: it pulls out, passes and stops at an angle across your nose, a couple of metres ahead. You get arrested after about 5 s | 2 min |
+| 8 | Rock it | Same, but keep creeping: forward a little, stop, reverse a little, stop (stay under 10 mph) | Tell me whether it blocks the end you were about to use. If you then floor it: "box is broken" and the chase goes on | 3 min |
+| 9 | Wall | Stop with your nose 1-2 m from a wall or barrier | The cop comes to your **rear** bumper instead (you can only reverse) | 2 min |
+| 10 | Several cops | Backups on, normal chase, then stop | One across the nose, one at the rear, one beside your door, any others hang back. Nobody rams your side. Note any hit: who, how hard | 4 min |
+| 11 | Status | `pog_core_main.dumpStatus()` | | 10 s |
 
 Useful console lines:
 
@@ -35,11 +39,13 @@ pog_core_main.setSetting("chase.raceDriver", false)        -- old driving (game 
 pog_core_main.setSetting("chase.pursuitAggression", 0.6)   -- uses less of the grip (0.3-1, default 0.75)
 pog_core_main.setSetting("chase.raceWallCheck", false)     -- if cops hug the middle of wide roads or stop for nothing
 pog_core_main.setSetting("drivers.raceMaxSpeed", 45)       -- top speed in m/s (default 60 = 134 mph)
+pog_core_main.setSetting("chase.containEnabled", false)    -- old behaviour at a stop (one cop pulls in behind)
 ```
 
 What I read afterwards: "no race corridor" lines in `beamng.log` (why a unit left the race driver: uTurn, noRoute,
 noRoad, headOn, driver ...), driver aborts (`offLine`, `stuck`), `chase.race` and the units' `raceState`, `grip`,
-`gripScale`, `gap` in `status.json`, "slow tick" lines, and any "reports engine error" line.
+`gripScale`, `gap` in `status.json`, `blockade:` lines and `chase.contain` (who took which slot, which way it
+expected you to go), "slow tick" lines, and any "reports engine error" line.
 
 If run 1 fails outright (car does not move or steers the wrong way), turn the race driver off with the first
 console line and carry on with the other threads' run sheets: everything else works without it.

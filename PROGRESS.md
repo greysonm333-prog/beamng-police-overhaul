@@ -123,6 +123,12 @@
   `chase.raceDriver` (on) switches it. End-to-end town chase spec on a simulated tyre-limited car
   (`tests/spec/race_chase_spec.lua`). Run sheet `docs/m3/RUN_SHEET_3.md`. Docs: `docs/chase.md` "Race driver",
   `docs/driver.md` "Race mode".
+- **Boxing in a slow or stopped car (2026-12-09, unit-tested only, 1288 tests):** `pog_chase_contain` predicts
+  whether the car will go forward or back (movement, walls, where the police are, "just backed up") and gives
+  units slots: across the nose, rear bumper, driver's side, cover; head-on units stop nose to nose; units crossing
+  its side stop instead of driving into the door; an armed suspect gets cover at 22 m, no pin. Slots are approached
+  at 2.5 m/s at most (driver command `closing`); `boxLead` can now pull round a standing car and stop angled across
+  its nose. `chase.containEnabled` (on). Docs: `docs/chase.md` "Boxing in".
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units

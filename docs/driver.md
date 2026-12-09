@@ -26,10 +26,11 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 | `aiGoto` / `aiFollow` / `aiChase` | no / id / id | Vanilla AI drives to a road node / follows a vehicle / vanilla `chase` mode on a vehicle (presses it, aims ahead); `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
 | `race` | optional | Drives a corridor from the GE side (`setCorridor`) on its own racing line, as fast as the grip allows; with a target it holds `gap` m plus 0.35 s behind its rear bumper. `aggression` 0.3-1 = share of the grip used, `pass` = may overtake obstacles. See "Race mode" |
 | `pit` | yes | PIT from `side`: align with the front bumper 1.2 m past the target's rear bumper, steer firmly into it for 1.2 s (1 m/s faster), break off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
-| `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort |
+| `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort . Target slower than 3 m/s: waits up to 9 m back to pull out, gives 0.5 m more room, cuts in once its rear bumper is 0.6 m past the nose and stops 3 m further on, still turned in (across the lane); `side` picks the pass side |
 
 Command flags: `offset` (follow: lateral m from the target's path, + left; used to pull in behind a stopped car
-offset to the left), `box` (any mode: contact with the target is expected, no contact abort).
+offset to the left), `box` (any mode: contact with the target is expected, no contact abort), `closing` (m/s: cap on the
+closing speed towards a slot, for a gentle approach to a car that stands still).
 
 **M0 bug fix:** the side offset in `holdBeside` is `targetWidth/2 + ownWidth/2 + drivers.lateralGap` (0.5 m),
 never the fixed 2.2 m that was narrower than the cars. Own width comes from `pog_adapter.dimensions` (the spawn
