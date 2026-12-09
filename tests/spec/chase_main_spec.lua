@@ -714,7 +714,9 @@ describe("gunfire", function()
   end
 
   it("sends a patrol unit that hears shots hot to them; heat jumps and the radio says so", function()
-    hidden()
+    -- One pool car: an armed suspect gets a backup at once, and a backup that happens to see the player
+    -- rightly ends the silent approach for everyone (that made this test flaky).
+    hidden({ poolSize = 1 })
     expect(chase.pogStatus().state).toBe("patrol")
     fire()
     step(0.2)
