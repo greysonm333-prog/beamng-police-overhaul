@@ -136,6 +136,7 @@ export default defineComponent({
         out.push(stepper("Aggression", agg, agg.toFixed(2),
           () => setting("chase.pursuitAggression", Math.max(0.3, Math.round((agg - AGGRESSION_STEP) * 100) / 100)),
           () => setting("chase.pursuitAggression", Math.min(1, Math.round((agg + AGGRESSION_STEP) * 100) / 100))))
+        if (typeof s.raceDriver === "boolean") out.push(toggle("Race driver", s.raceDriver, "chase.raceDriver"))
         out.push(toggle("PIT", s.pit, "chase.pitEnabled"))
         out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
         out.push(h("div", { style: S.row }, [

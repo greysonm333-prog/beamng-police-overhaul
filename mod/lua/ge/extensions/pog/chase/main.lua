@@ -1789,6 +1789,9 @@ function M.pushTestUi()
     data.settings = { maxBackups = cfg("chase.maxBackups"), pit = cfg("chase.pitEnabled"),
       box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode"),
       driver = cfg("chase.pursuitDriver") }
+    -- Our own race driver (Fable thread, PR 30): shown in the app only where that setting exists.
+    local okRace, race = pcall(cfg, "chase.raceDriver")
+    if okRace then data.settings.raceDriver = race end
     local function add(vehId, callsign, lights)
       local up = adapter().exists(vehId) and adapter().pose(vehId)
       local r = state.roles[vehId]
