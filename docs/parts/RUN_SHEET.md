@@ -80,8 +80,8 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | W1 | Parts > POG > Window tint: "Dark tint" on a pickup (D-Series). Look from outside, then from the driver's seat. | Side and rear windows dark, windshield clear. From inside you can still see out. Screenshot both. |
 | W2 | Try Light and Limo, and two more cars (a Sunburst and a Roamer). | Three clearly different darkness levels on every car. Note any window that stays clear or any light (headlight, taillight) that went dark. |
 | W3 | Break a tinted side window (shoot it or hit something). | It shatters like vanilla glass. |
-| W4 | Only if W1 shows no tint: in POG Control settings set `parts.tintMethod` to "both", press Ctrl+R; if still nothing, "base". | Tell me which one worked. |
-| W5 | Setting `parts.tintWindshield` on, Ctrl+R. | The windshield is tinted too. |
+| W4 | Only if W1 shows no tint: in the console (~) run `pog_core_main.setSetting("parts.tintMethod", "both")`, press Ctrl+R; if still nothing, the same with `"base"`. | Tell me which one worked. |
+| W5 | Console: `pog_core_main.setSetting("parts.tintWindshield", true)`, then Ctrl+R. | The windshield is tinted too. |
 
 Results land in `beamng.log` (lines tagged `parts`) and `pog_core_main.dumpStatus()` -> `settings/pog/status.json`
 (`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`, `platesHidden`; `pog_parts_dashcam`: `rear`, `rearNode`,
