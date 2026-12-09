@@ -14,7 +14,7 @@ local function requestsTo(id)
   local reqs = {}
   local saved = rawget(_G, "pog_ballistics")
   _G.pog_ballistics = { hit = function(r) reqs[#reqs + 1] = r end, describe = function() end,
-    shot = function() end }
+    shot = function() end, impactSound = function() end }
   for _, chunk in ipairs(engine.lua[id] or {}) do
     assert(loadstring(chunk))()
   end
@@ -863,5 +863,99 @@ describe("weapons main: debris off car hits", function()
     hitCar()
     main.pogLevelEnd()
     expect(main.pogStatus().debris).toBe(0)
+  end)
+end)
+
+describe("weapons main: impact sound files", function()
+  local mine, other
+
+  -- Run the queued chunks of a car against a stand-in pog_ballistics; returns hit requests and sound calls.
+  local function callsTo(id)
+    local hits, played = {}, {}
+    local saved = rawget(_G, "pog_ballistics")
+    _G.pog_ballistics = { hit = function(r) hits[#hits + 1] = r end, describe = function() end,
+      shot = function() end,
+      impactSound = function(name, volume, pitch, inside)
+        played[#played + 1] = { name = name, volume = volume, pitch = pitch, inside = inside }
+      end }
+    for _, chunk in ipairs(engine.lua[id] or {}) do assert(loadstring(chunk))() end
+    engine.lua[id] = {}
+    _G.pog_ballistics = saved
+    return hits, played
+  end
+
+  before_each(function()
+    mine = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    other = engine.addVehicle({ pos = { x = 30, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = mine
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  it("asks a car to play the mod's impact files, the cabin version only for the car the camera sits in", function()
+    engine.camera.inside = true
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    main.fire({ origin = { x = 30, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(3)
+    local toMine, toOther = callsTo(mine), callsTo(other)
+    expect(toMine[1].settings.impactFiles).toBe(true)
+    expect(toMine[1].settings.listenerInside).toBe(true)
+    expect(toOther[1].settings.impactFiles).toBe(true)
+    expect(toOther[1].settings.listenerInside).toBe(false)
+  end)
+
+  it("says outside when the camera is not in the car, and no files with the setting off", function()
+    engine.camera.inside = false
+    core.config.set("weapons.impactSoundFiles", false)
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local toMine = callsTo(mine)
+    expect(toMine[1].settings.impactFiles).toBe(false)
+    expect(toMine[1].settings.listenerInside).toBe(false)
+  end)
+
+  it("plays a world hit through the player's car as the mod's own sound, quieter with distance", function()
+    engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    engine.sounds = {}
+    main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(10)
+    local _, played = callsTo(mine)
+    expect(#played).toBe(1)
+    expect(played[1].name).toBe("world")
+    expect(played[1].volume > 0.02 and played[1].volume < 0.6).toBeTruthy()
+    expect(played[1].inside).toBe(false)
+    expect(#engine.sounds).toBe(0)                    -- not the placeholder event as well
+  end)
+
+  it("plays a ricochet off the road as the whine", function()
+    local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
+    frames(3)
+    local _, played = callsTo(mine)
+    expect(played[1].name).toBe("ricochet")
+  end)
+
+  it("snaps when a supersonic round passes the camera", function()
+    engine.camera = { pos = { x = 0, y = -10, z = 1 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65 }
+    main.fire({ origin = { x = 2, y = -60, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "rifle", spreadDeg = 0,
+      shooterId = other, ignoreIds = { mine } })
+    frames(8)
+    local _, played = callsTo(mine)
+    local snaps = 0
+    for _, s in ipairs(played) do if s.name == "snap" then snaps = snaps + 1 end end
+    expect(snaps).toBe(1)
+  end)
+
+  it("keeps the placeholder events with the setting off", function()
+    core.config.set("weapons.impactSoundFiles", false)
+    engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    engine.sounds = {}
+    main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(10)
+    local _, played = callsTo(mine)
+    expect(#played).toBe(0)
+    expect(#engine.sounds).toBe(1)
   end)
 end)

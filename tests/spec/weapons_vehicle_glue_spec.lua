@@ -439,6 +439,100 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
   end)
 
+  -- Sound sources the fake hands out: every createSFXSource and every play is recorded.
+  local function recordSources(failing)
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file, desc, profile, node)
+      created[#created + 1] = { file = file, desc = desc, profile = profile, node = node }
+      if failing then return nil end
+      return 100 + #created
+    end
+    _G.obj.setVolumePitch = function(_, snd, vol, pitch)
+      played[#played + 1] = { snd = snd, vol = vol, pitch = pitch }
+    end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    return created, played
+  end
+  local DOOR = v3(100.1, -2, 0.3)
+  local function withFiles(extra)
+    local out = { dentScale = 1, thicknessScale = 1, tireLeak = "slow", windshieldBreakJ = 2000, impactFiles = true }
+    for k, val in pairs(extra or {}) do out[k] = val end
+    return { settings = out }
+  end
+
+  it("plays the mod's sheet-metal hit on a pooled source at the car instead of the crash clunk", function()
+    local created, played = recordSources()
+    ext.hit(req(DOOR, withFiles()))
+    uninstall()
+    expect(vm.sounds).toBe(0)
+    expect(#created).toBe(1)
+    expect(created[1].file:match("^/art/sound/pog/hit_metal_ext_%d%.ogg$")).toBeTruthy()
+    expect(created[1].desc).toBe("AudioDefault3D")
+    expect(created[1].node).toBe(5)
+    expect(#played).toBe(1)
+    expect(played[1].vol).toBeNear(0.9, 1e-9)
+    expect(math.abs(played[1].pitch - 1) <= 0.061).toBeTruthy()
+  end)
+
+  it("plays the cabin version at the driver's head when the listener sits in the car that is hit", function()
+    local created, played = recordSources()
+    ext.hit(req(DOOR, withFiles({ listenerInside = true })))
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(created[1].file:match("^/art/sound/pog/hit_metal_int_%d%.ogg$")).toBeTruthy()
+    expect(created[1].node).toBe(eyeNode)
+    expect(played[1].vol).toBeNear(1.2, 1e-9)
+  end)
+
+  it("does not play the same hit variant twice in a row", function()
+    local created = recordSources()
+    for _ = 1, 6 do ext.hit(req(DOOR, withFiles())) end
+    uninstall()
+    local seen = {}
+    for _, c in ipairs(created) do seen[c.file] = true end
+    local distinct = 0
+    for _ in pairs(seen) do distinct = distinct + 1 end
+    expect(distinct >= 2).toBeTruthy()
+  end)
+
+  it("keeps the game's own event for hits without the files setting and for glass", function()
+    local created = recordSources()
+    ext.hit(req(DOOR))                                       -- settings without impactFiles
+    local afterDoor = vm.sounds
+    ext.hit(req(v3(100.1, -2, 1.2), withFiles()))            -- the side window
+    uninstall()
+    expect(afterDoor).toBe(1)
+    expect(vm.sounds).toBe(2)
+    expect(vm.lastSound).toContain("Glass")
+    expect(#created).toBe(0)
+  end)
+
+  it("falls back to the game's event when an impact file cannot be loaded, and stops retrying it", function()
+    local created = recordSources(true)
+    for _ = 1, 12 do ext.hit(req(DOOR, withFiles())) end
+    uninstall()
+    expect(vm.sounds).toBe(12)
+    expect(#created <= 4).toBeTruthy()                       -- at most once per variant
+  end)
+
+  it("plays a named impact sound for the game engine side: a near-miss snap, a world hit", function()
+    local created, played = recordSources()
+    ext.impactSound("snap", 0.5, 1, false)
+    ext.impactSound("world", 0.8, 1, true)
+    ext.impactSound("no such sound", 1, 1, false)
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(#created).toBe(2)
+    expect(created[1].file:match("^/art/sound/pog/hit_snap_%d%.ogg$")).toBeTruthy()
+    expect(created[1].node).toBe(5)
+    expect(created[2].file:match("^/art/sound/pog/hit_world_%d%.ogg$")).toBeTruthy()
+    expect(created[2].node).toBe(eyeNode)
+    expect(played[1].vol).toBeNear(0.5 * 1.3, 1e-9)          -- the caller's volume times the sound's own
+    expect(played[2].vol).toBeNear(0.8 * 0.8, 1e-9)
+  end)
+
   it("cross-fades the inside and outside gunshot as the head leans out of the window", function()
     local created, played = {}, {}
     _G.v.data.refNodes = { [0] = { ref = 5 } }

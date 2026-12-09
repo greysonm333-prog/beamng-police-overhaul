@@ -30,6 +30,7 @@ local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local Tune = require("pog_lib/hit_tuning")
 local FX = require("pog_lib/impact_fx")
+local IS = require("pog_lib/impact_sound")
 
 local M = {}
 
@@ -109,6 +110,9 @@ M.SETTINGS = {
     description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
   ["weapons.impactSounds"] = { type = "boolean", default = true,
     description = "Sounds for world impacts and ricochets, quieter with distance (placeholder sounds)." },
+  ["weapons.impactSoundFiles"] = { type = "boolean", default = true,
+    description = "Use the mod's own impact sounds (sheet metal from outside and from inside the car that is "
+      .. "hit, ricochet whine, tyre, concrete, near-miss snap); off = the game's crash sounds as placeholders." },
   ["weapons.nearMissSounds"] = { type = "boolean", default = true,
     description = "Supersonic crack when a round passes close to the camera (placeholder sound)." },
   ["weapons.fxVolume"] = { type = "number", default = 1, min = 0, max = 3,
@@ -631,6 +635,20 @@ local function playSound(event, volume, pitch)
   end
 end
 
+-- One of the mod's own impact sounds (pog_lib/impact_sound), played by the player's car at the volume the
+-- caller worked out from the distance. False when it cannot be (setting off, no player car), so the caller
+-- falls back to a placeholder event.
+local function ownSound(name, volume, pitch)
+  if not cfg("weapons.impactSoundFiles") or not state.playerId then return false end
+  local a = adapter()
+  local inside = state.camPos ~= nil and a.cameraInside(state.camPos)
+  local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name, volume,
+    pitch or 1, inside)
+  if not ok then return false end
+  state.stats.sounds = state.stats.sounds + 1
+  return true
+end
+
 local function impactSound(pos, result)
   if not cfg("weapons.impactSounds") or not state.camPos then return end
   if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
@@ -638,6 +656,7 @@ local function impactSound(pos, result)
   local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
+  if ownSound(IS.forWorldHit(result), vol) then return end
   playSound(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, vol,
     IMPACT_PITCH[result] or IMPACT_PITCH.stop)
 end
@@ -653,7 +672,8 @@ local function nearMiss(b, p0, p1, speed)
   state.stats.nearMisses = state.stats.nearMisses + 1
   if cfg("weapons.nearMissSounds") then
     local closeness = 1 - d / NEAR_MISS_RADIUS * 0.6
-    playSound(D.SOUNDS.crack, cfg("weapons.fxVolume") * NEAR_MISS_VOLUME * closeness, NEAR_MISS_PITCH)
+    local vol = cfg("weapons.fxVolume") * NEAR_MISS_VOLUME * closeness
+    if not ownSound("snap", vol) then playSound(D.SOUNDS.crack, vol, NEAR_MISS_PITCH) end
   end
 end
 
@@ -703,6 +723,9 @@ local function settingsForVehicle(b, vehId)
   return {
     -- softer damage rules when someone else's round hits the car the player drives (pog_lib/hit_tuning)
     profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
+    -- the mod's own impact sounds; the cabin version when the camera sits in the car that is hit
+    impactFiles = cfg("weapons.impactSoundFiles") == true,
+    listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().cameraInside(state.camPos),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), windshieldBreakJ = cfg("weapons.windshieldJ"),

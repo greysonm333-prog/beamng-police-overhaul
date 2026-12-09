@@ -304,8 +304,11 @@ local function apply(e, settings)
   end -- "spared": the part held, nothing to apply
 end
 
-local function feedback(res)
-  -- sound + particles at the first crossing (vanilla effects; cheap, one per hit)
+local playImpact      -- defined with the sound file code below
+local impactSoundLib  -- pog_lib/impact_sound, or nil
+
+local function feedback(res, settings)
+  -- sound + particles at the first crossing (cheap, one per hit)
   local c = res.crossings[1]
   local hole = res.holes[1]
   local nodes = hole and hole.nodes
@@ -315,13 +318,18 @@ local function feedback(res)
   for _, e in ipairs(res.effects) do
     if e.type == "glassShatter" then shattered = true end
   end
+  -- the mod's own impact sound (GE asks for it with settings.impactFiles); glass keeps the game's recordings,
+  -- and so does any hit whose file cannot be played
+  local IS = settings.impactFiles and impactSoundLib() or nil
+  local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true)
+  local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own)) or false
   if not nodes and c.kind == "glass" and shattered then
     -- a shattering side window leaves no hole record; use the triangle's nodes for sound + particles
     nodes = res.shatterNodes
   end
   if nodes then
     local snd = D.impactSoundFor(kind, shattered, math.random())
-    if sounds and sounds.playSoundOnceAtNode then
+    if not ownPlayed and sounds and sounds.playSoundOnceAtNode then
       guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME,
         D.IMPACT_PITCH[kind] or 1.4)
     end
@@ -446,6 +454,82 @@ local function playGunFile(weapon, interior, volume)
   return true
 end
 
+-- Impact sounds ------------------------------------------------------------------------------------------
+
+local IMPACT_PITCH_JITTER = 0.06 -- +-6 % per hit, so a burst into one panel is not one sample repeated
+local impactBank = {}  -- "<name>_<n>:in|out" -> { voices = { { snd, busyUntil } }, failed = bool }
+local lastImpact = {}  -- sound name -> variant played last
+local impactLib = nil  -- pog_lib/impact_sound once loaded, false if it cannot be
+
+impactSoundLib = function()
+  if impactLib == nil then
+    local ok, mod = pcall(require, "pog_lib/impact_sound")
+    impactLib = (ok and type(mod) == "table" and mod.forCarHit) and mod or false
+    if not impactLib then fail("impactSound", ok and "pog_lib/impact_sound is not the impact sound module" or mod) end
+  end
+  return impactLib or nil
+end
+
+-- Play one of the mod's impact sound files (a random variant, never the one played last) on a pooled source
+-- at this car: at the driver's head when the listener sits inside (`inside`), else at the reference node.
+-- The same engine calls as playGunFile above. Returns false when nothing was played (unknown sound, file
+-- unusable), so the caller can fall back to a game event.
+playImpact = function(name, inside, volume, pitchScale)
+  local IS, GS = impactSoundLib(), requireGunSound()
+  if not IS or not GS then return false end
+  local variants = IS.variants(name)
+  if variants == 0 then return false end
+  local n = GS.pickVariant(variants, math.random(), lastImpact[name])
+  lastImpact[name] = n
+  local file, length, key = IS.file(name, n)
+  local bankKey = key .. (inside and ":in" or ":out")
+  local entry = impactBank[bankKey]
+  if not entry then
+    entry = { voices = {}, failed = false }
+    impactBank[bankKey] = entry
+  end
+  if entry.failed then return false end
+  local t = wallClock()
+  local i = GS.pickVoice(entry, t)
+  if i == "new" then
+    local profile = string.format("pogHit_%s_%s_%d_%d", key, inside and "in" or "out", #entry.voices + 1,
+      obj:getID())
+    local node = inside and eyeNode() or refNode()
+    local snd = guard("createSFXSource", function()
+      return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
+    end)
+    if snd == nil then
+      entry.failed = true -- this file falls back for good (no retry per hit)
+      stats.soundFailures = (stats.soundFailures or 0) + 1
+      fail("impactSound", "createSFXSource returned nil for " .. file)
+      return false
+    end
+    entry.voices[#entry.voices + 1] = { snd = snd, busyUntil = 0 }
+    i = #entry.voices
+  end
+  local snd = entry.voices[i].snd
+  local pitch = (pitchScale or 1) * (1 + (2 * math.random() - 1) * IMPACT_PITCH_JITTER)
+  local ok = guard("playImpactFile", function()
+    obj:setVolumePitch(snd, volume, pitch)
+    obj:cutSFX(snd)
+    obj:playSFX(snd)
+    return true
+  end)
+  if not ok then return false end
+  GS.occupy(entry, i, t, length, pitch)
+  stats.impactSounds = (stats.impactSounds or 0) + 1
+  return true
+end
+
+--- A named impact sound at this car, for sounds the GE side places (a round hitting the world near the
+-- player, the snap of a near miss): pog_lib/impact_sound name, the caller's volume (the sound's own volume is
+-- applied on top), a pitch factor, and whether the listener sits inside this car.
+function M.impactSound(name, volume, pitch, inside)
+  local IS = impactSoundLib()
+  if not IS or IS.variants(name) == 0 then return end
+  playImpact(name, inside == true, (volume or 1) * IS.volume(name), pitch)
+end
+
 --- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, a recorded gunshot
 -- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
 -- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
@@ -505,7 +589,7 @@ hitImpl = function(req)
       local absorbed = 0
       for _, c in ipairs(res.crossings) do absorbed = absorbed + (c.absorbed or 0) end
       if beamstate and beamstate.addDamage and absorbed > 0 then guard("addDamage", beamstate.addDamage, absorbed) end
-      feedback(res)
+      feedback(res, settings)
     end
     reply.ok = true
     reply.stopped = res.stopped
