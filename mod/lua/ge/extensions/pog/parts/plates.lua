@@ -5,9 +5,10 @@
 -- pog_parts_main.loadout().plate == "none".
 --
 -- Hiding works on every car without knowing its parts: vanilla marks plate holder parts with a
--- slot type containing "_licenseplate" (the same test vanilla jbeam/sections/licenseplatesSkins.lua
--- uses to decide a car has plates). pog_parts_main notes those part names as jbeam/io hands them
--- out, and after jbeam/tableSchema.process every flexbody row carries the name of the part it came
+-- slot type containing "_licenseplate" (vanilla jbeam/sections/licenseplatesSkins.lua); we match any
+-- slot type containing "licenseplate" except plate designs, since the first in-game run hid nothing
+-- on etkc. Parts that only carry a licenseplateFormat (e.g. a bumper with the plate) are left alone.
+-- pog_parts_main notes those part names as jbeam/io hands them out, and after jbeam/tableSchema.process every flexbody row carries the name of the part it came
 -- from (partOrigin, set by jbeam/slotSystem). hide() drops the flexbody rows of plate parts; the
 -- loader already skips disabled rows, so gaps in the row list are normal.
 -- Unverified in game. Cars whose plate is modelled into a bumper mesh keep it.
@@ -17,7 +18,7 @@
 
 local M = {}
 
-M.PLATE_SLOT_MARK = "_licenseplate"
+M.PLATE_SLOT_MARK = "licenseplate"   -- vanilla tests "_licenseplate"; looser, as etkc hid 0 in game
 M.DESIGN_SLOT_MARK = "licenseplate_design"
 
 local function matches(slotType)

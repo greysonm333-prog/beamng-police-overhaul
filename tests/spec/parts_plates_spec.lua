@@ -8,6 +8,8 @@ describe("parts plates", function()
     expect(plates.isPlatePart({ slotType = { "x", "sunburst_licenseplate_R" } })).toBe(true)
     expect(plates.isPlatePart({ slotType = "licenseplate_design_2_1" })).toBe(false)
     expect(plates.isPlatePart({ slotType = "pickup_bumper_R" })).toBe(false)
+    expect(plates.isPlatePart({ slotType = "licenseplate_R_eu" })).toBe(true)
+    expect(plates.isPlatePart({ slotType = "etkc_bumper_R", licenseplateFormat = "52-11" })).toBe(false)
     expect(plates.isPlatePart(nil)).toBe(false)
   end)
 
