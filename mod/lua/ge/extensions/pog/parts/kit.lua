@@ -14,7 +14,7 @@
 --
 --   local kit = pog_parts_kit
 --   kit.addSlot(part)                    -- part = decoded jbeam part; returns true if added
---   kit.addSlotInfo(available, mainName) -- copy of getAvailableParts() with the slot label
+--   kit.addSlotInfo(available, names)    -- copy of getAvailableParts() with the slot label
 --   kit.loadout(items, partsMap)         -- { kit = bool, <item key> = choice id } from slotId -> part
 
 local M = {}
@@ -189,24 +189,33 @@ function M.addSlot(part)
 end
 
 -- getAvailableParts() returns the io module's cached descriptions by reference, so this
--- returns a new top-level table with a copied entry for the main part only.
-function M.addSlotInfo(available, mainName)
-  if type(available) ~= "table" or type(mainName) ~= "string" then return available end
-  local desc = available[mainName]
-  if type(desc) ~= "table" then return available end
-  local out = {}
-  for k, v in pairs(available) do out[k] = v end
-  local copy = {}
-  for k, v in pairs(desc) do copy[k] = v end
-  local info = {}
-  for k, v in pairs(type(desc.slotInfoUi) == "table" and desc.slotInfoUi or {}) do info[k] = v end
-  if info[M.SLOT_NAME] == nil then
-    info[M.SLOT_NAME] = { name = M.SLOT_NAME, allowTypes = { M.KIT_TYPE }, denyTypes = {},
-      description = M.SLOT_LABEL }
+-- returns a new top-level table with copied entries for the main parts only. `mainNames` is one
+-- name or a list (io.getMainPartName only gives the first main part of a folder, so the main
+-- parts seen by the getPart hook are passed too).
+function M.addSlotInfo(available, mainNames)
+  if type(available) ~= "table" then return available end
+  if type(mainNames) == "string" then mainNames = { mainNames } end
+  if type(mainNames) ~= "table" then return available end
+  local out
+  for _, mainName in ipairs(mainNames) do
+    local desc = type(mainName) == "string" and available[mainName] or nil
+    local hasSlot = type(desc) == "table" and type(desc.slotInfoUi) == "table" and desc.slotInfoUi[M.SLOT_NAME] ~= nil
+    if type(desc) == "table" and not hasSlot then
+      if not out then
+        out = {}
+        for k, v in pairs(available) do out[k] = v end
+      end
+      local copy = {}
+      for k, v in pairs(desc) do copy[k] = v end
+      local info = {}
+      for k, v in pairs(type(desc.slotInfoUi) == "table" and desc.slotInfoUi or {}) do info[k] = v end
+      info[M.SLOT_NAME] = { name = M.SLOT_NAME, allowTypes = { M.KIT_TYPE }, denyTypes = {},
+        description = M.SLOT_LABEL }
+      copy.slotInfoUi = info
+      out[mainName] = copy
+    end
   end
-  copy.slotInfoUi = info
-  out[mainName] = copy
-  return out
+  return out or available
 end
 
 -- Flatten a partsTree ({ children = { slotId = { chosenPartName, children } } }) into
