@@ -64,6 +64,7 @@ M.TEMPLATES = {
   posted = "{unit}, I'm posted on an exit route.",
   backupRequest = "{unit}, requesting backup, vehicle {dir}.",
   backupResponding = "{unit}, responding, I'll come in ahead of it.",
+  blockStart = "{unit}, vehicle is stopping, block it in front and rear, easy on the contact.",
   boxForm = "{unit}, units, set up a rolling box.",
   boxSqueeze = "{unit}, box is set, slowing it down.",
   boxPinned = "{unit}, vehicle is boxed in and stopped.",

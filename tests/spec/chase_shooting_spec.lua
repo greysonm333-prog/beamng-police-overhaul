@@ -95,3 +95,81 @@ describe("police shooting: use-of-force rules", function()
     expect(o.readyAt).toBeNil()
   end)
 end)
+
+describe("police shooting: fire discipline", function()
+  it("does not shoot at a car that is driving away once the shooting has stopped for a few seconds", function()
+    local o = F.newOfficer()
+    -- it fired 8 s ago and now leaves at 20 m/s, the range opening at 18 m/s: chase it, do not shoot at it
+    local shots, last = run(o, 8, 4, { targetSpeed = 20, rangeRate = 18 })
+    expect(#shots).toBe(0)
+    expect(last.reason).toBe("fleeing")
+    -- still shooting while it leaves (a shot within the last moments): the threat is current
+    shots = run(F.newOfficer(), 8, 4, { targetSpeed = 20, rangeRate = 18, lastThreatT = "now" })
+    expect(#shots > 0).toBe(true)
+    -- driving at the officers is no flight
+    shots = run(F.newOfficer(), 8, 4, { targetSpeed = 20, rangeRate = -15 })
+    expect(#shots > 0).toBe(true)
+  end)
+
+  it("reloads after a magazine", function()
+    local o = F.newOfficer()
+    local shots = run(o, 0, 120)
+    expect(#shots > F.MAGAZINE.pistol).toBe(true)
+    -- the gap after the last round of the first magazine is the reload, longer than any pause
+    local gap = shots[F.MAGAZINE.pistol + 1].t - shots[F.MAGAZINE.pistol].t
+    expect(gap >= F.RELOAD_S - 0.11).toBe(true)
+    expect(o.reloads).toBe(math.floor(#shots / F.MAGAZINE.pistol))
+  end)
+
+  it("an officer who is not on the fire team keeps the gun up and covers", function()
+    local o = F.newOfficer()
+    local shots, last = run(o, 0, 5, { onTeam = false })
+    expect(#shots).toBe(0)
+    expect(last.reason).toBe("covering")
+    -- called onto the team, the gun is already up: the first round comes without the draw
+    local d = F.decide(o, inp(5.1, { onTeam = true }))
+    expect(d.fire).toBe(true)
+  end)
+end)
+
+describe("police shooting: who is on the fire team", function()
+  local function c(id, dist, over)
+    local e = { id = id, dist = dist, sees = true, speed = 0, range = 45, engaged = false }
+    for k, v in pairs(over or {}) do e[k] = v end
+    return e
+  end
+
+  it("the two nearest officers who could shoot", function()
+    local team = F.fireTeam({ c(1, 30), c(2, 12), c(3, 20), c(4, 40) }, { mode = "realistic" })
+    expect(team[2]).toBe(true)
+    expect(team[3]).toBe(true)
+    expect(team[1]).toBeNil()
+    expect(team[4]).toBeNil()
+  end)
+
+  it("skips officers who cannot shoot anyway: no sight, out of range, still moving", function()
+    local team = F.fireTeam({ c(1, 10, { sees = false }), c(2, 60), c(3, 15, { speed = 9 }), c(4, 30), c(5, 35) },
+      { mode = "realistic" })
+    expect(team[4]).toBe(true)
+    expect(team[5]).toBe(true)
+    expect(team[1] or team[2] or team[3]).toBeNil()
+    -- on the move counts in action mode
+    team = F.fireTeam({ c(3, 15, { speed = 9 }), c(4, 30), c(5, 35) }, { mode = "action" })
+    expect(team[3]).toBe(true)
+    expect(team[5]).toBeNil()
+  end)
+
+  it("keeps an officer who is already firing on the team when another comes a little closer", function()
+    local team = F.fireTeam({ c(1, 20, { engaged = true }), c(2, 22, { engaged = true }), c(3, 18) },
+      { mode = "realistic" })
+    expect(team[1]).toBe(true)
+    expect(team[2]).toBe(true)
+    expect(team[3]).toBeNil()
+  end)
+
+  it("takes a size", function()
+    local team = F.fireTeam({ c(1, 20), c(2, 22), c(3, 18) }, { mode = "realistic", size = 1 })
+    expect(team[3]).toBe(true)
+    expect(team[1] or team[2]).toBeNil()
+  end)
+end)

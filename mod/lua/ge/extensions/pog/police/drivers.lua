@@ -5,6 +5,9 @@
 --     detaches them when they go back ("pool.dematerialized");
 --   * forwards validated commands: idle, stop, follow, holdBeside, matchSpeed, aiTraffic,
 --     aiGoto (vanilla AI to a road node), aiFollow (vanilla AI follows a vehicle); light bar;
+--   * race mode: the car drives a corridor (centre line, room left and right, speed caps, obstacles)
+--     on its own racing line; setCorridor sends one (the chase builds them, about twice a second),
+--     and the target's pose is fed only when the command names a target (it sets the gap);
 --   * feeds each car its target's pose at drivers.poseHz (30 Hz in M0), skipping
 --     implausible readings (M0 bug 5) and estimating the target's yaw rate;
 --   * collects 5 Hz telemetry (pog_driver calls onTelemetry) for status and the overlay;
@@ -27,6 +30,8 @@ M.SETTINGS = {
   -- matching traffic while M1 is tested in game. Raised once the run sheet confirms it.
   ["drivers.maxSpeed"] = { type = "number", default = 25, min = 5, max = 70,
     description = "Hard cap on the speed our driver asks for, m/s." },
+  ["drivers.raceMaxSpeed"] = { type = "number", default = 60, min = 20, max = 90,
+    description = "Hard cap on the speed of the race driver (racing line on a fed corridor), m/s." },
   ["drivers.followGap"] = { type = "number", default = 10, min = 3, max = 60,
     description = "Default follow distance, police front bumper to target rear bumper, m." },
   ["drivers.lateralGap"] = { type = "number", default = 0.5, min = 0.2, max = 3,
@@ -35,7 +40,13 @@ M.SETTINGS = {
 
 -- true: the mode needs the target's pose fed at drivers.poseHz.
 M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false, aiChase = false,
-  follow = true, holdBeside = true, matchSpeed = true, pit = true, boxLead = true }
+  follow = true, holdBeside = true, matchSpeed = true, pit = true, boxLead = true, race = false }
+
+-- Modes that take a target but work without one (its pose is fed when the command names one).
+M.OPTIONAL_TARGET = { race = true }
+
+M.MAX_OBSTACLES = 8                -- per corridor (the race driver plans around this many)
+M.MAX_CORRIDOR_POINTS = 120        -- centre points per corridor
 
 local POSE_BUDGET_MS = 1.0
 local SAFETY_HZ = 2
@@ -63,13 +74,19 @@ local function call(vehId, fn, arg)
   return adapter().callVehicleExtension(vehId, M.VEHICLE_EXTENSION, fn, arg)
 end
 
+-- True when the unit's mode is fed the pose of its target.
+local function wantsTarget(unit)
+  local mode = unit.cmd and unit.cmd.mode
+  return (M.MODES[mode] or M.OPTIONAL_TARGET[mode]) and unit.targetId ~= nil
+end
+
 local function configure(unit)
   local cfg = state.ctx.config
   state.cfgSeq = state.cfgSeq + 1
   call(unit.vehId, "configure", {
     unitId = unit.vehId, cfgSeq = state.cfgSeq, length = unit.dims.length, width = unit.dims.width,
     front = unit.dims.front, maxSpeed = cfg.get("drivers.maxSpeed"), followGap = cfg.get("drivers.followGap"),
-    lateralGap = cfg.get("drivers.lateralGap"),
+    lateralGap = cfg.get("drivers.lateralGap"), raceMaxSpeed = cfg.get("drivers.raceMaxSpeed"),
   })
 end
 
@@ -78,7 +95,7 @@ local function send(unit)
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
     node = c.node, targetId = c.targetId, aggression = c.aggression, hot = c.hot, offset = c.offset, box = c.box,
-    squeeze = c.squeeze, cmdSeq = state.cmdSeq })
+    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq })
 end
 
 --- Target pose packed for pog_driver.setTarget, or nil if unreadable/implausible.
@@ -115,7 +132,7 @@ end
 
 local function feed()
   for _, unit in pairs(state.units) do
-    if unit.cmd and M.MODES[unit.cmd.mode] and unit.targetId then
+    if wantsTarget(unit) then
       local packed = M.packTarget(unit)
       if packed then
         call(unit.vehId, "setTarget", packed)
@@ -136,7 +153,7 @@ local function safety()
   for _, unit in pairs(state.units) do
     if not adapter().exists(unit.vehId) then
       M.detach(unit.vehId)
-    elseif unit.cmd and M.MODES[unit.cmd.mode] and not adapter().exists(unit.targetId) then
+    elseif wantsTarget(unit) and not adapter().exists(unit.targetId) then
       unit.cmd = { mode = "stop" }
       send(unit)
       abort(unit, "targetGone")
@@ -211,7 +228,9 @@ function M.detach(vehId)
 end
 
 --- Command a car. cmd = { mode, targetId?, gap?, side? ("left"|"right"), along?, speedCap?, aggression?, hot?,
--- offset? (follow: lateral m, + left), box? (contact expected), squeeze? (boxLead: slow the target down) }.
+-- offset? (follow: lateral m, + left), box? (contact expected), squeeze? (boxLead: slow the target down),
+-- pass? (race: ignore the gap to the target), closing? (m/s: gentlest approach to a slot at the target) }.
+-- Race takes its road from setCorridor.
 -- Attaches the car first if needed. Returns true, or false and a reason.
 function M.command(vehId, cmd)
   if type(cmd) ~= "table" or M.MODES[cmd.mode] == nil then
@@ -219,6 +238,9 @@ function M.command(vehId, cmd)
   end
   if M.MODES[cmd.mode] and not (cmd.targetId and adapter().exists(cmd.targetId)) then
     return false, cmd.mode .. " needs an existing targetId"
+  end
+  if M.OPTIONAL_TARGET[cmd.mode] and cmd.targetId ~= nil and not adapter().exists(cmd.targetId) then
+    return false, cmd.mode .. " was given a targetId that does not exist"
   end
   if cmd.mode == "aiGoto" and (type(cmd.node) ~= "string" or cmd.node == "") then
     return false, "aiGoto needs a road node name"
@@ -229,7 +251,7 @@ function M.command(vehId, cmd)
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
   end
-  for _, key in ipairs({ "gap", "along", "speedCap", "aggression", "offset" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "aggression", "offset", "closing" }) do
     local v = cmd[key]
     if v ~= nil and (type(v) ~= "number" or v ~= v or math.abs(v) == math.huge) then
       return false, key .. " must be a finite number"
@@ -246,20 +268,76 @@ function M.command(vehId, cmd)
   unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
     node = cmd.node, targetId = (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and cmd.targetId or nil,
     aggression = cmd.aggression, hot = cmd.hot and true or nil, offset = cmd.offset, box = cmd.box and true or nil,
-    squeeze = cmd.squeeze and true or nil }
+    squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil, closing = cmd.closing }
   if unit.targetId ~= cmd.targetId then
     unit.track, unit.yawRate = nil, 0
   end
   unit.targetId = cmd.targetId
   unit.abortReason, unit.gePaused = nil, nil
   send(unit)
-  if M.MODES[cmd.mode] then
+  if wantsTarget(unit) then
     local packed = M.packTarget(unit)
     if packed then call(vehId, "setTarget", packed) end
   end
   if changed then
     events().emit("drivers.modeChanged", { vehId = vehId, mode = cmd.mode })
   end
+  return true
+end
+
+local function finite(v)
+  return type(v) == "number" and v == v and math.abs(v) ~= math.huge
+end
+
+-- A number as short text: 2 decimals at most (1 cm), no trailing zeros.
+local function short(v)
+  local text = string.format("%.2f", v)
+  if text:find(".", 1, true) then
+    text = text:gsub("0+$", ""):gsub("%.$", "")
+  end
+  return text == "-0" and "0" or text
+end
+
+--- Race mode: send a car the road ahead. flat = { x, y, z, roomLeft, roomRight, speedCap, ... } (6 numbers
+-- per centre point, world metres, speedCap <= 0 = none); meta = { vEnd = speed allowed at the corridor's
+-- end (m/s, default 0), obstacles = { { x, y, vx, vy, length, width }, ... } (other cars; at most
+-- MAX_OBSTACLES, nearest first) }. Returns true, or false and a reason.
+function M.setCorridor(vehId, flat, meta)
+  local unit = state.units[vehId]
+  if not unit then
+    return false, "not attached"
+  end
+  if unit.cmd.mode ~= "race" then
+    return false, "not racing"
+  end
+  if type(flat) ~= "table" or #flat < 12 or #flat % 6 ~= 0 or #flat > 6 * M.MAX_CORRIDOR_POINTS then
+    return false, "corridor needs 2 to " .. M.MAX_CORRIDOR_POINTS .. " points of 6 numbers"
+  end
+  local numbers = {}
+  for i = 1, #flat do
+    if not finite(flat[i]) then
+      return false, "corridor has a value that is not a finite number"
+    end
+    numbers[i] = short(flat[i])
+  end
+  meta = type(meta) == "table" and meta or {}
+  local obstacles = {}
+  for _, ob in ipairs(type(meta.obstacles) == "table" and meta.obstacles or {}) do
+    if #obstacles >= M.MAX_OBSTACLES then break end
+    if type(ob) == "table" and finite(ob.x) and finite(ob.y) then
+      obstacles[#obstacles + 1] = string.format("{x=%s,y=%s,vx=%s,vy=%s,length=%s,width=%s}", short(ob.x),
+        short(ob.y), short(finite(ob.vx) and ob.vx or 0), short(finite(ob.vy) and ob.vy or 0),
+        short(finite(ob.length) and ob.length or DEFAULT_TARGET_DIMS.length),
+        short(finite(ob.width) and ob.width or DEFAULT_TARGET_DIMS.width))
+    end
+  end
+  unit.corridors = (unit.corridors or 0) + 1
+  -- Written out by hand: the general literal spends 17 digits on every number, and this is the
+  -- largest message we send (hundreds of numbers, twice a second per car).
+  local chunk = string.format("if %s then %s.setCorridor({seq=%d,vEnd=%.1f,flat={%s},obstacles={%s}}) end",
+    M.VEHICLE_EXTENSION, M.VEHICLE_EXTENSION, unit.corridors, finite(meta.vEnd) and math.max(0, meta.vEnd) or 0,
+    table.concat(numbers, ","), table.concat(obstacles, ","))
+  adapter().queueLua(vehId, chunk)
   return true
 end
 
@@ -363,6 +441,8 @@ function M.pogStatus()
       telemetryAge = u.telemetryAt and (now() - u.telemetryAt) or nil,
       aborted = (t.aborted or u.abortReason ~= nil) and true or false, abortReason = u.abortReason or t.abortReason,
       skippedPoses = u.skippedPoses, lastError = t.lastError, pitPhase = t.pitPhase, pitResult = t.pitResult,
+      raceState = t.raceState, gap = t.gap, grip = t.grip, gripScale = t.gripScale, remaining = t.remaining,
+      corridors = u.corridors, stale = t.stale,
     }
   end
   return { units = units }

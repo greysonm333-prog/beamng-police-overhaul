@@ -23,13 +23,20 @@
 --                     electrics.values.steering_input (diagnostic only)
 -- Every engine call is guarded; a failure is counted and reported, never raised.
 
--- luacheck: read globals FILTER_PAD
+--   [unverified]      race mode (read in the game's own vehicle Lua 0.40.6, not yet run by us):
+--                     input.event(name, value, "FILTER_AI") (ai.lua:437, input.lua:642: steering only
+--                     rate-capped, pedals unfiltered), obj:getStaticFrictionCoef() (ai.lua:5208),
+--                     wheels.wheels[i].lastSlip / .downForceRaw / .isPropulsed / .isBroken and
+--                     sensors.gz <= 0.1 = on the ground (ai.lua:538-565)
+-- luacheck: read globals FILTER_PAD FILTER_AI sensors wheels
 
 local M = {}
 
 local CONTROL_EXT = "pog_driver_control"
 local TELEMETRY_INTERVAL = 0.2    -- s between telemetry messages to GE (5 Hz)
 local PAD_FILTER_FALLBACK = 1     -- FILTER_PAD's value (atlas 0.40.5 inputFilters.lua) if the global is missing
+local AI_FILTER_FALLBACK = "FILTER_AI" -- FILTER_AI's value (game Lua 0.40.6 inputFilters.lua:11)
+local AIRBORNE_GZ = 0.1           -- m/s^2; the game's AI treats sensors.gz above this as off the ground
 local MAX_PLAUSIBLE_SPEED = 150   -- m/s; faster readings are garbage (M0 bug 5), same limit as pog_adapter
 local TELEPORT_MARGIN = 10        -- m; a frame-to-frame jump this much beyond speed * dt is a teleport
 local MAX_TARGET_EXTRAPOLATION = 0.5 -- s; never extrapolate a target pose further than this
@@ -49,6 +56,9 @@ local target = nil                -- latest target pose from GE
 local targetAge = math.huge       -- s since it arrived
 local targetSeq = -1              -- its sequence number
 local badTargets = 0              -- rejected setTarget calls
+local corridorSeq = -1            -- sequence number of the last corridor taken (race mode)
+local badCorridors = 0            -- rejected setCorridor calls
+local raceInputsPad = false       -- configure{raceInputs = "pad"}: race inputs through the pad filter too
 
 local prevPos, prevHeading = nil, nil
 local yawRate = 0
@@ -62,7 +72,12 @@ local function C()
   return rawget(_G, CONTROL_EXT)
 end
 
-local function filterValue()
+-- The input filter for our inputs: the pad filter (smoothed, [verified M0]) or, for race mode, the one the
+-- game's own AI uses (steering rate-capped only, pedals as sent, no steering assistance on top).
+local function filterValue(kind)
+  if kind == "ai" and not raceInputsPad then
+    return rawget(_G, "FILTER_AI") or AI_FILTER_FALLBACK
+  end
   return rawget(_G, "FILTER_PAD") or PAD_FILTER_FALLBACK
 end
 
@@ -76,9 +91,9 @@ local function fail(reason)
   lastError = reason
 end
 
-local function sendInputs(steer, throttle, brake, parkingbrake)
+local function sendInputs(steer, throttle, brake, parkingbrake, kind)
   local ok = pcall(function()
-    local f = filterValue()
+    local f = filterValue(kind)
     input.event("steering", steer, f)
     input.event("throttle", throttle, f)
     input.event("brake", brake, f)
@@ -168,6 +183,7 @@ end
 
 local function resetStream()
   target, targetAge, targetSeq = nil, math.huge, -1
+  corridorSeq = -1
   prevPos, prevHeading, yawRate = nil, nil, 0
   lastOut = nil
 end
@@ -183,8 +199,10 @@ function M.onExtensionLoaded()
 end
 
 --- Configure (or re-configure) this car. t = { cfgSeq, unitId, length, width, front,
--- maxSpeed, followGap, lateralGap, steerProbe, steerSign (+1/-1 if known),
--- tuning = { <pog_driver_control.DEFAULTS key> = value } }. Resets the controller to idle.
+-- maxSpeed, raceMaxSpeed, followGap, lateralGap, steerProbe, steerSign (+1/-1 if known),
+-- tuning = { <pog_driver_control.DEFAULTS key> = value },
+-- raceTuning = { <pog_lib/race_driver DEFAULTS key> = value }, raceInputs = "pad" (race inputs through
+-- the pad filter instead of the AI one) }. Resets the controller to idle.
 function M.configure(t)
   local Ctl = C()
   if not Ctl or type(t) ~= "table" then
@@ -197,12 +215,13 @@ function M.configure(t)
       overrides[k] = v
     end
   end
-  for _, key in ipairs({ "maxSpeed", "followGap", "lateralGap", "steerProbe" }) do
+  for _, key in ipairs({ "maxSpeed", "raceMaxSpeed", "followGap", "lateralGap", "steerProbe" }) do
     if t[key] ~= nil then
       overrides[key] = t[key]
     end
   end
-  ctl = Ctl.new(overrides)
+  ctl = Ctl.new(overrides, type(t.raceTuning) == "table" and t.raceTuning or nil)
+  raceInputsPad = t.raceInputs == "pad"
   if not Ctl.setOwnDims(ctl, { length = t.length or DEFAULT_DIMS.length, width = t.width or DEFAULT_DIMS.width,
     front = t.front }) then
     lastError = "badDims"
@@ -326,6 +345,62 @@ local function vec(v)
   return v.x, v.y
 end
 
+--- Race mode: the road ahead from GE. t = { seq, flat = { x, y, z, roomLeft, roomRight, speedCap, ... }
+-- (6 numbers per centre point), obstacles = { { x, y, vx, vy, length, width }, ... }, vEnd = speed
+-- allowed at its end }. Refused (and counted, telemetry badCorridors) when malformed; dropped when
+-- older than the last one or when the car is not in race mode.
+function M.setCorridor(t)
+  local Ctl = C()
+  if not ctl or not Ctl then
+    return false
+  end
+  if type(t) ~= "table" then
+    badCorridors = badCorridors + 1
+    return false
+  end
+  local seq = tonumber(t.seq) or 0
+  if seq <= corridorSeq then
+    return false
+  end
+  local ok, why = Ctl.setCorridor(ctl, t.flat, { obstacles = t.obstacles, vEnd = t.vEnd })
+  if not ok then
+    if why == "bad corridor" then
+      badCorridors = badCorridors + 1
+    end
+    return false
+  end
+  corridorSeq = seq
+  return true
+end
+
+-- Race mode's extra readings, each optional (the race driver copes without): the tyre-road friction
+-- under the car, wheel slip (m/s; load-weighted mean of all wheels, and the worst driven wheel) and
+-- whether the car is off the ground. The same reads the game's AI makes. [unverified in game]
+local function raceSensors(inp)
+  pcall(function()
+    local mu = obj:getStaticFrictionCoef()
+    if finite(mu) and mu > 0 then inp.grip = mu end
+  end)
+  pcall(function()
+    inp.airborne = sensors.gz > AIRBORNE_GZ
+    local list = wheels.wheels
+    local total, load, driven = 0, 0, 0
+    local i = 0
+    while list[i] do
+      local w = list[i]
+      if not w.isBroken and finite(w.lastSlip) then
+        local down = finite(w.downForceRaw) and math.max(0, w.downForceRaw) or 1
+        total, load = total + w.lastSlip * down, load + down
+        if w.isPropulsed then driven = math.max(driven, w.lastSlip) end
+      end
+      i = i + 1
+    end
+    if load > 0 then
+      inp.wheelSlip, inp.driveSlip = total / load, driven
+    end
+  end)
+end
+
 -- Own pose: front-bumper centre, unit heading, velocity, speed. nil if unreadable.
 local function ownPose()
   local ok, pose = pcall(function()
@@ -369,6 +444,7 @@ local function sendTelemetry()
     unitId = unitId, cfgSeq = cfgSeq, cmdSeq = cmdSeq, targetSeq = targetSeq, attached = attached,
     loopHz = loopTime > 0 and loopCount / loopTime or 0, computeMs = computeMs,
     targetAge = targetAge < math.huge and targetAge or -1, badTargets = badTargets,
+    corridorSeq = corridorSeq, badCorridors = badCorridors,
     invalidSamples = invalidSamples, engineErrors = engineErrors, lastError = lastError, aiMode = aiMode,
     lights = lights, headlights = headlights,
   }
@@ -386,6 +462,8 @@ local function sendTelemetry()
     t.steer, t.throttle, t.brake, t.parkingbrake = lastOut.steer, lastOut.throttle, lastOut.brake, lastOut.parkingbrake
     t.speed, t.speedCmd = lastOut.speed, lastOut.speedCmd
     t.pitPhase, t.pitResult = lastOut.pitPhase, lastOut.pitResult
+    t.raceState, t.gap, t.remaining = lastOut.raceState, lastOut.gap, lastOut.remaining
+    t.grip, t.gripScale = lastOut.grip, lastOut.gripScale
   end
   local okE, echo = pcall(function() return electrics.values.steering_input end)
   if okE and finite(echo) then
@@ -429,13 +507,17 @@ local function controlStep(dt)
   pose.yawRate = yawRate
 
   local t0 = os.clock()
-  local out = Ctl.update(ctl, { police = pose, target = extrapolatedTarget(), targetAge = targetAge }, dt)
+  local inp = { police = pose, target = extrapolatedTarget(), targetAge = targetAge }
+  if ctl.mode == "race" then
+    raceSensors(inp)
+  end
+  local out = Ctl.update(ctl, inp, dt)
   computeMs = math.max(computeMs, (os.clock() - t0) * 1000)
   out.speed = pose.speed
   lastOut = out
   rememberSign()
   if out.drive then
-    sendInputs(out.steer, out.throttle, out.brake, out.parkingbrake)
+    sendInputs(out.steer, out.throttle, out.brake, out.parkingbrake, out.filter)
   elseif not inputsSent then
     enterMode(ctl.mode, ctl.cmd)
   end

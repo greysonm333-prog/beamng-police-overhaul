@@ -135,6 +135,40 @@
   unit list); lights/siren after 0.8-2.2 s; units sent to unseen gunfire approach dark until contact; hearing
   ranges cut (handgun 500 -> 300 m); commander intercepts cached per route refresh. Lag with several cops close
   is mostly the cars' own physics/AI (our chase tick stayed ~1 ms with rare 4-9 ms spikes in his log).
+- **Race driver for police cars (2026-12-09, unit-tested only, 1240 tests):** the primary and secondary units
+  no longer use the game's ramming `chase` mode or speed-matching `follow`. `pog_chase_corridor` gives each of them
+  the road (route to the suspect, its predicted road beyond, widths, walls, other cars, speed caps at junctions
+  the suspect could still turn off at; its tracks when off-road); the car plans a racing line through it and
+  drives it at the grip limit (`pog_lib/raceline`, `pog_lib/race_driver`, driver mode `race`, inputs like the
+  game's AI). Game AI remains the fallback (turn-rounds, no road, intercept/cutoff/post/search legs).
+  `chase.raceDriver` (on) switches it. End-to-end town chase spec on a simulated tyre-limited car
+  (`tests/spec/race_chase_spec.lua`). Run sheet `docs/m3/RUN_SHEET_3.md`. Docs: `docs/chase.md` "Race driver",
+  `docs/driver.md` "Race mode".
+- **Boxing in a slow or stopped car (2026-12-09, unit-tested only, 1288 tests):** `pog_chase_contain` predicts
+  whether the car will go forward or back (movement, walls, where the police are, "just backed up") and gives
+  units slots: across the nose, rear bumper, driver's side, cover; head-on units stop nose to nose; units crossing
+  its side stop instead of driving into the door; an armed suspect gets cover at 22 m, no pin. Slots are approached
+  at 2.5 m/s at most (driver command `closing`); `boxLead` can now pull round a standing car and stop angled across
+  its nose. `chase.containEnabled` (on). Docs: `docs/chase.md` "Boxing in".
+- **Police shooting logic, round two (2026-12-09, unit-tested only, 1301 tests):** fire team (the two nearest
+  officers who can shoot; the rest cover), no shots at a car that drives away once it has stopped shooting,
+  magazines and reloads; units keep 30/45 m from an armed suspect while it moves (they only shoot from a stopped
+  car) and hold cover 22 m back when it stops; no rolling box and no ramming chase mode on an armed suspect.
+  `chase.policeFireTeam` (2). Greyson's rule kept: `chase.policeFireMode = realistic`.
+- **PIT only when it is realistic (2026-12-09, unit-tested only):** `pog_chase_pit` allows a PIT only with room
+  to spin on the side of the push (level rays now and ahead), no bystander's car near, a vehicle a patrol car can
+  turn, 18-45 mph (70 mph after shots), a suspect that is not weaving, and a second unit within 200 m to pin the
+  car (`chase.pitNeedsBackup`, not needed after 2 min). It picks the side (room; else the right, so the car spins
+  to the roadside). A running PIT is called off for a wall, a bystander, or a car that slows to a crawl. After a
+  spin the blockade boxes the car in at once, even while it slides. `pogStatus().pit`. Run sheet 3, runs 13-15.
+- **Off-road chase (2026-12-09, unit-tested and simulated only):** three simulated field chases
+  (`race_chase_spec`: cutting a corner across a field, open country, a cop that starts 140 m away at 70 mph)
+  found and fixed: the cop overshot the place where the suspect left the road by 80 m (now it takes the tracks
+  as soon as the car is clear of the road and heading away), swung 13-33 m wide of the tracks (shallow merge),
+  spun when it turned onto tracks at speed (eased caps; stays on the road or runs straight on until slow
+  enough), and had no way to tracks that begin in a field (road to where it passes them, then a slow leg
+  across). New: `pog_chase_predict.exits` tells the cutoff units which road an off-road suspect is heading for.
+  Run sheet 3, runs 5 and 16.
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
@@ -162,6 +196,12 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Off-road chase: simulated on flat ground only. The cops know nothing about ditches, slopes, water or rocks
+  beside the suspect's tracks: they keep within 3 m of the tracks, and the one leg across unknown ground (to
+  tracks that begin in a field) is driven at 10 m/s after one level wall ray.
+- Race driver: never run in game. Known limits: the line at a junction does not swing fully out-in-out; the gap
+  behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
+  logic goes into its own module, like `chase/racing.lua`).
 - Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
   game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.

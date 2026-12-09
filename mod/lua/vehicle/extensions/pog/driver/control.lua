@@ -44,12 +44,18 @@
 --   pit         PIT manoeuvre on the target from `side`: align at its rear quarter, push, break off
 --   boxLead     rolling box, lead car: get in front of the target (`gap` between bumpers) and, with
 --               `squeeze`, drive slower than it to bring it to a stop
+--   race        drive the corridor from the GE side (setCorridor) on the racing line, on the tyre limit
+--               (pog_lib/race_driver): `gap` behind the target when one is fed, `pass` to ignore it,
+--               `speedCap`, `aggression`. No steering probe, own speed cap (raceMaxSpeed), inputs
+--               marked for the game's AI input filter (out.filter = "ai").
 -- Command flags: `box` (contact with the target is expected, no contact abort), `offset` (follow:
 -- lateral offset from the target's centre line, m, + = left; officers park offset to the left).
 --
 -- Smooth transitions: position setpoints are slewed and routed around the target
 -- (never through it), the relative speed demand is slewed, and both outputs (steering
 -- and pedal) are rate limited, so no mode change produces a step.
+
+local RD = require("pog_lib/race_driver")
 
 local M = {}
 
@@ -116,6 +122,7 @@ M.DEFAULTS = {
   brakeMax = 0.6,               -- pedal, position modes (M0)
   brakeDeadband = 0.03,         -- pedal demand below which neither pedal is pressed (M0)
   maxSpeed = 25.0,              -- m/s, hard cap on the speed demand (GE setting drivers.maxSpeed)
+  raceMaxSpeed = 60.0,          -- m/s, the same for race mode (GE setting drivers.raceMaxSpeed)
 
   -- stopping
   stopBrake = 0.6,              -- pedal while braking to a stop (stop mode, stale target, aborts) (M0)
@@ -161,6 +168,18 @@ M.DEFAULTS = {
   -- Rolling box (lead car).
   boxLeadGap = 3.0,             -- m between the target's front bumper and the lead car's rear bumper
   boxSqueezeSpeed = 1.5,        -- m/s slower than the target while squeezing (it closes up and must brake)
+  -- Blocking a slow or standing target. A car only moves sideways while it rolls forward, so beside a
+  -- target that hardly moves it needs road of its own to pull out and to cut in.
+  blockSlowSpeed = 3.0,         -- m/s: a target slower than this counts as (nearly) standing for the routing
+  pullOutLength = 9.0,          -- m of forward travel to pull out one car width from behind a standing target
+  cutClearance = 0.6,           -- m: rear bumper this far past a slow target's nose before cutting in front of it
+  blockCutLength = 3.0,         -- m further ahead the lead stops in front of a standing target: it arrives while
+                                -- still cutting in, so it stands at an angle across the target's nose
+  blockLateralBoost = 1.0,      -- the sideways setpoint moves this much faster (share on top) beside a standing target
+  blockLateralSpeed = 1.8,      -- m/s of sideways speed the steering may ask for there (maxLateralSpeed otherwise)
+  blockRelHeading = 0.6,        -- rad it may point across a standing target's heading (maxRelHeading otherwise)
+  blockExtraSide = 0.5,         -- m wider berth while passing a standing target (the car must really get clear
+                                -- of its lane before the road behind it runs out)
 }
 
 -- Not tunable: conventions and fallbacks.
@@ -354,10 +373,15 @@ end
 --   the (turning) target frame (see curveHeading; default 0). Returns the road-wheel angle
 --   (rad, + = left). With eY = 0 and no headingFF it reduces to holding the target's
 --   heading (used by matchSpeed).
-function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingFF)
+function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingFF, slowShare)
   local v = math.max(speed, cfg.minSteerSpeed)
-  local vLat = M.clamp(cfg.lateralKp * eY, -cfg.maxLateralSpeed, cfg.maxLateralSpeed)
-  local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -cfg.maxRelHeading, cfg.maxRelHeading)
+  -- slowShare (0..1, optional): how nearly the target stands still. Beside a standing car the police car
+  -- may turn across its heading much further (pull out, cut in front of it); at speed that would spin it.
+  local k = M.clamp(slowShare or 0, 0, 1)
+  local maxLat = cfg.maxLateralSpeed + (cfg.blockLateralSpeed - cfg.maxLateralSpeed) * k
+  local maxHeading = cfg.maxRelHeading + (cfg.blockRelHeading - cfg.maxRelHeading) * k
+  local vLat = M.clamp(cfg.lateralKp * eY, -maxLat, maxLat)
+  local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -maxHeading, maxHeading)
     + M.clamp(headingFF or 0, -cfg.maxRelHeading, cfg.maxRelHeading)
   local yawRateDes = cfg.headingKpLat * M.wrapAngle(headingDes - relHeading) + (targetYawRate or 0)
   return math.atan(cfg.wheelbase * yawRateDes / v)
@@ -428,13 +452,24 @@ end
 --   * changing lateral zone (in line <-> side, or left <-> right) only happens outside R;
 --   * moving through R only happens while on a side (passing on DEFAULT_SIDE when in line).
 -- A lengthways edge counts as reached only when the actual position has followed the
--- setpoint (within pathTolerance). Returns the new sDes, yDes.
-function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
+-- setpoint (within pathTolerance). passSide (1 left, -1 right; optional): the side to pass on when in line.
+-- Returns the new sDes, yDes.
+function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt, passSide)
   local clear = (fr.width + own.width) / 2 + cfg.lateralGap / 2
   local sLo = -cfg.longClearance
   local sHi = fr.length + own.length + cfg.longClearance
   local tol = cfg.pathTolerance
   local pass = clear + tol
+  -- A slow target: wait further back before pulling out (the sideways move needs forward travel that the
+  -- target's own motion no longer provides), and cut in as soon as the rear bumper is past its nose.
+  local vT = fr.targetAlong
+  local holdBack = 0
+  if vT and vT < cfg.blockSlowSpeed then
+    local share = 1 - math.max(0, vT) / cfg.blockSlowSpeed
+    holdBack = cfg.pullOutLength * share
+    sHi = fr.length + own.length + cfg.longClearance + (cfg.cutClearance - cfg.longClearance) * share
+    pass = pass + cfg.blockExtraSide * share
+  end
   local function zone(y)
     if y >= clear then return 1 elseif y <= -clear then return -1 end
     return 0
@@ -460,7 +495,12 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
   local sT, yT = sGoal, yGoal
   if cur == goalZone then
     if cur == 0 and crosses then
-      sT, yT = edge, DEFAULT_SIDE * pass -- in line and the target is in the way: pass on a side
+      sT, yT = edge, (passSide or DEFAULT_SIDE) * pass -- in line and the target is in the way: pass on a side
+      if edge == sLo and holdBack > 0 then
+        -- Pull out while still rolling up to it: the setpoint runs on only as far as the car is out.
+        local out = math.min(1, math.abs(fr.y) / clear)
+        sT = sLo - holdBack * (1 - out)
+      end
     end
   elseif sInR then
     if cur == 0 then
@@ -476,7 +516,7 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
     end
   end
   return M.slewProfiled(sDes, sT, cfg.longitudinalSlewRate, cfg.setpointDecel, dt),
-    M.slew(yDes, yT, cfg.lateralSlewRate, dt)
+    M.slew(yDes, yT, cfg.lateralSlewRate * (1 + cfg.blockLateralBoost * (holdBack / cfg.pullOutLength)), dt)
 end
 
 ---------------------------------------------------------------------------
@@ -665,6 +705,8 @@ M.MODES = {
     end,
   },
   matchSpeed = { drives = true, ai = "disabled", target = true },
+  -- Racing line through the corridor from the GE side; the target (optional) only sets the gap.
+  race = { drives = true, ai = "disabled", target = false, race = true },
   -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
   pit = {
     drives = true, ai = "disabled", target = true, pit = true, contactOk = true,
@@ -685,7 +727,12 @@ M.MODES = {
   boxLead = {
     drives = true, ai = "disabled", target = true, contactOk = true, squeeze = true,
     goal = function(ctl, fr)
-      return fr.length + ctl.own.length + (ctl.cmd.gap or ctl.cfg.boxLeadGap), 0
+      local cfg = ctl.cfg
+      local ahead = 0
+      if fr.targetAlong and fr.targetAlong < cfg.blockSlowSpeed then
+        ahead = cfg.blockCutLength * (1 - math.max(0, fr.targetAlong) / cfg.blockSlowSpeed)
+      end
+      return fr.length + ctl.own.length + (ctl.cmd.gap or cfg.boxLeadGap) + ahead, 0
     end,
   },
 }
@@ -701,7 +748,7 @@ function M.normalizeCommand(cmd)
     return nil, "unknown mode " .. tostring(cmd.mode)
   end
   local out = { mode = cmd.mode }
-  for _, key in ipairs({ "gap", "along", "speedCap", "offset" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "offset", "closing" }) do
     local v = cmd[key]
     if v ~= nil then
       if not M.isFinite(v) then
@@ -715,6 +762,9 @@ function M.normalizeCommand(cmd)
   end
   if out.speedCap and out.speedCap <= 0 then
     return nil, "speedCap must be > 0"
+  end
+  if out.closing and out.closing <= 0 then
+    return nil, "closing must be > 0"
   end
   if cmd.aggression ~= nil then
     if not M.isFinite(cmd.aggression) then
@@ -730,6 +780,9 @@ function M.normalizeCommand(cmd)
   end
   if cmd.squeeze ~= nil then
     out.squeeze = cmd.squeeze == true
+  end
+  if cmd.pass ~= nil then
+    out.pass = cmd.pass == true
   end
   if out.offset and math.abs(out.offset) > 5 then
     return nil, "offset must be within 5 m"
@@ -761,9 +814,30 @@ end
 -- controller
 ---------------------------------------------------------------------------
 
+-- Race driver geometry from the car's length (m): typical saloon proportions, used until something
+-- better is known. The race driver trims its steering per corner, so a few percent do not matter.
+local RACE_WHEELBASE_SHARE = 0.58
+local RACE_FRONT_OVERHANG_SHARE = 0.19
+local RACE_WHEELBASE_MIN_M, RACE_WHEELBASE_MAX_M = 2.2, 4.2
+
+local function sizeRace(ctl)
+  local rc = ctl.race.cfg
+  rc.wheelbase = M.clamp(RACE_WHEELBASE_SHARE * ctl.own.length, RACE_WHEELBASE_MIN_M, RACE_WHEELBASE_MAX_M)
+  rc.frontOverhang = RACE_FRONT_OVERHANG_SHARE * ctl.own.length
+  rc.halfWidth = ctl.own.width / 2
+end
+
+-- The orders the race driver works to, from the current command.
+local function raceOrders(ctl)
+  local cap = ctl.cfg.raceMaxSpeed
+  RD.command(ctl.race, { gap = ctl.cmd.gap, pass = ctl.cmd.pass, aggression = ctl.cmd.aggression,
+    speedCap = math.min(ctl.cmd.speedCap or cap, cap) })
+end
+
 --- Create a controller. `overrides` replaces any key of M.DEFAULTS (unknown keys and
--- values of the wrong type are ignored and listed in ctl.ignoredOverrides).
-function M.new(overrides)
+-- values of the wrong type are ignored and listed in ctl.ignoredOverrides). `raceOverrides`
+-- does the same for pog_lib/race_driver's DEFAULTS.
+function M.new(overrides, raceOverrides)
   local cfg, ignored = {}, {}
   for k, v in pairs(M.DEFAULTS) do
     cfg[k] = v
@@ -803,7 +877,9 @@ function M.new(overrides)
     aborted = false, abortReason = nil,
     releasing = false,            -- release(): stop, then go idle with the parking brake on
     parked = false,               -- stopped and holding the parking brake
+    race = RD.new(raceOverrides), -- race mode's driver (line, grip learning); see raceStep
   }
+  sizeRace(ctl)
   return ctl
 end
 
@@ -829,7 +905,30 @@ function M.setOwnDims(ctl, dims)
     ctl.own.front = ctl.own.length / 2
     ok = false
   end
+  sizeRace(ctl)
   return ok
+end
+
+--- Race mode: a new corridor from the GE side (see pog_lib/race_driver.setCorridor for the format).
+-- Only taken while racing, so a corridor from before a mode change can never be driven later.
+-- Returns true, or false and a reason.
+function M.setCorridor(ctl, flat, meta)
+  if ctl.mode ~= "race" then
+    return false, "not racing"
+  end
+  if not RD.setCorridor(ctl.race, flat, meta) then
+    return false, "bad corridor"
+  end
+  return true
+end
+
+--- Race mode's driver at a glance: { hasLine, points, plans, gripScale, grip, fault, corridorAge,
+-- wheelbase, halfWidth, frontOverhang }.
+function M.raceStatus(ctl)
+  local st = RD.status(ctl.race)
+  local rc = ctl.race.cfg
+  st.wheelbase, st.halfWidth, st.frontOverhang = rc.wheelbase, rc.halfWidth, rc.frontOverhang
+  return st
 end
 
 --- Use a known steering sign (+1/-1 = the raw input that turns left) and skip the probe.
@@ -867,9 +966,16 @@ function M.setMode(ctl, cmd)
   local prevSpec = M.MODES[ctl.mode]
   local spec = M.MODES[norm.mode]
   local wasFollow = ctl.mode == "follow"
+  local wasRace = ctl.mode == "race"
   ctl.cmd = norm
   ctl.mode = norm.mode
   ctl.modeTime = 0
+  if wasRace ~= (norm.mode == "race") then
+    RD.reset(ctl.race) -- a line belongs to one stint in race mode
+  end
+  if norm.mode == "race" then
+    raceOrders(ctl)
+  end
   if (norm.mode == "follow") ~= wasFollow and ctl.sDes ~= nil then
     -- The trail frame differs from the target frame: re-latch the setpoints in the new frame,
     -- keeping the same offset from the car (so the demand does not step).
@@ -920,6 +1026,7 @@ function M.onTeleport(ctl)
   ctl.stopHeading = nil
   ctl.relCmd = 0
   ctl.lateralTime, ctl.overspeedTime, ctl.stuckTime = 0, 0, 0
+  RD.reset(ctl.race)
   resetLoops(ctl)
 end
 
@@ -1109,11 +1216,41 @@ local function pitStep(ctl, fr, dt, gapErr, latErr)
   end
 end
 
+-- Race mode: pog_lib/race_driver drives; this maps its inputs and outputs and turns its faults into
+-- aborts. A corridor feed that dried up is reported (out.stale) but is no abort: the driver brakes
+-- to a stop at the end of the road it knows, and the GE side decides what comes next.
+local function raceStep(ctl, out, inp, speed, heading, dt)
+  local p, t = inp.police, inp.target
+  local r = RD.update(ctl.race, {
+    x = p.x, y = p.y, fx = p.fx, fy = p.fy, vx = p.vx, vy = p.vy, speed = speed, yawRate = p.yawRate or 0,
+    grip = inp.grip, wheelSlip = inp.wheelSlip, driveSlip = inp.driveSlip, airborne = inp.airborne,
+    target = t and { x = t.rearX, y = t.rearY, vx = t.vx, vy = t.vy } or nil,
+    targetAge = inp.targetAge,
+  }, dt)
+  if r.fault then
+    abort(ctl, r.fault, { err = r.lateralError or 0, s = r.s or 0, y = r.lateralError or 0, headingDeg = 0,
+      speed = speed, trail = false })
+    RD.reset(ctl.race)
+    return brakeStep(ctl, out, speed, heading, dt)
+  end
+  ctl.leftCmd = r.steer
+  ctl.pedal = r.throttle > 0 and r.throttle or -r.brake
+  out.leftCmd, out.steer = r.steer, r.steer * ctl.inputForLeft
+  out.throttle, out.brake, out.parkingbrake = M.standstillPedals(ctl.cfg, speed, r.throttle, r.brake)
+  out.filter = "ai"
+  out.stale = r.stale == true
+  out.raceState = r.state
+  out.lateralError, out.speedCmd, out.gap = r.lateralError, r.speedCmd, r.gap
+  out.grip, out.gripScale, out.remaining = r.grip, r.gripScale, r.remaining
+  return out
+end
+
 --- One control step.
 -- inp = {
 --   police = { x, y (front bumper), fx, fy (unit heading), vx, vy, speed, yawRate },
 --   target = { rearX, rearY (rear bumper), fx, fy, vx, vy, length, width, yawRate } or nil,
 --   targetAge = s since the target pose was measured (stale above cfg.targetTimeout),
+--   grip, wheelSlip, driveSlip, airborne = race mode only, all optional (see pog_lib/race_driver),
 -- }
 -- Returns out = { drive, mode, steer (raw input sign), leftCmd, throttle, brake,
 --   parkingbrake, gapError, lateralError, s, y, sDes, yDes, stale, aborted, abortReason,
@@ -1136,13 +1273,17 @@ function M.update(ctl, inp, dt)
   local heading = M.heading(p.fx, p.fy)
 
   -- Safety: sustained overspeed (any driving mode).
-  if speed > cfg.maxSpeed + cfg.overspeedMargin then
+  if speed > (spec.race and cfg.raceMaxSpeed or cfg.maxSpeed) + cfg.overspeedMargin then
     ctl.overspeedTime = ctl.overspeedTime + dt
     if ctl.overspeedTime > cfg.overspeedHold and not ctl.aborted then
       abort(ctl, "overspeed")
     end
   else
     ctl.overspeedTime = 0
+  end
+
+  if ctl.mode == "race" then
+    return finish(ctl, raceStep(ctl, out, inp, speed, heading, dt))
   end
 
   -- Target freshness.
@@ -1216,7 +1357,8 @@ function M.update(ctl, inp, dt)
       ctl.sDes = M.slew(ctl.sDes, sGoal, cfg.longitudinalSlewRate, dt)
       ctl.yDes = M.slew(ctl.yDes, yGoal, cfg.pitPushRate, dt)
     else
-      ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
+      ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt,
+        spec.squeeze and ctl.cmd.side or nil)
     end
     sDesRate = (ctl.sDes - sPrev) / dt
     ctl.lastOffsetS, ctl.lastOffsetY = ctl.sDes - fr.s, ctl.yDes - fr.y
@@ -1228,7 +1370,9 @@ function M.update(ctl, inp, dt)
   -- Longitudinal: gap -> relative speed (slewed) -> speed demand -> pedal.
   local relGoal = 0
   if spec.goal then
-    relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    -- `closing` (command): a gentler approach than the default, for pulling up to a car that stands still.
+    local closing = math.min(ctl.cmd.closing or cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, closing)
     if ctl.pit and ctl.pit.phase == "contact" then
       relGoal = relGoal + cfg.pitSpeedBoost
     end
@@ -1308,7 +1452,9 @@ function M.update(ctl, inp, dt)
     else
       ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
     end
-    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff) + cfg.lateralKi * ctl.latI
+    local slowShare = (not fr.trail and fr.targetAlong)
+      and 1 - math.max(0, fr.targetAlong) / cfg.blockSlowSpeed or 0
+    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff, slowShare) + cfg.lateralKi * ctl.latI
     -- Safety: lost the lateral position against the slewed setpoint (not during a PIT push or break-off,
     -- where the target pushes back by design).
     local pitBusy = ctl.pit and ctl.pit.phase ~= "align"

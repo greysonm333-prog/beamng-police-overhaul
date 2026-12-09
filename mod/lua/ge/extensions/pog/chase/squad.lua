@@ -18,6 +18,7 @@
 --   suspectOffroad,        -- the suspect is off the road
 --   straightAhead,         -- the road ahead is straight enough to set up a box
 --   pitActive,             -- the primary unit is in a PIT (no box meanwhile)
+--   violent,               -- the suspect has been shooting (no box: nobody drives alongside it)
 --   driverAbort,           -- a box unit's driver gave up this tick
 --   units = { { id, along, lateral, dist } ... }  -- every unit with a car; along/lateral in the
 --                          -- suspect's frame (along + ahead of its centre, lateral + to its left)
@@ -100,6 +101,7 @@ end
 local function startBlocker(sq, inp)
   local c = sq.cfg
   if not inp.enabled then return "disabled" end
+  if inp.violent then return "armed" end -- nobody drives alongside a suspect who has been shooting
   if (inp.heatLevel or 0) < c.boxMinHeat and (inp.pursuitAge or 0) < c.boxMinAgeS then return "not serious yet" end
   if sq.attempts >= c.boxMaxAttempts then return "attempts used" end
   if inp.t - sq.lastEnd < c.boxCooldownS then return "cooldown" end
@@ -156,6 +158,7 @@ end
 local function stopper(sq, inp, units)
   local c, b = sq.cfg, sq.box
   if not inp.enabled then return "disabled" end
+  if inp.violent then return "armed" end
   if inp.driverAbort then return "driver abort" end
   for id in pairs(b.roles) do
     if not units[id] then return "unit lost" end

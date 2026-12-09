@@ -164,6 +164,91 @@ function M.routes(index, pos, vel, n1, n2, opts)
   return out
 end
 
+M.EXIT_FAN_DEG = 25        -- off-road: roads this far to either side of the heading are offered too
+M.EXIT_MIN_HORIZON_M = 150 -- off-road: always look at least this far for a road
+M.EXIT_MIN_M = 25          -- a road met nearer than this is the one it drives beside (the road routes cover it)
+M.EXIT_SLACK_M = 150       -- nodes this far beyond the horizon may still own a stretch the heading crosses
+
+-- Where the ray from (px, py) along (dx, dy) first meets a road stretch within `horizon` m:
+-- distance, the stretch's two nodes, the meeting point. nil when it meets none.
+local function firstRoad(near, px, py, dx, dy, horizon)
+  local bestT, bestA, bestB
+  for _, a in ipairs(near) do
+    for _, l in ipairs(a.links) do
+      local b = near[l.to]
+      if b and a.name < b.name then -- every stretch once
+        local ex, ey = b.x - a.x, b.y - a.y
+        local den = dx * ey - dy * ex
+        if math.abs(den) > 1e-9 then
+          local wx, wy = a.x - px, a.y - py
+          local t = (wx * ey - wy * ex) / den
+          local u = (wx * dy - wy * dx) / den
+          if t >= 0 and t <= horizon and u >= 0 and u <= 1 and (not bestT or t < bestT) then
+            bestT, bestA, bestB = t, a, b
+          end
+        end
+      end
+    end
+  end
+  if not bestT then return nil end
+  return bestT, bestA, bestB, px + dx * bestT, py + dy * bestT
+end
+
+--- Where a suspect that has left the road will come out: the roads its heading (and EXIT_FAN_DEG to either
+-- side of it) meets within opts.horizonS seconds of driving (at least EXIT_MIN_HORIZON_M). Each exit is a
+-- route like M.routes gives ({ points, length, standing = false, offroad = true }): the suspect, the point
+-- where it meets the road, the nearer node of that stretch, then on along the road the way it was heading.
+-- So M.intercept and the commander's cutoffs work on them unchanged. The exit straight ahead comes first;
+-- {} when it is standing, heads into open country, or only meets the road it is driving beside.
+function M.exits(index, pos, vel, opts)
+  opts = opts or {}
+  local hx, hy, speed = unit(vel.x, vel.y)
+  if speed < M.MIN_SPEED then
+    return {}
+  end
+  local horizon = math.min(M.MAX_HORIZON_M, math.max(M.EXIT_MIN_HORIZON_M, speed * (opts.horizonS or 8)))
+  -- The nodes that can own a stretch in reach: by index for the walk, by name for the links.
+  local near, reach = {}, (horizon + M.EXIT_SLACK_M) ^ 2
+  for _, n in ipairs(index.list) do
+    if (n.x - pos.x) ^ 2 + (n.y - pos.y) ^ 2 <= reach then
+      near[#near + 1] = n
+      near[n.name] = n
+    end
+  end
+  local maxCos = math.cos(math.rad(M.MAX_TURN_DEG))
+  local out, taken = {}, {}
+  local fan = math.rad(M.EXIT_FAN_DEG)
+  for _, turn in ipairs({ 0, fan, -fan }) do
+    local c, s = math.cos(turn), math.sin(turn)
+    local dx, dy = hx * c - hy * s, hx * s + hy * c
+    local t, a, b, x, y = firstRoad(near, pos.x, pos.y, dx, dy, horizon)
+    if t and t >= M.EXIT_MIN_M then
+      local da, db = math.sqrt((a.x - x) ^ 2 + (a.y - y) ^ 2), math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+      local node, dn = a, da
+      if db < da then node, dn = b, db end
+      if not taken[node.name] then
+        taken[node.name] = true
+        local u = da + db > 1e-9 and da / (da + db) or 0
+        local z = a.z + (b.z - a.z) * u
+        local pts = {
+          { x = pos.x, y = pos.y, z = pos.z or z, d = 0 },
+          { x = x, y = y, z = z, d = t },
+          { x = node.x, y = node.y, z = node.z, node = node.name, d = t + dn },
+        }
+        local d = extend(index, pts, node, nil, t + dn, t + dn + horizon, hx, hy, maxCos)
+        out[#out + 1] = { points = pts, length = d, standing = false, offroad = true, straight = turn == 0 }
+      end
+    elseif t and turn == 0 then
+      return {} -- it is about to be back on the road beside it
+    end
+  end
+  table.sort(out, function(p, q)
+    if p.straight ~= q.straight then return p.straight end
+    return p.points[2].d < q.points[2].d
+  end)
+  return out
+end
+
 --- Position `dist` metres along the path (clamped to its ends): { x, y, z, node (next node) }.
 function M.pointAt(path, dist)
   local pts = path.points
