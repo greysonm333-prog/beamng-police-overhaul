@@ -239,7 +239,7 @@ describe("race mode", function()
 
   it("passes a closing speed on to the car and refuses one that is not a number", function()
     expect(drivers.command(cop, { mode = "follow", targetId = player, gap = 2, box = true, closing = 2.5 })).toBe(true)
-    expect(last(cop)).toContain("closing=2.5")
+    expect(count(cop, "closing=2.5")).toBe(1) -- in the command chunk
     local ok, why = drivers.command(cop, { mode = "follow", targetId = player, closing = "slow" })
     expect(ok).toBe(false)
     expect(why).toContain("closing")
