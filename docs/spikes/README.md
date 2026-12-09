@@ -39,6 +39,7 @@ own pages below say so.
 | `props` | Can we spawn, place, arm and retract spike strips from Lua? | [props.md](props.md) |
 | `spawn` | Can we spawn police out of view without hitches, and switch off vanilla police? | [spawn.md](spawn.md) |
 | `driver` | Can we steer a police car precisely enough for PIT and boxing? | [driver.md](driver.md) |
+| `paint` | Can the livery engine bake bullet holes into car paint, on police cars too, fast enough? | [paint.md](paint.md) |
 
 ## Writing a spike
 
