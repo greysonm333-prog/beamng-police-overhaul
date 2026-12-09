@@ -33,7 +33,7 @@ local M = {}
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
   "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad",
-  "pog_chase_command", "pog_chase_gunfire",
+  "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar",
   "pog_chase_shooting", "pog_chase_witness" }
 
 M.SETTINGS = {
@@ -196,6 +196,7 @@ local function Pred() return g("pog_chase_predict") end
 local function T() return g("pog_chase_tactics") end
 local function S() return g("pog_chase_squad") end
 local function Cmd() return g("pog_chase_command") end
+local function Lb() return g("pog_chase_lightbar") end
 local function G() return g("pog_chase_gunfire") end
 local function F() return g("pog_chase_shooting") end
 local function W() return g("pog_chase_witness") end
@@ -243,6 +244,7 @@ local function resetChase()
   state.prediction, state.pursuitSince, state.lastTactic = nil, nil, nil
   state.squad = S().new()
   state.command, state.roles, state.routes = Cmd().new(), {}, nil
+  state.lightbar = Lb().new()
   state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
   state.gunfire, state.pendingAlert = G().new(), nil
   state.witness = W().new()
@@ -754,7 +756,20 @@ local function applyHeadlights()
   end
 end
 
-local function applyLights(n)
+-- What the light bar of `vehId` may show now: reaction delay and silent approach (pog_chase_lightbar).
+local function gateLights(vehId, n, sees, pos, fresh)
+  if not state.lightbar then return n end
+  if fresh then Lb().forget(state.lightbar, vehId) end -- a car new to this job starts dark
+  local est = K().estimate(state.track, now())
+  local at = est.pos or est.lastPos
+  local d = (pos and at) and dist2d(pos, at) or nil
+  local rng = state.ctx.rng
+  return Lb().lights(state.lightbar, vehId, now(), n, { sees = sees, dist = d,
+    rand = function() return rng:next() end })
+end
+
+local function applyLights(n, up)
+  n = gateLights(state.unit.vehId, n, state.unitSeesPlayer, up and up.pos, state.lastLights == nil)
   if n ~= state.lastLights and drivers().setLights(state.unit.vehId, n) then
     -- Logged: the first M2 run showed no lights on the car although stops and pursuits happened.
     log().info("chase", "%s light bar %d", state.brain.callsign, n)
@@ -848,6 +863,7 @@ local function backupById(vehId)
 end
 
 local function unitLights(b, n)
+  n = gateLights(b.vehId, n, b.seen, b.pose and b.pose.pos, b.lastLights == nil)
   if n ~= b.lastLights and drivers().setLights(b.vehId, n) then b.lastLights = n end
 end
 
@@ -1089,6 +1105,19 @@ local function releaseAllWrecks()
   end
 end
 
+-- Gunfire nobody saw (heard, 911) starts a silent approach when no stop or chase is running;
+-- eyes on the shooter ends it (Greyson's pick, 2026-12-09).
+local QUIET_STATES = { patrol = true, clear = true }
+local function silentResponse(saw)
+  if not state.lightbar then return end
+  if saw then
+    Lb().setSilent(state.lightbar, false)
+  elseif QUIET_STATES[state.brain.state] then
+    Lb().setSilent(state.lightbar, true)
+    log().info("chase", "silent approach: units respond dark until contact")
+  end
+end
+
 -- What the police learned from a shot or hit: book it, put the position in the picture, say it.
 local function applyGunfire(r, what)
   if not r then return end
@@ -1105,6 +1134,7 @@ local function applyGunfire(r, what)
         source = a.source })
     end
     state.pendingAlert = { saw = a.saw, why = what }
+    silentResponse(a.saw)
   end
   local pp = state.playerId and adapter().pose(state.playerId)
   local dir = (pp and pp.valid) and R().compass(pp.vel.x, pp.vel.y) or "direction unknown"
@@ -1167,6 +1197,7 @@ local function applyWitnessCall(call)
       confidence = WITNESS_CONFIDENCE, source = "911 caller" })
   end
   state.pendingAlert = { saw = false, why = "911 call" }
+  silentResponse(false)
 end
 
 local function gunfireLive()
@@ -1543,6 +1574,7 @@ local function tick(dt)
   if out.state == "pursuit" then
     state.parking = false
   end
+  if QUIET_STATES[out.state] and state.lightbar then Lb().setSilent(state.lightbar, false) end
   updateBox(dt, pp, (not out.respawn) and up or nil)
   updateCommand(pp, (not out.respawn) and up or nil)
   driveBackups(dt, pp)
@@ -1552,7 +1584,7 @@ local function tick(dt)
     return
   end
   applyDriver(out.driver, up, pp)
-  applyLights(out.lights)
+  applyLights(out.lights, up)
   applyHeadlights()
   local stuck = watchStuck(dt, up, out.driver, est)
   if stuck then
@@ -1773,6 +1805,7 @@ function M.pogStatus()
   s.scorecards = state.scorecards
   s.tactics = state.tactics and T().status(state.tactics) or nil
   s.squad = state.squad and S().status(state.squad) or nil
+  s.silentApproach = state.lightbar ~= nil and state.lightbar.silent or false
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,

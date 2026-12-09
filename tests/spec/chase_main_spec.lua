@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "command", "gunfire", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "lightbar", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -170,9 +170,11 @@ describe("radar stop and pursuit", function()
     local s = chase.pogStatus()
     expect(s.state).toBe("stop")
     expect(s.offenses).toEqual({ "speeding" })
-    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(true)
+    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(false) -- the officer needs a moment to flick it on
     expect(lastCommand(id)).toContain('mode="aiFollow"')
     expect(lastCommand(id)).toContain("targetId=" .. player)
+    step(2.5)
+    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(true)
     expect(messages("radar hit")).toBe(1)
     expect(messages("the Covet")).toBe(1)
   end)
@@ -724,8 +726,9 @@ describe("gunfire", function()
     expect(s.picture).toBe("visual") -- the heard position is in the police picture
     expect(lastCommand(unitId())).toContain('mode="aiGoto"')
     expect(lastCommand(unitId())).toContain("speedCap=30")
-    expect(anyLua(unitId(), "pog_driver.setLights(2)")).toBe(true)
+    expect(s.silentApproach).toBe(true) -- nobody saw the shooter: respond dark and quiet
     step(8)
+    expect(anyLua(unitId(), "pog_driver.setLights(2)")).toBe(false)
     expect(messages("hearing shots fired")).toBe(1)
     expect(messages("suspect is armed")).toBe(1)
     expect(s.gunfire.perceived).toBe(1)
