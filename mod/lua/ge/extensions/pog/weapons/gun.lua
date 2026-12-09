@@ -250,6 +250,7 @@ function M.aimState()
     out = true, status = state.reloading and "reload" or aim.status or "clear",
     raise = aim.inside == false and cfg("gun.crosshairRaise") or 0,
     spread = DA.spreadFrac(spread, aim.fovDeg), steadiness = steadiness, hits = state.hits, dist = aim.dist,
+    crits = state.crits or 0, shots = state.stats.shots,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     reloadS = state.reloading and w.reloadS or nil,
@@ -274,6 +275,18 @@ local function onHit(entry)
   if id == nil or entry.shooterId ~= id or entry.vehId == id then return end
   state.hits = state.hits + 1
   state.stats.hits = state.stats.hits + 1
+  if M.isCritical(entry.effects) then state.crits = (state.crits or 0) + 1 end
+end
+
+--- A hit that disables something (tire, engine, radiator, oil, fuel tank): the red hit marker.
+function M.isCritical(effects)
+  for _, e in ipairs(effects or {}) do
+    if e.type == "engineDamage" or e.type == "puncture" or e.kind == "fuelTank" or e.kind == "radiator"
+      or e.kind == "oilPan" or e.kind == "oilRadiator" then
+      return true
+    end
+  end
+  return false
 end
 
 -- Fire, ammo, reload ----------------------------------------------------------------------------------
@@ -655,6 +668,7 @@ function M.pogStart(ctx)
   state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
   state.eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 }
   state.out, state.aim, state.flashUntil, state.held, state.lastAimT, state.hits = false, nil, -1, false, -1, 0
+  state.crits = 0
   state.stats = newStats()
   S.reset(state.steady)
   state.steadyFor, state.steadyAt = nil, nil

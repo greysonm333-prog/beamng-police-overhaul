@@ -7,28 +7,36 @@
 // pattern as PogWeapons.
 // The crosshair: the "PogGunAim" event (30 per second while the gun is out) drives a fixed crosshair teleported
 // to the page body, so it sits at the screen centre (first person) or a little above it (third person) wherever
-// this app is placed: white = clear, yellow = your side window breaks first, red = no shot; the gap is the
-// current spread, a white X flashes on a hit.
+// this app is placed. Run 8 (Greyson): four short, thick, see-through lines and no centre dot; white = clear,
+// yellow = a window of yours breaks first, red = no shot. The gap is the current spread (recoil bloom included)
+// and every shot kicks the lines out a little more, settling within a fraction of a second. Hit marker: a
+// small faint X, white for a hit, red for a critical hit (tire, engine, radiator, oil, fuel tank).
 import { defineComponent, h, reactive, onMounted, onBeforeUnmount, Teleport } from "vue"
 import { useBridge } from "@/bridge"
 
 const EVENT = "PogGun"
 const AIM_EVENT = "PogGunAim"
 const STALE_AFTER_MS = 2000
-const HIT_MS = 160
+const HIT_MS = 140
 const LOF = {
   clear: { text: "clear", colour: "#22c55e" },
   glass: { text: "breaks your window", colour: "#facc15" },
   blocked: { text: "no shot", colour: "#f87171" },
 }
-const CROSS = { clear: "#f8fafc", glass: "#facc15", blocked: "#ef4444", reload: "#94a3b8" }
+const CROSS = { clear: "rgba(248,250,252,0.72)", glass: "rgba(250,204,21,0.78)", blocked: "rgba(239,68,68,0.78)",
+  reload: "rgba(148,163,184,0.6)" }
 const MAX_STARS = 5
 const CHASE_STATE = {
   patrol: "no one on you", stop: "traffic stop", pursuit: "in pursuit", lost: "lost sight of you",
   search: "searching the area", clear: "called off", disabled: "unit down",
 }
-const TICK = 9      // px, length of each crosshair tick
-const MIN_GAP = 5   // px, gap at zero spread
+const TICK = 6         // px, length of each crosshair line
+const THICK = 3        // px, line thickness
+const MIN_GAP = 3      // px, gap at zero spread
+const KICK_PX = 3      // px the lines jump out per shot ...
+const KICK_MAX = 14    // px ... at most, stacked over rapid fire
+const KICK_TAU_MS = 110 // settle time constant
+const HIT_COLOUR = { hit: "rgba(255,255,255,0.65)", crit: "rgba(239,68,68,0.85)" }
 
 function decode(data) {
   if (typeof data === "string") {
@@ -95,7 +103,8 @@ export default defineComponent({
   name: "PogGun",
   setup() {
     const link = connect()
-    const st = reactive({ data: null, at: 0, now: Date.now(), note: "", aim: null, aimAt: 0, hits: 0, hitAt: 0 })
+    const st = reactive({ data: null, at: 0, now: Date.now(), note: "", aim: null, aimAt: 0, hits: 0, hitAt: 0,
+      crits: 0, critHit: false, shots: null, kick: 0, kickAt: 0 })
 
     function action(name, arg) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
@@ -113,8 +122,20 @@ export default defineComponent({
       const a = decode(raw)
       if (!a) return
       if (a.hits !== undefined && a.hits !== st.hits) {
-        if (st.aim) st.hitAt = Date.now()
+        if (st.aim) {
+          st.hitAt = Date.now()
+          st.critHit = a.crits !== undefined && a.crits !== st.crits
+        }
         st.hits = a.hits
+      }
+      if (a.crits !== undefined) st.crits = a.crits
+      if (a.shots !== undefined) {
+        if (st.shots !== null && a.shots > st.shots) {
+          const n = Date.now()
+          st.kick = Math.min(KICK_MAX, kickNow(n) + KICK_PX * (a.shots - st.shots))
+          st.kickAt = n
+        }
+        st.shots = a.shots
       }
       st.aim = a
       st.aimAt = Date.now()
@@ -125,7 +146,7 @@ export default defineComponent({
         link.events.on(EVENT, onData)
         link.events.on(AIM_EVENT, onAim)
       }
-      timer = setInterval(() => { st.now = Date.now() }, 100)
+      timer = setInterval(() => { st.now = Date.now() }, 33) // smooth kick / settle
     })
     onBeforeUnmount(() => {
       if (link.events && typeof link.events.off === "function") {
@@ -136,6 +157,7 @@ export default defineComponent({
     })
 
     function bar(style) { return h("div", { style: "position:absolute;" + style }) }
+    function kickNow(n) { return st.kick * Math.exp(-(n - st.kickAt) / KICK_TAU_MS) }
 
     // the fixed crosshair (nothing when the gun is away or the aim event went stale)
     function crosshair() {
@@ -143,28 +165,24 @@ export default defineComponent({
       if (!a || !a.out || st.now - st.aimAt > STALE_AFTER_MS) return null
       const colour = CROSS[a.status] || CROSS.clear
       const halfH = (window.innerHeight || 1080) / 2
-      const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH))
+      const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH)) + kickNow(Date.now())
       const raise = Math.max(0, Number(a.raise) || 0)
-      const line = "background:" + colour + ";box-shadow:0 0 2px rgba(0,0,0,0.9);transition:all 60ms linear;"
+      const half = THICK / 2
+      const line = "background:" + colour + ";border-radius:1px;box-shadow:0 0 1px rgba(0,0,0,0.6);"
       const parts = [
-        bar(line + "left:" + (-gap - TICK) + "px;top:-1px;width:" + TICK + "px;height:2px;"),
-        bar(line + "left:" + gap + "px;top:-1px;width:" + TICK + "px;height:2px;"),
-        bar(line + "top:" + (-gap - TICK) + "px;left:-1px;height:" + TICK + "px;width:2px;"),
-        bar(line + "top:" + gap + "px;left:-1px;height:" + TICK + "px;width:2px;"),
-        bar("left:-1px;top:-1px;width:2px;height:2px;background:" + colour + ";"),
+        bar(line + "left:" + (-gap - TICK) + "px;top:" + -half + "px;width:" + TICK + "px;height:" + THICK + "px;"),
+        bar(line + "left:" + gap + "px;top:" + -half + "px;width:" + TICK + "px;height:" + THICK + "px;"),
+        bar(line + "top:" + (-gap - TICK) + "px;left:" + -half + "px;height:" + TICK + "px;width:" + THICK + "px;"),
+        bar(line + "top:" + gap + "px;left:" + -half + "px;height:" + TICK + "px;width:" + THICK + "px;"),
       ]
-      if (a.status === "blocked") {
-        const x = "background:" + colour + ";left:-7px;top:-1px;width:14px;height:2px;"
-        parts.push(bar(x + "transform:rotate(45deg);"), bar(x + "transform:rotate(-45deg);"))
-      }
       if (Date.now() - st.hitAt < HIT_MS) {
-        const m = "background:#ffffff;width:8px;height:2px;box-shadow:0 0 2px rgba(0,0,0,0.9);"
-        const r = gap + 6
+        const m = "background:" + (st.critHit ? HIT_COLOUR.crit : HIT_COLOUR.hit) + ";width:5px;height:1.5px;"
+        const r = gap + TICK + 3
         parts.push(
-          bar(m + "left:" + (r * 0.7 - 4) + "px;top:" + (r * 0.7 - 1) + "px;transform:rotate(45deg);"),
-          bar(m + "left:" + (-r * 0.7 - 4) + "px;top:" + (-r * 0.7 - 1) + "px;transform:rotate(45deg);"),
-          bar(m + "left:" + (r * 0.7 - 4) + "px;top:" + (-r * 0.7 - 1) + "px;transform:rotate(-45deg);"),
-          bar(m + "left:" + (-r * 0.7 - 4) + "px;top:" + (r * 0.7 - 1) + "px;transform:rotate(-45deg);"))
+          bar(m + "left:" + (r * 0.7 - 2.5) + "px;top:" + (r * 0.7) + "px;transform:rotate(45deg);"),
+          bar(m + "left:" + (-r * 0.7 - 2.5) + "px;top:" + (-r * 0.7) + "px;transform:rotate(45deg);"),
+          bar(m + "left:" + (r * 0.7 - 2.5) + "px;top:" + (-r * 0.7) + "px;transform:rotate(-45deg);"),
+          bar(m + "left:" + (-r * 0.7 - 2.5) + "px;top:" + (r * 0.7) + "px;transform:rotate(-45deg);"))
       }
       let label = null
       if (a.reloading !== undefined && a.reloading !== null) label = "RELOAD " + fmt(a.reloading, 1)
