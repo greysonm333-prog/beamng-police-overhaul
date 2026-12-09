@@ -200,6 +200,7 @@ local function computeAim()
     windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger),
       rear = not broken.rear } })
   aim.status, aim.which, aim.muzzle = shot.status, shot.which, shot.muzzle
+  aim.outsideMix = DA.outsideMix(cam.pos, box, DA.frame(fwd))
   return aim
 end
 
@@ -334,7 +335,8 @@ function M.fire()
   local dir = B.norm(B.sub(aim.target, aim.muzzle))
   if not dir then return nil, "no target" end
   local shot, why = weapons().fire({ origin = aim.muzzle, dir = dir, weapon = w.id, shooterId = id,
-    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness() })
+    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness(),
+    outsideMix = aim.outsideMix })
   if not shot then
     if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
     return nil, why or "fire failed"

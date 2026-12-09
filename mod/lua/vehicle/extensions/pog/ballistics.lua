@@ -366,6 +366,7 @@ local function eyeNode()
   return refNode()
 end
 
+local MIN_MIX_VOLUME = 0.03 -- a cross-fade half quieter than this is not played
 local lastVariant = {} -- "ext:<weapon>" -> variant played last (the next shot picks another)
 local failedSound = {} -- "ext:<weapon>" -> true once a file of it could not be loaded
 
@@ -427,9 +428,19 @@ end
 --- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, a recorded gunshot
 -- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
 -- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
-function M.shot(event, volume, pitch, weapon, interior, useFiles)
+-- outsideMix (0..1, optional): how far the listener is out of the car (head out of the window). The inside
+-- and outside versions play together, equal-power cross-faded, so leaning out changes the sound gradually.
+function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix)
   volume = volume or 1
-  if useFiles and weapon and playGunFile(weapon, interior, volume) then return end
+  if useFiles and weapon then
+    local mix = tonumber(outsideMix) or (interior and 0 or 1)
+    mix = math.max(0, math.min(1, mix))
+    local vIn, vOut = volume * math.cos(mix * math.pi / 2), volume * math.sin(mix * math.pi / 2)
+    local played = false
+    if vIn >= MIN_MIX_VOLUME then played = playGunFile(weapon, true, vIn) or played end
+    if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut) or played end
+    if played then return end
+  end
   if not (sounds and sounds.playSoundOnceAtNode) then return end
   guard("shotSound", sounds.playSoundOnceAtNode, event, refNode(), volume, pitch or 1)
 end

@@ -22,7 +22,8 @@ envelope falls TRIM_DB below the peak.
   ext  heard from outside (or by anyone near the car): the layered shot as above;
   int  fired from inside the car the camera is in: the dry layers through a "cabin" (dense 2-9 ms reflections,
        highs rolled off, more low end, harder saturation) with the outdoor tail muffled, as through the open
-       window. Kept no louder than ext (Greyson: realistic, not overly loud).
+       window. As loud as ext (run 8: "gun noises in cabin are too quiet"); the game cross-fades the two as the
+       head leans out of the window.
 
 Output: mod/art/sound/pog/gun_<sound>_<ext|int>_<n>.ogg (44.1 kHz mono Vorbis, PAD_S of silence after each
 shot) and mod/lua/common/pog_lib/gun_sound_data.lua (variant count and audible length of every file).
@@ -51,11 +52,11 @@ MIN_GAP_S = 1.2       # separate shots in a track are at least this far apart (e
 MIN_SHOT_DB = -6      # a shot peaks within this many dB of the loudest shot in the track
 FADE_S = 0.25         # fade-out at the end of each file
 PEAK = 0.89           # -1 dBFS for gain 1.0
-INT_GAIN = 0.85       # inside version relative to outside
+INT_GAIN = 1.0        # inside version relative to outside (run 8: cabin shots too quiet)
 
 OUT_TRIM_DB = -58     # finished files end where the envelope falls this far below the peak
-LOUDNESS_K = 2.2      # soft saturation drive for ext (higher = denser, louder body); int uses INT_DRIVE
-INT_DRIVE = 2.8
+LOUDNESS_K = 2.8      # soft saturation drive for ext (higher = denser, louder body); int uses INT_DRIVE
+INT_DRIVE = 3.6
 
 # sound id: (near track, mid track in "Prepared SFX", gain, pitch factor, class, what it stands in for)
 SOUNDS = {

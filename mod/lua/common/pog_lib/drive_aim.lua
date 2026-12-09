@@ -191,7 +191,7 @@ function M.solve(a)
   if armDir and inward <= math.sin(math.rad(M.ARM_INWARD_DEG)) and not M.crossesBox(hand, a.target, box) then
     return { status = windows.driver and "glass" or "clear", which = "driver", muzzle = hand }
   end
-  local tf, lat = M.toLocal(B.sub(a.target, eyePos), fr)
+  local tf = M.toLocal(B.sub(a.target, eyePos), fr)
   if tf < 0 then
     local rear = M.rearHand(fr, eyePos, side)
     local dir = B.norm(B.sub(a.target, rear))
@@ -205,8 +205,7 @@ function M.solve(a)
       end
     end
   end
-  local _, latC = M.toLocal(B.sub(a.target, box.center), fr)
-  lat = latC
+  local _, lat = M.toLocal(B.sub(a.target, box.center), fr)
   if (lat >= 0 and 1 or -1) ~= side then
     local cabin = M.cabinHand(fr, eyePos, side)
     local dir = B.norm(B.sub(a.target, cabin))
@@ -222,6 +221,21 @@ function M.solve(a)
     return { status = "blocked", which = "passenger", muzzle = cabin }
   end
   return { status = "blocked", which = "driver", muzzle = hand }
+end
+
+M.LEAN_START = 0.45 -- m inside the car's side where the gunshot starts to sound like outside (head moving out)
+M.LEAN_SPAN = 0.55  -- m further out where it is fully the outside sound
+
+--- How far the listener (camera) is out of the car, 0 = in the seat .. 1 = outside (head out of the window,
+-- or any camera away from the car), for the gunshot's inside/outside cross-fade. Gradual, unlike the camera's
+-- inside/outside flag, which flips when the head crosses the car's side.
+function M.outsideMix(camPos, box, fr)
+  local f, r, u = M.toLocal(B.sub(camPos, box.center), fr)
+  local len = M.halfWidth(box, fr.fwd)
+  local hgt = M.halfWidth(box, fr.up)
+  if math.abs(f) > len + 0.5 or math.abs(u) > hgt + 0.8 then return 1 end
+  local x = (math.abs(r) - (M.halfWidth(box, fr.right) - M.LEAN_START)) / M.LEAN_SPAN
+  return math.max(0, math.min(1, x))
 end
 
 --- Spread as a fraction of half the screen height (for the crosshair gap), fovDeg vertical.

@@ -138,6 +138,15 @@ describe("drive_aim", function()
     end)
   end)
 
+  it("fades the gunshot from inside to outside as the head leans out of the window", function()
+    local fr = DA.frame({ x = 0, y = 1, z = 0 })
+    expect(DA.outsideMix({ x = -0.4, y = 0.2, z = 1.1 }, BOX, fr)).toBe(0)     -- in the seat
+    local half = DA.outsideMix({ x = -0.8, y = 0.2, z = 1.1 }, BOX, fr)
+    expect(half > 0.3 and half < 0.8).toBeTruthy()                          -- leaning out
+    expect(DA.outsideMix({ x = -1.2, y = 0.2, z = 1.1 }, BOX, fr)).toBe(1)     -- head out
+    expect(DA.outsideMix({ x = 0, y = -9, z = 2.5 }, BOX, fr)).toBe(1)         -- chase camera
+  end)
+
   it("turns the spread into a crosshair gap (fraction of half the screen)", function()
     expect(near(DA.spreadFrac(30, 60), 1, 1e-9)).toBeTruthy()
     expect(DA.spreadFrac(0, 60)).toBe(0)
