@@ -10,6 +10,10 @@
 -- Event emitted: "parts.loadoutChanged" { vehId, loadout = { kit = bool, <item key> = choice },
 -- respawned = true when only the spawn changed }.
 -- Setting: parts.slot (add the POG slot to cars; takes effect on the next spawn or Ctrl+R).
+-- Plates: after every spawn the chosen street design / text and plate cover are put on the plates
+-- (pog_lib/plate_design; setting parts.plateText).
+
+local plateDesign = require("pog_lib/plate_design")
 
 local M = {}
 
@@ -24,6 +28,8 @@ M.SETTINGS = {
   ["parts.tintMethod"] = { type = "enum", default = "override", values = { "override", "base", "both" },
     description = "Testing: how tinted glass is put on (override = materialOverride, base = deformMaterialBase, "
       .. "both). Try another if tint does not show; applies on Ctrl+R." },
+  ["parts.plateText"] = { type = "string", default = "QUIET",
+    description = "Text on the POG street plates (up to 8 characters; applies on the next spawn or Ctrl+R)." },
 }
 
 M.LOADOUT_EVENT = "parts.loadoutChanged"
@@ -135,22 +141,76 @@ local function removeHook()
   logInfo("POG slot hook removed")
 end
 
--- Plate text of the chosen plate part (e.g. QUIET), set after every spawn: the loader puts the
--- config's own text back on each spawn (vanilla jbeam/sections/licenseplatesSkins.lua).
-local function applyPlateText(vehId, loadout)
-  local text
+-- Jbeam table of the chosen choice of an item, or nil.
+local function choiceJbeam(key, id)
   for _, item in ipairs(state.items) do
-    if item.key == "plate" then
+    if item.key == key then
       for _, c in ipairs(item.choices) do
-        if c.id == loadout.plate and type(c.jbeam) == "table" then
-          text = rawget(_G, "pog_parts_plates").text(c.jbeam.pogPlates)
-        end
+        if c.id == id and type(c.jbeam) == "table" then return c.jbeam end
       end
     end
   end
-  if not text then return end
-  local ok, err = adapter().setPlateText(vehId, text)
-  if not ok then logWarn("plate text not set: %s", tostring(err)) end
+  return nil
+end
+
+-- The level's own plate design, or vanilla's default when the level has none.
+local function levelDesignPath()
+  local a = adapter()
+  local path = plateDesign.levelPath(a.levelName())
+  if path and a.readJson(path) then return path end
+  return plateDesign.DEFAULT_PATH
+end
+
+local function isOurDesign(path)
+  return plateDesign.isCoverPath(path)
+    or (type(path) == "string" and path:sub(1, #plateDesign.DIR) == plateDesign.DIR)
+end
+
+-- Design file with `coverId` painted over `basePath`, written to the user folder; nil on failure.
+local function coveredDesign(basePath, coverId)
+  local a = adapter()
+  local base = a.readJson(basePath)
+  local covered = plateDesign.cover(base, coverId)
+  local out = plateDesign.coverPath(basePath, coverId)
+  if not covered or not out then
+    logWarn("plate cover: cannot read design %s", tostring(basePath))
+    return nil
+  end
+  local ok, err = a.writeJson(out, covered)
+  if not ok then
+    logWarn("plate cover: cannot write %s: %s", out, tostring(err))
+    return nil
+  end
+  return out
+end
+
+-- Plate text, street design and cover of the chosen POG parts, set after every spawn: the loader puts
+-- the config's own plate back on each spawn (vanilla jbeam/sections/licenseplatesSkins.lua).
+local function applyPlate(vehId, loadout)
+  local a = adapter()
+  local plateJbeam = choiceJbeam("plate", loadout.plate)
+  local pogPlates = plateJbeam and plateJbeam.pogPlates
+  local text = rawget(_G, "pog_parts_plates").text(pogPlates)
+  local street = type(pogPlates) == "table" and plateDesign.DESIGNS[pogPlates.design] and pogPlates.design or nil
+  local cover = plateDesign.COVERS[loadout.platecover] and loadout.platecover or nil
+  if text then
+    local cfg = state.ctx and state.ctx.config
+    local ok, wanted = pcall(function() return cfg.get("parts.plateText") end) -- undefined before load
+    text = plateDesign.cleanText(ok and wanted or nil, text)
+  end
+  local current = a.plateDesignPath(vehId)
+  local designPath
+  if street or cover then
+    local base = street and plateDesign.path(street)
+      or (current and not isOurDesign(current) and current) or levelDesignPath()
+    designPath = cover and coveredDesign(base, cover) or base
+  elseif isOurDesign(current) then
+    designPath = levelDesignPath() -- POG design taken off: back to the level's plates
+  end
+  if not text and not designPath then return end
+  state.plateDesign = designPath
+  local ok, err = a.setPlateText(vehId, text, designPath)
+  if not ok then logWarn("plate not set: %s", tostring(err)) end
 end
 
 local function poll()
@@ -173,7 +233,7 @@ local function poll()
   state.vehId, state.signature, state.loadout, state.spawn = vehId, signature, loadout, spawn
   state.changes = state.changes + 1
   state.ctx.events.emit(M.LOADOUT_EVENT, { vehId = vehId, loadout = loadout, respawned = respawned })
-  applyPlateText(vehId, loadout)
+  applyPlate(vehId, loadout)
 end
 
 -- Current player loadout (copy), or nil before the first read.
@@ -229,7 +289,7 @@ function M.pogStatus()
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
     slotsAdded = state.slotsAdded, mountsApplied = state.mountsApplied or 0, lastMount = state.lastMount,
-    platesHidden = state.platesHidden, tinted = state.tinted,
+    platesHidden = state.platesHidden, tinted = state.tinted, plateDesign = state.plateDesign,
     vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
     lastError = state.lastError,
   }

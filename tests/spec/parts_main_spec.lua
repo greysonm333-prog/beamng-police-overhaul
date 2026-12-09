@@ -231,3 +231,97 @@ describe("parts main: loadout", function()
     expect(#events).toBe(1)
   end)
 end)
+
+describe("parts main: street plates and plate cover", function()
+  local PD = require("pog_lib/plate_design")
+  local WCUSA = "vehicles/common/licenseplates/west_coast_usa/licensePlate-default.sktemplate.json"
+
+  local function plateTree(plate, cover)
+    return { children = { pog = { id = "pog", chosenPartName = "pog_kit", children = {
+      pog_plate = { id = "pog_plate", chosenPartName = plate },
+      pog_platecover = { id = "pog_platecover", chosenPartName = cover } } } } }
+  end
+
+  local function levelDesign()
+    return { version = 3, name = "WCUSA", format = { ["30-15"] = { size = { 512, 256 }, background = "x.png",
+      root = { name = "root", children = { { name = "plate", type = "text", text = "{plate}" } } } } } }
+  end
+
+  before_each(function()
+    engine.level = "west_coast_usa"
+    engine.files[WCUSA] = levelDesign()
+  end)
+
+  it("puts a street design and its text on the plates", function()
+    car.partsTree = plateTree("pog_plate_quiet", "pog_platecover_none")
+    main.pogStart(ctx)
+    tick(1)
+    expect(#engine.plateTexts).toBe(1)
+    expect(engine.plateTexts[1].text).toBe("QUIET")
+    expect(engine.plateTexts[1].design).toBe(PD.path("lonestar"))
+  end)
+
+  it("uses the plate text setting, cleaned up", function()
+    core.config.set("parts.plateText", ' shhh"h ')
+    car.partsTree = plateTree("pog_plate_legacy", "pog_platecover_none")
+    main.pogStart(ctx)
+    tick(1)
+    expect(engine.plateTexts[1].text).toBe("SHHHH")
+    expect(engine.plateTexts[1].design).toBe(PD.path("legacy"))
+  end)
+
+  it("paints a cover over the level's own plate and keeps its text", function()
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_smoked")
+    main.pogStart(ctx)
+    tick(1)
+    local set = engine.plateTexts[1]
+    expect(set.text).toBeNil()
+    expect(set.design).toBe(PD.coverPath(WCUSA, "smoked"))
+    local written = engine.files[set.design]
+    local children = written.format["30-15"].root.children
+    expect(#children).toBe(2)
+    expect(children[2].name).toBe("pogCover")
+    expect(#engine.files[WCUSA].format["30-15"].root.children).toBe(1) -- the level design is untouched
+  end)
+
+  it("never stacks a cover on a cover after a respawn", function()
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_dark")
+    main.pogStart(ctx)
+    tick(1)
+    car.vdataNodes = {} -- respawn: the car still points at the covered design
+    tick(1)
+    expect(#engine.plateTexts).toBe(2)
+    local written = engine.files[engine.plateTexts[2].design]
+    expect(#written.format["30-15"].root.children).toBe(2)
+  end)
+
+  it("puts the level's plates back when the POG design is taken off", function()
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_smoked")
+    main.pogStart(ctx)
+    tick(1)
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_none")
+    tick(1)
+    expect(#engine.plateTexts).toBe(2)
+    expect(engine.plateTexts[2].design).toBe(WCUSA)
+    car.partsTree = plateTree("pog_plate_none", "pog_platecover_none") -- now a vanilla design: leave it
+    tick(1)
+    expect(#engine.plateTexts).toBe(2)
+  end)
+
+  it("falls back to vanilla's default design when the level has none", function()
+    engine.files[WCUSA] = nil
+    engine.files[PD.DEFAULT_PATH] = levelDesign()
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_smoked")
+    main.pogStart(ctx)
+    tick(1)
+    expect(engine.plateTexts[1].design).toBe(PD.coverPath(PD.DEFAULT_PATH, "smoked"))
+  end)
+
+  it("keeps the plain design when the base design cannot be read", function()
+    engine.files[WCUSA] = nil
+    car.partsTree = plateTree("pog_plate_stock", "pog_platecover_smoked")
+    main.pogStart(ctx)
+    tick(1)
+    expect(engine.plateTexts[1].design).toBe(PD.DEFAULT_PATH)
+  end)
+end)

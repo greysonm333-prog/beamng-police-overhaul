@@ -229,6 +229,29 @@
       {}
     ]
   },
+  "pog_button": {
+    "name": "pog_button",
+    "mapTo": "pog_button",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.07,
+          0.07,
+          0.075,
+          1.0
+        ],
+        "roughnessFactor": 0.6,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
   "pog_tint_light": {
     "name": "pog_tint_light",
     "mapTo": "pog_tint_light",

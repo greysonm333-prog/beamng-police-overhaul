@@ -1,0 +1,228 @@
+{
+  "format": {
+    "30-15": {
+      "background": "#3a3a3d",
+      "emboss": 1,
+      "normal": "vehicles/common/licenseplates/default/licenseplate-default_n.png",
+      "root": {
+        "children": [
+          {
+            "color": "#060606",
+            "name": "field",
+            "radius": 10,
+            "style": {
+              "height": 228,
+              "left": 14,
+              "position": "absolute",
+              "top": 14,
+              "width": 484
+            },
+            "type": "box"
+          },
+          {
+            "name": "star",
+            "src": "vehicles/common/licenseplates/pog/pog_star_grey.png",
+            "style": {
+              "height": 228,
+              "left": 14,
+              "position": "absolute",
+              "top": 14,
+              "width": 150
+            },
+            "type": "image"
+          },
+          {
+            "color": "#3a3a3d",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 34,
+            "fontWeight": "bold",
+            "letterSpacing": 9,
+            "name": "state",
+            "style": {
+              "height": 36,
+              "left": 162,
+              "position": "absolute",
+              "top": 22,
+              "width": 214
+            },
+            "text": "TEXAS",
+            "type": "text"
+          },
+          {
+            "name": "outline",
+            "src": "vehicles/common/licenseplates/pog/pog_texas_grey.png",
+            "style": {
+              "height": 44,
+              "left": 436,
+              "position": "absolute",
+              "top": 30,
+              "width": 44
+            },
+            "type": "image"
+          },
+          {
+            "color": "#3a3a3d",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 156,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "height": 144,
+              "left": 152,
+              "position": "absolute",
+              "top": 66,
+              "width": 278
+            },
+            "text": "{plate}",
+            "type": "text"
+          },
+          {
+            "color": "#3a3a3d",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 17,
+            "fontWeight": "bold",
+            "letterSpacing": 3,
+            "name": "motto",
+            "style": {
+              "height": 20,
+              "left": 166,
+              "position": "absolute",
+              "top": 214,
+              "width": 210
+            },
+            "text": "LONE STAR STATE",
+            "type": "text"
+          },
+          {
+            "color": "#3a3a3d",
+            "name": "slotTop112",
+            "radius": 4,
+            "style": {
+              "height": 9,
+              "left": 112,
+              "position": "absolute",
+              "top": 22,
+              "width": 36
+            },
+            "type": "box"
+          },
+          {
+            "color": "#3a3a3d",
+            "name": "slotBottom112",
+            "radius": 4,
+            "style": {
+              "height": 9,
+              "left": 112,
+              "position": "absolute",
+              "top": 225,
+              "width": 36
+            },
+            "type": "box"
+          },
+          {
+            "color": "#3a3a3d",
+            "name": "slotTop392",
+            "radius": 4,
+            "style": {
+              "height": 9,
+              "left": 392,
+              "position": "absolute",
+              "top": 22,
+              "width": 36
+            },
+            "type": "box"
+          },
+          {
+            "color": "#3a3a3d",
+            "name": "slotBottom392",
+            "radius": 4,
+            "style": {
+              "height": 9,
+              "left": 392,
+              "position": "absolute",
+              "top": 225,
+              "width": 36
+            },
+            "type": "box"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      "size": [512, 256]
+    },
+    "52-11": {
+      "background": "#3a3a3d",
+      "emboss": 1,
+      "root": {
+        "children": [
+          {
+            "color": "#060606",
+            "name": "field",
+            "radius": 10,
+            "style": {
+              "height": 176,
+              "left": 10,
+              "position": "absolute",
+              "top": 10,
+              "width": 1004
+            },
+            "type": "box"
+          },
+          {
+            "name": "star",
+            "src": "vehicles/common/licenseplates/pog/pog_star_grey.png",
+            "style": {
+              "height": 176,
+              "left": 10,
+              "position": "absolute",
+              "top": 10,
+              "width": 115
+            },
+            "type": "image"
+          },
+          {
+            "color": "#3a3a3d",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 168,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "height": 172,
+              "left": 170,
+              "position": "absolute",
+              "top": 12,
+              "width": 820
+            },
+            "text": "{plate}",
+            "type": "text"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      "size": [1024, 196]
+    }
+  },
+  "name": "POG Lone Star blackout",
+  "type": "licenseplate",
+  "vars": {
+    "plate": {
+      "default": "QUIET",
+      "maxLength": 8,
+      "minLength": 0,
+      "type": "string"
+    }
+  },
+  "version": 3
+}

@@ -73,6 +73,9 @@
   outer glass row (names read from the game files); run sheet W1-W5.
   Beadlock drag wheels (2026-12-09, unit-tested): "POG Beadlock Dragger Rear Wheels" 15x10/12/14 in the Rear
   Wheels list of 5-lug cars (vanilla Dragger physics + a bolted beadlock ring); run sheet B1-B4.
+  Street plates and plate cover (2026-12-09, unit-tested): QUIET plates in three own designs (Lone Star white,
+  blackout, yellow, like his Corvette photo; text setting parts.plateText) and a Smoked / Dark smoked cover over any plate design;
+  run sheet Q1-Q5. Decorations dropped (Greyson).
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at

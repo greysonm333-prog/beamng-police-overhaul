@@ -208,7 +208,11 @@ function M.install(opts)
   end
   engine.plateTexts = {}
   _G.core_vehicles = {
-    setPlateText = function(txt, vehId) engine.plateTexts[#engine.plateTexts + 1] = { text = txt, vehId = vehId } end,
+    setPlateText = function(txt, vehId, designPath)
+      engine.plateTexts[#engine.plateTexts + 1] = { text = txt, vehId = vehId, design = designPath }
+      local veh = engine.vehicles[vehId]
+      if veh and designPath then veh.dyn.licenseDesign = designPath end
+    end,
     spawnNewVehicle = function(model, options)
       engine.spawnCalls = engine.spawnCalls + 1
       if engine.failSpawn then
