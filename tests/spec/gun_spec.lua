@@ -450,6 +450,17 @@ describe("player gun: aim (first person)", function()
     expect(#named(callsTo(car), "windowInfo")).toBe(1) -- asked again after a reset
   end)
 
+  it("shoots a car behind through the rear window and breaks it (run 8)", function()
+    engine.addVehicle({ pos = { x = 1.5, y = -30, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 0.065, y = -1, z = -0.01 }) -- behind, right of the centre line
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.status).toBe("glass")
+    callsTo(car)
+    expect(gun.fire()).toBeTruthy()
+    expect(named(callsTo(car), "breakWindow")[1].args[1]).toBe("rear")
+  end)
+
   it("draws a short muzzle flash after a first-person shot, nothing when off", function()
     gun.setOut(true)
     engine.draws = {}

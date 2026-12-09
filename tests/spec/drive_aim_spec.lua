@@ -108,7 +108,22 @@ describe("drive_aim", function()
       expect(across.which).toBe("passenger")
       expect(math.abs(across.muzzle.x) < 1).toBeTruthy() -- the hand is inside the cabin
       expect(solve({ x = 0.5, y = 4, z = 0.5 }).status).toBe("blocked")  -- through the hood / windshield
-      expect(solve({ x = 0.5, y = -4, z = 0.5 }).status).toBe("blocked") -- through the rear window
+      expect(solve({ x = 0.5, y = -4, z = 0.2 }).status).toBe("blocked") -- through the trunk lid
+    end)
+
+    it("shoots back over the seat through the rear window, not through the trunk lid", function()
+      local back = solve({ x = 1.0, y = -30, z = 1.4 })
+      expect(back.which).toBe("rear")
+      expect(back.status).toBe("clear")
+      expect(solve({ x = 1.0, y = -30, z = 1.4 }, { windows = { rear = true } }).status).toBe("glass")
+      expect(solve({ x = 0.5, y = -4, z = 0.2 }).status).toBe("blocked") -- the ground just behind: trunk lid
+    end)
+
+    it("will not point the arm in across the car, nor shoot out the passenger side through a pillar", function()
+      expect(solve({ x = 40, y = 200, z = 1 }).status).toBe("blocked")   -- far ahead, right of centre
+      expect(solve({ x = -10, y = 200, z = 1 }).status).toBe("clear")    -- far ahead, left of centre
+      expect(solve({ x = 6, y = 6, z = 1.2 }).status).toBe("blocked")    -- right-front: A-pillar / windshield
+      expect(solve({ x = 30, y = 0.5, z = 1.2 }).which).toBe("passenger") -- straight out the passenger window
     end)
 
     it("mirrors for right-hand drive", function()

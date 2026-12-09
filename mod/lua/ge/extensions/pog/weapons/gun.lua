@@ -156,7 +156,7 @@ function M.onWindowInfo(r)
   local w = state.windows
   w.known[key] = true
   w.broken[key] = w.broken[key] or {}
-  for _, which in ipairs({ "driver", "passenger" }) do
+  for _, which in ipairs({ "driver", "passenger", "rear" }) do
     local side = r[which]
     if type(side) == "table" and (side.found == false or side.broken) then w.broken[key][which] = true end
   end
@@ -197,7 +197,8 @@ local function computeAim()
   local open, broken = state.windows.open[key] or {}, state.windows.broken[key] or {}
   local shot = DA.solve({ box = box, fr = DA.frame(fwd), carPos = carPos, eye = eye, eyeSide = eye and eye.side,
     target = target, frontBlockDeg = cfg("gun.frontBlockDeg"),
-    windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger) } })
+    windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger),
+      rear = not broken.rear } })
   aim.status, aim.which, aim.muzzle = shot.status, shot.which, shot.muzzle
   return aim
 end
@@ -552,7 +553,7 @@ end
 function M.onWindow(r)
   if not state.ctx or type(r) ~= "table" or not r.vehId then return end
   local w = state.windows
-  local which = r.which == "passenger" and "passenger" or "driver"
+  local which = (r.which == "passenger" or r.which == "rear") and r.which or "driver"
   if w.pending[which] and w.pending[which].id == r.id then w.pending[which] = nil end
   local a = adapter()
   local key = tostring(r.vehId)

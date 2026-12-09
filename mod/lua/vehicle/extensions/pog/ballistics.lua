@@ -636,10 +636,25 @@ M.FRONT_BONUS = 0.25 -- m: a pane named like a front door window wins over a rea
 -- side, whose centre is nearest the eye along the car (front door glass sits beside the driver).
 -- All positions relative to the car position (its ref node, on the centre line). panes = { name -> pane },
 -- centreOf(pane) -> relative centre, eyeRel, side = +1/-1 (eye right/left of the centre line), ax = axes.
+M.REAR_MAX_LATERAL = 0.6 -- m: a rear window pane sits within this of the centre line
+
 function M.choosePane(panes, centreOf, eyeRel, side, ax, which)
   local wantSide = which == "passenger" and -side or side
   local best, bestD
   local eyeF = dot(eyeRel, ax.fwd)
+  if which == "rear" then
+    -- the rearmost glass near the centre line, behind the eye
+    for name, pane in pairs(panes) do
+      if pane.kind == "glass" and pane.used ~= false then
+        local c = centreOf(pane)
+        if c and math.abs(dot(c, ax.right)) <= M.REAR_MAX_LATERAL and dot(c, ax.fwd) < eyeF then
+          local d = dot(c, ax.fwd)
+          if not bestD or d < bestD or (d == bestD and name < best) then best, bestD = name, d end
+        end
+      end
+    end
+    return best
+  end
   for name, pane in pairs(panes) do
     if pane.kind == "glass" and pane.used ~= false then
       local c = centreOf(pane)
@@ -727,7 +742,7 @@ function M.windowInfo(id)
   if ensureModel() then
     local p = refreshBase()
     local ok, err = pcall(function()
-      for _, which in ipairs({ "driver", "passenger" }) do
+      for _, which in ipairs({ "driver", "passenger", "rear" }) do
         local name, pane = findPane(which, p)
         reply[which] = { found = name ~= nil, broken = name ~= nil and paneBroken(name, pane) or false }
       end
