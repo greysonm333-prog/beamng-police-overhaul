@@ -28,6 +28,7 @@
 
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
+local Tune = require("pog_lib/hit_tuning")
 
 local M = {}
 
@@ -59,6 +60,13 @@ M.SETTINGS = {
   ["weapons.smallDents"] = { type = "boolean", default = true,
     description = "Small dents (~1-2 cm per hit) on body panels. Off = only the real bullet push "
       .. "(no visible dents)." },
+  ["weapons.policeDamage"] = { type = "enum", values = Tune.PROFILE_ORDER, default = "normal",
+    description = "How hard other people's rounds hit the car you drive. normal: tyres leak slowly, a fuel "
+      .. "tank hit is a slow leak, radiator and oil pan take one hit before they leak, the engine takes about "
+      .. "three times the hits. light: even more forgiving. full: the same damage police cars take." },
+  ["weapons.playerHitMessages"] = { type = "boolean", default = true,
+    description = "Short on-screen line when a round damages something that matters on your car "
+      .. "(tyre, fuel tank, radiator, oil pan, engine)." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
@@ -166,6 +174,11 @@ local SOUND_MIN_GAP = 0.03        -- s between impact sounds (nine buckshot pell
 local CAR_DECAL_DEPTH = 0.3       -- m; projection depth (render mesh can sit a few cm off collision tris)
 local WORLD_DECAL_DEPTH = 0.5     -- m
 local VEHICLE_ERRORS_LOGGED = 5
+local PLAYER_HIT = { messageS = 4, repeatS = 5 } -- s a hit line stays up; s before the same line shows again
+-- Test volley at the player's car (M.policeTest): from this far off its left side, this high above its
+-- centre, spread over this share of its length and height.
+local POLICE_TEST = { rounds = 10, weapon = "rifle", distanceM = 15, heightM = 0.4, alongShare = 0.8,
+  upShare = 0.5, tag = "policeTest" }
 
 local state = {
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
@@ -234,6 +247,7 @@ local function refreshVehicles()
     if a.isActive(id) ~= false and a.isHidden(id) ~= true then list[#list + 1] = id end
   end
   state.vehicles = list
+  state.playerId = a.playerVehicleId()
 end
 
 local function boxesThisFrame()
@@ -396,6 +410,41 @@ end
 local function interval(weapon)
   local w = D.weapon(weapon or cfg("weapons.weapon"))
   return 60 / ((w and w.rpm) or 60), w
+end
+
+--- Test volley: police rounds at the car the player drives, from 15 m off its left side, spread over the
+-- body, one after another at the weapon's rate. No police car is needed (so no gunshot sound either); the
+-- rounds get the softer player-car damage rules like any round that is not the player's own.
+-- opts = { rounds = 10, weapon = "rifle" }. Returns the number of rounds queued, or nil and a reason.
+function M.policeTest(opts)
+  if not state.ctx then return nil, "weapons not running" end
+  opts = opts or {}
+  local a = adapter()
+  local player = a.playerVehicleId()
+  if not player then return nil, "no player car" end
+  local weapon = opts.weapon or POLICE_TEST.weapon
+  local gap, w = interval(weapon)
+  if not w then return nil, "unknown weapon " .. tostring(weapon) end
+  local rounds = math.max(1, math.floor(opts.rounds or POLICE_TEST.rounds))
+  local function one()
+    local box, fwd = a.objectBox(player), a.direction(player)
+    local left = fwd and B.norm({ x = -fwd.y, y = fwd.x, z = 0 })
+    if not (state.ctx and box and left) then return end
+    local along, up = 0, 0
+    for i = 1, 3 do
+      along = along + box.half[i] * math.abs(B.dot(box.axes[i], fwd))
+      up = up + box.half[i] * math.abs(box.axes[i].z)
+    end
+    local origin = B.add(box.center, B.add(B.scale(left, POLICE_TEST.distanceM + box.half[1] + box.half[2]),
+      { x = 0, y = 0, z = POLICE_TEST.heightM }))
+    local aim = B.add(box.center, B.add(B.scale(fwd, (rand() * 2 - 1) * along * POLICE_TEST.alongShare),
+      { x = 0, y = 0, z = (rand() * 2 - 1) * up * POLICE_TEST.upShare }))
+    M.fire({ origin = origin, dir = B.sub(aim, origin), weapon = weapon, tag = POLICE_TEST.tag })
+  end
+  for i = 0, rounds - 1 do
+    state.ctx.scheduler.after(i * gap, one, { owner = OWNER })
+  end
+  return rounds
 end
 
 --- Hold-to-fire: fires at once, then repeats at the weapon's rate while it is automatic.
@@ -645,8 +694,10 @@ end
 
 -- Cars -----------------------------------------------------------------------------------------------
 
-local function settingsForVehicle()
+local function settingsForVehicle(b, vehId)
   return {
+    -- softer damage rules when someone else's round hits the car the player drives (pog_lib/hit_tuning)
+    profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), windshieldBreakJ = cfg("weapons.windshieldJ"),
@@ -658,7 +709,7 @@ local function sendToVehicle(b, box, entryPos, dir, length, speed)
   local a = adapter()
   local req = {
     id = b.id, origin = entryPos, dir = dir, length = length, mass = b.mass, diameter = b.diameter,
-    speed = speed, vehPos = a.position(box.id), seed = b.seed, settings = settingsForVehicle(),
+    speed = speed, vehPos = a.position(box.id), seed = b.seed, settings = settingsForVehicle(b, box.id),
   }
   local ok, err = a.callVehicleExtensionEnsure(box.id, M.VEHICLE_EXTENSION, "hit", req)
   if not ok then
@@ -690,6 +741,27 @@ local function resume(b, pos, dir, speed, vehId)
   b.vel = B.scale(dir, speed)
   b.ignore[vehId] = b.age + IGNORE_AFTER_EXIT
   if speed < MIN_SPEED then removeBullet(b) end
+end
+
+-- Someone else's round damaged the car the player drives: tell the driver what matters (once per line while
+-- it is on screen) and emit weapons.playerHit { vehId, shooterId, weapon, lines, effects } for other systems.
+local function playerHit(b, vehId, effects)
+  local lines = Tune.describe(effects)
+  if #lines == 0 then return end
+  state.stats.playerHits = (state.stats.playerHits or 0) + 1
+  emit("weapons.playerHit", { vehId = vehId, shooterId = b.shooterId, weapon = b.weapon, lines = lines,
+    effects = effects })
+  if not cfg("weapons.playerHitMessages") then return end
+  local now = state.ctx.scheduler.time()
+  local fresh = {}
+  for _, line in ipairs(lines) do
+    local last = state.hitLineAt[line]
+    if not last or now - last >= PLAYER_HIT.repeatS then
+      state.hitLineAt[line] = now
+      fresh[#fresh + 1] = line
+    end
+  end
+  if #fresh > 0 then adapter().uiMessage(table.concat(fresh, ". "), PLAYER_HIT.messageS, "pogHit") end
 end
 
 --- Reply from a car's pog_ballistics.hit (called through queueGameEngineLua).
@@ -745,6 +817,8 @@ function M.onVehicleResult(r)
       end
       ensureDrawTask()
     end
+    local victim = r.vehId or p.vehId
+    if victim == state.playerId and b.shooterId ~= victim then playerHit(b, victim, r.effects or {}) end
     logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
       crossings = crossings,
       effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
@@ -1256,6 +1330,8 @@ function M.uiAction(action, arg)
     if not nearest or not player then return false end
     if action == "shootNearest" then M.startTurret(player, nearest, arg or 2)
     else M.startTurret(nearest, player, arg or 2) end
+  elseif action == "policeTest" then
+    if not M.policeTest({ rounds = arg }) then return false end
   elseif action == "stopTurrets" then
     for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
   elseif action == "clearHoles" then M.clearHoles()
@@ -1302,6 +1378,7 @@ function M.pogStart(ctx)
   state.sparks = {}
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.lastShotAt = {}
+  state.hitLineAt = {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000

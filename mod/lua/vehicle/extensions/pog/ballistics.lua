@@ -41,7 +41,8 @@ local FLAT_THRESHOLD = 3 * PSI     -- Pa; a leaking tyre below this gauge pressu
 local LEAK_TAU_9MM = 25            -- s; pressure time constant for one 9 mm hole (realistic slow leak)
 local REFERENCE_DIAMETER = 0.009   -- m
 local ENGINE_MAIN_DAMAGE_PER_J = 1 / 100000   -- vanilla "main" engine damage per joule absorbed
-local ENGINE_MAIN_DAMAGE_MAX = 0.004          -- per hit (0.01 is the vanilla full scale)
+local ENGINE_MAIN_DAMAGE_MAX = 0.004          -- per hit (0.01 is the vanilla full scale); hit_tuning's
+                                              -- ENGINE_HIT_MAX_J / ENGINE_DEAD_J mirror these two numbers
 local ENGINE_OIL_DAMAGE_PER_J = 1 / 200000    -- oil pan leak damage per joule (x10 = kg/s leak)
 local ENGINE_OIL_DAMAGE_MAX = 0.005
 local SOUND_VOLUME = 0.8
@@ -50,7 +51,7 @@ local SPARK_PARTICLES = 4
 local SHATTER_PARTICLES = 20
 local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
-local B, D, H = nil, nil, nil
+local B, D, H, Tune = nil, nil, nil, nil
 local passPanes -- defined with the player gun code below
 local loadError = nil
 
@@ -59,6 +60,7 @@ local modelMs = 0
 local glassDamage = {}             -- pane -> accumulated damage (1 = gives way), see vehicle_hits
 local openPanes = {}               -- pane -> true while the player has that window down (rounds pass)
 local leaks = {}                   -- wheelId -> { pg, tau, holes, name }
+local tuneCounters = {}            -- hit counts for the softer player-car rules (pog_lib/hit_tuning)
 local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, effects = {} }
 
 local function requireAll()
@@ -67,14 +69,16 @@ local function requireAll()
     B = require("pog_lib/ballistics")
     D = require("pog_lib/ballistics_data")
     H = require("pog_lib/vehicle_hits")
+    Tune = require("pog_lib/hit_tuning")
     -- a shadowed module path returns some other table: fail loudly instead of crashing later
     assert(type(B) == "table" and B.rng and B.impact, "pog_lib/ballistics is not the ballistics module")
     assert(type(D) == "table" and D.weapon, "pog_lib/ballistics_data is not the data module")
     assert(type(H) == "table" and H.build and H.trace, "pog_lib/vehicle_hits is not the hit model")
+    assert(type(Tune) == "table" and Tune.temper, "pog_lib/hit_tuning is not the damage rules module")
   end)
   if not ok then
     loadError = tostring(err)
-    B, D, H = nil, nil, nil
+    B, D, H, Tune = nil, nil, nil, nil
     return false
   end
   return true
@@ -172,14 +176,16 @@ end
 
 local function puncture(e, settings)
   local pg, name = pressureGroupOf(e.wheelId)
-  if settings.tireLeak == "instant" or pg == nil then
+  -- e.leak / e.tauScale: the softer rules for the player's car (hit_tuning) override the settings
+  local mode = e.leak or settings.tireLeak
+  if mode == "instant" or pg == nil then
     guard("deflateTire", beamstate.deflateTire, e.wheelId)
     return
   end
   local holeArea = ((e.diameter or REFERENCE_DIAMETER) / REFERENCE_DIAMETER) ^ 2
   local leak = leaks[e.wheelId] or { pg = pg, holes = 0, name = name }
   leak.holes = leak.holes + holeArea
-  leak.tau = LEAK_TAU_9MM / leak.holes * (settings.tireLeakTauScale or 1)
+  leak.tau = LEAK_TAU_9MM / leak.holes * (settings.tireLeakTauScale or 1) * (e.tauScale or 1)
   leaks[e.wheelId] = leak
 end
 
@@ -251,12 +257,25 @@ local function engineDamage(e)
   local dev = powertrain and powertrain.getDevice and guard("getDevice", powertrain.getDevice, e.device)
   if not dev or not dev.applyDeformGroupDamage then return end
   local j = e.joules or 0
+  local scale = e.scale or 1 -- below 1 on the player's car (hit_tuning)
   guard("engine main damage", function()
-    dev:applyDeformGroupDamage(math.min(ENGINE_MAIN_DAMAGE_MAX, j * ENGINE_MAIN_DAMAGE_PER_J), "main")
+    dev:applyDeformGroupDamage(math.min(ENGINE_MAIN_DAMAGE_MAX, j * ENGINE_MAIN_DAMAGE_PER_J) * scale, "main")
   end)
   guard("engine oil damage", function()
-    dev:applyDeformGroupDamage(math.min(ENGINE_OIL_DAMAGE_MAX, j * ENGINE_OIL_DAMAGE_PER_J), "oilPan")
+    dev:applyDeformGroupDamage(math.min(ENGINE_OIL_DAMAGE_MAX, j * ENGINE_OIL_DAMAGE_PER_J) * scale, "oilPan")
   end)
+end
+
+-- A slow fuel leak (the player's car, hit_tuning): the tank loses capacity / drainS litres per second.
+-- Vanilla fuelTank.lua drains storage.currentLeakRate every frame (its own onBreak sets it to capacity / 60);
+-- we set the same field to a smaller rate and never lower a leak the tank already has.
+-- [verified in game Lua 0.40.6: field read in energyStorage/fuelTank.lua updateGFX; unverified in game]
+local function fuelLeak(e)
+  local all = energyStorage and energyStorage.getStorages and guard("getStorages", energyStorage.getStorages)
+  local storage = all and all[e.storage]
+  if type(storage) ~= "table" or type(storage.capacity) ~= "number" or (e.drainS or 0) <= 0 then return end
+  local rate = storage.capacity / e.drainS
+  if rate > (storage.currentLeakRate or 0) then storage.currentLeakRate = rate end
 end
 
 local function apply(e, settings)
@@ -280,7 +299,9 @@ local function apply(e, settings)
     shatterPane(e)
   elseif e.type == "deformGroup" then
     triggerOnce(e.group)
-  end
+  elseif e.type == "fuelLeak" then
+    fuelLeak(e)
+  end -- "spared": the part held, nothing to apply
 end
 
 local function feedback(res)
@@ -475,6 +496,10 @@ hitImpl = function(req)
   local res = guard("trace", H.trace, model, posOf, { origin = origin, dir = req.dir, length = req.length },
     { mass = req.mass, diameter = req.diameter }, req.speed, opts)
   if res then
+    -- the softer rules for the player's car rewrite the damaging effects of this hit (GE names the profile)
+    if settings.profile and settings.applyDamage ~= false then
+      res.effects = Tune.temper(res.effects, settings.profile, tuneCounters)
+    end
     if settings.applyDamage ~= false then
       for _, e in ipairs(res.effects) do apply(e, settings) end
       local absorbed = 0
@@ -501,7 +526,8 @@ hitImpl = function(req)
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do
-      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device,
+        hits = e.hits, needed = e.needed, holes = e.holes }
     end
     -- positions relative to the car so GE can place them on the car as it is when the reply lands
     reply.carPos = p
@@ -527,6 +553,7 @@ function M.repair()
   triggered = {}
   openPanes = {}
   leaks = {}
+  if Tune then Tune.reset(tuneCounters) end
   model = nil
 end
 

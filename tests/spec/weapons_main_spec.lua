@@ -693,3 +693,99 @@ describe("weapons main: ui and lifecycle", function()
     expect(active).toBe(0)
   end)
 end)
+
+describe("weapons main: police rounds on the player's car", function()
+  local mine, cop
+
+  before_each(function()
+    mine = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    cop = engine.addVehicle({ pos = { x = 0, y = -30, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = mine
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  local function shootMine(shooterId)
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      shooterId = shooterId, spreadDeg = 0 })
+    frames(3)
+    return requestsTo(mine)[1]
+  end
+
+  it("asks the player's car for the softer damage rules when someone else's round hits it", function()
+    expect(shootMine(cop).settings.profile).toBe("normal")
+  end)
+
+  it("follows the weapons.policeDamage setting, and full means no softening", function()
+    core.config.set("weapons.policeDamage", "light")
+    expect(shootMine(cop).settings.profile).toBe("light")
+    core.config.set("weapons.policeDamage", "full")
+    expect(shootMine(cop).settings.profile).toBeNil()
+  end)
+
+  it("gives full damage to the player's own rounds and to every other car", function()
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      shooterId = mine, hitOwnCar = true, spreadDeg = 0 })
+    frames(3)
+    expect(requestsTo(mine)[1].settings.profile).toBeNil()
+    engine.playerId = cop
+    core.scheduler.update(0.6)
+    expect(shootMine(nil).settings.profile).toBeNil()      -- `mine` is no longer the player's car
+  end)
+
+  local function reply(r, effects, shooterTag)
+    main.onVehicleResult({ id = r.id, vehId = mine, ok = true, stopped = true, ms = 0.3, tag = shooterTag,
+      crossings = { { pos = { x = 0, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "penetrate", speedIn = 350, speedOut = 200 } }, holes = {}, effects = effects })
+  end
+
+  it("tells the driver what a police round hit, worst first", function()
+    local r = shootMine(cop)
+    reply(r, { { type = "puncture", wheelId = 1 }, { type = "fuelLeak", kind = "fuelTank", holes = 1 } })
+    expect(engine.messages[#engine.messages]).toBe("Fuel tank hit: leaking. Tire hit: losing air")
+  end)
+
+  it("says nothing for cosmetic hits, for a part that held, or with the messages switched off", function()
+    local before = #engine.messages
+    reply(shootMine(cop), { { type = "dent" }, { type = "spared", kind = "radiator", hits = 1, needed = 2 } })
+    expect(#engine.messages).toBe(before)
+    core.config.set("weapons.playerHitMessages", false)
+    reply(shootMine(cop), { { type = "engineDamage", device = "mainEngine" } })
+    expect(#engine.messages).toBe(before)
+  end)
+
+  it("does not repeat the same line while it is still on screen", function()
+    reply(shootMine(cop), { { type = "puncture", wheelId = 1 } })
+    local n = #engine.messages
+    reply(shootMine(cop), { { type = "puncture", wheelId = 2 } })
+    expect(#engine.messages).toBe(n)
+    frames(60 * 6)
+    reply(shootMine(cop), { { type = "puncture", wheelId = 2 } })
+    expect(#engine.messages).toBe(n + 1)
+  end)
+
+  it("emits weapons.playerHit with the effects so other systems can react", function()
+    local got
+    core.events.on("weapons.playerHit", function(p) got = p end)
+    reply(shootMine(cop), { { type = "engineDamage", device = "mainEngine" } })
+    expect(got.vehId).toBe(mine)
+    expect(got.shooterId).toBe(cop)
+    expect(got.lines).toEqual({ "Engine hit" })
+  end)
+
+  it("fires a police test volley at the player's car from beside it", function()
+    local n = main.policeTest({ rounds = 6, weapon = "rifle" })
+    expect(n).toBe(6)
+    frames(200) -- rounds leave one after another
+    local reqs = requestsTo(mine)
+    expect(#reqs >= 4).toBeTruthy()                 -- most of a 6-round volley from 15 m lands on the car
+    for _, r in ipairs(reqs) do expect(r.settings.profile).toBe("normal") end
+    expect(main.uiAction("policeTest", 3)).toBe(true)
+  end)
+
+  it("refuses the police test without a car to shoot at", function()
+    engine.playerId = nil
+    local n, err = main.policeTest({})
+    expect(n).toBeNil()
+    expect(err).toBe("no player car")
+  end)
+end)
