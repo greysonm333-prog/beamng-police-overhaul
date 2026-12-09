@@ -63,7 +63,7 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade" }) do
+    "blockade", "pit" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -75,6 +75,7 @@ local function start(opts)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
   core.config.set("chase.raceDriver", false) -- the game's AI drives, as before; the race tests turn it on
   core.config.set("chase.containEnabled", false) -- a stopped car is pulled in behind, as before; see "boxing in"
+  core.config.set("chase.pitNeedsBackup", false) -- single-unit tests; "waits with the PIT" turns it on
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -326,8 +327,8 @@ end)
 
 describe("pro pursuit tactics", function()
   -- Wanted (level 3) and forced into a pursuit with the cop `gap` m behind, both heading +x at `speed`.
-  local function chaseFrom(gap, speed, playerHeading)
-    start()
+  local function chaseFrom(gap, speed, playerHeading, config)
+    start({ config = config })
     step(3)
     local cop, p = stage(gap, 10)
     step(1)
@@ -405,6 +406,57 @@ describe("pro pursuit tactics", function()
     expect(lastCommand(unitId())).toContain('mode="aiChase"')
     step(3)
     expect(messages("PIT successful")).toBe(1)
+  end)
+
+  it("waits with the PIT until a second unit is close enough to pin the car", function()
+    chaseFrom(12, 15, 1, { ["chase.pitNeedsBackup"] = true })
+    step(5)
+    local s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("follow")
+    expect(s.tactics.pitAttempts).toBe(0)
+    expect(s.pit.allowed).toBe(false)
+    expect(s.pit.why).toBe("no backup")
+  end)
+
+  it("pushes from the side away from a wall, and not at all between two walls", function()
+    chaseFrom(12, 15)
+    engine.walls = { { 0, 4, 2000, 4 } } -- along the left edge of the road (the cars head +x)
+    step(3.6)
+    local s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("pit")
+    expect(lastCommand(unitId())).toContain('side="right"')
+    expect(s.pit.side).toBe("right")
+    expect(s.pit.roomLeft).toBeNear(4 - 0.95, 0.3)
+
+    chaseFrom(12, 15)
+    engine.walls = { { 0, 4, 2000, 4 }, { 0, -4, 2000, -4 } }
+    step(5)
+    s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("follow")
+    expect(s.pit.why).toBe("no room")
+  end)
+
+  it("does not PIT with a bystander's car close ahead, and calls a running PIT off for one", function()
+    chaseFrom(12, 15)
+    local car = engine.addVehicle({ pos = { x = 140, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(5)
+    local s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("follow")
+    expect(s.pit.why).toBe("bystanders")
+    expect(s.pit.bystanders).toBe(1)
+
+    chaseFrom(12, 15)
+    step(3.6)
+    expect(chase.pogStatus().tactics.mode).toBe("pit")
+    car = engine.addVehicle({ pos = { x = 145, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(1)
+    s = chase.pogStatus()
+    expect(s.tactics.mode).toBe("follow")
+    expect(s.tactics.pitLastResult).toBe("bystanders")
   end)
 
   it("never PITs when it is switched off, and ignores telemetry older than the attempt", function()

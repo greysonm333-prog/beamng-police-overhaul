@@ -27,7 +27,9 @@
 --   straightAhead,          -- the predicted road ahead of the suspect is straight enough for a PIT
 --   heatLevel,              -- pog_chase_heat.level
 --   pursuitAge,             -- s since the pursuit started
---   pitEnabled,             -- setting chase.pitEnabled
+--   pitEnabled,             -- setting chase.pitEnabled and pog_chase_pit allows it (room, bystanders, backup)
+--   pitSide, pitMaxSpeed,   -- from pog_chase_pit: the side to push from, the speed limit (nil = own defaults)
+--   pitWhy,                 -- why pog_chase_pit does not allow it (the call-off reason of a running PIT)
 --   pitPhase, pitResult,    -- from the unit's driver telemetry, only when newer than the PIT command
 --   controllerFailed,       -- our controller (trail, pit) gave up this tick (not stuck): fall back to AI
 -- }
@@ -49,7 +51,7 @@ M.DEFAULTS = {
   pitMinAgeS = 60.0,         -- ... or a pursuit at least this old
   pitMinSpeed = 8.0,         -- m/s (~18 mph): slower, the unit just boxes or follows
   pitMaxSpeed = 22.0,        -- m/s (~50 mph): faster, a PIT is too dangerous (US policy limits ~35-55 mph)
-  pitAbortSpeed = 25.0,      -- m/s: a running PIT is called off above this
+  pitAbortMargin = 3.0,      -- m/s: a running PIT is called off this far above the limit
   pitMaxBehindM = 25.0,      -- m: the unit must be within this behind the suspect's rear
   pitMaxAheadM = 2.0,        -- m: ... and not already past it
   pitMaxLateralM = 4.0,      -- m: roughly in the same lane or the next
@@ -102,7 +104,7 @@ local function pitBlocker(tac, inp)
   if p.attempts >= c.pitMaxAttempts then return "attempts used" end
   if inp.t - p.lastEnd < c.pitCooldownS then return "cooldown" end
   local v = inp.suspectSpeed or 0
-  if v < c.pitMinSpeed or v > c.pitMaxSpeed then return "speed" end
+  if v < c.pitMinSpeed or v > (inp.pitMaxSpeed or c.pitMaxSpeed) then return "speed" end
   local along, lateral = inp.along, inp.lateral
   if not along or along < -c.pitMaxBehindM or along > c.pitMaxAheadM then return "position" end
   if not lateral or math.abs(lateral) > c.pitMaxLateralM then return "position" end
@@ -116,9 +118,9 @@ end
 local function pitStopper(tac, inp)
   local c, p = tac.cfg, tac.pit
   if inp.pitPhase == "clear" then return "done" end
-  if not inp.pitEnabled then return "disabled" end
+  if not inp.pitEnabled then return inp.pitWhy or "disabled" end
   if not inp.seen then return "lost sight" end
-  if (inp.suspectSpeed or 0) > c.pitAbortSpeed then return "too fast" end
+  if (inp.suspectSpeed or 0) > (inp.pitMaxSpeed or c.pitMaxSpeed) + c.pitAbortMargin then return "too fast" end
   if inp.t - p.startedAt > c.pitTimeoutS then return "timeout" end
   return nil
 end
@@ -184,7 +186,7 @@ function M.decide(tac, inp)
   if controllerOk and not pitBlocker(tac, inp) then
     local p = tac.pit
     p.attempts, p.startedAt = p.attempts + 1, t
-    p.side = (inp.lateral or 0) >= 0 and "left" or "right"
+    p.side = inp.pitSide or ((inp.lateral or 0) >= 0 and "left" or "right")
     switch(tac, "pit", t, "pit " .. p.side)
     return { mode = "pit", side = p.side, changed = true, reason = tac.lastReason }
   end

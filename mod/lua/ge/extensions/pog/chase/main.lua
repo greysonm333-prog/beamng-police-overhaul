@@ -35,7 +35,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad",
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar",
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing", "pog_chase_contain",
-  "pog_chase_blockade" }
+  "pog_chase_blockade", "pog_chase_pit" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -55,6 +55,8 @@ M.SETTINGS = {
     description = "The race driver's road is checked for walls and barriers inside the road's width." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
     description = "Units may PIT you in realistic situations (serious chase, moderate speed, straight road)." },
+  ["chase.pitNeedsBackup"] = { type = "boolean", default = true,
+    description = "A PIT waits for a second unit close enough to pin you (not in a long chase or after shots)." },
   ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
     description = "Backup units dispatch sends into a serious pursuit (on top of the first unit)." },
   ["chase.containEnabled"] = { type = "boolean", default = true,
@@ -194,6 +196,7 @@ local state = {
   wrecks = {},         -- shot-up units pulled over: { vehId, since, callsign }
   racing = nil,        -- pog_chase_racing state: the suspect's tracks, walls found, cars around the chase
   blockade = nil,      -- pog_chase_blockade state (boxing in a slow or stopped car)
+  pit = nil,           -- pog_chase_pit state (when a PIT is realistic, and from which side)
   contained = {},      -- [vehId] = role: units the blockade drives this tick
 }
 
@@ -266,6 +269,7 @@ local function resetChase()
   state.witness = W().new()
   if state.racing and Rc() then Rc().newChase(state.racing) end
   if state.blockade then g("pog_chase_blockade").newChase(state.blockade) end
+  if state.pit then g("pog_chase_pit").reset(state.pit) end
   state.contained = {}
 end
 
@@ -564,6 +568,25 @@ local function tacticInputs(u, tac, up, pp, pitAllowed)
   local fresh = tel and started and telAt and telAt > started and tel.mode == "pit"
   local abort = u.controllerAbort
   u.controllerAbort = nil
+  -- pog_chase_pit: is a PIT realistic here (room, bystanders, backup, speed for the force justified)?
+  local pit = { allowed = false }
+  if pitAllowed and state.pit and cfg("chase.pitEnabled") == true then
+    local police, backupDist = { u.vehId }, nil
+    for _, b in ipairs(state.backups) do
+      police[#police + 1] = b.vehId
+      if b ~= u and b.pose and not b.leaving then
+        backupDist = math.min(backupDist or math.huge, dist2d(b.pose.pos, pp.pos))
+      end
+    end
+    pit = g("pog_chase_pit").update(state.pit, {
+      t = now(), enabled = true, boxActive = state.boxState ~= nil,
+      containActive = state.blockade ~= nil and state.blockade.ct.active == true,
+      violent = state.heat.violent == true, pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0,
+      pp = pp, playerId = state.playerId, police = police, lateral = lateral, backupDist = backupDist,
+      suspectYawRate = state.playerYaw and state.playerYaw.rate or 0,
+      needsBackup = cfg("chase.pitNeedsBackup") == true, activeSide = started and tac.pit.side or nil,
+    })
+  end
   return {
     t = now(), seen = state.seen, dist = dist2d(up.pos, pp.pos),
     suspectSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
@@ -571,7 +594,7 @@ local function tacticInputs(u, tac, up, pp, pitAllowed)
     intercept = intercept, along = along, lateral = lateral,
     relHeading = T().headingDiff(up.dir, pp.dir), straightAhead = pr.straight == true,
     heatLevel = H().level(state.heat), pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0,
-    pitEnabled = pitAllowed and cfg("chase.pitEnabled") == true,
+    pitEnabled = pit.allowed == true, pitSide = pit.side, pitMaxSpeed = pit.maxSpeed, pitWhy = pit.why,
     pitPhase = fresh and tel.pitPhase or nil, pitResult = fresh and tel.pitResult or nil,
     controllerFailed = abort ~= nil,
   }
@@ -1860,6 +1883,7 @@ local function startLevel(ctx)
   state.racing = Rc() and Rc().new() or nil
   state.blockade = g("pog_chase_blockade") and g("pog_chase_blockade").new() or nil
   state.contained = {}
+  state.pit = g("pog_chase_pit") and g("pog_chase_pit").new() or nil
   ctx.scheduler.cancelOwner("chase.index")
   ctx.scheduler.every("chase.index", INDEX_HZ, indexStep, { owner = "chase.index", immediate = true })
 end
@@ -1996,6 +2020,7 @@ function M.pogStatus()
   s.race = (state.racing and Rc()) and Rc().status(state.racing, state.unit) or {}
   s.race.on = cfg("chase.raceDriver") == true
   s.contain = state.blockade and g("pog_chase_blockade").status(state.blockade) or { active = false }
+  s.pit = state.pit and g("pog_chase_pit").status(state.pit) or {}
   s.backupUnits = {}
   for _, bu in ipairs(state.backups) do
     local role = state.squad and S().roleOf(state.squad, bu.vehId)
