@@ -29,6 +29,7 @@ M.MAX_ROUTE_M = 2500           -- m: no route is searched beyond this (weighted)
 M.MAX_EXPANSIONS = 600         -- road nodes expanded per search at most
 M.U_TURN_PENALTY_M = 200       -- m added to a way that starts behind the unit: on round the block if that is near
 M.BEHIND_COS = -0.2            -- a first node counts as behind the unit below this cosine to its heading
+M.NEAR_NODE_M = 12.0           -- m: this close to a road node the unit is "at" it and may leave by any of its roads
 M.WRONG_WAY_FACTOR = 2.0       -- a one-way road against its direction counts this many times its length
 M.HEAD_ON_SPEED = 2.0          -- m/s towards the unit's line of arrival: the suspect comes head-on
 M.APPROACH_MARGIN_M = 2.0      -- m outside the road's half-width before a unit needs an approach leg
@@ -45,6 +46,16 @@ M.TRAIL_SPEED_SHARE = 1.15     -- speed cap on the tracks: this share of what th
 M.TRAIL_SPEED_EXTRA = 2.0      -- ... plus this, m/s (enough to catch up, on ground nobody else has tested)
 M.TRAIL_AHEAD_S = 3.0          -- s of the suspect's speed the corridor runs on beyond it, off-road ...
 M.TRAIL_AHEAD_MIN_M = 40.0     -- ... and at least this far
+M.JUNCTION_LOOK_S = 4.0        -- s of the suspect's speed ahead of it within which a junction counts ...
+M.JUNCTION_LOOK_MIN_M = 60.0   -- ... and at least this far
+M.JUNCTION_MIN_ANGLE = math.rad(25)   -- a road leaving at less than this is no turn worth slowing for
+M.JUNCTION_MAX_ANGLE = math.rad(135)  -- ... and one at more than this is the way back
+M.JUNCTION_CAR_WIDTH_M = 2.8   -- m of a road's width a car and its margins take up
+M.JUNCTION_ALAT = 6.0          -- m/s^2 sideways for the unit through a turn it must be ready for
+M.JUNCTION_LINE_FACTOR = 1.4   -- the line actually driven is this much tighter than the widest arc
+M.JUNCTION_SUSPECT_ALAT = 10.0 -- m/s^2: what the suspect might manage through the turn ...
+M.JUNCTION_SUSPECT_BRAKE = 11.0 -- ... and braking into it
+M.JUNCTION_ZONE_M = 10.0       -- m each side of a junction over which its speed cap holds
 M.MIN_POINT_GAP_M = 1.0        -- m: points closer than this to their predecessor are dropped
 M.MIN_LENGTH_M = 15.0          -- m: a shorter corridor is no corridor
 M.OBSTACLE_MARGIN_M = 1.0      -- m beside the corridor's edge within which a car still counts
@@ -179,26 +190,66 @@ function M.route(index, from, to, opts)
 
   local cost, length, prev, behindOf, done = {}, {}, {}, {}, {}
   local heap = {}
+  -- A*: the heap is ordered by cost so far plus the straight line to the goal, which no way can beat
+  -- (every leg costs at least its length), so the search heads for the suspect instead of spreading
+  -- over every block of a street grid.
+  local goal = goalNode or to.pos
+  local function toGoal(n)
+    return dist(n, goal)
+  end
+  -- Is a point behind the unit (it would have to turn round to drive there)?
+  local function behindUnit(p)
+    local ex, ey, len = unit2(p.x - pos.x, p.y - pos.y)
+    return len > 1 and (ex * hx + ey * hy) < M.BEHIND_COS
+  end
+  local function seed(n, w, len, via, behind)
+    if w < (cost[n.name] or math.huge) then
+      cost[n.name], length[n.name], prev[n.name], behindOf[n.name] = w, len, via, behind
+      heapPush(heap, w + toGoal(n), n)
+    end
+  end
+  local far = {} -- first nodes reached along the unit's own stretch (not through a junction it stands at)
   for _, n in ipairs({ a, b }) do
     local other = n == a and b or a
-    local ex, ey, len = unit2(n.x - pos.x, n.y - pos.y)
-    local behind = len > 1 and (ex * hx + ey * hy) < M.BEHIND_COS
-    local w = (other and legCost(other, n, len) or len) + (behind and M.U_TURN_PENALTY_M or 0)
-    cost[n.name], length[n.name], behindOf[n.name] = w, len, behind
-    heapPush(heap, w, n)
+    local len = dist(n, pos)
+    local w = other and legCost(other, n, len) or len
+    if len > M.NEAR_NODE_M then
+      local behind = behindUnit(n)
+      seed(n, w + (behind and M.U_TURN_PENALTY_M or 0), len, nil, behind)
+      far[n.name] = true
+    else
+      -- At a junction (or the end of its stretch): the closest road says little about where the unit is
+      -- heading, so it may leave by any road of the node, judged by where that road leads.
+      local tail = tails[n.name]
+      if tail and not sameStretch then
+        local behind = to.pos and behindUnit(to.pos) or false
+        offer(w + tail.cost + (behind and M.U_TURN_PENALTY_M or 0), len + tail.length, n.name, behind)
+      end
+      cost[n.name], length[n.name], done[n.name] = math.min(cost[n.name] or math.huge, w), len, true
+      for _, l in ipairs(n.links) do
+        local nxt = index.byName[l.to]
+        if nxt then
+          local step = dist(n, nxt)
+          local behind = behindUnit(nxt)
+          seed(nxt, w + (legal(l, n.name) and step or step * M.WRONG_WAY_FACTOR)
+            + (behind and M.U_TURN_PENALTY_M or 0), len + step, n.name, behind)
+        end
+      end
+    end
   end
   local expansions = 0
   while true do
-    local w, node = heapPop(heap)
-    if not w or (best and w >= best.cost) or w > maxLength or expansions >= maxExp then
+    local estimate, node = heapPop(heap)
+    if not estimate or (best and estimate >= best.cost) or estimate > maxLength or expansions >= maxExp then
       break
     end
-    if not done[node.name] and w <= cost[node.name] then
+    if not done[node.name] then
+      local w = cost[node.name]
       done[node.name] = true
       expansions = expansions + 1
       -- The first node is reached along the unit's own stretch: from there, neither back along that
       -- stretch to its other end nor back to a suspect on it (both would be turning round in the road).
-      local firstNode = prev[node.name] == nil
+      local firstNode = far[node.name] == true and prev[node.name] == nil
       local tail = tails[node.name]
       if tail and not (firstNode and sameStretch) then
         offer(w + tail.cost, length[node.name] + tail.length, node.name, behindOf[node.name])
@@ -212,7 +263,7 @@ function M.route(index, from, to, opts)
           if nw < (cost[nxt.name] or math.huge) then
             cost[nxt.name], length[nxt.name] = nw, length[node.name] + len
             prev[nxt.name], behindOf[nxt.name] = node.name, behindOf[node.name]
-            heapPush(heap, nw, nxt)
+            heapPush(heap, nw + toGoal(nxt), nxt)
           end
         end
       end
@@ -249,20 +300,6 @@ local function push(pts, x, y, z, wl, wr, cap)
   return true
 end
 
--- A road node as a corridor point, with the room the caller's probe allows.
-local function pushNode(pts, node, room)
-  local last = pts[#pts]
-  local wl, wr = node.radius, node.radius
-  if room and last then
-    local tx, ty, len = unit2(node.x - last.x, node.y - last.y)
-    if len >= M.MIN_POINT_GAP_M then
-      local l, r = room(node, tx, ty)
-      wl, wr = l or wl, r or wr
-    end
-  end
-  return push(pts, node.x, node.y, node.z, wl, wr, 0)
-end
-
 -- Cut the point list at `limit` metres of arc and flatten it. Returns flat, length.
 local function finish(pts, limit)
   local flat, arc = {}, 0
@@ -290,6 +327,70 @@ local function arcOf(pts)
   local arc = 0
   for i = 2, #pts do arc = arc + dist(pts[i - 1], pts[i]) end
   return arc
+end
+
+-- Closest point of the corridor's centre line to (x, y): arc position, distance, room on that side.
+local function locate(flat, x, y)
+  local bestS, bestD, bestRoom
+  local arc = 0
+  for i = 1, #flat - 6, 6 do
+    local ax, ay, bx, by = flat[i], flat[i + 1], flat[i + 6], flat[i + 7]
+    local ex, ey, len = unit2(bx - ax, by - ay)
+    if len > 1e-6 then
+      local t = max(0, min(len, (x - ax) * ex + (y - ay) * ey))
+      local cx, cy = ax + ex * t, ay + ey * t
+      local d = sqrt((x - cx) ^ 2 + (y - cy) ^ 2)
+      if not bestD or d < bestD then
+        local left = (ex * (y - ay) - ey * (x - ax)) >= 0
+        local k = left and 3 or 4
+        local u = t / len
+        bestS, bestD, bestRoom = arc + t, d, flat[i + k] + (flat[i + 6 + k] - flat[i + k]) * u
+      end
+      arc = arc + len
+    end
+  end
+  return bestS, bestD, bestRoom
+end
+
+--- The speed (m/s) at which a turn of `angle` (rad) can be taken at a junction of roads `radius` m
+-- wide each side: the widest arc that fits (outside edge, apex, outside edge), driven at a cautious
+-- sideways acceleration. math.huge for hardly a turn.
+function M.junctionSpeed(angle, radius, alat)
+  if angle < M.JUNCTION_MIN_ANGLE then
+    return math.huge
+  end
+  local usable = max(1, 2 * radius - M.JUNCTION_CAR_WIDTH_M)
+  local arcRadius = usable / (1 - math.cos(angle / 2))
+  return sqrt((alat or M.JUNCTION_ALAT) * arcRadius / M.JUNCTION_LINE_FACTOR)
+end
+
+-- The speed a unit should be down to at road node `node` ahead of the suspect, so that it can follow
+-- whichever way the suspect goes there: the slowest turn-off (other than the predicted way on, which
+-- the corridor has anyway) that the suspect is still slow enough to take. 0: no cap.
+--   before = the path point before the node, nextName = the node the prediction goes on to,
+--   speed = the suspect's speed, d = its distance to the node along the road
+local function junctionCap(index, node, before, nextName, speed, d)
+  local ix, iy, len = unit2(node.x - before.x, node.y - before.y)
+  if len < 1e-6 then
+    return 0
+  end
+  local cap = math.huge
+  for _, l in ipairs(node.links) do
+    local nb = index.byName[l.to]
+    if nb and l.to ~= nextName then
+      local ex, ey = unit2(nb.x - node.x, nb.y - node.y)
+      local angle = math.acos(max(-1, min(1, ex * ix + ey * iy)))
+      if angle >= M.JUNCTION_MIN_ANGLE and angle <= M.JUNCTION_MAX_ANGLE then
+        local radius = min(node.radius, nb.radius)
+        -- Can the suspect still slow down enough for it (braking hard, cornering on the limit)?
+        local limit = M.junctionSpeed(angle, radius, M.JUNCTION_SUSPECT_ALAT * M.JUNCTION_LINE_FACTOR)
+        if speed * speed - 2 * M.JUNCTION_SUSPECT_BRAKE * d <= limit * limit then
+          cap = min(cap, M.junctionSpeed(angle, radius))
+        end
+      end
+    end
+  end
+  return cap < math.huge and cap or 0
 end
 
 -- The suspect's tracks as a corridor.
@@ -368,68 +469,70 @@ function M.build(index, inp)
   local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
   if not a then a, b = b, nil end
   local hx, hy = unit2(u.dir.x, u.dir.y)
+
+  -- The road as a polyline of { x, y, z, wl, wr, cap, node }: the stretch the unit is on or came along,
+  -- the route's nodes, then the suspect's end of it.
+  local poly = {}
+  local function addNode(node)
+    local last = poly[#poly]
+    if last and dist(last, node) < M.MIN_POINT_GAP_M then return end
+    poly[#poly + 1] = { x = node.x, y = node.y, z = node.z, wl = node.radius, wr = node.radius, cap = 0,
+      node = node }
+  end
+  local function addPoint(x, y, z, w)
+    local last = poly[#poly]
+    if last and sqrt((x - last.x) ^ 2 + (y - last.y) ^ 2) < M.MIN_POINT_GAP_M then return end
+    poly[#poly + 1] = { x = x, y = y, z = z, wl = w, wr = w, cap = 0 }
+  end
   local first = r.names[1] and index.byName[r.names[1]]
-  local from, toward
-  if first then
-    toward = first
-    from = (first == a) and b or a
-    if from == first then from = nil end
-  else
+  local second = r.names[2] and index.byName[r.names[2]]
+  local origin, toward
+  local nearFirst = false
+  if not first then
     -- Straight along the unit's own stretch: oriented the way the unit drives it.
     local fwd = b and ((b.x - a.x) * hx + (b.y - a.y) * hy) >= 0
-    from, toward = fwd and a or b, fwd and b or a
-  end
-
-  -- The unit on its stretch of road (from -> toward): where, how wide, how far off.
-  local pts = {}
-  local ex, ey, px, py, pz, radius, off = hx, hy, u.pos.x, u.pos.y, u.pos.z or 0, toward and toward.radius or 4, 0
-  if from and toward then
-    local sx, sy, len = unit2(toward.x - from.x, toward.y - from.y)
-    if len > 1e-6 then
-      local t = ((u.pos.x - from.x) * sx + (u.pos.y - from.y) * sy) / len
-      local tc = max(0, min(1, t))
-      ex, ey = sx, sy
-      px, py = from.x + sx * len * t, from.y + sy * len * t
-      pz = from.z + (toward.z - from.z) * tc
-      radius = from.radius + (toward.radius - from.radius) * tc
-      off = sqrt((u.pos.x - px) ^ 2 + (u.pos.y - py) ^ 2)
-    end
-  end
-  local approach = off > radius + M.APPROACH_MARGIN_M
-  if approach then
-    local room = M.OFFROAD_ROOM_M
-    push(pts, u.pos.x - hx * back, u.pos.y - hy * back, u.pos.z, room, room, M.APPROACH_SPEED)
-    push(pts, u.pos.x, u.pos.y, u.pos.z, room, room, M.APPROACH_SPEED)
-    local along = max(M.APPROACH_MIN_M, M.APPROACH_SLOPE * off)
-    local toNode = toward and ((toward.x - px) * ex + (toward.y - py) * ey) or math.huge
-    local toSuspectAlong = (not first and s) and ((s.pos.x - px) * ex + (s.pos.y - py) * ey) or math.huge
-    if along < toNode - M.MIN_POINT_GAP_M and along < toSuspectAlong then
-      push(pts, px + ex * along, py + ey * along, pz, radius, radius, 0)
-    end
+    origin, toward = fwd and a or b, fwd and b or a
+  elseif dist(first, u.pos) > M.NEAR_NODE_M then
+    origin = (first == a) and b or a
+    if origin == first then origin = nil end
   else
-    -- Behind the unit by `back`, measured along the road, so the corridor's first point is fixed to
-    -- the road and not to the car.
-    local bx, by = px - ex * back, py - ey * back
-    local w = radius
-    if from and toward then
-      local len = dist(from, toward)
-      local t = max(0, min(1, ((bx - from.x) * ex + (by - from.y) * ey) / max(len, 1e-6)))
-      w = from.radius + (toward.radius - from.radius) * t
+    -- At a junction the closest road may be any of its roads: the stretch the unit came along is the
+    -- one that lies most behind it.
+    nearFirst = true
+  end
+  -- The stretch behind the unit, far enough back for the corridor's start: with the unit just through
+  -- a corner, that is the road into the corner, so the corridor keeps the corner's true shape.
+  local function cameAlong(node, notNode)
+    local best, bestDot = nil, 0
+    for _, l in ipairs(node.links) do
+      local nb = index.byName[l.to]
+      if nb and nb ~= notNode then
+        local ex, ey = unit2(nb.x - node.x, nb.y - node.y)
+        local dot = ex * hx + ey * hy
+        if dot < bestDot then best, bestDot = nb, dot end
+      end
     end
-    push(pts, bx, by, pz, w, w, 0)
+    return best
   end
-
+  if nearFirst then
+    origin = cameAlong(first, second)
+  end
+  if origin and dist(origin, u.pos) < back + M.NEAR_NODE_M then
+    local before = cameAlong(origin, first or toward)
+    if before then addNode(before) end
+  end
+  if origin then addNode(origin) end
+  local lead = #poly -- points behind the route's first node
   for _, name in ipairs(r.names) do
-    pushNode(pts, index.byName[name], inp.room)
+    addNode(index.byName[name])
   end
 
-  local toSuspect
+  local lastName = r.names[#r.names]
   if s then
     -- The suspect on the road: its position projected on the stretch it is driving.
     local c, d = s.n1 and index.byName[s.n1], s.n2 and index.byName[s.n2]
     if not c then c, d = d, nil end
-    local last = pts[#pts]
-    local sx, sy, sz = s.pos.x, s.pos.y, s.pos.z or last.z
+    local sx, sy, sz = s.pos.x, s.pos.y, s.pos.z or 0
     if c and d then
       local gx, gy, len = unit2(d.x - c.x, d.y - c.y)
       if len > 1e-6 then
@@ -437,33 +540,147 @@ function M.build(index, inp)
         sx, sy, sz = c.x + gx * t, c.y + gy * t, c.z + (d.z - c.z) * t / len
       end
     end
-    local arcBefore = arcOf(pts)
-    toSuspect = arcBefore + sqrt((sx - last.x) ^ 2 + (sy - last.y) ^ 2) - back
     local ahead = s.ahead
     local moving = ahead and not ahead.standing and ahead.points and #ahead.points > 1
-    local lastName = r.names[#r.names]
     if r.headOn or not moving then
-      local w = c and c.radius or last.wl
-      push(pts, sx, sy, sz, w, w, 0)
+      addPoint(sx, sy, sz, c and c.radius or 4)
       if not r.headOn then
         -- On to the end of the suspect's stretch, the way the unit arrives.
         local far = (c and c.name ~= lastName) and c or d
         if lastName == nil then far = toward end
-        if far and far.name ~= lastName then
-          pushNode(pts, far, inp.room)
-        end
+        if far and far.name ~= lastName then addNode(far) end
       end
     else
+      local reach = max(M.JUNCTION_LOOK_MIN_M, (s.speed or 0) * M.JUNCTION_LOOK_S)
       for i = 2, #ahead.points do
         local p = ahead.points[i]
         local node = p.node and index.byName[p.node]
         if node and p.node ~= lastName then
-          pushNode(pts, node, inp.room)
+          addNode(node)
+          local point = poly[#poly]
+          if point.node == node and p.d <= reach then
+            local nxt = ahead.points[i + 1]
+            point.cap = junctionCap(index, node, ahead.points[i - 1], nxt and nxt.node, s.speed or 0, p.d)
+          end
+        end
+      end
+    end
+  end
+  if #poly < 2 then
+    return nil, "short"
+  end
+
+  -- Walls: the room at each road node ahead, in the direction of travel there.
+  if inp.room then
+    for i = lead + 1, #poly do
+      local p = poly[i]
+      if p.node then
+        local q, o = poly[i - 1], p
+        if not q then q, o = p, poly[i + 1] end
+        local tx, ty, len = unit2(o.x - q.x, o.y - q.y)
+        if len > 0 then
+          local l, rr = inp.room(p.node, tx, ty)
+          p.wl, p.wr = l or p.wl, rr or p.wr
         end
       end
     end
   end
 
+  -- A capped junction is capped only around itself (a cap holds for the whole stretch between two
+  -- corridor points): fence it in with a free point each side.
+  local fenced = {}
+  for i, p in ipairs(poly) do
+    local q, n = poly[i - 1], poly[i + 1]
+    if p.cap > 0 and q then
+      local ex, ey, len = unit2(p.x - q.x, p.y - q.y)
+      if len > M.JUNCTION_ZONE_M + M.MIN_POINT_GAP_M then
+        local t = (len - M.JUNCTION_ZONE_M) / len
+        fenced[#fenced + 1] = { x = p.x - ex * M.JUNCTION_ZONE_M, y = p.y - ey * M.JUNCTION_ZONE_M,
+          z = q.z + (p.z - q.z) * t, wl = q.wl + (p.wl - q.wl) * t, wr = q.wr + (p.wr - q.wr) * t, cap = 0 }
+      end
+    end
+    fenced[#fenced + 1] = p
+    if p.cap > 0 and n then
+      local ex, ey, len = unit2(n.x - p.x, n.y - p.y)
+      if len > M.JUNCTION_ZONE_M + M.MIN_POINT_GAP_M then
+        local t = M.JUNCTION_ZONE_M / len
+        fenced[#fenced + 1] = { x = p.x + ex * M.JUNCTION_ZONE_M, y = p.y + ey * M.JUNCTION_ZONE_M,
+          z = p.z + (n.z - p.z) * t, wl = p.wl + (n.wl - p.wl) * t, wr = p.wr + (n.wr - p.wr) * t, cap = 0 }
+      end
+    end
+  end
+
+  -- Where the unit is on the first stretches of that road.
+  local arcU, off, radius, segU = 0, math.huge, 4, 1
+  local arc0 = 0
+  for i = 1, min(lead + 1, #poly - 1) do
+    local p, q = poly[i], poly[i + 1]
+    local ex, ey, len = unit2(q.x - p.x, q.y - p.y)
+    local t = (u.pos.x - p.x) * ex + (u.pos.y - p.y) * ey
+    local tc = max(0, min(len, t))
+    local dd = sqrt((u.pos.x - p.x - ex * tc) ^ 2 + (u.pos.y - p.y - ey * tc) ^ 2)
+    if dd <= off then
+      off, segU = dd, i
+      arcU = arc0 + ((i == 1 and t < 0) and t or tc)
+      local k = len > 0 and tc / len or 0
+      radius = min(p.wl + (q.wl - p.wl) * k, p.wr + (q.wr - p.wr) * k)
+    end
+    arc0 = arc0 + len
+  end
+
+  -- Point of `poly` at arc position `at` (before its start: on its first stretch, extended back).
+  local function polyAt(at)
+    local arc = 0
+    for i = 1, #poly - 1 do
+      local p, q = poly[i], poly[i + 1]
+      local len = dist(p, q)
+      if at <= arc + len or i == #poly - 1 then
+        local k = len > 0 and (at - arc) / len or 0
+        local kc = max(0, min(1, k))
+        return p.x + (q.x - p.x) * k, p.y + (q.y - p.y) * k, p.z + (q.z - p.z) * kc,
+          p.wl + (q.wl - p.wl) * kc, p.wr + (q.wr - p.wr) * kc
+      end
+      arc = arc + len
+    end
+  end
+
+  local pts = {}
+  local approach = off > radius + M.APPROACH_MARGIN_M
+  local from -- arc position after which the road's own points follow
+  if approach then
+    local room = M.OFFROAD_ROOM_M
+    push(pts, u.pos.x - hx * back, u.pos.y - hy * back, u.pos.z, room, room, M.APPROACH_SPEED)
+    push(pts, u.pos.x, u.pos.y, u.pos.z, room, room, M.APPROACH_SPEED)
+    from = arcU
+    -- Onto the road at a shallow angle, if that is before the stretch ends.
+    local along = max(M.APPROACH_MIN_M, M.APPROACH_SLOPE * off)
+    local stretchEnd = 0
+    for i = 1, segU do stretchEnd = stretchEnd + dist(poly[i], poly[i + 1]) end
+    if arcU + along < stretchEnd - M.MIN_POINT_GAP_M then
+      local x, y, z, wl, wr = polyAt(arcU + along)
+      push(pts, x, y, z, wl, wr, 0)
+      from = arcU + along
+    end
+  else
+    local x, y, z, wl, wr = polyAt(arcU - back)
+    push(pts, x, y, z, wl, wr, 0)
+    from = arcU - back
+  end
+  local arc = 0
+  for i, p in ipairs(fenced) do
+    if i > 1 then arc = arc + dist(fenced[i - 1], p) end
+    if arc > from + M.MIN_POINT_GAP_M then
+      push(pts, p.x, p.y, p.z, p.wl, p.wr, p.cap)
+    end
+  end
+
+  local toSuspect
+  if s then
+    local flatNow = finish(pts, math.huge)
+    local sSus = locate(flatNow, s.pos.x, s.pos.y)
+    local sUnit = locate(flatNow, u.pos.x, u.pos.y)
+    toSuspect = (sSus and sUnit) and (sSus - sUnit) or nil
+  end
   local flat, length = finish(pts, back + horizon)
   if #flat < 12 or length < M.MIN_LENGTH_M then
     return nil, "short"
@@ -473,29 +690,6 @@ function M.build(index, inp)
 end
 
 -- Obstacles ----------------------------------------------------------------------------------------
-
--- Closest point of the corridor's centre line to (x, y): arc position, distance, room on that side.
-local function locate(flat, x, y)
-  local bestS, bestD, bestRoom
-  local arc = 0
-  for i = 1, #flat - 6, 6 do
-    local ax, ay, bx, by = flat[i], flat[i + 1], flat[i + 6], flat[i + 7]
-    local ex, ey, len = unit2(bx - ax, by - ay)
-    if len > 1e-6 then
-      local t = max(0, min(len, (x - ax) * ex + (y - ay) * ey))
-      local cx, cy = ax + ex * t, ay + ey * t
-      local d = sqrt((x - cx) ^ 2 + (y - cy) ^ 2)
-      if not bestD or d < bestD then
-        local left = (ex * (y - ay) - ey * (x - ax)) >= 0
-        local k = left and 3 or 4
-        local u = t / len
-        bestS, bestD, bestRoom = arc + t, d, flat[i + k] + (flat[i + 6 + k] - flat[i + k]) * u
-      end
-      arc = arc + len
-    end
-  end
-  return bestS, bestD, bestRoom
-end
 
 --- The cars the race driver must know about: those on or just beside the corridor ahead of the unit.
 --   cars = { { x, y, vx, vy, length, width }, ... } (centres; the caller leaves out the unit itself and

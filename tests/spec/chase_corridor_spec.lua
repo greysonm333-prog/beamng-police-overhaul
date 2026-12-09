@@ -138,6 +138,45 @@ describe("route over the road graph", function()
   end)
 end)
 
+describe("route in a dense street grid", function()
+  -- 30 x 30 junctions, 40 m blocks: many equal ways round, the hard case for a road search.
+  local function grid()
+    local spec = {}
+    for i = 0, 29 do
+      for j = 0, 29 do
+        local links = {}
+        if i > 0 then links[#links + 1] = "g" .. (i - 1) .. "_" .. j end
+        if i < 29 then links[#links + 1] = "g" .. (i + 1) .. "_" .. j end
+        if j > 0 then links[#links + 1] = "g" .. i .. "_" .. (j - 1) end
+        if j < 29 then links[#links + 1] = "g" .. i .. "_" .. (j + 1) end
+        spec["g" .. i .. "_" .. j] = { i * 40, j * 40, links = links }
+      end
+    end
+    return index(spec)
+  end
+
+  it("finds a suspect ten blocks over and ten up within its search limit", function()
+    local idx = grid()
+    local r = C.route(idx, unit(410, 400, 1, 0, 30, "g10_10", "g11_10"),
+      suspect(800, 810, 0, 30, "g20_20", "g20_21"))
+    expect(r).toBeTruthy()
+    expect(r.length).toBeNear(30 + 9 * 40 + 10 * 40 + 10, 0.5) -- to g11_10, nine east, ten north, 10 m on
+    expect(r.uTurn).toBe(false)
+  end)
+
+  it("still takes the shortest way when the straight line points down a longer one", function()
+    -- A river: the suspect is 80 m north as the crow flies, the only bridge is 200 m east.
+    local idx = index({
+      a0 = { 0, 0, links = { "a1" } }, a1 = { 100, 0, links = { "a0", "a2" } },
+      a2 = { 200, 0, links = { "a1", "b2" } }, b2 = { 200, 80, links = { "a2", "b1" } },
+      b1 = { 100, 80, links = { "b2", "b0" } }, b0 = { 0, 80, links = { "b1" } },
+    })
+    local r = C.route(idx, unit(10, 0, 1, 0, 30, "a0", "a1"), suspect(20, 80, -20, 0, "b0", "b1"))
+    expect(table.concat(r.names, " ")).toBe("a1 a2 b2 b1")
+    expect(r.length).toBeNear(90 + 100 + 80 + 100 + 80, 0.5)
+  end)
+end)
+
 describe("road corridor", function()
   it("runs from behind the unit along the route, through the suspect and on along its predicted road", function()
     local idx = town()
@@ -157,7 +196,8 @@ describe("road corridor", function()
     local idx = town()
     local flat = C.build(idx, { unit = unit(-150, 0.5, 1, 0, 20, "w2", "w1"),
       suspect = suspect(200, 50, 0, 25, "e2", "n1", idx), horizon = 600, back = 8 })
-    expect(xy(flat)).toBe("-158,0 -100,0 0,0 100,0 200,0 200,100 200,200")
+    -- (200,90) and (200,110) fence in the speed cap at n1, where the suspect could still turn off
+    expect(xy(flat)).toBe("-158,0 -100,0 0,0 100,0 200,0 200,90 200,100 200,110 200,200")
     local corridor = RL.corridorFromFlat(flat)
     local st = RL.plan(corridor, 8, {})
     expect(st.n > 50).toBe(true)
@@ -232,6 +272,77 @@ describe("road corridor", function()
     expect(xy(flat)).toBe("-158,0 -100,0 0,0 100,0 200,0 200,100 200,200")
     expect(meta.kind).toBe("road")
     expect(meta.length).toBeNear(8 + 50 + 300 + 200, 1e-6)
+  end)
+end)
+
+describe("road corridor at junctions", function()
+  it("follows the way the unit is going when the closest road is a side road", function()
+    local idx = town()
+    -- turning left at e2 towards n1; the game reports the road straight on (e2 - e3) as the closest
+    local flat, meta = C.build(idx, { unit = unit(203, 1, 0.5, 0.87, 9, "e2", "e3"),
+      suspect = suspect(200, 150, 0, 20, "n1", "n2", idx), horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+    expect(xy(flat)).toBe("193,0 200,0 200,100 200,200")
+  end)
+
+  it("starts on the stretch the unit is on once it is through the junction", function()
+    local idx = town()
+    local flat = C.build(idx, { unit = unit(200, 30, 0, 1, 15, "e2", "n1"),
+      suspect = suspect(200, 150, 0, 20, "n1", "n2", idx), horizon = 300, back = 8 })
+    expect(xy(flat)).toBe("200,22 200,100 200,200")
+  end)
+
+  it("keeps the true shape of the corner while the unit drives through it", function()
+    local idx = town()
+    -- 5 m past e2 on the way north, still pointing north-east
+    local flat = C.build(idx, { unit = unit(201, 5, 0.3, 0.95, 9, "e2", "n1"),
+      suspect = suspect(200, 150, 0, 20, "n1", "n2", idx), horizon = 300, back = 8 })
+    expect(xy(flat)).toBe("197,0 200,0 200,100 200,200") -- 3 m before the corner, round it, on north
+  end)
+end)
+
+describe("ready for a turn the suspect could still make", function()
+  local function capAt(flat, x, y)
+    for _, p in ipairs(points(flat)) do
+      if math.abs(p.x - x) < 0.01 and math.abs(p.y - y) < 0.01 then return p.cap end
+    end
+    return nil
+  end
+
+  it("caps the speed at the junction ahead of a suspect slow enough to turn off there", function()
+    local idx = town()
+    -- the suspect is 50 m before e2 (side road north) at 12 m/s; the prediction says straight on
+    local flat = C.build(idx, { unit = unit(-150, 0, 1, 0, 20, "w2", "w1"),
+      suspect = suspect(150, 0, 12, 0, "e1", "e2", idx), horizon = 420, back = 8 })
+    local cap = capAt(flat, 200, 0)
+    expect(cap).toBeNear(C.junctionSpeed(math.rad(90), 4), 1e-9)
+    expect(cap > 7 and cap < 11).toBe(true)
+    -- only around the junction itself
+    expect(capAt(flat, 200 - C.JUNCTION_ZONE_M, 0)).toBe(0)
+    expect(capAt(flat, 200 + C.JUNCTION_ZONE_M, 0)).toBe(0)
+    expect(capAt(flat, 100, 0)).toBe(0)
+  end)
+
+  it("does not when the suspect is far too fast to make the turn", function()
+    local idx = town()
+    local flat = C.build(idx, { unit = unit(-150, 0, 1, 0, 20, "w2", "w1"),
+      suspect = suspect(150, 0, 45, 0, "e1", "e2", idx), horizon = 420, back = 8 })
+    expect(capAt(flat, 200, 0)).toBe(0)
+  end)
+
+  it("does not for a junction the suspect will not reach for a while", function()
+    local idx = town()
+    -- 150 m before the junction at o, at 12 m/s
+    local flat = C.build(idx, { unit = unit(-190, 0, 1, 0, 20, "w2", "w1"),
+      suspect = suspect(-150, 0, 12, 0, "w2", "w1", idx), horizon = 420, back = 8 })
+    expect(capAt(flat, 0, 0)).toBe(0)
+  end)
+
+  it("gives the speed for a turn from its angle and the road's width", function()
+    local slow, fast = C.junctionSpeed(math.rad(90), 4), C.junctionSpeed(math.rad(45), 4)
+    expect(fast > slow * 1.5).toBe(true)
+    expect(C.junctionSpeed(math.rad(90), 7) > slow * 1.3).toBe(true)
+    expect(C.junctionSpeed(math.rad(10), 4)).toBe(math.huge) -- hardly a turn
   end)
 end)
 

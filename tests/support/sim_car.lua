@@ -86,6 +86,7 @@ local function substep(car, leftCmd, throttle, brake, dt)
   local fxR = clamp(drive - brakeForce * (1 - car.brakeFrontShare), -ABS_SHARE * mu * fzR, ABS_SHARE * mu * fzR)
   if vx <= 0.05 and drive <= 0 then
     fxF, fxR = 0, 0 -- brakes hold a stopped car, they do not push it backwards
+    if brake > 0 then vx = 0 end -- ... and they do hold it: no creeping at a crawl
   end
   local resist = car.dragCoef * vx * vx + (vx > 0.05 and m * car.rolling or 0)
   local ax, ay, rDot
