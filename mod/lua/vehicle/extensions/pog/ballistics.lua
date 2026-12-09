@@ -719,6 +719,29 @@ function M.breakWindow(which, id)
   end)
 end
 
+--- Which side windows this car has, for the gun's crosshair (a convertible or a car without door glass shoots
+-- clear on that side). Replies pog_weapons_gun.onWindowInfo({ id, vehId, driver = { found, broken },
+-- passenger = { found, broken } }); error = text when the hit model is unavailable (GE asks again later).
+function M.windowInfo(id)
+  local reply = { id = id, vehId = obj:getID() }
+  if ensureModel() then
+    local p = refreshBase()
+    local ok, err = pcall(function()
+      for _, which in ipairs({ "driver", "passenger" }) do
+        local name, pane = findPane(which, p)
+        reply[which] = { found = name ~= nil, broken = name ~= nil and paneBroken(name, pane) or false }
+      end
+    end)
+    if not ok then
+      fail("windowInfo", err)
+      reply.error = tostring(err)
+    end
+  else
+    reply.error = loadError or "no model"
+  end
+  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onWindowInfo(%s) end", B and B.encode(reply) or "{}"))
+end
+
 -- Self-test (GE pog_selftest_main) -----------------------------------------------------------------------
 
 local function listOf(x)

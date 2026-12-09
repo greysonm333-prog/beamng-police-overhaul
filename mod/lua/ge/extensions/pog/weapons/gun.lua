@@ -67,7 +67,7 @@ local state = {
   ctx = nil, out = false, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil, hitToken = nil,
   held = false, ammo = {}, reloading = nil, aim = nil, lastAimT = -1, flashUntil = -1, flashAt = nil,
   eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 },
-  windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }, fades = {},
+  windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }, fades = {},
   hits = 0, stats = nil, rngState = 1,
   steady = S.new(), steadyFor = nil, steadyAt = nil, -- the car's speed and jolts (pog_lib/gun_steadiness)
   cars = nil, carFor = nil, carKey = nil,           -- gun per car: { [key] = weaponId }, the car it was read for
@@ -134,6 +134,34 @@ function M.onEye(r)
   if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side } end
 end
 
+--- Ask the player's car once which side windows it has (a car with no glass on a side shoots clear there).
+-- Replies come to M.onWindowInfo; asked again after EYE_RETRY_S without an answer and after a reset.
+local function probeWindows(id)
+  local key = tostring(id)
+  local w = state.windows
+  if w.known[key] then return end
+  local asked = w.probed[key]
+  if asked and now() - asked < EYE_RETRY_S then return end
+  w.probed[key] = now()
+  w.nextId = w.nextId + 1
+  state.stats.windowProbes = (state.stats.windowProbes or 0) + 1
+  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "windowInfo", w.nextId)
+end
+
+--- The car's answer: { vehId, driver = { found, broken }, passenger = { found, broken } }. No pane or a
+-- broken one on a side = nothing to break there (clear crosshair).
+function M.onWindowInfo(r)
+  if not state.ctx or type(r) ~= "table" or not r.vehId or r.error then return end
+  local key = tostring(r.vehId)
+  local w = state.windows
+  w.known[key] = true
+  w.broken[key] = w.broken[key] or {}
+  for _, which in ipairs({ "driver", "passenger" }) do
+    local side = r[which]
+    if type(side) == "table" and (side.found == false or side.broken) then w.broken[key][which] = true end
+  end
+end
+
 --- First thing under the crosshair: castRayStatic for the world, box tests for other cars (own car ignored).
 local function aimPoint(origin, dir, ownId)
   local a = adapter()
@@ -163,18 +191,14 @@ local function computeAim()
   local fwd = id and a.direction(id)
   local box = id and a.objectBox(id)
   if not (carPos and fwd and box) then return aim end
-  local fr = DA.frame(fwd)
   local eye = eyeOf(id)
-  local toTarget = B.sub(target, box.center)
-  local _, r = DA.toLocal(toTarget, fr)
-  local side = r >= 0 and 1 or -1
-  aim.side = side
-  aim.which = DA.windowFor(side, eye and eye.side)
-  aim.muzzle = DA.muzzle(carPos, fr, eye, side, DA.halfWidth(box, fr.right))
+  probeWindows(id)
   local key = tostring(id)
   local open, broken = state.windows.open[key] or {}, state.windows.broken[key] or {}
-  aim.status = DA.status({ yawDeg = DA.yawDeg(toTarget, fr), frontBlockDeg = cfg("gun.frontBlockDeg"),
-    crossesOwn = DA.crossesBox(aim.muzzle, target, box), windowIntact = not (open[aim.which] or broken[aim.which]) })
+  local shot = DA.solve({ box = box, fr = DA.frame(fwd), carPos = carPos, eye = eye, eyeSide = eye and eye.side,
+    target = target, frontBlockDeg = cfg("gun.frontBlockDeg"),
+    windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger) } })
+  aim.status, aim.which, aim.muzzle = shot.status, shot.which, shot.muzzle
   return aim
 end
 
@@ -576,6 +600,7 @@ function M.onVehicleReset(vehId)
     for mesh in pairs(faded) do adapter().setMeshAlpha(vehId, 1, mesh) end
   end
   state.windows.faded[key], state.windows.open[key], state.windows.broken[key] = nil, nil, nil
+  state.windows.known[key], state.windows.probed[key] = nil, nil
   if state.eye.vehId == vehId then state.eye.data, state.eye.askedAt = nil, -math.huge end
   if state.steadyFor == vehId then
     S.reset(state.steady) -- the reset moved the car: not a bump
@@ -624,7 +649,7 @@ end
 function M.pogStart(ctx)
   state.ctx = ctx
   state.ammo, state.reloading, state.fades = {}, nil, {}
-  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }
+  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
   state.eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 }
   state.out, state.aim, state.flashUntil, state.held, state.lastAimT, state.hits = false, nil, -1, false, -1, 0
   state.stats = newStats()
@@ -649,7 +674,7 @@ function M.pogLevelEnd()
   if not state.ctx then return end
   M.setOut(false)
   state.fades, state.reloading = {}, nil
-  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }
+  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
 end
 
 function M.pogStop(ctx)

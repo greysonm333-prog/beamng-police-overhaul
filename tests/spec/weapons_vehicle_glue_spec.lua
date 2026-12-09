@@ -116,7 +116,8 @@ local function lastReply()
     onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
     onVehicleReset = function(id) captured = { reset = id } end,
   }
-  _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end }
+  _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end,
+    onWindowInfo = function(r) captured = r end }
   assert(loadstring(vm.toGE[#vm.toGE]))()
   _G.pog_weapons_main, _G.pog_weapons_gun, _G.pog_selftest_main = savedMain, savedGun, savedTest
   return captured
@@ -401,6 +402,21 @@ describe("pog_ballistics: player gun support", function()
     local r = lastReply()
     uninstall()
     expect(#r.crossings).toBe(0)
+  end)
+
+  it("tells the gun which side windows the car has and whether they are broken", function()
+    ext.windowInfo(21)
+    local r = lastReply()
+    expect(r.id).toBe(21)
+    expect(r.driver.found).toBe(true)
+    expect(r.driver.broken).toBe(false)
+    expect(r.passenger.found).toBe(true)
+    _G.beamstate.brokenBreakGroups.doorglass_FL = true -- the passenger pane, broken in a crash
+    ext.windowInfo(22)
+    local after = lastReply()
+    uninstall()
+    expect(after.passenger.broken).toBe(true)
+    expect(after.driver.broken).toBe(false)
   end)
 
   it("tells the gun where the driver's eye is, in the car's frame", function()
