@@ -259,6 +259,21 @@ describe("losing the suspect", function()
     return cop, p
   end
 
+  it("sees a car with the POG blackout switch on only from closer at night", function()
+    start()
+    step(3)
+    engine.night = true
+    stage(100, 10)
+    step(1)
+    expect(chase._state().unit.eye.seen).toBe(true)
+    _G.pog_parts_lights = { effects = function() return { blackout = true } end }
+    step(2)
+    expect(chase._state().unit.eye.seen).toBe(false)
+    expect(chase._state().lastSightReason).toBe("range")
+    _G.pog_parts_lights = nil
+    engine.night = false
+  end)
+
   it("drives hot to the road node nearest the believed position after losing sight", function()
     local _, p = pursue()
     expect(chase.pogStatus().state).toBe("pursuit")

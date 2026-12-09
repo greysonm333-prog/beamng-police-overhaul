@@ -671,6 +671,15 @@ local function isNight()
   return state.night
 end
 
+-- The player's blackout switch (POG item, pog_parts_lights): at night a car with every light off is
+-- seen from closer (pog_chase_perception NIGHT_DARK_RANGE_M).
+local function playerLightsOff()
+  local lights = rawget(_G, "pog_parts_lights")
+  if type(lights) ~= "table" or type(lights.effects) ~= "function" then return false end
+  local ok, fx = pcall(lights.effects)
+  return ok and type(fx) == "table" and fx.blackout == true
+end
+
 local HIGH_BEAM_STATES = { stop = true, pursuit = true, lost = true, search = true }
 
 local function applyHeadlights()
@@ -812,7 +821,8 @@ local function lookBackups(dt, pp)
     b.pose = bp and bp.valid and bp or nil
     b.seen = false
     if b.pose and not b.leaving then
-      local seen, _, dist = P().look(b.eye, dt, b.pose, pp, { ray = ray, night = isNight() })
+      local seen, _, dist = P().look(b.eye, dt, b.pose, pp, { ray = ray, night = isNight(),
+        targetLightsOff = playerLightsOff() })
       b.seen = seen
       if seen then
         seenAny = true
@@ -1296,7 +1306,8 @@ local function tick(dt)
   local seen, dist = false, nil
   if u then
     local why
-    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight() })
+    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight(),
+        targetLightsOff = playerLightsOff() })
     state.lastSightReason = why
   end
   state.unitSeesPlayer = seen
