@@ -12,6 +12,7 @@
       ["pog_scanner", ["pog_scanner"], [], "pog_scanner_none", "Police scanner"],
       ["pog_dragy", ["pog_dragy"], [], "pog_dragy_none", "Dragy box"],
       ["pog_tires", ["pog_tires"], [], "pog_tires_stock", "Tyres"],
+      ["pog_tint", ["pog_tint"], [], "pog_tint_none", "Window tint"],
       ["pog_blackout", ["pog_blackout"], [], "pog_blackout_none", "Blackout switch"],
       ["pog_strobes", ["pog_strobes"], [], "pog_strobes_none", "Strobes"],
       ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"]
@@ -177,6 +178,25 @@
   "pog_tires_runflat": {
     "information": {"authors": "POG", "name": "Run-flat tyres (drive on about 10 miles after a puncture)"},
     "slotType": "pog_tires"
+  },
+  "pog_tint_none": {
+    "information": {"authors": "POG", "name": "No tint"},
+    "slotType": "pog_tint"
+  },
+  "pog_tint_light": {
+    "information": {"authors": "POG", "name": "Light tint (35%)"},
+    "slotType": "pog_tint",
+    "pogTint": {"level": "light"}
+  },
+  "pog_tint_dark": {
+    "information": {"authors": "POG", "name": "Dark tint (20%)"},
+    "slotType": "pog_tint",
+    "pogTint": {"level": "dark"}
+  },
+  "pog_tint_limo": {
+    "information": {"authors": "POG", "name": "Limo tint (5%)"},
+    "slotType": "pog_tint",
+    "pogTint": {"level": "limo"}
   },
   "pog_blackout_none": {
     "information": {"authors": "POG", "name": "No blackout switch"},
