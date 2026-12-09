@@ -1050,3 +1050,23 @@ describe("POG Cops app data", function()
     expect(prof.sections.look ~= nil).toBe(true)
   end)
 end)
+
+describe("player changes vehicle", function()
+  it("keeps the police picture when the player gets out on foot, clears it after a switch far away", function()
+    start()
+    step(3)
+    stage(20, 0)
+    step(1)
+    expect(chase.pogStatus().picture).toBe("visual")
+    local p = engine.vehicle(player)
+    local walker = engine.addVehicle({ pos = { x = p.pos.x + 2, y = p.pos.y + 1, z = 0 }, dir = { x = 1, y = 0, z = 0 },
+      model = "unicycle" })
+    engine.playerId = walker
+    step(0.2)
+    expect(chase.pogStatus().picture ~= "none").toBe(true)
+    local far = engine.addVehicle({ pos = { x = -550, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 }, model = "covet" })
+    engine.playerId = far
+    step(0.1)
+    expect(chase._state().track.last).toBeNil()
+  end)
+end)

@@ -134,6 +134,7 @@ local CUTOFF_SPEED_CAP = 32        -- m/s (~72 mph): cutoffs drive fast but in l
 local CUTOFF_AGGRESSION = 0.7
 local SECONDARY_AGGRESSION = 0.6   -- followers drive calmer than the lead unit
 local SECONDARY_TRAIL_GAP = 30     -- m: a follower behind an off-road suspect keeps this far back on its tracks
+local HANDOFF_M = 20               -- m: a new player vehicle this close to the old one is the same suspect (on foot)
 local SOLO_BEHIND_M = 120          -- m behind the player where the one-on-one test car is placed ...
 local SOLO_RADIUS_M = 60           -- ... on a road within this radius of that point
 local POST_DIST_M = 300            -- m along each route out of the search area where a unit is posted
@@ -1483,14 +1484,27 @@ local function tickInner(dt)
   if not playerId or (pool() and pool().isPoolVehicle(playerId)) then
     return
   end
+  local pp = a.pose(playerId)
   if playerId ~= state.playerId then
-    if state.playerId then K().clear(state.track) end
+    -- Getting out to walk, or into a car next to the old one, is the same suspect: keep the picture.
+    -- Switching to a car far away (vehicle switch, teleport) starts a clean one.
+    local near = state.lastPlayerPos and pp and pp.valid and dist2d(pp.pos, state.lastPlayerPos) <= HANDOFF_M
+    if state.playerId and not near then
+      K().clear(state.track)
+      -- Eyes forget the old car too (sight hysteresis would otherwise "see" the new one at once).
+      if state.unit then state.unit.eye = P().newEye() end
+      for _, bk in ipairs(state.backups) do bk.eye = P().newEye() end
+    end
+    if state.playerId then
+      log().info("chase", "player vehicle changed (%s); police picture %s", tostring(playerId),
+        near and "kept" or "cleared")
+    end
     state.playerId = playerId
   end
-  local pp = a.pose(playerId)
   if not pp or not pp.valid then
     return
   end
+  state.lastPlayerPos = pp.pos
   mark("setup")
   maintainUnit(pp)
   updateWrecks(pp)

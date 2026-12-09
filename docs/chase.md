@@ -174,6 +174,17 @@ A caller within 60 m with a clear view describes the car: dispatch broadcasts it
 confidence 0.3). A call without a description is radio only (nobody to look for). A 911 call is not a current
 threat: it never allows officers to fire. Setting `chase.witnesses`.
 
+## Player changes vehicle
+
+A new player vehicle within 20 m of the old one (getting out on foot, or into a car right there) is the same
+suspect: the police picture is kept. A switch to a car farther away clears the picture and every unit's eyes.
+
+## Tick timing
+
+`profile.lua` times each part of the 10 Hz chase tick (look, lookBackups, picture, brain, box, command, backups,
+fire, driver, ...). A tick of 4 ms or more is logged with its breakdown (`slow tick with N unit(s) out, ...`, at
+most every 10 s); averages and maxima per section are in `status.json` (`chase.tickProfile`).
+
 ## Test tools (POG Cops app)
 
 UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`): **1 cop behind me** (`solo()`: chase
