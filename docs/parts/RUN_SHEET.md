@@ -64,6 +64,14 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
 | S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
 
+## Run-flat tyres
+
+| # | Do | Expect |
+| --- | --- | --- |
+| T1 | Parts > POG > Tyres: "Run-flat tyres". Shoot one of your own tyres (or drive over a police spike strip if one is around). | A message "Run-flat holding the .. tyre: about 10 miles left". The tyre looks soft but the car drives fine. Without run-flats the same tyre goes flat. |
+| T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
+| T3 | Ctrl+R. | All tyres full again; T1 works again. |
+
 Results land in `beamng.log` (lines tagged `parts`) and `pog_core_main.dumpStatus()` -> `settings/pog/status.json`
 (`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`, `platesHidden`; `pog_parts_dashcam`: `rear`, `rearNode`,
 `frames`, `failures`, `lastError`; `pog_parts_detector`: `fitted`, `scans`, `alerts`; `pog_parts_scanner`: `heard`;

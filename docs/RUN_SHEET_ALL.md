@@ -125,9 +125,9 @@ pog_chase_main.reset()            -- forget the chase; backup goes home
 | F3 [parts P4] | In POG Control, turn the mod off and press Ctrl+R. Then turn it on and press Ctrl+R again. | Off: the POG slot is gone and the car loads normally. On: the slot is back. |
 | F4 [M3 10] | In the console, run `pog_core_main.dumpStatus()`, then in POG Weapons press **Save report**. | Writes the result files. |
 
-## G. New POG items: radar detector, scanner, blackout, strobes, flip plates (about 20 min)
+## G. New POG items: radar detector, scanner, blackout, strobes, flip plates, run-flats (about 25 min)
 
-Fit in **Parts > POG**: Radar detector, Police scanner, Laser jammer, Dragy box, Blackout switch, Strobes "all round".
+Fit in **Parts > POG**: Radar detector, Police scanner, Laser jammer, Dragy box, Blackout switch, Strobes "all round", Tyres "Run-flat tyres".
 Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > Controls > Gameplay** bind
 **POG lights: blackout switch**, **POG lights: strobes** and **POG plates: flip**.
 
@@ -144,3 +144,6 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
 | L4 | License plates: "Flip plates". Bind **POG plates: flip** (Options > Controls > Gameplay) and press it. | Both plates fade out in about a third of a second; press again and they come back. No respawn, the car keeps rolling. Note any car where nothing happens (message "no plate found"). |
 | L5 | Flip the plates away and drive past a patrol unit at legal speed. | It pulls you over for no plates, like "No plates" does. |
+| T1 | Parts > POG > Tyres: "Run-flat tyres". Shoot one of your own tyres (or drive over a police spike strip if one is around). | A message "Run-flat holding the .. tyre: about 10 miles left". The tyre looks soft but the car drives fine. Without run-flats the same tyre goes flat. |
+| T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
+| T3 | Ctrl+R. | All tyres full again; T1 works again. |

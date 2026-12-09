@@ -66,7 +66,8 @@
   blackout switch and strobes (keys "POG lights: ...", vehicle extension `pog_lights` writes the electrics light
   values; chase perception sees a blacked-out car at night from 70 m), models for laser jammer and Dragy box.
   Flip plates: a key fades the plate meshes out/in live (setMeshAlpha), flipped counts as no plates.
-  Run sheet steps R1-R5, S1-S4, L4-L5.
+  Run-flat tyres hold half pressure for about 10 miles after a puncture.
+  Run sheet steps R1-R5, S1-S4, L4-L5, T1-T3.
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at

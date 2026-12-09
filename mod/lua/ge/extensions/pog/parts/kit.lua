@@ -157,6 +157,9 @@ M.ITEMS = {
     choices = { { id = "none", label = "No Dragy box" },
       { id = "box", label = "Dragy box on the dash",
         jbeam = smallItemJbeam("dragybox", "pog_dragybox", "POG Dragy box", "pog_db", "Dragy box") } } },
+  { key = "tires", slot = "pog_tires", label = "Tyres", default = "stock",
+    choices = { { id = "stock", label = "Stock tyres" },
+      { id = "runflat", label = "Run-flat tyres (drive on about 10 miles after a puncture)" } } },
   -- Switches with no model: pog_parts_lights does the work (keys in Options > Controls > Gameplay).
   { key = "blackout", slot = "pog_blackout", label = "Blackout switch", default = "none",
     choices = { { id = "none", label = "No blackout switch" },
