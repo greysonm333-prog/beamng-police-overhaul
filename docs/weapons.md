@@ -411,3 +411,42 @@ Greyson's list after run 8, with what changed:
   frame nearest car first (`weapons.carHoleMaxDrawn`), only within 30 m (`weapons.carHoleDrawDistance`), and the
   triangle call reuses its colour and three vec3 instead of allocating per triangle.
 
+## Impact feel and police rounds on the player's car (2026-12-09, unit-tested only)
+
+Greyson's picks 5 and 6 of the bullet damage overhaul.
+
+**Debris** (`pog_lib/impact_fx`, drawn by `pog_weapons_main`): where a round enters a car, and where it
+leaves again, a small burst of particles: paint flakes in the car's colour (`pog_adapter.vehicleColor`, plus
+primer grey and bare metal), sparks (along the glancing path on a ricochet), glass bits, dark bits for plastic
+and rubber. Each is one solid triangle (`drawTriSolid`, both sides), at most 320 alive, none for hits further
+than 80 m from the camera. Setting `weapons.carImpactFx`. The vanilla particle puffs the car's VM already made
+are unchanged.
+
+**Sounds** (`pog_lib/impact_sound`, files from `tools/make_impact_sounds.py`, see `docs/weapons/SOUNDS.md`):
+the car that is hit plays the mod's own file on a pooled source (`obj:createSFXSource`, the calls the gunshot
+files use): sheet metal from outside, the cabin version at the driver's head when the camera sits in that car,
+ricochet whine, plastic, tyre. Glass keeps the game's recordings; a file that cannot be loaded falls back to
+the game's event for good. World hits and the near-miss snap play through the player's car
+(`pog_ballistics.impactSound`), and fall back to the old placeholder events without a player car. Setting
+`weapons.impactSoundFiles`.
+
+**Softer damage on the car you drive** (`pog_lib/hit_tuning`): a round that is not the player's own and hits
+the player's car gets a profile, setting `weapons.policeDamage`:
+
+| | light | normal (default) | full |
+|---|---|---|---|
+| Tyre | slow leak, 6x as long | slow leak, 3x as long (about 75 s per 9 mm hole) | as other cars |
+| Radiator, oil pan, oil cooler | leak from the 4th hit | leak from the 2nd hit | leak at once |
+| Engine | 15 % of the damage | 30 % (about 9 solid hits) | 100 % (about 3) |
+| Fuel tank | leak: full tank in 15 min per hole, at most 2 holes | leak: 7 min per hole, at most 3 | vanilla: all fuel gone in 60 s |
+
+Glass, lights, mirrors, dents and holes are never softened. The counts live in the car's VM and reset with
+the car. The driver gets one short line per kind of hit that matters (`weapons.playerHitMessages`), and
+`weapons.playerHit { vehId, shooterId, weapon, lines, effects }` is emitted for other systems.
+`pog_weapons_main.policeTest({ rounds, weapon })` (POG Weapons app: "Police volley at my car") fires police
+rounds at the player's car from 15 m off its left side without needing a police car.
+
+Engine calls added: `veh.color` read in GE (verified in game Lua: `core/vehicle/colors.lua` reads it, the
+value is linear), `storage.currentLeakRate` written in the VM (verified in game Lua: `energyStorage/fuelTank.lua`
+drains it every frame). Neither has run in game yet. Run sheet: `docs/RUN_SHEET_ALL.md` section K.
+

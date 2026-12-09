@@ -177,3 +177,21 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | Q3 | Console (~): `pog_core_main.setSetting("parts.plateText", "SHHH")`, then Ctrl+R. | The street plate now says SHHH. |
 | Q4 | Plates back to "Stock plates", then Parts > POG > Plate cover: "Smoked plate cover", then "Dark smoked". | The normal West Coast plate looks behind dark glossy glass, still readable with Smoked, barely with Dark. Screenshot both. Tell me if the plate turns fully black (then the see-through colour is not supported and I'll change the method). |
 | Q5 | Plate cover back to "No plate cover". | The normal plate is back. |
+
+## K. Impact feel and police rounds on your car (about 10 min)
+
+New on 2026-12-09, unit-tested only. Hits on cars now throw paint chips, sparks and glass bits and have their
+own sounds, and rounds that are not yours damage the car you drive by softer rules.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| K1 | POG Control > Self-test. | The row "Impact sound files play in the target car" passes. If it fails the game could not load the new sound files; tell me. |
+| K2 | Third person. Shoot the door of a parked car from a few metres. | Small flakes in that car's colour (plus a few grey and silver ones) fly off and fall, with a couple of sparks. The sound is a sharp metallic "tak-tonk", not the old crash clunk. Tell me if the flakes are too big, too small, too many or the wrong colour. |
+| K3 | Shoot along the side of a car at a very flat angle. | A spray of sparks along the panel and a falling "pyeeew" whine. |
+| K4 | Shoot a tire, a plastic bumper and the road next to you. | Tire: thud and a short hiss. Bumper: dull knock, dark bits. Road: crack and a sprinkle of grit. |
+| K5 | Third person, sit in your car. POG Weapons app > **Police volley at my car (10 rifle rounds)** (or console `pog_weapons_main.policeTest()`). | Ten rounds hit your car from the left: chips fly, holes appear, glass breaks. Lines such as "Tire hit: losing air" or "Fuel tank hit: leaking" show for hits that matter. There is no gunshot sound in this test (no police car fires it). |
+| K6 | The same from the driver's seat (first person). | Heavy thumps through the body for hits on your car, and sharp snaps for rounds that pass close. |
+| K7 | After two volleys, drive. | The car still drives: tires go soft over about a minute instead of at once, a fuel leak drains the tank over minutes, the engine keeps running. Keep firing volleys and count how many it takes until the car is done. Tell me if that is too tough or too weak. |
+| K8 | Console: `pog_core_main.setSetting("weapons.policeDamage", "full")`, Ctrl+R, two volleys. Then `"light"`, Ctrl+R, two volleys. | full: the old behaviour, the car can be dead in a few hits. light: even more forgiving than normal. Set it back to `"normal"` afterwards. |
+| K9 | In a real chase: fire a few shots near the police, then stop the car. | When officers fire at you, the hits feel and sound like K5 and K6, with their gunshots. |
+

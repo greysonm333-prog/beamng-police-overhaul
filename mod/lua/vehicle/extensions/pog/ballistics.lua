@@ -41,7 +41,8 @@ local FLAT_THRESHOLD = 3 * PSI     -- Pa; a leaking tyre below this gauge pressu
 local LEAK_TAU_9MM = 25            -- s; pressure time constant for one 9 mm hole (realistic slow leak)
 local REFERENCE_DIAMETER = 0.009   -- m
 local ENGINE_MAIN_DAMAGE_PER_J = 1 / 100000   -- vanilla "main" engine damage per joule absorbed
-local ENGINE_MAIN_DAMAGE_MAX = 0.004          -- per hit (0.01 is the vanilla full scale)
+local ENGINE_MAIN_DAMAGE_MAX = 0.004          -- per hit (0.01 is the vanilla full scale); hit_tuning's
+                                              -- ENGINE_HIT_MAX_J / ENGINE_DEAD_J mirror these two numbers
 local ENGINE_OIL_DAMAGE_PER_J = 1 / 200000    -- oil pan leak damage per joule (x10 = kg/s leak)
 local ENGINE_OIL_DAMAGE_MAX = 0.005
 local SOUND_VOLUME = 0.8
@@ -50,7 +51,7 @@ local SPARK_PARTICLES = 4
 local SHATTER_PARTICLES = 20
 local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
-local B, D, H = nil, nil, nil
+local B, D, H, Tune = nil, nil, nil, nil
 local passPanes -- defined with the player gun code below
 local loadError = nil
 
@@ -59,6 +60,7 @@ local modelMs = 0
 local glassDamage = {}             -- pane -> accumulated damage (1 = gives way), see vehicle_hits
 local openPanes = {}               -- pane -> true while the player has that window down (rounds pass)
 local leaks = {}                   -- wheelId -> { pg, tau, holes, name }
+local tuneCounters = {}            -- hit counts for the softer player-car rules (pog_lib/hit_tuning)
 local stats = { hits = 0, lastMs = 0, maxMs = 0, errors = 0, lastError = nil, effects = {} }
 
 local function requireAll()
@@ -67,14 +69,16 @@ local function requireAll()
     B = require("pog_lib/ballistics")
     D = require("pog_lib/ballistics_data")
     H = require("pog_lib/vehicle_hits")
+    Tune = require("pog_lib/hit_tuning")
     -- a shadowed module path returns some other table: fail loudly instead of crashing later
     assert(type(B) == "table" and B.rng and B.impact, "pog_lib/ballistics is not the ballistics module")
     assert(type(D) == "table" and D.weapon, "pog_lib/ballistics_data is not the data module")
     assert(type(H) == "table" and H.build and H.trace, "pog_lib/vehicle_hits is not the hit model")
+    assert(type(Tune) == "table" and Tune.temper, "pog_lib/hit_tuning is not the damage rules module")
   end)
   if not ok then
     loadError = tostring(err)
-    B, D, H = nil, nil, nil
+    B, D, H, Tune = nil, nil, nil, nil
     return false
   end
   return true
@@ -172,14 +176,16 @@ end
 
 local function puncture(e, settings)
   local pg, name = pressureGroupOf(e.wheelId)
-  if settings.tireLeak == "instant" or pg == nil then
+  -- e.leak / e.tauScale: the softer rules for the player's car (hit_tuning) override the settings
+  local mode = e.leak or settings.tireLeak
+  if mode == "instant" or pg == nil then
     guard("deflateTire", beamstate.deflateTire, e.wheelId)
     return
   end
   local holeArea = ((e.diameter or REFERENCE_DIAMETER) / REFERENCE_DIAMETER) ^ 2
   local leak = leaks[e.wheelId] or { pg = pg, holes = 0, name = name }
   leak.holes = leak.holes + holeArea
-  leak.tau = LEAK_TAU_9MM / leak.holes * (settings.tireLeakTauScale or 1)
+  leak.tau = LEAK_TAU_9MM / leak.holes * (settings.tireLeakTauScale or 1) * (e.tauScale or 1)
   leaks[e.wheelId] = leak
 end
 
@@ -251,12 +257,25 @@ local function engineDamage(e)
   local dev = powertrain and powertrain.getDevice and guard("getDevice", powertrain.getDevice, e.device)
   if not dev or not dev.applyDeformGroupDamage then return end
   local j = e.joules or 0
+  local scale = e.scale or 1 -- below 1 on the player's car (hit_tuning)
   guard("engine main damage", function()
-    dev:applyDeformGroupDamage(math.min(ENGINE_MAIN_DAMAGE_MAX, j * ENGINE_MAIN_DAMAGE_PER_J), "main")
+    dev:applyDeformGroupDamage(math.min(ENGINE_MAIN_DAMAGE_MAX, j * ENGINE_MAIN_DAMAGE_PER_J) * scale, "main")
   end)
   guard("engine oil damage", function()
-    dev:applyDeformGroupDamage(math.min(ENGINE_OIL_DAMAGE_MAX, j * ENGINE_OIL_DAMAGE_PER_J), "oilPan")
+    dev:applyDeformGroupDamage(math.min(ENGINE_OIL_DAMAGE_MAX, j * ENGINE_OIL_DAMAGE_PER_J) * scale, "oilPan")
   end)
+end
+
+-- A slow fuel leak (the player's car, hit_tuning): the tank loses capacity / drainS litres per second.
+-- Vanilla fuelTank.lua drains storage.currentLeakRate every frame (its own onBreak sets it to capacity / 60);
+-- we set the same field to a smaller rate and never lower a leak the tank already has.
+-- [verified in game Lua 0.40.6: field read in energyStorage/fuelTank.lua updateGFX; unverified in game]
+local function fuelLeak(e)
+  local all = energyStorage and energyStorage.getStorages and guard("getStorages", energyStorage.getStorages)
+  local storage = all and all[e.storage]
+  if type(storage) ~= "table" or type(storage.capacity) ~= "number" or (e.drainS or 0) <= 0 then return end
+  local rate = storage.capacity / e.drainS
+  if rate > (storage.currentLeakRate or 0) then storage.currentLeakRate = rate end
 end
 
 local function apply(e, settings)
@@ -280,11 +299,16 @@ local function apply(e, settings)
     shatterPane(e)
   elseif e.type == "deformGroup" then
     triggerOnce(e.group)
-  end
+  elseif e.type == "fuelLeak" then
+    fuelLeak(e)
+  end -- "spared": the part held, nothing to apply
 end
 
-local function feedback(res)
-  -- sound + particles at the first crossing (vanilla effects; cheap, one per hit)
+local playImpact      -- defined with the sound file code below
+local impactSoundLib  -- pog_lib/impact_sound, or nil
+
+local function feedback(res, settings)
+  -- sound + particles at the first crossing (cheap, one per hit)
   local c = res.crossings[1]
   local hole = res.holes[1]
   local nodes = hole and hole.nodes
@@ -294,13 +318,18 @@ local function feedback(res)
   for _, e in ipairs(res.effects) do
     if e.type == "glassShatter" then shattered = true end
   end
+  -- the mod's own impact sound (GE asks for it with settings.impactFiles); glass keeps the game's recordings,
+  -- and so does any hit whose file cannot be played
+  local IS = settings.impactFiles and impactSoundLib() or nil
+  local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true)
+  local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own)) or false
   if not nodes and c.kind == "glass" and shattered then
     -- a shattering side window leaves no hole record; use the triangle's nodes for sound + particles
     nodes = res.shatterNodes
   end
   if nodes then
     local snd = D.impactSoundFor(kind, shattered, math.random())
-    if sounds and sounds.playSoundOnceAtNode then
+    if not ownPlayed and sounds and sounds.playSoundOnceAtNode then
       guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME,
         D.IMPACT_PITCH[kind] or 1.4)
     end
@@ -425,6 +454,82 @@ local function playGunFile(weapon, interior, volume)
   return true
 end
 
+-- Impact sounds ------------------------------------------------------------------------------------------
+
+local IMPACT_PITCH_JITTER = 0.06 -- +-6 % per hit, so a burst into one panel is not one sample repeated
+local impactBank = {}  -- "<name>_<n>:in|out" -> { voices = { { snd, busyUntil } }, failed = bool }
+local lastImpact = {}  -- sound name -> variant played last
+local impactLib = nil  -- pog_lib/impact_sound once loaded, false if it cannot be
+
+impactSoundLib = function()
+  if impactLib == nil then
+    local ok, mod = pcall(require, "pog_lib/impact_sound")
+    impactLib = (ok and type(mod) == "table" and mod.forCarHit) and mod or false
+    if not impactLib then fail("impactSound", ok and "pog_lib/impact_sound is not the impact sound module" or mod) end
+  end
+  return impactLib or nil
+end
+
+-- Play one of the mod's impact sound files (a random variant, never the one played last) on a pooled source
+-- at this car: at the driver's head when the listener sits inside (`inside`), else at the reference node.
+-- The same engine calls as playGunFile above. Returns false when nothing was played (unknown sound, file
+-- unusable), so the caller can fall back to a game event.
+playImpact = function(name, inside, volume, pitchScale)
+  local IS, GS = impactSoundLib(), requireGunSound()
+  if not IS or not GS then return false end
+  local variants = IS.variants(name)
+  if variants == 0 then return false end
+  local n = GS.pickVariant(variants, math.random(), lastImpact[name])
+  lastImpact[name] = n
+  local file, length, key = IS.file(name, n)
+  local bankKey = key .. (inside and ":in" or ":out")
+  local entry = impactBank[bankKey]
+  if not entry then
+    entry = { voices = {}, failed = false }
+    impactBank[bankKey] = entry
+  end
+  if entry.failed then return false end
+  local t = wallClock()
+  local i = GS.pickVoice(entry, t)
+  if i == "new" then
+    local profile = string.format("pogHit_%s_%s_%d_%d", key, inside and "in" or "out", #entry.voices + 1,
+      obj:getID())
+    local node = inside and eyeNode() or refNode()
+    local snd = guard("createSFXSource", function()
+      return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
+    end)
+    if snd == nil then
+      entry.failed = true -- this file falls back for good (no retry per hit)
+      stats.soundFailures = (stats.soundFailures or 0) + 1
+      fail("impactSound", "createSFXSource returned nil for " .. file)
+      return false
+    end
+    entry.voices[#entry.voices + 1] = { snd = snd, busyUntil = 0 }
+    i = #entry.voices
+  end
+  local snd = entry.voices[i].snd
+  local pitch = (pitchScale or 1) * (1 + (2 * math.random() - 1) * IMPACT_PITCH_JITTER)
+  local ok = guard("playImpactFile", function()
+    obj:setVolumePitch(snd, volume, pitch)
+    obj:cutSFX(snd)
+    obj:playSFX(snd)
+    return true
+  end)
+  if not ok then return false end
+  GS.occupy(entry, i, t, length, pitch)
+  stats.impactSounds = (stats.impactSounds or 0) + 1
+  return true
+end
+
+--- A named impact sound at this car, for sounds the GE side places (a round hitting the world near the
+-- player, the snap of a near miss): pog_lib/impact_sound name, the caller's volume (the sound's own volume is
+-- applied on top), a pitch factor, and whether the listener sits inside this car.
+function M.impactSound(name, volume, pitch, inside)
+  local IS = impactSoundLib()
+  if not IS or IS.variants(name) == 0 then return end
+  playImpact(name, inside == true, (volume or 1) * IS.volume(name), pitch)
+end
+
 --- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, a recorded gunshot
 -- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
 -- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
@@ -475,12 +580,16 @@ hitImpl = function(req)
   local res = guard("trace", H.trace, model, posOf, { origin = origin, dir = req.dir, length = req.length },
     { mass = req.mass, diameter = req.diameter }, req.speed, opts)
   if res then
+    -- the softer rules for the player's car rewrite the damaging effects of this hit (GE names the profile)
+    if settings.profile and settings.applyDamage ~= false then
+      res.effects = Tune.temper(res.effects, settings.profile, tuneCounters)
+    end
     if settings.applyDamage ~= false then
       for _, e in ipairs(res.effects) do apply(e, settings) end
       local absorbed = 0
       for _, c in ipairs(res.crossings) do absorbed = absorbed + (c.absorbed or 0) end
       if beamstate and beamstate.addDamage and absorbed > 0 then guard("addDamage", beamstate.addDamage, absorbed) end
-      feedback(res)
+      feedback(res, settings)
     end
     reply.ok = true
     reply.stopped = res.stopped
@@ -501,7 +610,8 @@ hitImpl = function(req)
     end
     reply.effects = {}
     for i, e in ipairs(res.effects) do
-      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device }
+      reply.effects[i] = { type = e.type, kind = e.kind, group = e.group, wheelId = e.wheelId, device = e.device,
+        hits = e.hits, needed = e.needed, holes = e.holes }
     end
     -- positions relative to the car so GE can place them on the car as it is when the reply lands
     reply.carPos = p
@@ -527,6 +637,7 @@ function M.repair()
   triggered = {}
   openPanes = {}
   leaks = {}
+  if Tune then Tune.reset(tuneCounters) end
   model = nil
 end
 
@@ -855,6 +966,7 @@ function M.selfTestState(reqId, groups)
     for kind, n in pairs(stats.effects) do reply.effects[#reply.effects + 1] = { type = kind, n = n } end
     table.sort(reply.effects, function(a, b) return a.type < b.type end)
     reply.errors, reply.lastError = stats.errors, stats.lastError
+    reply.impactSounds, reply.soundFailures = stats.impactSounds or 0, stats.soundFailures or 0
     reply.ok = true
   end)
   if not ok then

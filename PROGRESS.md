@@ -130,6 +130,14 @@
 
 
 ## Next
+- **Bullet damage overhaul, picks 5 and 6 (2026-12-09, unit-tested only, 1576 tests):** impact feel = debris
+  off car hits (`pog_lib/impact_fx`: paint flakes in the car's colour, sparks, glass bits; `weapons.carImpactFx`)
+  and the mod's own synthesized impact sounds (`pog_lib/impact_sound`, `tools/make_impact_sounds.py`, 21 files;
+  cabin version inside the car that is hit; `weapons.impactSoundFiles`). Police rounds on the player's car get
+  softer damage rules (`pog_lib/hit_tuning`, `weapons.policeDamage` light/normal/full: slow tyre leaks, slow
+  fuel leak, radiator and oil pan hold one hit, engine 30 %), hit lines for the driver, event
+  `weapons.playerHit`, test volley `pog_weapons_main.policeTest()`. Self-test row `car.impactSounds`.
+  Run sheet `docs/RUN_SHEET_ALL.md` section K. The sounds have not been listened to by a person yet.
 - **Bullet damage overhaul, step 1 (2026-12-09, Greyson picked "painted into the car's paint"):** holes are to be
   baked into the body paint texture with the game's livery engine (C++ `DecalProjection`, the Dynamic Textures
   paint design every vanilla car ships). Throwaway test tool `pog_spike_runner.run("paint")` (devmod spike,

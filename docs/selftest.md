@@ -28,6 +28,7 @@ the things eyes and ears must judge are left.
 | `through` | a rifle round on the side window's line | it crossed the cabin and left the far side |
 | `sideGlass.game`, `light.game` | `obj:beamIsBroken` over the part's breakGroup, before and after | the game broke the beams |
 | `windshield.game` | triggered deform groups | the pane switched to its cracked look |
+| `car.impactSounds` | the car's count of impact files played and files that failed to load, before and after | the mod's own impact sounds loaded and played (a failure means the game's sounds played instead) |
 | `tire.game` | `obj:getGroupPressure`, before and 5 s after | the pressure fell by at least 3 % |
 | `car.errors` | the car's own error counter | no Lua error in the car during the run |
 | `world` | a round into the road 16 m ahead | a world hit came back |

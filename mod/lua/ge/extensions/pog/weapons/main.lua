@@ -28,6 +28,9 @@
 
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
+local Tune = require("pog_lib/hit_tuning")
+local FX = require("pog_lib/impact_fx")
+local IS = require("pog_lib/impact_sound")
 
 local M = {}
 
@@ -59,6 +62,13 @@ M.SETTINGS = {
   ["weapons.smallDents"] = { type = "boolean", default = true,
     description = "Small dents (~1-2 cm per hit) on body panels. Off = only the real bullet push "
       .. "(no visible dents)." },
+  ["weapons.policeDamage"] = { type = "enum", values = Tune.PROFILE_ORDER, default = "normal",
+    description = "How hard other people's rounds hit the car you drive. normal: tyres leak slowly, a fuel "
+      .. "tank hit is a slow leak, radiator and oil pan take one hit before they leak, the engine takes about "
+      .. "three times the hits. light: even more forgiving. full: the same damage police cars take." },
+  ["weapons.playerHitMessages"] = { type = "boolean", default = true,
+    description = "Short on-screen line when a round damages something that matters on your car "
+      .. "(tyre, fuel tank, radiator, oil pan, engine)." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
@@ -86,6 +96,8 @@ M.SETTINGS = {
       .. "the body, lower it if they float." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
+  ["weapons.carImpactFx"] = { type = "boolean", default = true,
+    description = "Paint chips, sparks and glass bits fly off where a round hits a car." },
   ["weapons.tracers"] = { type = "boolean", default = false,
     description = "Tracer streak on every round (off = realistic: only every 4th round of tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
@@ -98,6 +110,9 @@ M.SETTINGS = {
     description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
   ["weapons.impactSounds"] = { type = "boolean", default = true,
     description = "Sounds for world impacts and ricochets, quieter with distance (placeholder sounds)." },
+  ["weapons.impactSoundFiles"] = { type = "boolean", default = true,
+    description = "Use the mod's own impact sounds (sheet metal from outside and from inside the car that is "
+      .. "hit, ricochet whine, tyre, concrete, near-miss snap); off = the game's crash sounds as placeholders." },
   ["weapons.nearMissSounds"] = { type = "boolean", default = true,
     description = "Supersonic crack when a round passes close to the camera (placeholder sound)." },
   ["weapons.fxVolume"] = { type = "number", default = 1, min = 0, max = 3,
@@ -166,6 +181,13 @@ local SOUND_MIN_GAP = 0.03        -- s between impact sounds (nine buckshot pell
 local CAR_DECAL_DEPTH = 0.3       -- m; projection depth (render mesh can sit a few cm off collision tris)
 local WORLD_DECAL_DEPTH = 0.5     -- m
 local VEHICLE_ERRORS_LOGGED = 5
+local PLAYER_HIT = { messageS = 4, repeatS = 5 } -- s a hit line stays up; s before the same line shows again
+-- Test volley at the player's car (M.policeTest): from this far off its left side, this high above its
+-- centre, spread over this share of its length and height.
+-- Debris off car hits (pog_lib/impact_fx): bits alive at most, and no bursts further than this from the camera.
+local DEBRIS = { max = 320, drawM = 80 }
+local POLICE_TEST = { rounds = 10, weapon = "rifle", distanceM = 15, heightM = 0.4, alongShare = 0.8,
+  upShare = 0.5, tag = "policeTest" }
 
 local state = {
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
@@ -234,6 +256,7 @@ local function refreshVehicles()
     if a.isActive(id) ~= false and a.isHidden(id) ~= true then list[#list + 1] = id end
   end
   state.vehicles = list
+  state.playerId = a.playerVehicleId()
 end
 
 local function boxesThisFrame()
@@ -396,6 +419,41 @@ end
 local function interval(weapon)
   local w = D.weapon(weapon or cfg("weapons.weapon"))
   return 60 / ((w and w.rpm) or 60), w
+end
+
+--- Test volley: police rounds at the car the player drives, from 15 m off its left side, spread over the
+-- body, one after another at the weapon's rate. No police car is needed (so no gunshot sound either); the
+-- rounds get the softer player-car damage rules like any round that is not the player's own.
+-- opts = { rounds = 10, weapon = "rifle" }. Returns the number of rounds queued, or nil and a reason.
+function M.policeTest(opts)
+  if not state.ctx then return nil, "weapons not running" end
+  opts = opts or {}
+  local a = adapter()
+  local player = a.playerVehicleId()
+  if not player then return nil, "no player car" end
+  local weapon = opts.weapon or POLICE_TEST.weapon
+  local gap, w = interval(weapon)
+  if not w then return nil, "unknown weapon " .. tostring(weapon) end
+  local rounds = math.max(1, math.floor(opts.rounds or POLICE_TEST.rounds))
+  local function one()
+    local box, fwd = a.objectBox(player), a.direction(player)
+    local left = fwd and B.norm({ x = -fwd.y, y = fwd.x, z = 0 })
+    if not (state.ctx and box and left) then return end
+    local along, up = 0, 0
+    for i = 1, 3 do
+      along = along + box.half[i] * math.abs(B.dot(box.axes[i], fwd))
+      up = up + box.half[i] * math.abs(box.axes[i].z)
+    end
+    local origin = B.add(box.center, B.add(B.scale(left, POLICE_TEST.distanceM + box.half[1] + box.half[2]),
+      { x = 0, y = 0, z = POLICE_TEST.heightM }))
+    local aim = B.add(box.center, B.add(B.scale(fwd, (rand() * 2 - 1) * along * POLICE_TEST.alongShare),
+      { x = 0, y = 0, z = (rand() * 2 - 1) * up * POLICE_TEST.upShare }))
+    M.fire({ origin = origin, dir = B.sub(aim, origin), weapon = weapon, tag = POLICE_TEST.tag })
+  end
+  for i = 0, rounds - 1 do
+    state.ctx.scheduler.after(i * gap, one, { owner = OWNER })
+  end
+  return rounds
 end
 
 --- Hold-to-fire: fires at once, then repeats at the weapon's rate while it is automatic.
@@ -577,6 +635,20 @@ local function playSound(event, volume, pitch)
   end
 end
 
+-- One of the mod's own impact sounds (pog_lib/impact_sound), played by the player's car at the volume the
+-- caller worked out from the distance. False when it cannot be (setting off, no player car), so the caller
+-- falls back to a placeholder event.
+local function ownSound(name, volume, pitch)
+  if not cfg("weapons.impactSoundFiles") or not state.playerId then return false end
+  local a = adapter()
+  local inside = state.camPos ~= nil and a.cameraInside(state.camPos)
+  local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name, volume,
+    pitch or 1, inside)
+  if not ok then return false end
+  state.stats.sounds = state.stats.sounds + 1
+  return true
+end
+
 local function impactSound(pos, result)
   if not cfg("weapons.impactSounds") or not state.camPos then return end
   if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
@@ -584,6 +656,7 @@ local function impactSound(pos, result)
   local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
+  if ownSound(IS.forWorldHit(result), vol) then return end
   playSound(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, vol,
     IMPACT_PITCH[result] or IMPACT_PITCH.stop)
 end
@@ -599,7 +672,8 @@ local function nearMiss(b, p0, p1, speed)
   state.stats.nearMisses = state.stats.nearMisses + 1
   if cfg("weapons.nearMissSounds") then
     local closeness = 1 - d / NEAR_MISS_RADIUS * 0.6
-    playSound(D.SOUNDS.crack, cfg("weapons.fxVolume") * NEAR_MISS_VOLUME * closeness, NEAR_MISS_PITCH)
+    local vol = cfg("weapons.fxVolume") * NEAR_MISS_VOLUME * closeness
+    if not ownSound("snap", vol) then playSound(D.SOUNDS.crack, vol, NEAR_MISS_PITCH) end
   end
 end
 
@@ -645,8 +719,13 @@ end
 
 -- Cars -----------------------------------------------------------------------------------------------
 
-local function settingsForVehicle()
+local function settingsForVehicle(b, vehId)
   return {
+    -- softer damage rules when someone else's round hits the car the player drives (pog_lib/hit_tuning)
+    profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
+    -- the mod's own impact sounds; the cabin version when the camera sits in the car that is hit
+    impactFiles = cfg("weapons.impactSoundFiles") == true,
+    listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().cameraInside(state.camPos),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), windshieldBreakJ = cfg("weapons.windshieldJ"),
@@ -658,7 +737,7 @@ local function sendToVehicle(b, box, entryPos, dir, length, speed)
   local a = adapter()
   local req = {
     id = b.id, origin = entryPos, dir = dir, length = length, mass = b.mass, diameter = b.diameter,
-    speed = speed, vehPos = a.position(box.id), seed = b.seed, settings = settingsForVehicle(),
+    speed = speed, vehPos = a.position(box.id), seed = b.seed, settings = settingsForVehicle(b, box.id),
   }
   local ok, err = a.callVehicleExtensionEnsure(box.id, M.VEHICLE_EXTENSION, "hit", req)
   if not ok then
@@ -690,6 +769,42 @@ local function resume(b, pos, dir, speed, vehId)
   b.vel = B.scale(dir, speed)
   b.ignore[vehId] = b.age + IGNORE_AFTER_EXIT
   if speed < MIN_SPEED then removeBullet(b) end
+end
+
+-- Someone else's round damaged the car the player drives: tell the driver what matters (once per line while
+-- it is on screen) and emit weapons.playerHit { vehId, shooterId, weapon, lines, effects } for other systems.
+local function playerHit(b, vehId, effects)
+  local lines = Tune.describe(effects)
+  if #lines == 0 then return end
+  state.stats.playerHits = (state.stats.playerHits or 0) + 1
+  emit("weapons.playerHit", { vehId = vehId, shooterId = b.shooterId, weapon = b.weapon, lines = lines,
+    effects = effects })
+  if not cfg("weapons.playerHitMessages") then return end
+  local now = state.ctx.scheduler.time()
+  local fresh = {}
+  for _, line in ipairs(lines) do
+    local last = state.hitLineAt[line]
+    if not last or now - last >= PLAYER_HIT.repeatS then
+      state.hitLineAt[line] = now
+      fresh[#fresh + 1] = line
+    end
+  end
+  if #fresh > 0 then adapter().uiMessage(table.concat(fresh, ". "), PLAYER_HIT.messageS, "pogHit") end
+end
+
+-- Paint chips, sparks and glass bits where a round entered (and left) a car, see pog_lib/impact_fx.
+local function carDebris(p, r, vehId, crossings)
+  if not cfg("weapons.carImpactFx") then return end
+  local a = adapter()
+  local cam = a.camera()
+  if cam and cam.pos and B.len(B.sub(crossings[1].pos, cam.pos)) > DEBRIS.drawM then return end
+  local vel = a.velocity(vehId)
+  if vel and B.len(vel) > a.MAX_PLAUSIBLE_SPEED then vel = nil end
+  state.debris:add(FX.bursts(crossings, { dir = p.dir, exitDir = r.exit and r.exit.dir,
+    exited = (not r.stopped) and r.exit ~= nil, rand = rand, paint = a.vehicleColor(vehId), carVel = vel }))
+  state.debrisAt = state.ctx.scheduler.time()
+  state.stats.debrisBursts = (state.stats.debrisBursts or 0) + 1
+  ensureDrawTask()
 end
 
 --- Reply from a car's pog_ballistics.hit (called through queueGameEngineLua).
@@ -745,6 +860,9 @@ function M.onVehicleResult(r)
       end
       ensureDrawTask()
     end
+    local victim = r.vehId or p.vehId
+    if crossings[1].normal then carDebris(p, r, victim, crossings) end
+    if victim == state.playerId and b.shooterId ~= victim then playerHit(b, victim, r.effects or {}) end
     logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
       crossings = crossings,
       effects = r.effects, pos = crossings[1].pos, result = crossings[#crossings].result, bullet = b.id,
@@ -1038,6 +1156,18 @@ local function drawSparks(camPos)
   end
 end
 
+-- Debris bits: moved by the time since they were last drawn, each triangle drawn from both sides.
+local function drawDebris(camPos)
+  local a = adapter()
+  local now = state.ctx.scheduler.time()
+  local dt = math.max(0, now - (state.debrisAt or now))
+  state.debrisAt = now
+  state.debris:update(dt, camPos, function(p1, p2, p3, rgba)
+    a.drawTriSolid(p1, p2, p3, rgba)
+    a.drawTriSolid(p2, p1, p3, rgba)
+  end)
+end
+
 local function guardDraw(what, fn, ...)
   local ok, err = pcall(fn, ...)
   if not ok then
@@ -1130,6 +1260,7 @@ function M.draw()
   end
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
   if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
+  if state.debris:count() > 0 then guardDraw("debris", drawDebris, cam and cam.pos) end
   if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
@@ -1137,7 +1268,7 @@ function M.draw()
   local c = state.holes:counts()
   local carHoles = (cfg("weapons.carHoleDecals") or cfg("weapons.carHoleShapes")) and c.carHoles or 0
   if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
-      and not state.decalTest and #state.sparks == 0 then
+      and not state.decalTest and #state.sparks == 0 and state.debris:count() == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
@@ -1256,6 +1387,8 @@ function M.uiAction(action, arg)
     if not nearest or not player then return false end
     if action == "shootNearest" then M.startTurret(player, nearest, arg or 2)
     else M.startTurret(nearest, player, arg or 2) end
+  elseif action == "policeTest" then
+    if not M.policeTest({ rounds = arg }) then return false end
   elseif action == "stopTurrets" then
     for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
   elseif action == "clearHoles" then M.clearHoles()
@@ -1300,8 +1433,10 @@ function M.pogStart(ctx)
   state.ctx = ctx
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
   state.sparks = {}
+  state.debris = FX.newStore(DEBRIS.max)
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.lastShotAt = {}
+  state.hitLineAt = {}
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000
@@ -1332,6 +1467,7 @@ function M.pogLevelEnd()
   for _, h in ipairs(state.fxAll) do adapter().deleteEmitter(h) end
   state.fx, state.fxPool, state.fxAll, state.fxCount = {}, {}, {}, {}
   M.clearHoles()
+  state.debris:clear()
   state.vehicles = {}
 end
 
@@ -1351,7 +1487,8 @@ function M.pogStatus()
   local pending = 0
   for _ in pairs(state.pending) do pending = pending + 1 end
   return { running = true, inFlight = #state.bullets, pending = pending, holes = state.holes:counts(),
-    stats = state.stats, fxDisabled = state.fxFailed, vehicles = #state.vehicles }
+    stats = state.stats, fxDisabled = state.fxFailed, vehicles = #state.vehicles,
+    debris = state.debris:count() }
 end
 
 function M.onExtensionLoaded()

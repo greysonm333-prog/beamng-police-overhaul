@@ -79,6 +79,7 @@ local function newCar(id, opts)
     _G.pog_weapons_main.onVehicleResult(reply)
   end
   function c.shot() end
+  function c.impactSound() end
   function c.describe() end
   return c
 end
@@ -91,7 +92,7 @@ local function frame()
     if #chunks > 0 then
       engine.lua[id] = {}
       _G.pog_ballistics = cars[id] or { hit = function() end, selfTestPlan = function() end,
-        selfTestState = function() end, shot = function() end }
+        selfTestState = function() end, shot = function() end, impactSound = function() end }
       for _, chunk in ipairs(chunks) do assert(loadstring(chunk))() end
       _G.pog_ballistics = nil
     end

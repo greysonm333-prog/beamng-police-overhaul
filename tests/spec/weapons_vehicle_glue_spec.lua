@@ -61,6 +61,7 @@ local function install()
   local eyeKey = node(v3(0.3, -0.4, 1.2))
   local tg = quad(-0.85, 6.0, 6.3, 0.8, 1.0)
   beam(tg[1], tg[3], { deformGroup = "tailgatelight_L_break" })
+  vm.node, vm.beam = node, beam
   _G.vec3 = v3
   _G.v = { data = { nodes = nodes, beams = beams, triangles = tris,
     camerasInternal = { dash = { camNodeID = nodes[eyeKey].cid } }, wheels = { [0] = { pressureGroup = "tireFL",
@@ -231,6 +232,118 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(#vm.groups).toBe(0)
   end)
 
+  -- Parts behind the car's skin, far from the test panels (x 12..17): a fuel tank, a radiator and an engine.
+  local function addMechanicals()
+    local t1, t2 = vm.node(v3(12, 0, 0.3)), vm.node(v3(12.3, 0, 0.3))
+    vm.beam(t1, t2, { name = "tankbeam" })
+    vm.tankBeam = #_G.v.data.beams - 1
+    vm.tank = { type = "fuelTank", breakTriggerBeam = "tankbeam", capacity = 60, remainingVolume = 50,
+      currentLeakRate = 0, brokenLeakRate = 1 }
+    _G.energyStorage = { getStorages = function() return { mainTank = vm.tank } end }
+    local r1, r2 = vm.node(v3(14, 0, 0.3)), vm.node(v3(14.3, 0, 0.3))
+    vm.beam(r1, r2, { deformGroup = "radiator_damage" })
+    vm.radiatorBeam = #_G.v.data.beams - 1
+    local e1, e2 = vm.node(v3(16, 0, 0.3)), vm.node(v3(16.3, 0, 0.3))
+    local engine = { name = "mainEngine", engineBlockNodes = { _G.v.data.nodes[e1].cid, _G.v.data.nodes[e2].cid },
+      applyDeformGroupDamage = function(_, amount, kind)
+        vm.engineDamage[kind] = (vm.engineDamage[kind] or 0) + amount
+      end }
+    _G.powertrain = { getDevicesByType = function() return { engine } end,
+      getDevice = function() return engine end }
+  end
+  local TANK, RADIATOR, ENGINE = v3(112.15, -2, 0.3), v3(114.15, -2, 0.3), v3(116.15, -2, 0.3)
+  local function settings(extra)
+    local out = { dentScale = 1, thicknessScale = 1, tireLeak = "slow", windshieldBreakJ = 2000 }
+    for k, val in pairs(extra or {}) do out[k] = val end
+    return { length = 4, settings = out }
+  end
+
+  it("dumps the fuel of any other car the vanilla way when its tank is hit", function()
+    addMechanicals()
+    ext.hit(req(TANK, settings()))
+    local r = lastReply()
+    uninstall()
+    expect(r.effects[1].type).toBe("breakBeam")
+    expect(vm.broken[1]).toBe(vm.tankBeam)
+    expect(vm.tank.currentLeakRate).toBe(0)       -- vanilla's onBeamBroke sets it; we did not
+  end)
+
+  it("gives the player's car a slow fuel leak instead, faster with a second hole", function()
+    addMechanicals()
+    ext.hit(req(TANK, settings({ profile = "normal" })))
+    local r = lastReply()
+    local one = vm.tank.currentLeakRate
+    ext.hit(req(TANK, settings({ profile = "normal" })))
+    local two = vm.tank.currentLeakRate
+    uninstall()
+    expect(r.effects[1].type).toBe("fuelLeak")
+    expect(r.effects[1].kind).toBe("fuelTank")
+    expect(#vm.broken).toBe(0)
+    expect(one).toBeNear(60 / 420, 1e-9)
+    expect(two).toBeNear(60 / 210, 1e-9)
+  end)
+
+  it("never slows a leak the tank already has", function()
+    addMechanicals()
+    vm.tank.currentLeakRate = 1                    -- a crash broke the tank: all fuel gone in 60 s
+    ext.hit(req(TANK, settings({ profile = "normal" })))
+    uninstall()
+    expect(vm.tank.currentLeakRate).toBe(1)
+  end)
+
+  it("lets the player's radiator take one hit before it leaks", function()
+    addMechanicals()
+    ext.hit(req(RADIATOR, settings({ profile = "normal" })))
+    local first = lastReply()
+    local deformedAfterFirst = #vm.deformed
+    ext.hit(req(RADIATOR, settings({ profile = "normal" })))
+    local second = lastReply()
+    uninstall()
+    expect(first.effects[1].type).toBe("spared")
+    expect(first.effects[1].kind).toBe("radiator")
+    expect(deformedAfterFirst).toBe(0)
+    expect(second.effects[1].type).toBe("deformBeam")
+    expect(vm.deformed[1][1]).toBe(vm.radiatorBeam)
+  end)
+
+  it("counts hits on the player's car afresh after a repair", function()
+    addMechanicals()
+    ext.hit(req(RADIATOR, settings({ profile = "normal" })))
+    ext.repair()
+    ext.hit(req(RADIATOR, settings({ profile = "normal" })))
+    local r = lastReply()
+    uninstall()
+    expect(r.effects[1].type).toBe("spared")
+  end)
+
+  it("does a share of the engine damage on the player's car", function()
+    addMechanicals()
+    ext.hit(req(ENGINE, settings()))
+    local full = vm.engineDamage.main
+    vm.engineDamage = {}
+    ext.hit(req(ENGINE, settings({ profile = "normal" })))
+    local soft = vm.engineDamage.main
+    uninstall()
+    expect(full > 0).toBeTruthy()
+    expect(soft).toBeNear(full * 0.3, 1e-9)
+  end)
+
+  it("leaks the player's tyre slowly even in instant mode, and slower than other cars", function()
+    ext.hit(req(v3(101.3, -2, 0.3), { settings = { tireLeak = "instant", profile = "normal" } }))
+    local start = 30 * 6894.757
+    ext.updateGFX(5)
+    local soft = vm.pressures[7] - 101325
+    uninstall()
+    expect(#vm.deflated).toBe(0)
+    install()
+    ext.hit(req(v3(101.3, -2, 0.3)))
+    ext.updateGFX(5)
+    local normal = vm.pressures[7] - 101325
+    uninstall()
+    expect(soft < start).toBeTruthy()
+    expect(start - soft < (start - normal) * 0.5).toBeTruthy()
+  end)
+
   it("small dents scale the push with node mass", function()
     ext.hit(req(v3(100, -2, 0.5), { settings = { smallDents = true } }))
     uninstall()
@@ -324,6 +437,111 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(#played).toBe(3)
     expect(played[1].vol).toBe(0.7)
     expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
+  end)
+
+  -- Sound sources the fake hands out: every createSFXSource and every play is recorded.
+  local function recordSources(failing)
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file, desc, profile, node)
+      created[#created + 1] = { file = file, desc = desc, profile = profile, node = node }
+      if failing then return nil end
+      return 100 + #created
+    end
+    _G.obj.setVolumePitch = function(_, snd, vol, pitch)
+      played[#played + 1] = { snd = snd, vol = vol, pitch = pitch }
+    end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    return created, played
+  end
+  local DOOR = v3(100.1, -2, 0.3)
+  local function withFiles(extra)
+    local out = { dentScale = 1, thicknessScale = 1, tireLeak = "slow", windshieldBreakJ = 2000, impactFiles = true }
+    for k, val in pairs(extra or {}) do out[k] = val end
+    return { settings = out }
+  end
+
+  it("plays the mod's sheet-metal hit on a pooled source at the car instead of the crash clunk", function()
+    local created, played = recordSources()
+    ext.hit(req(DOOR, withFiles()))
+    uninstall()
+    expect(vm.sounds).toBe(0)
+    expect(#created).toBe(1)
+    expect(created[1].file:match("^/art/sound/pog/hit_metal_ext_%d%.ogg$")).toBeTruthy()
+    expect(created[1].desc).toBe("AudioDefault3D")
+    expect(created[1].node).toBe(5)
+    expect(#played).toBe(1)
+    expect(played[1].vol).toBeNear(0.9, 1e-9)
+    expect(math.abs(played[1].pitch - 1) <= 0.061).toBeTruthy()
+  end)
+
+  it("plays the cabin version at the driver's head when the listener sits in the car that is hit", function()
+    local created, played = recordSources()
+    ext.hit(req(DOOR, withFiles({ listenerInside = true })))
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(created[1].file:match("^/art/sound/pog/hit_metal_int_%d%.ogg$")).toBeTruthy()
+    expect(created[1].node).toBe(eyeNode)
+    expect(played[1].vol).toBeNear(1.2, 1e-9)
+  end)
+
+  it("does not play the same hit variant twice in a row", function()
+    local created = recordSources()
+    for _ = 1, 6 do ext.hit(req(DOOR, withFiles())) end
+    uninstall()
+    local seen = {}
+    for _, c in ipairs(created) do seen[c.file] = true end
+    local distinct = 0
+    for _ in pairs(seen) do distinct = distinct + 1 end
+    expect(distinct >= 2).toBeTruthy()
+  end)
+
+  it("keeps the game's own event for hits without the files setting and for glass", function()
+    local created = recordSources()
+    ext.hit(req(DOOR))                                       -- settings without impactFiles
+    local afterDoor = vm.sounds
+    ext.hit(req(v3(100.1, -2, 1.2), withFiles()))            -- the side window
+    uninstall()
+    expect(afterDoor).toBe(1)
+    expect(vm.sounds).toBe(2)
+    expect(vm.lastSound).toContain("Glass")
+    expect(#created).toBe(0)
+  end)
+
+  it("falls back to the game's event when an impact file cannot be loaded, and stops retrying it", function()
+    local created = recordSources(true)
+    for _ = 1, 12 do ext.hit(req(DOOR, withFiles())) end
+    uninstall()
+    expect(vm.sounds).toBe(12)
+    expect(#created <= 4).toBeTruthy()                       -- at most once per variant
+  end)
+
+  it("reports how many impact files played and failed in its self-test state", function()
+    recordSources()
+    ext.hit(req(DOOR, withFiles()))
+    ext.selfTestState(1, {})
+    local r = lastReply()
+    uninstall()
+    expect(r.ok).toBe(true)
+    expect(r.impactSounds).toBe(1)
+    expect(r.soundFailures).toBe(0)
+  end)
+
+  it("plays a named impact sound for the game engine side: a near-miss snap, a world hit", function()
+    local created, played = recordSources()
+    ext.impactSound("snap", 0.5, 1, false)
+    ext.impactSound("world", 0.8, 1, true)
+    ext.impactSound("no such sound", 1, 1, false)
+    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    uninstall()
+    expect(#created).toBe(2)
+    expect(created[1].file:match("^/art/sound/pog/hit_snap_%d%.ogg$")).toBeTruthy()
+    expect(created[1].node).toBe(5)
+    expect(created[2].file:match("^/art/sound/pog/hit_world_%d%.ogg$")).toBeTruthy()
+    expect(created[2].node).toBe(eyeNode)
+    expect(played[1].vol).toBeNear(0.5 * 1.3, 1e-9)          -- the caller's volume times the sound's own
+    expect(played[2].vol).toBeNear(0.8 * 0.8, 1e-9)
   end)
 
   it("cross-fades the inside and outside gunshot as the head leans out of the window", function()

@@ -294,6 +294,31 @@ function M.evalErrors(before, after)
   return r
 end
 
+--- Did the mod's own impact sound files play in the target car (pog_lib/impact_sound)? `before` / `after`
+-- are the car's self-test states (impactSounds, soundFailures), filesOn the weapons.impactSoundFiles setting.
+function M.evalImpactSounds(before, after, filesOn)
+  local r = { id = "car.impactSounds", title = "Impact sound files play in the target car" }
+  if not (before and after) then
+    r.status, r.detail = M.SKIP, "the car did not report its state"
+    return r
+  end
+  if not filesOn then
+    r.status, r.detail = M.SKIP, "weapons.impactSoundFiles is off"
+    return r
+  end
+  local played = (after.impactSounds or 0) - (before.impactSounds or 0)
+  local failed = (after.soundFailures or 0) - (before.soundFailures or 0)
+  if failed > 0 then
+    r.status, r.detail = M.FAIL, string.format("%d file(s) could not be loaded (the game's sounds played instead; "
+      .. "see beamng.log), %d played", failed, played)
+  elseif played > 0 then
+    r.status, r.detail = M.PASS, string.format("%d played", played)
+  else
+    r.status, r.detail = M.NOTE, "no hit of this run used one (glass keeps the game's own sounds)"
+  end
+  return r
+end
+
 --- Checks that need no shooting.
 -- inp = { subsystems = { [name] = { loaded, failure } }, tasks = scheduler.stats(), capabilities = { name =
 -- bool } or nil, drawFailures = { [call] = error } or nil (pog_adapter.drawFailures()), hasPlayer = bool }

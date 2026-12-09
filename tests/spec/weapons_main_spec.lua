@@ -14,7 +14,7 @@ local function requestsTo(id)
   local reqs = {}
   local saved = rawget(_G, "pog_ballistics")
   _G.pog_ballistics = { hit = function(r) reqs[#reqs + 1] = r end, describe = function() end,
-    shot = function() end }
+    shot = function() end, impactSound = function() end }
   for _, chunk in ipairs(engine.lua[id] or {}) do
     assert(loadstring(chunk))()
   end
@@ -691,5 +691,271 @@ describe("weapons main: ui and lifecycle", function()
       if t.owner == "weapons" then active = active + 1 end
     end
     expect(active).toBe(0)
+  end)
+end)
+
+describe("weapons main: police rounds on the player's car", function()
+  local mine, cop
+
+  before_each(function()
+    mine = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    cop = engine.addVehicle({ pos = { x = 0, y = -30, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = mine
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  local function shootMine(shooterId)
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      shooterId = shooterId, spreadDeg = 0 })
+    frames(3)
+    return requestsTo(mine)[1]
+  end
+
+  it("asks the player's car for the softer damage rules when someone else's round hits it", function()
+    expect(shootMine(cop).settings.profile).toBe("normal")
+  end)
+
+  it("follows the weapons.policeDamage setting, and full means no softening", function()
+    core.config.set("weapons.policeDamage", "light")
+    expect(shootMine(cop).settings.profile).toBe("light")
+    core.config.set("weapons.policeDamage", "full")
+    expect(shootMine(cop).settings.profile).toBeNil()
+  end)
+
+  it("gives full damage to the player's own rounds and to every other car", function()
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      shooterId = mine, hitOwnCar = true, spreadDeg = 0 })
+    frames(3)
+    expect(requestsTo(mine)[1].settings.profile).toBeNil()
+    engine.playerId = cop
+    core.scheduler.update(0.6)
+    expect(shootMine(nil).settings.profile).toBeNil()      -- `mine` is no longer the player's car
+  end)
+
+  local function reply(r, effects, shooterTag)
+    main.onVehicleResult({ id = r.id, vehId = mine, ok = true, stopped = true, ms = 0.3, tag = shooterTag,
+      crossings = { { pos = { x = 0, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "penetrate", speedIn = 350, speedOut = 200 } }, holes = {}, effects = effects })
+  end
+
+  it("tells the driver what a police round hit, worst first", function()
+    local r = shootMine(cop)
+    reply(r, { { type = "puncture", wheelId = 1 }, { type = "fuelLeak", kind = "fuelTank", holes = 1 } })
+    expect(engine.messages[#engine.messages]).toBe("Fuel tank hit: leaking. Tire hit: losing air")
+  end)
+
+  it("says nothing for cosmetic hits, for a part that held, or with the messages switched off", function()
+    local before = #engine.messages
+    reply(shootMine(cop), { { type = "dent" }, { type = "spared", kind = "radiator", hits = 1, needed = 2 } })
+    expect(#engine.messages).toBe(before)
+    core.config.set("weapons.playerHitMessages", false)
+    reply(shootMine(cop), { { type = "engineDamage", device = "mainEngine" } })
+    expect(#engine.messages).toBe(before)
+  end)
+
+  it("does not repeat the same line while it is still on screen", function()
+    reply(shootMine(cop), { { type = "puncture", wheelId = 1 } })
+    local n = #engine.messages
+    reply(shootMine(cop), { { type = "puncture", wheelId = 2 } })
+    expect(#engine.messages).toBe(n)
+    frames(60 * 6)
+    reply(shootMine(cop), { { type = "puncture", wheelId = 2 } })
+    expect(#engine.messages).toBe(n + 1)
+  end)
+
+  it("emits weapons.playerHit with the effects so other systems can react", function()
+    local got
+    core.events.on("weapons.playerHit", function(p) got = p end)
+    reply(shootMine(cop), { { type = "engineDamage", device = "mainEngine" } })
+    expect(got.vehId).toBe(mine)
+    expect(got.shooterId).toBe(cop)
+    expect(got.lines).toEqual({ "Engine hit" })
+  end)
+
+  it("fires a police test volley at the player's car from beside it", function()
+    local n = main.policeTest({ rounds = 6, weapon = "rifle" })
+    expect(n).toBe(6)
+    frames(200) -- rounds leave one after another
+    local reqs = requestsTo(mine)
+    expect(#reqs >= 4).toBeTruthy()                 -- most of a 6-round volley from 15 m lands on the car
+    for _, r in ipairs(reqs) do expect(r.settings.profile).toBe("normal") end
+    expect(main.uiAction("policeTest", 3)).toBe(true)
+  end)
+
+  it("refuses the police test without a car to shoot at", function()
+    engine.playerId = nil
+    local n, err = main.policeTest({})
+    expect(n).toBeNil()
+    expect(err).toBe("no player car")
+  end)
+end)
+
+describe("weapons main: debris off car hits", function()
+  local car
+
+  before_each(function()
+    car = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.vehicle(car).obj.color = { x = 0.5, y = 0.02, z = 0.02, w = 1 }
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  local function hitCar(extra)
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    local reply = { id = r.id, vehId = car, ok = true, stopped = true, ms = 0.3, holes = {}, effects = {},
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "stop", speedIn = 350, speedOut = 0, absorbed = 400 } } }
+    for k, v in pairs(extra or {}) do reply[k] = v end
+    main.onVehicleResult(reply)
+  end
+
+  local function tris()
+    local n = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
+    return n
+  end
+
+  it("throws paint chips and sparks off a car hit and draws them while they live", function()
+    hitCar()
+    local n = main.pogStatus().debris
+    expect(n >= 5).toBeTruthy()
+    engine.draws = {}
+    frames(1)
+    expect(tris() >= 2 * n).toBeTruthy()             -- each bit drawn from both sides
+    frames(90)                                        -- 1.5 s: every bit has landed or burnt out
+    expect(main.pogStatus().debris).toBe(0)
+    engine.draws = {}
+    frames(1)
+    expect(tris()).toBe(0)
+  end)
+
+  it("adds the exit burst when the round leaves the car again", function()
+    hitCar()
+    local entryOnly = main.pogStatus().debris
+    frames(120)
+    local far = { pos = { x = 0.2, y = 12, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+      result = "penetrate", speedIn = 200, speedOut = 120, absorbed = 200 }
+    hitCar({ stopped = false, exit = { pos = { x = 0.2, y = 12.1, z = 0.8 }, dir = { x = 0, y = 1, z = 0 },
+      speed = 120 }, crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 },
+        kind = "steel", result = "penetrate", speedIn = 350, speedOut = 200, absorbed = 400 }, far } })
+    expect(main.pogStatus().debris > entryOnly).toBeTruthy()
+  end)
+
+  it("makes none with weapons.carImpactFx off, or for a hit too far away to see", function()
+    core.config.set("weapons.carImpactFx", false)
+    hitCar()
+    expect(main.pogStatus().debris).toBe(0)
+    core.config.set("weapons.carImpactFx", true)
+    engine.camera.pos = { x = 0, y = -400, z = 1 }
+    frames(2)
+    main.onVehicleResult({ id = 999, vehId = car, ok = true }) -- unknown round: ignored
+    main.fire({ origin = { x = 0, y = 0, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, holes = {}, effects = {},
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "stop", speedIn = 350, speedOut = 0, absorbed = 400 } } })
+    expect(main.pogStatus().debris).toBe(0)
+  end)
+
+  it("drops the debris when the level ends", function()
+    hitCar()
+    main.pogLevelEnd()
+    expect(main.pogStatus().debris).toBe(0)
+  end)
+end)
+
+describe("weapons main: impact sound files", function()
+  local mine, other
+
+  -- Run the queued chunks of a car against a stand-in pog_ballistics; returns hit requests and sound calls.
+  local function callsTo(id)
+    local hits, played = {}, {}
+    local saved = rawget(_G, "pog_ballistics")
+    _G.pog_ballistics = { hit = function(r) hits[#hits + 1] = r end, describe = function() end,
+      shot = function() end,
+      impactSound = function(name, volume, pitch, inside)
+        played[#played + 1] = { name = name, volume = volume, pitch = pitch, inside = inside }
+      end }
+    for _, chunk in ipairs(engine.lua[id] or {}) do assert(loadstring(chunk))() end
+    engine.lua[id] = {}
+    _G.pog_ballistics = saved
+    return hits, played
+  end
+
+  before_each(function()
+    mine = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    other = engine.addVehicle({ pos = { x = 30, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = mine
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  it("asks a car to play the mod's impact files, the cabin version only for the car the camera sits in", function()
+    engine.camera.inside = true
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    main.fire({ origin = { x = 30, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(3)
+    local toMine, toOther = callsTo(mine), callsTo(other)
+    expect(toMine[1].settings.impactFiles).toBe(true)
+    expect(toMine[1].settings.listenerInside).toBe(true)
+    expect(toOther[1].settings.impactFiles).toBe(true)
+    expect(toOther[1].settings.listenerInside).toBe(false)
+  end)
+
+  it("says outside when the camera is not in the car, and no files with the setting off", function()
+    engine.camera.inside = false
+    core.config.set("weapons.impactSoundFiles", false)
+    main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local toMine = callsTo(mine)
+    expect(toMine[1].settings.impactFiles).toBe(false)
+    expect(toMine[1].settings.listenerInside).toBe(false)
+  end)
+
+  it("plays a world hit through the player's car as the mod's own sound, quieter with distance", function()
+    engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    engine.sounds = {}
+    main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(10)
+    local _, played = callsTo(mine)
+    expect(#played).toBe(1)
+    expect(played[1].name).toBe("world")
+    expect(played[1].volume > 0.02 and played[1].volume < 0.6).toBeTruthy()
+    expect(played[1].inside).toBe(false)
+    expect(#engine.sounds).toBe(0)                    -- not the placeholder event as well
+  end)
+
+  it("plays a ricochet off the road as the whine", function()
+    local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
+    frames(3)
+    local _, played = callsTo(mine)
+    expect(played[1].name).toBe("ricochet")
+  end)
+
+  it("snaps when a supersonic round passes the camera", function()
+    engine.camera = { pos = { x = 0, y = -10, z = 1 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65 }
+    main.fire({ origin = { x = 2, y = -60, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "rifle", spreadDeg = 0,
+      shooterId = other, ignoreIds = { mine } })
+    frames(8)
+    local _, played = callsTo(mine)
+    local snaps = 0
+    for _, s in ipairs(played) do if s.name == "snap" then snaps = snaps + 1 end end
+    expect(snaps).toBe(1)
+  end)
+
+  it("keeps the placeholder events with the setting off", function()
+    core.config.set("weapons.impactSoundFiles", false)
+    engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    engine.sounds = {}
+    main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
+      spreadDeg = 0 })
+    frames(10)
+    local _, played = callsTo(mine)
+    expect(#played).toBe(0)
+    expect(#engine.sounds).toBe(1)
   end)
 end)

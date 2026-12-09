@@ -235,6 +235,20 @@ function M.velocity(id)
   return ok and xyz(v) or nil
 end
 
+--- A car's base paint colour for the screen, { r, g, b } in 0..1, or nil. The vehicle object's `color`
+-- field is linear (core/vehicle/manager.lua sets it with ColorF(...):asLinear4F(); core/vehicle/colors.lua
+-- reads veh.color); debug drawing takes screen (sRGB) values, so each channel gets the usual 1/2.2 gamma.
+-- [verified in game Lua 0.40.6: field and its colour space; unverified in game]
+function M.vehicleColor(id)
+  local veh = M.getVehicle(id)
+  if veh == nil then return nil end
+  local ok, c = pcall(function() return veh.color end)
+  local p = ok and xyz(c) or nil
+  if not p then return nil end
+  local function screen(v) return math.max(0, math.min(1, v)) ^ (1 / 2.2) end
+  return { screen(p.x), screen(p.y), screen(p.z) }
+end
+
 -- Speeds above this are treated as invalid readings (M0 bug 5).
 M.MAX_PLAUSIBLE_SPEED = 150 -- m/s, 540 km/h
 
