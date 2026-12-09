@@ -203,6 +203,33 @@ describe("parts mount: drag pack", function()
   end)
 end)
 
+describe("parts mount: small items", function()
+  it("finds the top of the front bumper for the laser jammer", function()
+    local spot = mount.rearBumperTop(mount.carNodes(sedanNodes()), true)
+    expect(spot.y).toBeNear(-2.2, 1e-9)
+    expect(spot.z).toBeNear(0.30, 1e-9)
+  end)
+
+  it("puts the detector, scanner and Dragy box inside the windshield and the jammer on the bumper", function()
+    local v = vehicle()
+    v.pogMounts = { detector = { kind = "detector" }, scanner = { kind = "scanner", dz = 0.05 },
+      dragybox = { kind = "dragybox" }, jammer = { kind = "jammer" } }
+    v.flexbodies = { { mesh = "pog_detector" }, { mesh = "pog_scanner" }, { mesh = "pog_dragybox" },
+      { mesh = "pog_jammer" } }
+    local report = mount.apply(v)
+    expect(#report.errors).toBe(0)
+    local rd, sc, db, lj = v.nodes.pog_rd, v.nodes.pog_sc, v.nodes.pog_db, v.nodes.pog_lj
+    expect(rd ~= nil and sc ~= nil and db ~= nil and lj ~= nil).toBe(true)
+    -- inside the cabin: behind the windshield top (y=-0.5) and below the roof (z=1.4)
+    expect(rd.posY > -0.5).toBe(true)
+    expect(rd.posZ < 1.4).toBe(true)
+    expect(sc.posZ < rd.posZ).toBe(true)          -- scanner sits lower, on the dash
+    expect(db.posX ~= sc.posX).toBe(true)         -- Dragy box beside it, not on top of it
+    expect(lj.posY < -2.0).toBe(true)             -- front bumper
+    for i, fb in ipairs(v.flexbodies) do expect(fb.pos ~= nil).toBe(true, "mesh " .. i .. " placed") end
+  end)
+end)
+
 -- What the game checks later: every beam end names a node, and every POG mesh has at least three
 -- nodes of its group that are not in a line (flexbody binding, "VX node not found" in game).
 describe("parts mount: loads in the game's terms", function()
@@ -225,9 +252,12 @@ describe("parts mount: loads in the game's terms", function()
     gapcam = { kind = "gapcam", length = 1.6, tilt = 35, yaw = 20 },
     dashcamFront = { kind = "dashcamFront" }, dashcamRear = { kind = "dashcamRear" },
     dragpack = { kind = "dragpack" },
+    detector = { kind = "detector" }, scanner = { kind = "scanner" }, dragybox = { kind = "dragybox" },
+    jammer = { kind = "jammer" },
   }
   local meshes = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head", "pog_dashcam_front",
-    "pog_dashcam_rear", "pog_dragpack_frame", "pog_dragpack_bag" }
+    "pog_dashcam_rear", "pog_dragpack_frame", "pog_dragpack_bag", "pog_detector", "pog_scanner",
+    "pog_dragybox", "pog_jammer" }
 
   it("links every new beam to existing nodes with id1: / id2:", function()
     local v = vehicle()

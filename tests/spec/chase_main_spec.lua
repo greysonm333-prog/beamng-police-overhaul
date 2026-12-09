@@ -72,6 +72,7 @@ local function start(opts)
   chase.onExtensionLoaded()
   core.config.set("pool.size", opts.poolSize or 2)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
+  core.config.set("chase.radioWithoutScanner", true) -- radio toasts on; the scanner test turns it off
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -190,6 +191,38 @@ describe("radar stop and pursuit", function()
     expect(messages("with no plates")).toBe(1)
   end)
 
+  it("shows radio messages only with a police scanner fitted, unless the test switch is on", function()
+    start({ config = { ["chase.radioWithoutScanner"] = false } })
+    step(3)
+    stage(80, 30) -- speeding: radar stop, radio call
+    step(2)
+    expect(#emitted > 0).toBe(true)
+    local heard = 0
+    for _, e in ipairs(emitted) do if e[1] == "chase.radio" then heard = heard + 1 end end
+    expect(heard > 0).toBe(true)
+    local toastsWithout = #engine.messages
+    expect(toastsWithout).toBe(0)
+    chase.pogStop(ctx)
+    start({ config = { ["chase.radioWithoutScanner"] = false } })
+    _G.pog_parts_main = { loadout = function() return { kit = true, scanner = "scanner" } end }
+    step(3)
+    stage(80, 30)
+    step(2)
+    _G.pog_parts_main = nil
+    expect(messages("radar hit")).toBe(1)
+  end)
+
+  it("pulls over a car whose flip plates are turned away", function()
+    start()
+    _G.pog_parts_main = { loadout = function() return { kit = true, plate = "flip" } end }
+    _G.pog_parts_flip = { platesHidden = function() return true end }
+    step(3)
+    stage(25, 12)
+    step(1)
+    _G.pog_parts_main, _G.pog_parts_flip = nil, nil
+    expect(chase.pogStatus().state).toBe("stop")
+  end)
+
   it("no plates stop: nothing without the parts kit, with plates on, or with chase.noPlateStops off", function()
     start()
     step(3)
@@ -258,6 +291,21 @@ describe("losing the suspect", function()
     step(0.5)
     return cop, p
   end
+
+  it("sees a car with the POG blackout switch on only from closer at night", function()
+    start()
+    step(3)
+    engine.night = true
+    stage(100, 10)
+    step(1)
+    expect(chase._state().unit.eye.seen).toBe(true)
+    _G.pog_parts_lights = { effects = function() return { blackout = true } end }
+    step(2)
+    expect(chase._state().unit.eye.seen).toBe(false)
+    expect(chase._state().lastSightReason).toBe("range")
+    _G.pog_parts_lights = nil
+    engine.night = false
+  end)
 
   it("drives hot to the road node nearest the believed position after losing sight", function()
     local _, p = pursue()

@@ -136,5 +136,51 @@
       {},
       {}
     ]
+  },
+  "pog_screen": {
+    "name": "pog_screen",
+    "mapTo": "pog_screen",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.02,
+          0.06,
+          0.16,
+          1.0
+        ],
+        "roughnessFactor": 0.08,
+        "metallicFactor": 0.1
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_led_red": {
+    "name": "pog_led_red",
+    "mapTo": "pog_led_red",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "vehicle",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.8,
+          0.05,
+          0.03,
+          1.0
+        ],
+        "roughnessFactor": 0.3,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
   }
 }

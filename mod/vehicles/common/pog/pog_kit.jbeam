@@ -7,6 +7,13 @@
       ["pog_gapcam", ["pog_gapcam"], [], "pog_gapcam_none", "Gap camera"],
       ["pog_dashcam", ["pog_dashcam"], [], "pog_dashcam_none", "Dash cams"],
       ["pog_dragpack", ["pog_dragpack"], [], "pog_dragpack_none", "Drag pack"],
+      ["pog_detector", ["pog_detector"], [], "pog_detector_none", "Radar detector"],
+      ["pog_jammer", ["pog_jammer"], [], "pog_jammer_none", "Laser jammer"],
+      ["pog_scanner", ["pog_scanner"], [], "pog_scanner_none", "Police scanner"],
+      ["pog_dragy", ["pog_dragy"], [], "pog_dragy_none", "Dragy box"],
+      ["pog_tires", ["pog_tires"], [], "pog_tires_stock", "Tyres"],
+      ["pog_blackout", ["pog_blackout"], [], "pog_blackout_none", "Blackout switch"],
+      ["pog_strobes", ["pog_strobes"], [], "pog_strobes_none", "Strobes"],
       ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"]
     ]
   },
@@ -91,6 +98,106 @@
       ["$pog_dp_dz", "range", "m", "POG drag pack", 0, -0.4, 0.4, "Pack height", "Moves the drag pack up or down"]
     ]
   },
+  "pog_detector_none": {
+    "information": {"authors": "POG", "name": "No radar detector"},
+    "slotType": "pog_detector"
+  },
+  "pog_detector_radar": {
+    "information": {"authors": "POG", "name": "Radar detector (alerts in the POG Radar Detector app)"},
+    "slotType": "pog_detector",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_detector", ["pog_detector"]]
+    ],
+    "pogMounts": {"detector": {"dy": "$pog_rd_dy", "dz": "$pog_rd_dz", "kind": "detector"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_rd_dy", "range", "m", "POG radar detector", 0, -0.4, 0.4, "Detector front/back", "Moves it back (+) or forward (-)"],
+      ["$pog_rd_dz", "range", "m", "POG radar detector", 0, -0.4, 0.4, "Detector height", "Moves it up or down"]
+    ]
+  },
+  "pog_jammer_none": {
+    "information": {"authors": "POG", "name": "No laser jammer"},
+    "slotType": "pog_jammer"
+  },
+  "pog_jammer_laser": {
+    "information": {"authors": "POG", "name": "Laser jammer heads (front bumper; looks only until police get laser guns)"},
+    "slotType": "pog_jammer",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_jammer", ["pog_jammer"]]
+    ],
+    "pogMounts": {"jammer": {"dy": "$pog_lj_dy", "dz": "$pog_lj_dz", "kind": "jammer"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_lj_dy", "range", "m", "POG laser jammer", 0, -0.4, 0.4, "Jammer front/back", "Moves it back (+) or forward (-)"],
+      ["$pog_lj_dz", "range", "m", "POG laser jammer", 0, -0.4, 0.4, "Jammer height", "Moves it up or down"]
+    ]
+  },
+  "pog_scanner_none": {
+    "information": {"authors": "POG", "name": "No police scanner"},
+    "slotType": "pog_scanner"
+  },
+  "pog_scanner_scanner": {
+    "information": {"authors": "POG", "name": "Police scanner (hear the police radio)"},
+    "slotType": "pog_scanner",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_scanner", ["pog_scanner"]]
+    ],
+    "pogMounts": {"scanner": {"dy": "$pog_sc_dy", "dz": "$pog_sc_dz", "kind": "scanner"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_sc_dy", "range", "m", "POG police scanner", 0, -0.4, 0.4, "Scanner front/back", "Moves it back (+) or forward (-)"],
+      ["$pog_sc_dz", "range", "m", "POG police scanner", 0, -0.4, 0.4, "Scanner height", "Moves it up or down"]
+    ]
+  },
+  "pog_dragy_none": {
+    "information": {"authors": "POG", "name": "No Dragy box"},
+    "slotType": "pog_dragy"
+  },
+  "pog_dragy_box": {
+    "information": {"authors": "POG", "name": "Dragy box on the dash"},
+    "slotType": "pog_dragy",
+    "flexbodies": [
+      ["mesh", "[group]:", "nonFlexMaterials"],
+      ["pog_dragybox", ["pog_dragybox"]]
+    ],
+    "pogMounts": {"dragybox": {"dy": "$pog_db_dy", "dz": "$pog_db_dz", "kind": "dragybox"}},
+    "variables": [
+      ["name", "type", "unit", "category", "default", "min", "max", "title", "description"],
+      ["$pog_db_dy", "range", "m", "POG Dragy box", 0, -0.4, 0.4, "Dragy box front/back", "Moves it back (+) or forward (-)"],
+      ["$pog_db_dz", "range", "m", "POG Dragy box", 0, -0.4, 0.4, "Dragy box height", "Moves it up or down"]
+    ]
+  },
+  "pog_tires_stock": {
+    "information": {"authors": "POG", "name": "Stock tyres"},
+    "slotType": "pog_tires"
+  },
+  "pog_tires_runflat": {
+    "information": {"authors": "POG", "name": "Run-flat tyres (drive on about 10 miles after a puncture)"},
+    "slotType": "pog_tires"
+  },
+  "pog_blackout_none": {
+    "information": {"authors": "POG", "name": "No blackout switch"},
+    "slotType": "pog_blackout"
+  },
+  "pog_blackout_switch": {
+    "information": {"authors": "POG", "name": "Blackout switch (key: POG lights: blackout switch)"},
+    "slotType": "pog_blackout"
+  },
+  "pog_strobes_none": {
+    "information": {"authors": "POG", "name": "No strobes"},
+    "slotType": "pog_strobes"
+  },
+  "pog_strobes_rear": {
+    "information": {"authors": "POG", "name": "Rear strobes: brake and reverse lights (key: POG lights: strobes)"},
+    "slotType": "pog_strobes"
+  },
+  "pog_strobes_all": {
+    "information": {"authors": "POG", "name": "Strobes all round: rear plus headlights (key: POG lights: strobes)"},
+    "slotType": "pog_strobes"
+  },
   "pog_plate_stock": {
     "information": {"authors": "POG", "name": "Stock plates"},
     "slotType": "pog_plate"
@@ -104,5 +211,10 @@
     "information": {"authors": "POG", "name": "QUIET plates"},
     "slotType": "pog_plate",
     "pogPlates": {"text": "QUIET"}
+  },
+  "pog_plate_flip": {
+    "information": {"authors": "POG", "name": "Flip plates (key: POG plates: flip; flipped counts as no plates)"},
+    "slotType": "pog_plate",
+    "pogPlates": {"flip": true}
   }
 }

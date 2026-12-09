@@ -84,6 +84,11 @@ local function tableHook(vehicle)
     state.platesHidden = plates.hidden
     logInfo("no plates: %d plate meshes hidden", plates.hidden)
   end
+  local flip = rawget(_G, "pog_parts_plates").flipMeshes(vehicle, state.plateParts)
+  if flip then
+    state.flipMeshes = flip
+    logInfo("flip plate: %d plate meshes", #flip)
+  end
   local report = rawget(_G, "pog_parts_mount").apply(vehicle)
   if not report then return end
   state.mountsApplied = (state.mountsApplied or 0) + 1
@@ -159,6 +164,12 @@ local function poll()
 end
 
 -- Current player loadout (copy), or nil before the first read.
+-- Plate meshes of the last car loaded with the flip plate (fallback when the spawned car's data
+-- does not carry pogPlates.meshes).
+function M.flipMeshes()
+  return state.flipMeshes
+end
+
 function M.loadout()
   if not state.loadout then return nil end
   local out = {}

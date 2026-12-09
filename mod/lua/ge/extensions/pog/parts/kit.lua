@@ -117,6 +117,19 @@ local DRAGPACK_JBEAM = {
   },
 }
 
+-- A small box item placed by pog_parts_mount (kind = mount kind = mesh group), with two sliders.
+local function smallItemJbeam(kind, mesh, category, var, what)
+  return {
+    variables = { VARIABLES_HEADER,
+      { "$" .. var .. "_dy", "range", "m", category, 0, -0.4, 0.4, what .. " front/back",
+        "Moves it back (+) or forward (-)" },
+      { "$" .. var .. "_dz", "range", "m", category, 0, -0.4, 0.4, what .. " height", "Moves it up or down" },
+    },
+    pogMounts = { [kind] = { kind = kind, dy = "$" .. var .. "_dy", dz = "$" .. var .. "_dz" } },
+    flexbodies = { { "mesh", "[group]:", "nonFlexMaterials" }, { mesh, { mesh } } },
+  }
+end
+
 M.ITEMS = {
   { key = "gapcam", slot = "pog_gapcam", label = "Gap camera", default = "none",
     choices = { { id = "none", label = "No gap camera" },
@@ -128,11 +141,40 @@ M.ITEMS = {
   { key = "dragpack", slot = "pog_dragpack", label = "Drag pack", default = "none",
     choices = { { id = "none", label = "No drag pack" },
       { id = "chute", label = "Drag chute pack (looks only)", jbeam = DRAGPACK_JBEAM } } },
+  { key = "detector", slot = "pog_detector", label = "Radar detector", default = "none",
+    choices = { { id = "none", label = "No radar detector" },
+      { id = "radar", label = "Radar detector (alerts in the POG Radar Detector app)",
+        jbeam = smallItemJbeam("detector", "pog_detector", "POG radar detector", "pog_rd", "Detector") } } },
+  { key = "jammer", slot = "pog_jammer", label = "Laser jammer", default = "none",
+    choices = { { id = "none", label = "No laser jammer" },
+      { id = "laser", label = "Laser jammer heads (front bumper; looks only until police get laser guns)",
+        jbeam = smallItemJbeam("jammer", "pog_jammer", "POG laser jammer", "pog_lj", "Jammer") } } },
+  { key = "scanner", slot = "pog_scanner", label = "Police scanner", default = "none",
+    choices = { { id = "none", label = "No police scanner" },
+      { id = "scanner", label = "Police scanner (hear the police radio)",
+        jbeam = smallItemJbeam("scanner", "pog_scanner", "POG police scanner", "pog_sc", "Scanner") } } },
+  { key = "dragy", slot = "pog_dragy", label = "Dragy box", default = "none",
+    choices = { { id = "none", label = "No Dragy box" },
+      { id = "box", label = "Dragy box on the dash",
+        jbeam = smallItemJbeam("dragybox", "pog_dragybox", "POG Dragy box", "pog_db", "Dragy box") } } },
+  { key = "tires", slot = "pog_tires", label = "Tyres", default = "stock",
+    choices = { { id = "stock", label = "Stock tyres" },
+      { id = "runflat", label = "Run-flat tyres (drive on about 10 miles after a puncture)" } } },
+  -- Switches with no model: pog_parts_lights does the work (keys in Options > Controls > Gameplay).
+  { key = "blackout", slot = "pog_blackout", label = "Blackout switch", default = "none",
+    choices = { { id = "none", label = "No blackout switch" },
+      { id = "switch", label = "Blackout switch (key: POG lights: blackout switch)" } } },
+  { key = "strobes", slot = "pog_strobes", label = "Strobes", default = "none",
+    choices = { { id = "none", label = "No strobes" },
+      { id = "rear", label = "Rear strobes: brake and reverse lights (key: POG lights: strobes)" },
+      { id = "all", label = "Strobes all round: rear plus headlights (key: POG lights: strobes)" } } },
   -- Plates: only "none" gives the police a reason to stop you (pog_parts_plates).
   { key = "plate", slot = "pog_plate", label = "License plates", default = "stock",
     choices = { { id = "stock", label = "Stock plates" },
       { id = "none", label = "No plates (police can stop you for it)", jbeam = { pogPlates = { hide = true } } },
-      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } } } },
+      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } },
+      { id = "flip", label = "Flip plates (key: POG plates: flip; flipped counts as no plates)",
+        jbeam = { pogPlates = { flip = true } } } } },
 }
 
 function M.items()

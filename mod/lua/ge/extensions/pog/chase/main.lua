@@ -84,7 +84,10 @@ M.SETTINGS = {
     description = "Traffic reacts to your gunfire (flees, pulls over, honks) and witnesses may call 911: "
       .. "late and rough, but the police come even when no unit heard it." },
   ["chase.radioToasts"] = { type = "boolean", default = true,
-    description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
+    description = "Show radio calls as on-screen messages (only with a police scanner fitted, unless "
+      .. "chase.radioWithoutScanner is on)." },
+  ["chase.radioWithoutScanner"] = { type = "boolean", default = false,
+    description = "Testing: show police radio messages even without the POG police scanner fitted." },
 }
 
 M.STATE_EVENT = "PogChase"
@@ -241,7 +244,12 @@ local function noPlates()
   local parts = rawget(_G, "pog_parts_main")
   if type(parts) ~= "table" or type(parts.loadout) ~= "function" then return false end
   local ok, loadout = pcall(parts.loadout)
-  return ok and type(loadout) == "table" and loadout.plate == "none"
+  if ok and type(loadout) == "table" and loadout.plate == "none" then return true end
+  -- Flip plates turned away count as no plates (pog_parts_flip).
+  local flip = rawget(_G, "pog_parts_flip")
+  if type(flip) ~= "table" or type(flip.platesHidden) ~= "function" then return false end
+  local okF, hidden = pcall(flip.platesHidden)
+  return okF and hidden == true
 end
 
 local function vehicleLabel(id)
@@ -260,11 +268,21 @@ local function say(speaker, key, fields, priority)
   R().say(state.channel, now(), { speaker = speaker, text = text, priority = priority, key = speaker .. ":" .. key })
 end
 
+-- The player hears the police radio only with a scanner fitted (Greyson 2026-12-09), or with the
+-- testing switch chase.radioWithoutScanner on.
+local function hearsRadio()
+  if cfg("chase.radioWithoutScanner") then return true end
+  local parts = rawget(_G, "pog_parts_main")
+  if type(parts) ~= "table" or type(parts.loadout) ~= "function" then return false end
+  local ok, loadout = pcall(parts.loadout)
+  return ok and type(loadout) == "table" and loadout.scanner ~= nil
+end
+
 local function broadcast(msg)
   log().info("radio", "[%s] %s", msg.speaker, msg.text)
   events().emit("chase.radio", msg)
   adapter().uiTrigger(M.RADIO_EVENT, msg)
-  if cfg("chase.radioToasts") then
+  if cfg("chase.radioToasts") and hearsRadio() then
     adapter().uiMessage(string.format("%s: %s", msg.speaker, msg.text), msg.duration + 1.5, "pogRadio")
   end
 end
@@ -671,6 +689,15 @@ local function isNight()
   return state.night
 end
 
+-- The player's blackout switch (POG item, pog_parts_lights): at night a car with every light off is
+-- seen from closer (pog_chase_perception NIGHT_DARK_RANGE_M).
+local function playerLightsOff()
+  local lights = rawget(_G, "pog_parts_lights")
+  if type(lights) ~= "table" or type(lights.effects) ~= "function" then return false end
+  local ok, fx = pcall(lights.effects)
+  return ok and type(fx) == "table" and fx.blackout == true
+end
+
 local HIGH_BEAM_STATES = { stop = true, pursuit = true, lost = true, search = true }
 
 local function applyHeadlights()
@@ -812,7 +839,8 @@ local function lookBackups(dt, pp)
     b.pose = bp and bp.valid and bp or nil
     b.seen = false
     if b.pose and not b.leaving then
-      local seen, _, dist = P().look(b.eye, dt, b.pose, pp, { ray = ray, night = isNight() })
+      local seen, _, dist = P().look(b.eye, dt, b.pose, pp, { ray = ray, night = isNight(),
+        targetLightsOff = playerLightsOff() })
       b.seen = seen
       if seen then
         seenAny = true
@@ -1296,7 +1324,8 @@ local function tick(dt)
   local seen, dist = false, nil
   if u then
     local why
-    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight() })
+    seen, why, dist = P().look(u.eye, dt, up, pp, { ray = ray, night = isNight(),
+        targetLightsOff = playerLightsOff() })
     state.lastSightReason = why
   end
   state.unitSeesPlayer = seen

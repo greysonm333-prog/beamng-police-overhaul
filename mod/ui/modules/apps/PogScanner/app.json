@@ -1,0 +1,13 @@
+{
+  "name": "POG Police Scanner",
+  "description": "Screen of the POG police scanner item: the police radio channel with the latest calls",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogScanner",
+  "domElement": "<pog-scanner></pog-scanner>",
+  "vue": true,
+  "types": ["ui.apps.categories.utility"],
+  "interactive": "no",
+  "preserveAspectRatio": false,
+  "css": { "bottom": "180px", "left": "20px", "width": "340px", "height": "150px", "min-width": "220px", "min-height": "80px" }
+}

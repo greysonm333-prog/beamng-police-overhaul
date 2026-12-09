@@ -124,3 +124,27 @@ pog_chase_main.reset()            -- forget the chase; backup goes home
 | F2 [P12] | During a gunfight with 2-3 units, compare the FPS with a normal chase. **POG Weapons > Perf** shows the draw ms. | Tell me both numbers. |
 | F3 [parts P4] | In POG Control, turn the mod off and press Ctrl+R. Then turn it on and press Ctrl+R again. | Off: the POG slot is gone and the car loads normally. On: the slot is back. |
 | F4 [M3 10] | In the console, run `pog_core_main.dumpStatus()`, then in POG Weapons press **Save report**. | Writes the result files. |
+
+## G. New POG items: radar detector, scanner, blackout, strobes, flip plates, run-flats (about 25 min)
+
+Fit in **Parts > POG**: Radar detector, Police scanner, Laser jammer, Dragy box, Blackout switch, Strobes "all round", Tyres "Run-flat tyres".
+Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > Controls > Gameplay** bind
+**POG lights: blackout switch**, **POG lights: strobes** and **POG plates: flip**.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| R1 | Look at the windshield from inside and outside, and at the front bumper. | Detector at the top middle of the windshield, scanner and Dragy box low on the dash side by side, two small jammer heads on the front bumper. Note anything floating or inside the dash. |
+| R2 | Drive toward a patrol car that faces you (chase on). | From about 500 m the detector app shows bars, a front arrow and "Ka 3x.xxx GHz" and beeps; the beeps speed up as you close in and the bars turn red. Tell me if you hear no beeps (sound from the UI app is unverified). |
+| R3 | Pass it and drive away. | Arrow flips to rear, bars fade over a second or two, then "SCANNING". |
+| R4 | Settings: `parts.detectorMute` on, then `parts.detectorCity` on. | Mute: screen still alerts, no beeps. City: weak 1-2 bar alerts are ignored. |
+| R5 | Get a radar stop or a chase going. | The scanner app lists the radio calls, newest on top, urgent ones in red, "RX" while a call is fresh. |
+| R6 | Take the scanner off and get a radar stop. Then turn on **Radio without scanner (test)** in POG Control and get another. | No radio messages on screen without the scanner; with the test switch on they show again. |
+| S1 | At night, press the blackout key. | Headlights, tail lights, brake lights and reverse lights all off, also when braking or reversing. Press again: back to normal. |
+| S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
+| S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
+| S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
+| L4 | License plates: "Flip plates". Bind **POG plates: flip** (Options > Controls > Gameplay) and press it. | Both plates fade out in about a third of a second; press again and they come back. No respawn, the car keeps rolling. Note any car where nothing happens (message "no plate found"). |
+| L5 | Flip the plates away and drive past a patrol unit at legal speed. | It pulls you over for no plates, like "No plates" does. |
+| T1 | Parts > POG > Tyres: "Run-flat tyres". Shoot one of your own tyres (or drive over a police spike strip if one is around). | A message "Run-flat holding the .. tyre: about 10 miles left". The tyre looks soft but the car drives fine. Without run-flats the same tyre goes flat. |
+| T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
+| T3 | Ctrl+R. | All tyres full again; T1 works again. |

@@ -1,0 +1,97 @@
+-- pog_lib/car_lights: blackout switch and strobe patterns for the player's car, plus the mild dazzle
+-- the strobes have on police behind (or ahead). Pure; used by the vehicle extension pog_lights
+-- (which writes the electrics values) and by the GE subsystem pog_parts_lights (dazzle).
+--
+-- Vanilla lights are drawn from electrics values after every vehicle extension's updateGFX
+-- (lua/vehicle/main.lua 0.40.6: electrics.updateGFXSecondStep, then extensions.hook("updateGFX"),
+-- then props.updateGFX and material.updateGFX), so writing these values there wins for the frame.
+--
+--   L.blackout(values)            -- every outside light off, brake lights included
+--   L.strobe(values, t, "rear")   -- brake + reverse lights flash left/right ("all" adds headlights)
+--   L.dazzle(player, unit, mode)  -- 0..1, how much the strobes bother a police driver there
+
+local M = {}
+
+-- Electrics values that drive outside lights (vanilla electrics.lua, ignition-off handler list).
+M.OUTSIDE_LIGHTS = {
+  "lowbeam", "highbeam", "lowhighbeam", "fog", "parking", "lights", "lights_state",
+  "brakelights", "parkingbrakelight", "brakelight_signal_L", "brakelight_signal_R",
+  "reverse", "reverse_wigwag_L", "reverse_wigwag_R",
+  "signal_L", "signal_R", "hazard", "turnsignal",
+  "lowhighbeam_signal_L", "lowhighbeam_signal_R", "highbeam_wigwag_L", "highbeam_wigwag_R",
+}
+
+M.MODES = { rear = true, all = true }
+
+-- Strobe pattern: each side flashes FLASHES times, then the other side. One cycle = 2 x side time.
+M.FLASH_ON_S = 0.045
+M.FLASH_OFF_S = 0.035
+M.FLASHES = 3
+M.SIDE_GAP_S = 0.06
+
+-- Dazzle: how far and how strongly the strobes bother a police driver. Greyson's rule: mild
+-- ("a slight slowdown or a few seconds of lower position confidence"), never a hard counter.
+M.DAZZLE_RANGE_M = 90
+M.DAZZLE_MAX = 0.35           -- strongest effect, right behind you
+M.DAZZLE_CONE_DEG = 40        -- the unit must be within this angle of straight behind (or ahead)
+M.FACING_DEG = 50             -- and looking roughly at you
+
+function M.blackout(values)
+  if type(values) ~= "table" then return end
+  for _, k in ipairs(M.OUTSIDE_LIGHTS) do values[k] = 0 end
+end
+
+local function sideTime()
+  return M.FLASHES * (M.FLASH_ON_S + M.FLASH_OFF_S) + M.SIDE_GAP_S
+end
+
+-- Which side is lit at time t: "L", "R" or nil (between flashes).
+function M.phase(t)
+  local side = sideTime()
+  local c = (tonumber(t) or 0) % (2 * side)
+  local which = c < side and "L" or "R"
+  local s = c % side
+  if s >= M.FLASHES * (M.FLASH_ON_S + M.FLASH_OFF_S) then return nil end
+  if s % (M.FLASH_ON_S + M.FLASH_OFF_S) < M.FLASH_ON_S then return which end
+  return nil
+end
+
+function M.strobe(values, t, mode)
+  if type(values) ~= "table" or not M.MODES[mode] then return end
+  local p = M.phase(t)
+  local l, r = p == "L" and 1 or 0, p == "R" and 1 or 0
+  local any = math.max(l, r)
+  values.brakelights = any
+  values.brakelight_signal_L, values.brakelight_signal_R = l, r
+  values.reverse = any
+  values.reverse_wigwag_L, values.reverse_wigwag_R = r, l -- crossed, so a light is always moving
+  if mode == "all" then
+    values.highbeam, values.lowhighbeam = any, any
+    values.lowhighbeam_signal_L, values.lowhighbeam_signal_R = r, l
+    values.highbeam_wigwag_L, values.highbeam_wigwag_R = r, l
+  end
+end
+
+local function angle(ax, ay, bx, by)
+  local la, lb = math.sqrt(ax * ax + ay * ay), math.sqrt(bx * bx + by * by)
+  if la < 1e-6 or lb < 1e-6 then return 180 end
+  local c = (ax * bx + ay * by) / (la * lb)
+  return math.deg(math.acos(math.max(-1, math.min(1, c))))
+end
+
+-- player = { pos, dir }, unit = { pos, dir }, mode = "rear" | "all" | nil. 0 = no effect.
+function M.dazzle(player, unit, mode)
+  if not M.MODES[mode] or type(player) ~= "table" or type(unit) ~= "table" then return 0 end
+  if not (player.pos and player.dir and unit.pos and unit.dir) then return 0 end
+  local dx, dy = unit.pos.x - player.pos.x, unit.pos.y - player.pos.y
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d >= M.DAZZLE_RANGE_M or d < 1e-6 then return 0 end
+  local fromAhead = angle(player.dir.x, player.dir.y, dx, dy)
+  local behind = fromAhead >= 180 - M.DAZZLE_CONE_DEG
+  local ahead = mode == "all" and fromAhead <= M.DAZZLE_CONE_DEG
+  if not behind and not ahead then return 0 end
+  if angle(unit.dir.x, unit.dir.y, -dx, -dy) > M.FACING_DEG then return 0 end
+  return M.DAZZLE_MAX * (1 - d / M.DAZZLE_RANGE_M)
+end
+
+return M
