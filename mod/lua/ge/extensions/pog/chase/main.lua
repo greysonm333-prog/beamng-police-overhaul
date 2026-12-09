@@ -89,6 +89,8 @@ M.SETTINGS = {
       .. "less accurately the faster they go." },
   ["chase.policeAccuracy"] = { type = "number", default = 1, min = 0.25, max = 3,
     description = "How well officers shoot (1 default; 2 = half the spread, 0.5 = twice the spread)." },
+  ["chase.policeFireTeam"] = { type = "number", default = 2, min = 1, max = 6,
+    description = "How many officers shoot at once when deadly force is justified; the others cover." },
   ["chase.noPlateStops"] = { type = "boolean", default = true,
     description = "Police who get within plate-reading distance of your car pull you over when it has no "
       .. "license plates (POG parts: License plates > No plates)." },
@@ -617,6 +619,7 @@ local function raceDrive(u, up, pp, lead, intercept)
   return Rc().drive(state.racing, u, up, pp, {
     t = now(), index = state.index, playerId = state.playerId, playerRoad = state.playerRoad,
     path = predictAhead(pp, up).path, police = police, lead = lead, intercept = intercept,
+    violent = state.heat.violent == true,
     aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
     command = commandUnit,
   })
@@ -652,8 +655,8 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     if u.applied.mode ~= "pit" or u.applied.side ~= dec.side then
       commandUnit(u, { mode = "pit", targetId = state.playerId, side = dec.side })
     end
-  elseif press and cfg("chase.pressMode") == "chase" then
-    chaseCommand(u)
+  elseif press and cfg("chase.pressMode") == "chase" and not state.heat.violent then
+    chaseCommand(u) -- never at a suspect who has been shooting: the game's chase mode drives into it
   else
     aiFollowCommand(u)
   end
@@ -831,6 +834,9 @@ local function watchStuck(dt, unitPose, d, est)
     goal = nodePos(r.node) -- waiting at its node is not being stuck
   end
   local far = goal and dist2d(unitPose.pos, goal) > STUCK_MIN_DIST_M
+  if state.contained[u.vehId] then
+    far = false -- standing in its slot around a stopped car (cover is further away than the limit) is the job
+  end
   if driving and far and unitPose.speed < STUCK_SPEED then
     u.slowFor = u.slowFor + dt
   else
@@ -995,6 +1001,7 @@ local function updateBox(dt, pp, up)
     suspectOffroad = (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM,
     straightAhead = state.prediction and state.prediction.straight == true,
     pitActive = state.tactics.pit.startedAt ~= nil, driverAbort = abort, units = boxUnits(pp, up),
+    violent = state.heat.violent == true,
   })
   state.boxState = box.phase
   local lead = state.brain.callsign
@@ -1057,7 +1064,7 @@ local function driveBackups(dt, pp)
         boxCommand(b, role, state.boxState)
         goal = pp.pos
       elseif state.contained[b.vehId] then
-        goal = pp.pos -- pog_chase_blockade drives it into its slot
+        goal = nil -- pog_chase_blockade drives it into its slot; standing there is not being stuck
       elseif cr then
         driveRole(b, cr, bp, pp, b.tactics, b.callsign, nil, est.pos or est.lastPos)
         goal = roleGoal(cr, pp, est)
@@ -1322,9 +1329,13 @@ local function officerFire(u, callsign, pose, sees, pp, dt)
     lineClear = lineOfFireClear(u.vehId, from, target, state.playerId)
   end
   local rng = state.ctx.rng
+  -- how fast the distance grows (a car that leaves is not shot at once it has stopped shooting)
+  local rangeRate = (u.fireDist and dt and dt > 0) and (dist - u.fireDist) / dt or 0
+  u.fireDist = dist
   local d = F().decide(o, { t = t, dt = dt, enabled = enabled, mode = cfg("chase.policeFireMode"),
     lastThreatT = lastThreatT, sees = sees, dist = dist, ownVel = pose.vel,
-    targetSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), lineClear = lineClear,
+    targetSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), rangeRate = rangeRate, lineClear = lineClear,
+    onTeam = u.onFireTeam ~= false,
     accuracy = cfg("chase.policeAccuracy"), rand = function() return rng:next() end })
   if not d.fire then return end
   local w = WD.weapon(d.weapon)
@@ -1346,11 +1357,25 @@ local function officerFire(u, callsign, pose, sees, pp, dt)
 end
 
 local function policeFire(dt, pp, up)
-  if state.unit and up then
-    officerFire(state.unit, state.brain.callsign, up, state.unitSeesPlayer, pp, dt)
+  -- Fire discipline: only the fire team shoots (the nearest officers who can), the others cover.
+  local list, cands = {}, {}
+  local function add(u, callsign, pose, sees)
+    if u.officer and pose then
+      local dist = dist2d(pose.pos, pp.pos)
+      local _, range = F().weaponFor(u.officer, dist)
+      list[#list + 1] = { u = u, callsign = callsign, pose = pose, sees = sees }
+      cands[#cands + 1] = { id = u.vehId, dist = dist, sees = sees, speed = pose.speed, range = range,
+        engaged = u.officer.engaged }
+    end
   end
+  if state.unit and up then add(state.unit, state.brain.callsign, up, state.unitSeesPlayer) end
   for _, b in ipairs(state.backups) do
-    if not b.leaving then officerFire(b, b.callsign, b.pose, b.seen, pp, dt) end
+    if not b.leaving then add(b, b.callsign, b.pose, b.seen) end
+  end
+  local team = F().fireTeam(cands, { mode = cfg("chase.policeFireMode"), size = cfg("chase.policeFireTeam") })
+  for _, e in ipairs(list) do
+    e.u.onFireTeam = team[e.u.vehId] == true
+    officerFire(e.u, e.callsign, e.pose, e.sees, pp, dt)
   end
 end
 

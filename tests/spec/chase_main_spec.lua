@@ -717,7 +717,9 @@ describe("gunfire", function()
   end
 
   it("sends a patrol unit that hears shots hot to them; heat jumps and the radio says so", function()
-    hidden()
+    -- One pool car: an armed suspect gets a backup at once, and a backup that happens to see the player
+    -- rightly ends the silent approach for everyone (that made this test flaky).
+    hidden({ poolSize = 1 })
     expect(chase.pogStatus().state).toBe("patrol")
     fire()
     step(0.2)
@@ -909,6 +911,56 @@ describe("police shoot back", function()
     expect(chase.pogStatus().officer.reason).toBe("crossfire")
   end)
 
+  it("does not shoot at a car that drives away once it has stopped shooting", function()
+    local _, p = armed()
+    shoot()
+    step(6)
+    expect(#fired >= 2).toBe(true)
+    local n = #fired
+    p.vel = { x = 20, y = 0, z = 0 }
+    for _ = 1, 10 do -- one second of it leaving, still inside pistol range
+      p.pos = { x = p.pos.x + 2, y = 0, z = 0 }
+      step(0.1)
+    end
+    expect(#fired).toBe(n)
+    expect(chase.pogStatus().officer.reason).toBe("fleeing")
+  end)
+
+  it("only the fire team shoots: the two nearest stopped units, the third covers", function()
+    local cop, p = armed({ poolSize = 4, config = { ["chase.maxBackups"] = 2, ["chase.relocateM"] = 3000 } })
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel, p.vel = { x = 15, y = 0, z = 0 }, { x = 15, y = 0, z = 0 } -- a chase long enough for backup
+    step(6)
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(2)
+    p.pos, p.vel = { x = 200, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    cop.pos, cop.vel = { x = 180, y = 3, z = 0 }, { x = 0, y = 0, z = 0 }
+    local b1, b2 = engine.vehicle(s.backupUnits[1].vehId), engine.vehicle(s.backupUnits[2].vehId)
+    -- rolling at walking pace: stopped enough to shoot, but not "stuck" for the watchdog that replaces units
+    b1.pos, b1.dir, b1.vel = { x = 170, y = -3, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }
+    b2.pos, b2.dir, b2.vel = { x = 162, y = 6, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }
+    step(0.6) -- everyone has eyes on
+    fired = {}
+    shoot()
+    step(2.4) -- before the stopped suspect counts as given up
+    local by = {}
+    for _, f in ipairs(fired) do by[f.id] = (by[f.id] or 0) + 1 end
+    expect((by[unitId()] or 0) >= 1).toBe(true)
+    expect((by[s.backupUnits[1].vehId] or 0) >= 1).toBe(true)
+    expect(by[s.backupUnits[2].vehId]).toBeNil()
+    local function onTeam(id)
+      for _, b in ipairs(chase._state().backups) do
+        if b.vehId == id then return b.onFireTeam end
+      end
+    end
+    expect(onTeam(s.backupUnits[2].vehId)).toBe(false)
+    -- a bigger team when asked for
+    core.config.set("chase.policeFireTeam", 3)
+    step(0.2)
+    expect(onTeam(s.backupUnits[2].vehId)).toBe(true)
+  end)
+
   it("holds fire when switched off", function()
     armed({ config = { ["chase.policeShoot"] = false } })
     shoot()
@@ -1098,6 +1150,22 @@ describe("race driver in a pursuit", function()
     -- 8 m behind the cop, the road node it stands on (x = 100), then the next node
     expect(last).toContain("flat={92,0,0,4,4,0,100,0,0,4,4,0,150,0,0,4,4,0,")
     expect(last).toContain(",220,0,0,4,4,0}")                   -- 120 m ahead of the unit, well past the suspect
+  end)
+
+  it("keeps well back from a suspect who has been shooting", function()
+    chaseFrom(20, 15)
+    chase._state().heat.violent = true
+    step(0.6)
+    expect(lastCommand(unitId())).toContain("gap=30")
+  end)
+
+  it("does not press an armed suspect with the game's ramming chase mode either", function()
+    chaseFrom(20, 15, 1, { ["chase.raceDriver"] = false, ["chase.pitEnabled"] = false })
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    chase._state().heat.violent = true
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
   end)
 
   it("uses the race driver from far behind too, as long as the suspect is ahead on the road", function()
@@ -1325,5 +1393,16 @@ describe("boxing in a slow or stopped car", function()
     expect(cmd).toContain('mode="follow"')
     expect(cmd).toContain("gap=22")
     expect(chase.pogStatus().contain.slots[unitId()]).toBe("cover")
+  end)
+
+  it("a unit standing in its slot is not replaced as stuck", function()
+    local _, p = stopped(40)
+    p.vel = { x = 2, y = 0, z = 0 } -- crawling, so the chase goes on
+    chase._state().heat.violent = true
+    step(1.5)
+    local id = unitId()
+    step(12)
+    expect(unitId()).toBe(id)
+    expect(chase.pogStatus().contain.slots[id]).toBe("cover")
   end)
 end)

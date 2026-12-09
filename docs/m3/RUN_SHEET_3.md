@@ -1,8 +1,8 @@
 # Milestone 3 run sheet 3 (race driver)
 
-About 30 minutes. Nothing to send back: say "done" in the thread (videos help a lot) and the results are read from
+About 35 minutes. Nothing to send back: say "done" in the thread (videos help a lot) and the results are read from
 your user folder (`settings/pog/status.json`, `beamng.log`). **Unit-tested only: this is the first time this driver
-runs in the game**, so the first two runs are about "does it drive at all". Runs 7-10 are the new boxing-in logic (also first time in game).
+runs in the game**, so the first two runs are about "does it drive at all". Runs 7-10 are the new boxing-in logic, 11-12 the police shooting changes (also first time in game).
 
 What changed: the cop on your tail and the one behind it no longer use the game's AI (which rams you on purpose or
 sits at your speed). They get the road ahead from the police picture (route to you, the road you will probably
@@ -30,7 +30,9 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 | 8 | Rock it | Same, but keep creeping: forward a little, stop, reverse a little, stop (stay under 10 mph) | Tell me whether it blocks the end you were about to use. If you then floor it: "box is broken" and the chase goes on | 3 min |
 | 9 | Wall | Stop with your nose 1-2 m from a wall or barrier | The cop comes to your **rear** bumper instead (you can only reverse) | 2 min |
 | 10 | Several cops | Backups on, normal chase, then stop | One across the nose, one at the rear, one beside your door, any others hang back. Nobody rams your side. Note any hit: who, how hard | 4 min |
-| 11 | Status | `pog_core_main.dumpStatus()` | | 10 s |
+| 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving | Cops drop back to about 30 m and stay there; nobody rams you; nobody shoots while driving | 3 min |
+| 12 | Shots, stopped | Fire again, then stop and stay stopped | Units stop about 20 m behind you, spread out, and **two** of them return fire in pairs (the others hold). Then drive off fast: the shooting stops within a moment | 3 min |
+| 13 | Status | `pog_core_main.dumpStatus()` | | 10 s |
 
 Useful console lines:
 

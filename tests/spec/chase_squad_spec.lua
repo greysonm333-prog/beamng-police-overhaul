@@ -25,6 +25,19 @@ local function inp(over)
   return base
 end
 
+describe("rolling box and an armed suspect", function()
+  it("is not set up around a suspect who has been shooting, and is broken off when the shooting starts", function()
+    local sq = S.new()
+    expect(S.box(sq, inp({ violent = true })).phase).toBeNil()
+    expect(S.status(sq).blocker).toBe("armed")
+    sq = S.new()
+    expect(S.box(sq, inp()).phase).toBe("form")
+    local box = S.box(sq, inp({ t = 1, violent = true }))
+    expect(box.phase).toBeNil()
+    expect(box.ended).toBe("armed")
+  end)
+end)
+
 describe("pog_chase_squad", function()
   describe("backup dispatch", function()
     it("calls backup for a serious pursuit, keeps it through lost and search, none otherwise", function()

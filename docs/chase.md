@@ -22,7 +22,11 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
 | `lightbar.lua` | pure | When lights and siren really come on: reaction delay, silent approach to unseen gunfire |
 | `command.lua` | pure | The pursuit commander: one role per unit (primary, secondary, cutoff, respond, search, post) from the shared picture |
-| `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
+| `shooting.lua` | pure | When an officer may shoot back (use-of-force rules, fire team, reloads), which weapon, how accurately |
+| `corridor.lua` | pure | The road ahead of a racing unit: route, predicted road, widths, junction caps, tracks, obstacles |
+| `racing.lua` | glue | Keeps racing units fed with corridors; fallback timers; the suspect's tracks |
+| `contain.lua` | pure | Boxing in a slow or stopped car: which way it will go, who takes which slot |
+| `blockade.lua` | glue | Measures the suspect and its room, commands the slots |
 | `witness.lua` | pure | Traffic reactions to gunfire (flee, pull over, honk) and 911 calls from witnesses |
 | `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
 
@@ -217,7 +221,21 @@ fast target) / `chase.policeAccuracy`, capped at 8x; they lead a moving car abou
 should. Rounds come from `pog_weapons_main.fireFromVehicle` (shooter = the police car, tag `police:<callsign>`,
 the gunshot plays at that car), so they damage the player's car like any round; the player is not injured
 (not picked). Radio "returning fire!" at most every 20 s per unit. Settings `chase.policeShoot`,
-`chase.policeFireMode`, `chase.policeAccuracy`.
+`chase.policeFireMode`, `chase.policeAccuracy`, `chase.policeFireTeam`.
+
+**Fire discipline and distance from an armed suspect** (2026-12-09, unit-tested only):
+
+- **Fire team**: only the `chase.policeFireTeam` (2) nearest officers who can shoot (eyes on, in range, stopped
+  in realistic mode) fire; an officer already firing stays on the team unless another is 5 m closer. The others
+  keep their guns up and cover (`reason = "covering"`), so a stopped car is not shot at from every unit at once.
+- **A car that leaves is not shot at**: at 10 m/s or more with the distance growing by 8 m/s or more, 4 s after
+  its last shot, officers hold fire (`"fleeing"`) although the 20 s threat window is still open.
+- **Magazines**: pistol 15 (.40: 13), rifle 30 rounds, then 2.8 s to reload (`"reloading"`).
+- **Moving**: since officers only shoot from a stopped car, racing units keep 30 m (lead) and 45 m (others)
+  from a suspect who has been shooting instead of 7 m and 25 m, and the game's ramming `chase` mode is not used
+  on one. No rolling box around an armed suspect (`"armed"`).
+- **Stopped**: the blockade (above) puts units in cover 22 m back, 3 m apart, where they stand still and the
+  fire team can return fire; nobody goes to the bumpers.
 
 **Bystanders and 911 calls** (`witness.lua`). Traffic within 120 m of a shot reacts with vanilla traffic's own
 crash reactions: 60 % flee from the player (`fleePostCrash`), the rest pull over, 30 % honk; a car that takes
@@ -245,7 +263,7 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`, `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 

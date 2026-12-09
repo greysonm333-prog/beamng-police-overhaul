@@ -27,6 +27,8 @@ M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave u
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 7.0          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed)
 M.SUPPORT_GAP_M = 25.0      -- m for every other unit
+M.ARMED_LEAD_GAP_M = 30.0   -- m the lead keeps from a suspect who has been shooting (officers do not shoot from
+M.ARMED_SUPPORT_GAP_M = 45.0 -- a moving car, so they stay out of easy pistol range until it stops), and the rest
 M.MAX_CHASE_M = 700         -- m of road to the suspect beyond which the intercept logic keeps a unit
 M.HORIZON_MIN_M, M.HORIZON_MAX_M = 120, 400
 M.HORIZON_DECEL = 8.0       -- m/s^2: the corridor reaches past the distance to stop at this, ...
@@ -132,7 +134,8 @@ end
 --   env = { t, index (pog_chase_roads), playerId, playerRoad = { n1, n2, dist }, path = predicted road
 --     ahead of the suspect (pog_chase_predict.path) or nil, police = ids of every police car and wreck,
 --     lead (true: the lead unit's short gap), intercept (true: the tactic is an intercept, so an oncoming
---     or far-away suspect is left to it), aggression, wallCheck, command = function(u, cmd) -> ok }
+--     or far-away suspect is left to it), violent (the suspect has been shooting: a long gap), aggression,
+--     wallCheck, command = function(u, cmd) -> ok }
 -- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
 -- fresh); false and a reason when the caller must drive it another way for now.
 function M.drive(rs, u, up, pp, env)
@@ -166,6 +169,7 @@ function M.drive(rs, u, up, pp, env)
     return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
   end
   local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
+  if env.violent then gap = env.lead and M.ARMED_LEAD_GAP_M or M.ARMED_SUPPORT_GAP_M end
   if not racing or u.applied.gap ~= gap then
     if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
       return off(u, t, M.RETRY_S, "command")

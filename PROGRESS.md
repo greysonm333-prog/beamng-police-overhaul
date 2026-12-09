@@ -129,6 +129,11 @@
   its side stop instead of driving into the door; an armed suspect gets cover at 22 m, no pin. Slots are approached
   at 2.5 m/s at most (driver command `closing`); `boxLead` can now pull round a standing car and stop angled across
   its nose. `chase.containEnabled` (on). Docs: `docs/chase.md` "Boxing in".
+- **Police shooting logic, round two (2026-12-09, unit-tested only, 1301 tests):** fire team (the two nearest
+  officers who can shoot; the rest cover), no shots at a car that drives away once it has stopped shooting,
+  magazines and reloads; units keep 30/45 m from an armed suspect while it moves (they only shoot from a stopped
+  car) and hold cover 22 m back when it stops; no rolling box and no ramming chase mode on an armed suspect.
+  `chase.policeFireTeam` (2). Greyson's rule kept: `chase.policeFireMode = realistic`.
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
