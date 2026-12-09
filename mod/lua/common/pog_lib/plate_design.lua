@@ -9,7 +9,7 @@
 -- take roughness/metallic, colours "#rrggbb" and "#rrggbbaa" (an alpha colour appears in a vanilla
 -- shadow; alpha on a box fill is unverified).
 --
---   plate_design.DESIGNS            -- street designs: id -> { label, file }
+--   plate_design.DESIGNS            -- street designs: id -> { label, file, accent, field, image }
 --   plate_design.design(id)         -- the design table for one street design (written to its file)
 --   plate_design.path(id)           -- the design file path inside the mod
 --   plate_design.COVERS             -- tinted covers: id -> { label, color, roughness }
@@ -26,7 +26,6 @@ local M = {}
 M.DIR = "vehicles/common/licenseplates/pog/"
 M.COVER_DIR = "settings/pog/plates/"
 M.DEFAULT_PATH = "vehicles/common/licenseplates/default/licensePlate-default.sktemplate.json"
-M.STAR_IMAGE = M.DIR .. "pog_star.png"
 M.NORMAL_MAP = "vehicles/common/licenseplates/default/licenseplate-default_n.png" -- vanilla, used by WCUSA
 M.MAX_TEXT = 8
 
@@ -35,13 +34,27 @@ local EU = "52-11"
 local US_SIZE = { 512, 256 }
 local EU_SIZE = { 1024, 196 }
 
--- Street designs (Greyson's reference: the black Texas "QUIET" plate).
+-- Street designs, laid out like Greyson's references (black Texas "QUIET" plate, 2026-12-08, and the
+-- Corvette photo, 2026-12-09): a frame in the accent colour around a black field, a big star cut off at the
+-- field's left edge, small spaced "TEXAS" with the state outline on top, tall plate text, small motto below,
+-- and four mounting slots. `accent` colours the frame, star, outline and text; `image` names the PNG set.
 M.DESIGNS = {
-  lonestar = { label = "Lone Star black", file = "pog_lonestar" },
-  blackout = { label = "Blackout", file = "pog_blackout" },
-  legacy = { label = "Black and yellow", file = "pog_legacy" },
+  lonestar = { label = "Lone Star white", file = "pog_lonestar", accent = "#f2f2f2", field = "#0b0b0b",
+    image = "white" },
+  blackout = { label = "Lone Star blackout", file = "pog_blackout", accent = "#3a3a3d", field = "#060606",
+    image = "grey" },
+  legacy = { label = "Lone Star yellow", file = "pog_legacy", accent = "#f2c230", field = "#0d0d0d",
+    image = "yellow" },
 }
 M.DESIGN_ORDER = { "lonestar", "blackout", "legacy" }
+
+-- Accent images written by tools/make_pog_meshes.py (STAR_SIZE / TEXAS_SIZE px), per colour set.
+M.IMAGE_COLOURS = { white = "#f2f2f2", grey = "#3a3a3d", yellow = "#f2c230" }
+M.STAR_SIZE = { 150, 228 }
+M.TEXAS_SIZE = { 64, 64 }
+
+function M.starImage(set) return M.DIR .. "pog_star_" .. set .. ".png" end
+function M.texasImage(set) return M.DIR .. "pog_texas_" .. set .. ".png" end
 
 -- Smoked covers: a dark glossy box over the plate. Alpha = how much of the plate it hides.
 M.COVERS = {
@@ -75,63 +88,60 @@ local function format(size, background, children, rootStyle)
     root = root(children, rootStyle) }
 end
 
-local BUILDERS = {}
+local FRAME = 14 -- px of frame around the black field (US plate)
 
-BUILDERS.lonestar = function()
-  local white = "#f4f4f4"
-  return {
-    [US] = format(US_SIZE, "#0b0b0b", {
-      { name = "star", type = "image", src = M.STAR_IMAGE,
-        style = { position = "absolute", left = -44, top = 14, width = 200, height = 228 } },
-      text("state", "TEXAS", white, 52, { position = "absolute", top = 20, left = 172, width = 300, height = 56 },
-        { fontWeight = "bold", letterSpacing = 10 }),
-      text("plate", "{plate}", white, 128, { position = "absolute", top = 72, left = 166, width = 330, height = 132 }),
-      text("motto", "LONE STAR STATE", white, 24, { position = "absolute", top = 206, left = 186, width = 270,
-        height = 28 }, { fontWeight = "bold" }),
-    }),
-    [EU] = format(EU_SIZE, "#0b0b0b", {
-      { name = "star", type = "image", src = M.STAR_IMAGE,
-        style = { position = "absolute", left = 20, top = 14, width = 150, height = 168 } },
-      text("plate", "{plate}", white, 170, { position = "absolute", top = 14, left = 190, width = 800, height = 170 }),
-    }),
-  }
+local function abs(left, top, width, height)
+  return { position = "absolute", left = left, top = top, width = width, height = height }
 end
 
-BUILDERS.blackout = function()
-  local grey = "#2c2c2e"
-  return {
-    [US] = format(US_SIZE, "#050505", {
-      text("plate", "{plate}", grey, 120, { position = "absolute", width = "94%" }),
-    }, { paddingLeft = 24, paddingRight = 24 }),
-    [EU] = format(EU_SIZE, "#050505", {
-      text("plate", "{plate}", grey, 170, { position = "absolute", width = "90%" }),
-    }),
-  }
+local function box(name, color, style, radius)
+  return { name = name, type = "box", color = color, radius = radius, style = style }
 end
 
-BUILDERS.legacy = function()
-  local yellow = "#f2c230"
-  return {
-    [US] = format(US_SIZE, "#111111", {
-      text("plate", "{plate}", yellow, 120, { position = "absolute", width = "92%" }),
-    }, { paddingLeft = 24, paddingRight = 24 }),
-    [EU] = format(EU_SIZE, "#111111", {
-      text("plate", "{plate}", yellow, 170, { position = "absolute", width = "90%" }),
-    }),
+local function image(name, src, style)
+  return { name = name, type = "image", src = src, style = style }
+end
+
+local function usFormat(def)
+  local a, w, h = def.accent, US_SIZE[1], US_SIZE[2]
+  local fieldW, fieldH = w - 2 * FRAME, h - 2 * FRAME
+  local children = {
+    box("field", def.field, abs(FRAME, FRAME, fieldW, fieldH), 10),
+    image("star", M.starImage(def.image), abs(FRAME, FRAME, M.STAR_SIZE[1], M.STAR_SIZE[2])),
+    text("state", "TEXAS", a, 34, abs(162, 22, 214, 36), { fontWeight = "bold", letterSpacing = 9 }),
+    image("outline", M.texasImage(def.image), abs(436, 30, 44, 44)),
+    text("plate", "{plate}", a, 156, abs(152, 66, 278, 144)),
+    text("motto", "LONE STAR STATE", a, 17, abs(166, 214, 210, 20), { fontWeight = "bold", letterSpacing = 3 }),
   }
+  for _, x in ipairs({ 112, 392 }) do -- mounting slots, frame colour, in the field
+    children[#children + 1] = box("slotTop" .. x, a, abs(x, 22, 36, 9), 4)
+    children[#children + 1] = box("slotBottom" .. x, a, abs(x, 225, 36, 9), 4)
+  end
+  return format(US_SIZE, a, children)
+end
+
+local function euFormat(def)
+  local a, w, h, f = def.accent, EU_SIZE[1], EU_SIZE[2], 10
+  local starH = h - 2 * f
+  return format(EU_SIZE, a, {
+    box("field", def.field, abs(f, f, w - 2 * f, h - 2 * f), 10),
+    image("star", M.starImage(def.image), abs(f, f, math.floor(starH * M.STAR_SIZE[1] / M.STAR_SIZE[2]), starH)),
+    text("plate", "{plate}", a, 168, abs(170, 12, 820, 172)),
+  })
 end
 
 function M.design(id)
-  local def, build = M.DESIGNS[id], BUILDERS[id]
-  if not def or not build then return nil end
+  local def = M.DESIGNS[id]
+  if not def then return nil end
   return {
     version = 3,
     type = "licenseplate",
     name = "POG " .. def.label,
-    format = build(),
+    format = { [US] = usFormat(def), [EU] = euFormat(def) },
     vars = { plate = { type = "string", default = "QUIET", minLength = 0, maxLength = M.MAX_TEXT } },
   }
 end
+
 
 -- Strict JSON for a design file: objects with sorted keys, one key per line, 2-space indent.
 local function encode(v, indent)

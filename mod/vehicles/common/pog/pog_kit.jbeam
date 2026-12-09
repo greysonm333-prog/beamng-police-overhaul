@@ -229,17 +229,17 @@
     "pogPlates": {"hide": true}
   },
   "pog_plate_quiet": {
-    "information": {"authors": "POG", "name": "QUIET plates: Lone Star black (text: setting parts.plateText)"},
+    "information": {"authors": "POG", "name": "QUIET plates: Lone Star, white on black (text: setting parts.plateText)"},
     "slotType": "pog_plate",
     "pogPlates": {"design": "lonestar", "text": "QUIET"}
   },
   "pog_plate_blackout": {
-    "information": {"authors": "POG", "name": "QUIET plates: Blackout, dark grey on black"},
+    "information": {"authors": "POG", "name": "QUIET plates: Lone Star blackout, dark grey on black"},
     "slotType": "pog_plate",
     "pogPlates": {"design": "blackout", "text": "QUIET"}
   },
   "pog_plate_legacy": {
-    "information": {"authors": "POG", "name": "QUIET plates: black and yellow"},
+    "information": {"authors": "POG", "name": "QUIET plates: Lone Star, yellow on black"},
     "slotType": "pog_plate",
     "pogPlates": {"design": "legacy", "text": "QUIET"}
   },

@@ -59,10 +59,27 @@ describe("plate design: street designs", function()
     end
   end)
 
-  it("ships the star image the Lone Star plate uses", function()
-    local png = readFile("mod/" .. PD.STAR_IMAGE)
-    expect(png ~= nil).toBe(true)
-    expect(png:sub(2, 4)).toBe("PNG")
+  it("ships every image a design uses", function()
+    local seen = 0
+    for _, id in ipairs(PD.DESIGN_ORDER) do
+      for _, fmt in pairs(PD.design(id).format) do
+        walk(fmt.root, function(n)
+          if n.type == "image" then
+            local png = readFile("mod/" .. n.src)
+            expect(png ~= nil and png:sub(2, 4) == "PNG").toBe(true)
+            seen = seen + 1
+          end
+        end)
+      end
+    end
+    expect(seen).toBe(9) -- star + outline on the US plate, star on the EU plate, three designs
+  end)
+
+  it("frames the black field in the design's accent colour like the reference plate", function()
+    local d = PD.design("legacy").format["30-15"]
+    expect(d.background).toBe(PD.DESIGNS.legacy.accent)
+    expect(d.root.children[1].name).toBe("field")
+    expect(d.root.children[1].color).toBe(PD.DESIGNS.legacy.field)
   end)
 
   it("returns nil for unknown designs", function()

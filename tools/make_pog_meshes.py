@@ -40,7 +40,7 @@ axle along +X with +X the outer face, as in vanilla generic_wheels.dae. The ring
 plane (x = 0), so its flexbody pos is the wheel's pos plus the rim lip.
     pog_beadlock_ring  machined ring over the tyre bead (r 0.168-0.224 m, 9 mm thick) with 24 hex bolts
 
-Plate image (pog_lib/plate_design uses it): mod/vehicles/common/licenseplates/pog/pog_star.png, a white star.
+Plate images (pog_lib/plate_design uses them): mod/vehicles/common/licenseplates/pog/pog_star_<colour>.png and\npog_texas_<colour>.png (white, grey, yellow).
 """
 
 from __future__ import annotations
@@ -56,8 +56,19 @@ OUT_DIR = REPO / "mod" / "vehicles" / "common" / "pog"
 DAE = OUT_DIR / "pog_items.dae"
 MATERIALS = OUT_DIR / "main.materials.json"
 PLATE_DIR = REPO / "mod" / "vehicles" / "common" / "licenseplates" / "pog"
-STAR_W, STAR_H = 200, 228  # px, the star image box in pog_lib/plate_design (Lone Star plate)
-STAR_TILT_DEG = -12
+# Lone Star plate images; sizes and colours must match pog_lib/plate_design (STAR_SIZE, TEXAS_SIZE, IMAGE_COLOURS).
+STAR_W, STAR_H = 150, 228
+STAR_CENTRE = (0.36, 0.53)  # fraction of the image; left of centre so the field edge cuts the star
+STAR_RADIUS = 0.5  # of the image height
+STAR_TILT_DEG = -10
+TEXAS_PX = 64
+PLATE_COLOURS = {"white": "#f2f2f2", "grey": "#3a3a3d", "yellow": "#f2c230"}
+TEXAS_OUTLINE = [  # x right, y down, 0..1
+    (0.33, 0.00), (0.55, 0.00), (0.55, 0.30), (0.62, 0.33), (0.75, 0.36), (0.88, 0.36), (0.96, 0.40),
+    (0.96, 0.62), (1.00, 0.70), (0.93, 0.76), (0.82, 0.84), (0.72, 0.92), (0.66, 1.00), (0.58, 0.96),
+    (0.54, 0.86), (0.46, 0.76), (0.40, 0.66), (0.32, 0.60), (0.24, 0.63), (0.16, 0.52), (0.08, 0.42),
+    (0.00, 0.33), (0.33, 0.33),
+]
 
 SEGMENTS = 14  # cylinder sides
 
@@ -383,27 +394,63 @@ def inside(poly, x, y) -> bool:
     return hit
 
 
-def plate_textures() -> list[Path]:
-    """White five-point star (tilted like the reference plate) for the Lone Star street plate."""
-    PLATE_DIR.mkdir(parents=True, exist_ok=True)
-    w, h, ss = STAR_W, STAR_H, 4
-    cx, cy, r_out = w / 2, h * 0.53, min(w, h) * 0.5
+def raster(poly, w: int, h: int, rgb, ss: int = 4) -> list:
+    """Anti-aliased RGBA rows of one polygon (pixel coordinates) in colour rgb."""
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    rows = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            if x + 1 < x0 or x > x1 or y + 1 < y0 or y > y1:
+                row.append((*rgb, 0))
+                continue
+            n = sum(inside(poly, x + (i + 0.5) / ss, y + (j + 0.5) / ss) for i in range(ss) for j in range(ss))
+            row.append((*rgb, round(255 * n / (ss * ss))))
+        rows.append(row)
+    return rows
+
+
+def star_polygon(w: int, h: int) -> list:
+    """Big five-point star leaning back, centred left of the image so the field edge cuts it (as on the plate)."""
+    cx, cy, r_out = w * STAR_CENTRE[0], h * STAR_CENTRE[1], h * STAR_RADIUS
     r_in = r_out * 0.382  # regular star
     poly = []
     for k in range(10):
         ang = math.radians(-90 + STAR_TILT_DEG + k * 36)
         r = r_out if k % 2 == 0 else r_in
         poly.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
-    rows = []
-    for y in range(h):
-        row = []
-        for x in range(w):
-            n = sum(inside(poly, x + (i + 0.5) / ss, y + (j + 0.5) / ss) for i in range(ss) for j in range(ss))
-            row.append((244, 244, 244, round(255 * n / (ss * ss))))
-        rows.append(row)
-    path = PLATE_DIR / "pog_star.png"
-    png_rgba(path, w, h, rows)
-    return [path]
+    return poly
+
+
+def texas_polygon(w: int, h: int) -> list:
+    """Rough outline of Texas (panhandle, Red River, Gulf coast, Rio Grande), fitted into w x h with a margin."""
+    pts = TEXAS_OUTLINE
+    m = 0.06
+    return [(w * (m + (1 - 2 * m) * x), h * (m + (1 - 2 * m) * y)) for x, y in pts]
+
+
+def hex_rgb(colour: str) -> tuple:
+    c = colour.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def plate_textures() -> list[Path]:
+    """Accent images for the Lone Star street plates (pog_lib/plate_design.IMAGE_COLOURS): star and state outline."""
+    PLATE_DIR.mkdir(parents=True, exist_ok=True)
+    out = []
+    for name, colour in PLATE_COLOURS.items():
+        rgb = hex_rgb(colour)
+        star = PLATE_DIR / f"pog_star_{name}.png"
+        png_rgba(star, STAR_W, STAR_H, raster(star_polygon(STAR_W, STAR_H), STAR_W, STAR_H, rgb))
+        texas = PLATE_DIR / f"pog_texas_{name}.png"
+        png_rgba(texas, TEXAS_PX, TEXAS_PX, raster(texas_polygon(TEXAS_PX, TEXAS_PX), TEXAS_PX, TEXAS_PX, rgb))
+        out += [star, texas]
+    old = PLATE_DIR / "pog_star.png"
+    if old.exists():
+        old.unlink()
+    return out
 
 
 def tint_textures() -> list[Path]:
