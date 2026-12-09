@@ -61,8 +61,8 @@ M.SETTINGS = {
       .. "(no visible dents)." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
-  ["weapons.maxRange"] = { type = "number", default = 1500, min = 50, max = 5000,
-    description = "Rounds are dropped after this distance, m." },
+  ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
+    description = "Rounds are dropped after this distance, m (shots into the sky stop being simulated here)." },
   ["weapons.holes"] = { type = "boolean", default = true, description = "Draw bullet holes." },
   ["weapons.maxHolesPerCar"] = { type = "integer", default = 48, min = 0, max = 400,
     description = "Bullet holes kept per car (oldest first out)." },
@@ -75,6 +75,12 @@ M.SETTINGS = {
       .. "in 0.40.6, and drawing them cost ~2 ms per frame in run 4). Holes are still recorded." },
   ["weapons.carHoleShapes"] = { type = "boolean", default = true,
     description = "Draw bullet holes on cars as small shapes (dark hole, chipped ring) that move with the car." },
+  ["weapons.carHoleRing"] = { type = "boolean", default = false,
+    description = "Draw the chipped ring around car holes (3x the triangles of the hole alone)." },
+  ["weapons.carHoleMaxDrawn"] = { type = "number", default = 40, min = 0, max = 500,
+    description = "Most car holes drawn per frame (the nearest cars first); more are kept, just not drawn." },
+  ["weapons.carHoleDrawDistance"] = { type = "number", default = 30, min = 5, max = 200,
+    description = "Car holes further than this from the camera are not drawn, m (a 1 cm hole is a speck)." },
   ["weapons.carHoleOffset"] = { type = "number", default = 0.02, min = 0, max = 0.1,
     description = "How far car holes sit off the car's physics surface, m: raise it if holes hide inside "
       .. "the body, lower it if they float." },
@@ -129,15 +135,23 @@ local FX_PREWARM = 3              -- emitters per kind created hidden at level l
 local FX_FAILURES_TO_DISABLE = 3
 local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wait
 -- Only dust uses a particle emitter. BNGP_1 "sparks" looked like small fire in game and stayed lit, so
--- ricochet sparks are short drawn streaks instead (drawSparks).
+-- sparks are drawn (drawSparks): small glowing slivers that fly, fall and fade, depth tested so they never
+-- show through walls (the run-8 "yellow lines in random spots" were undepth-tested debug lines).
 local FX_EMITTERS = { dust = "BNGP_4" }
 local REPORT_AUTOSAVE_S = 30      -- s; the report is rewritten this often while there are new hits
 local CAR_DECAL_TEST_SIZE = 0.5   -- m, test decal on the player's car (big enough to find at a glance)
-local SPARK_SECONDS = 0.12        -- how long ricochet spark streaks stay visible
-local SPARK_STREAKS = 6           -- streaks per ricochet
-local SPARK_LENGTH = 0.35         -- m, length of one streak
-local SPARK_SPREAD = 0.6          -- how far streaks fan out around the reflected direction (unit-vector mix)
-local SPARKS_MAX = 60             -- streak sets kept at most
+local SPARK_LIFE = { 0.14, 0.3 }  -- s, how long one spark lives (random in this range)
+local SPARK_COUNT = { ricochet = 7, hard = 3 } -- sparks per ricochet, per round stopped by steel/concrete
+local SPARK_SPEED = { 5, 14 }     -- m/s, launch speed
+local SPARK_SPREAD = 0.6          -- how far sparks fan out around the reflected direction (unit-vector mix)
+local SPARK_GRAVITY = 9.81        -- m/s2
+local SPARK_TRAIL_S = 0.018       -- s of flight one sliver shows (its length = speed x this)
+local SPARK_WIDTH_M = 0.006       -- half-width at the head
+local SPARK_DRAW_M = 120          -- sparks further than this from the camera are not made
+local SPARKS_MAX = 60             -- spark bursts kept at most
+local SPARK_COLOURS = { { 1, 0.96, 0.8, 1 }, { 1, 0.72, 0.3, 0.95 }, { 0.9, 0.35, 0.12, 0.8 } } -- by age
+local SURFACE_SNAP_M = 0.5        -- surface probe hit further than this from the round's hit is ignored
+local HARD_SURFACES = { concrete = true } -- rounds stopped by these throw a few sparks too
 local DECAL_TEST_SECONDS = 15
 local SPEED_OF_SOUND = 343        -- m/s; faster rounds make a crack when they pass close by
 local NEAR_MISS_RADIUS = 4        -- m from the camera
@@ -528,19 +542,22 @@ local function updateFx()
   end
 end
 
--- Ricochet sparks: a few short bright streaks fanning out along the reflected direction, drawn for
--- SPARK_SECONDS (cheap debug lines; no emitter that can get stuck).
-local function addSparks(pos, reflected, normal)
+-- Sparks: n glowing slivers launched along dir (fanned out, lifted off the surface by the normal).
+local function addSparks(pos, dir, normal, n)
   if not cfg("weapons.worldFx") then return end
-  local streaks = {}
-  for i = 1, SPARK_STREAKS do
+  local cam = adapter().camera()
+  if cam and cam.pos and B.len(B.sub(pos, cam.pos)) > SPARK_DRAW_M then return end
+  local now = state.ctx.scheduler.time()
+  local sparks = {}
+  for i = 1, n do
     local j = { x = (rand() - 0.5) * 2, y = (rand() - 0.5) * 2, z = (rand() - 0.5) * 2 }
-    local d = B.norm(B.add(B.add(reflected, B.scale(j, SPARK_SPREAD)), B.scale(normal, 0.2))) or reflected
-    local len = SPARK_LENGTH * (0.5 + rand())
-    streaks[i] = { a = B.add(pos, B.scale(d, 0.03)), b = B.add(pos, B.scale(d, len)) }
+    local d = B.norm(B.add(B.add(dir, B.scale(j, SPARK_SPREAD)), B.scale(normal, 0.25))) or dir
+    local speed = SPARK_SPEED[1] + rand() * (SPARK_SPEED[2] - SPARK_SPEED[1])
+    sparks[i] = { pos = B.add(pos, B.scale(normal, 0.01)), vel = B.scale(d, speed), born = now,
+      life = SPARK_LIFE[1] + rand() * (SPARK_LIFE[2] - SPARK_LIFE[1]) }
   end
   if #state.sparks >= SPARKS_MAX then table.remove(state.sparks, 1) end
-  state.sparks[#state.sparks + 1] = { streaks = streaks, untilT = state.ctx.scheduler.time() + SPARK_SECONDS }
+  state.sparks[#state.sparks + 1] = { sparks = sparks, at = now, untilT = now + SPARK_LIFE[2] }
   state.stats.sparks = (state.stats.sparks or 0) + 1
   ensureDrawTask()
 end
@@ -590,7 +607,8 @@ local function hitWorld(b, hitPos, dir, speed)
   local probeTo = B.add(hitPos, B.scale(dir, SURFACE_PROBE))
   local surf = a.castRaySurface(probeFrom, probeTo, true)
   local normal = surf and surf.normal and B.norm(surf.normal) or B.scale(dir, -1)
-  local pos = surf and surf.pos or hitPos
+  local pos = hitPos
+  if surf and surf.pos and B.len(B.sub(surf.pos, hitPos)) <= SURFACE_SNAP_M then pos = surf.pos end
   if B.dot(normal, dir) > 0 then normal = B.scale(normal, -1) end
   local matName = worldMaterial(normal)
   local grazing = B.grazingDeg(dir, normal)
@@ -602,9 +620,10 @@ local function hitWorld(b, hitPos, dir, speed)
     ensureDrawTask()
   end
   if res.kind == "ricochet" then
-    addSparks(pos, B.reflect(dir, normal), normal)
+    addSparks(pos, B.reflect(dir, normal), normal, SPARK_COUNT.ricochet)
   else
     spawnFx("dust", pos)
+    if HARD_SURFACES[matName] then addSparks(pos, normal, normal, SPARK_COUNT.hard) end
   end
   impactSound(pos, res.kind)
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
@@ -876,12 +895,25 @@ local function drawHoles(camPos)
   local drawn = 0
   local decals, shapes = cfg("weapons.carHoleDecals"), cfg("weapons.carHoleShapes")
   local offset = cfg("weapons.carHoleOffset")
+  local ring = cfg("weapons.carHoleRing")
+  local budget = cfg("weapons.carHoleMaxDrawn")
+  local carD2 = math.min(maxD2, cfg("weapons.carHoleDrawDistance") ^ 2)
   local cars = (decals or shapes) and state.holes.cars or {}
-  for vehId, list in pairs(cars) do
+  -- nearest cars first, so the budget goes to the holes the player can see
+  local order = {}
+  for vehId in pairs(cars) do
     local box = camPos and a.objectBox(vehId)
     if box == nil and camPos then
       state.holes:clearCar(vehId) -- the car is gone
-    elseif not camPos or H.distance2(box.center, camPos) < maxD2 then
+    else
+      local d2 = camPos and H.distance2(box.center, camPos) or 0
+      if d2 < carD2 then order[#order + 1] = { id = vehId, d2 = d2 } end
+    end
+  end
+  table.sort(order, function(x, y) return x.d2 < y.d2 end)
+  for _, entry in ipairs(order) do
+    local vehId, list = entry.id, cars[entry.id]
+    if drawn < budget then
       local cids = state.holes:carNodes(vehId)
       local positions = a.nodePositions(vehId, cids)
       if positions then
@@ -889,9 +921,10 @@ local function drawHoles(camPos)
         for i, cid in ipairs(cids) do at[cid] = positions[i] end
         for _, h in ipairs(list) do
           local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
+          if drawn >= budget then break end
           if pos and shapes and (not camPos or H.facing(pos, n, camPos)) then
             local ok = true
-            for _, t in ipairs(H.shape(pos, n, f, h.kind, h.diameter, offset)) do
+            for _, t in ipairs(H.shape(pos, n, f, h.kind, h.diameter, offset, not ring)) do
               ok = a.drawTriSolid(t[1], t[2], t[3], t[4]) and ok
             end
             if ok then drawn = drawn + 1 else state.stats.shapeFailures = (state.stats.shapeFailures or 0) + 1 end
@@ -972,14 +1005,33 @@ local function drawTracers(all)
   end
 end
 
-local function drawSparks()
+local function drawSparks(camPos)
   local a = adapter()
+  local now = state.ctx.scheduler.time()
   for i = #state.sparks, 1, -1 do
-    local sp = state.sparks[i]
-    if state.ctx.scheduler.time() >= sp.untilT then
+    local burst = state.sparks[i]
+    if now >= burst.untilT then
       table.remove(state.sparks, i)
     else
-      for _, st in ipairs(sp.streaks) do a.drawLine(st.a, st.b, { 1, 0.85, 0.45, 1 }) end
+      local dt = math.max(0, now - (burst.drawnAt or burst.at))
+      burst.drawnAt = now
+      for _, sp in ipairs(burst.sparks) do
+        local age = now - sp.born
+        if age < sp.life then
+          sp.vel = { x = sp.vel.x, y = sp.vel.y, z = sp.vel.z - SPARK_GRAVITY * dt }
+          sp.pos = B.add(sp.pos, B.scale(sp.vel, dt))
+          local tail = B.sub(sp.pos, B.scale(sp.vel, SPARK_TRAIL_S))
+          local view = camPos and B.sub(camPos, sp.pos) or { x = 0, y = 0, z = 1 }
+          local side = B.norm(B.cross(sp.vel, view))
+          if side then
+            local w = SPARK_WIDTH_M * (1 - 0.6 * age / sp.life)
+            local l, r = B.add(sp.pos, B.scale(side, w)), B.sub(sp.pos, B.scale(side, w))
+            local col = SPARK_COLOURS[math.min(3, 1 + math.floor(3 * age / sp.life))]
+            a.drawTriSolid(l, r, tail, col)
+            a.drawTriSolid(r, l, tail, col)
+          end
+        end
+      end
     end
   end
 end
@@ -1075,7 +1127,7 @@ function M.draw()
     s.drawDebugMs = (s.drawDebugMs or 0) * 0.9 + (os.clock() - td) * 100
   end
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
-  if #state.sparks > 0 then guardDraw("sparks", drawSparks) end
+  if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
   if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1

@@ -67,9 +67,9 @@ local function recordFire()
   return specs, function() main.fire = real end
 end
 
-local function lineCount()
+local function triCount()
   local n = 0
-  for _, d in ipairs(engine.draws) do if d[1] == "line" then n = n + 1 end end
+  for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
   return n
 end
 
@@ -461,22 +461,23 @@ describe("player gun: aim (first person)", function()
     expect(named(callsTo(car), "breakWindow")[1].args[1]).toBe("rear")
   end)
 
-  it("draws a short muzzle flash after a first-person shot, nothing when off", function()
+  it("draws a short solid muzzle flash after a shot, nothing when off", function()
     gun.setOut(true)
     engine.draws = {}
     gun.fire()
     frames(1)
-    expect(lineCount() > 0).toBeTruthy()
+    expect(triCount() > 0).toBeTruthy()
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then expect(d[6]).toBe(true) end end -- depth tested
     frames(10)
     engine.draws = {}
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount()).toBe(0)
     core.config.set("gun.muzzleFlash", false)
     frames(30)
     gun.fire()
     engine.draws = {}
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount()).toBe(0)
   end)
 
   it("opens the crosshair gap with recoil and closes it again", function()
@@ -623,13 +624,13 @@ describe("player gun: aim (third person)", function()
     expect(select(2, gun.fire())).toBe("blocked")
   end)
 
-  it("shows no muzzle flash in third person", function()
+  it("shows the muzzle flash in third person too (run 8)", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     gun.setOut(true)
     engine.draws = {}
     gun.fire()
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount() > 0).toBeTruthy()
   end)
 end)
 

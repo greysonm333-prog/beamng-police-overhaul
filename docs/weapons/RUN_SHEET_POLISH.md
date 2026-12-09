@@ -39,6 +39,14 @@ white on the open sides from the start, not yellow.
 punch, a low boom and an echo now, not a tick. Say which guns still sound wrong and how (too boomy, too long,
 too quiet next to the engine).
 
+**G-D Run 8 fixes.** (1) Lean out of the window slowly while firing: the shot should get louder and more open
+gradually, no jump. (2) Crosshair: four small lines, no dot; spray the AK and watch them spread and settle. Hit a
+tire or the engine bay: the hit X is red; a door: white. (3) On foot, shoot through a parked car's windshield at
+the seat: rounds go where the crosshair is (debug trails start at your eye). In a car, the same through another
+car's side glass. (4) Muzzle flash in both views; sparks on a wall ricochet stay on the wall, never through it.
+(5) Shoot into the sky with debug on: no fps drop. (6) Put 40+ holes in a car with holes on: no lag. Say if holes
+look too plain without the ring (`weapons.carHoleRing` brings it back).
+
 **P13 Gun picker and one gun per car.** In the POG Gun app (it is a little taller now; drag it bigger if
 the buttons are cut off) open the gun dropdown while driving at ~50 mph and pick another gun. Expect: the gun
 changes at once, the car keeps its speed (no reset). Pick the AK in car A, switch to car B (another model or
