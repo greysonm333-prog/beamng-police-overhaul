@@ -19,6 +19,7 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `roads.lua` | pure | Compact road index (built over several frames), speed limits, spawn spots, off-road distance |
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
+| `pit.lua` | pure + measuring | Is a PIT realistic here, and from which side: room to spin, bystanders, backup, speed for the force justified |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
 | `lightbar.lua` | pure | When lights and siren really come on: reaction delay, silent approach to unseen gunfire |
 | `command.lua` | pure | The pursuit commander: one role per unit (primary, secondary, cutoff, respond, search, post) from the shared picture |
@@ -87,10 +88,11 @@ its own racing line (`docs/driver.md`, "Race mode").
 | intercept | farther than 80 m (back to follow under 45 m) and a node on the predicted road can be reached first | `aiGoto` hot: no speed limit, whole road (`driveInLane off`), aggression `chase.pursuitAggression` (0.75) |
 | follow | otherwise | vanilla `chase` mode on the player (`chase.pressMode = "chase"`, default: aims ahead of the car and presses, does not match speed) or `aiFollow` (`"follow"`), aggression `chase.pursuitAggression` (0.75) |
 | trail | suspect or unit more than 6 m outside the road edge (back under 2 m) | our `follow` on the suspect's tracks (works off-road) |
-| pit | heat 3+ or 60 s pursuit, suspect 8-22 m/s, unit within 25 m behind, lined up (20 deg), next 80 m straight (radius > 150 m), 3 s of steady follow, 20 s cooldown, 3 per pursuit, `chase.pitEnabled` | our `pit` mode: align at the rear quarter, push, break off; result (spun / pushed / alignTimeout) read from telemetry |
+| pit | heat 3+ or 60 s pursuit, unit within 25 m behind, lined up (20 deg), next 80 m straight (radius > 150 m), 3 s of steady follow, 20 s cooldown, 3 per pursuit, and `pog_chase_pit` allows it (below) | our `pit` mode: align at the rear quarter, push, break off; result (spun / pushed / alignTimeout) read from telemetry |
 
-Each choice is kept 2 s (no flapping); going off-road switches to trail at once and an unsafe PIT (faster than
-25 m/s, sight lost, off-road, 16 s without a result) is called off at once. When our controller gives up in
+Each choice is kept 2 s (no flapping); going off-road switches to trail at once and an unsafe PIT (3 m/s over
+its speed limit, the car slowing under 6 m/s before the push, sight lost, off-road, 16 s without a result, or
+`pog_chase_pit` withdrawing it) is called off at once. When our controller gives up in
 trail or PIT (not stuck), vanilla AI follows for 8 s instead of the unit being written off.
 
 ### Pursuit commander (`command.lua`, 10 Hz, routes every 0.5 s)
@@ -161,6 +163,28 @@ officers do it, instead of units driving into it:
 - It ends when the car is faster than 6 m/s again ("box is broken", the direction is remembered), when sight is
   lost, or when a rolling box or PIT takes over. `pogStatus().contain` = `{active, pForward, escape, why, pinned,
   lastEscape, slots, rooms}`; log lines `blockade:`.
+
+### When a PIT is realistic (`pog_chase_pit`, unit-tested only)
+
+A PIT is a use of force, so the primary unit may only start one when all of this holds (first failing rule =
+`pogStatus().pit.why`):
+
+| Rule | Value | why |
+|---|---|---|
+| `chase.pitEnabled`, no rolling box or blockade running | | `disabled`, `boxing` |
+| No bystander's car where a spinning car could go | 15 m behind to 3 s ahead (at least 30 m), 12 m to either side | `bystanders` |
+| A vehicle a patrol car can turn | up to 6.5 m long, 2.4 m wide | `too big` |
+| Speed the force justifies | 8-20 m/s (18-45 mph); up to 31 m/s (70 mph) once shots were fired ("forced" level) | `too slow`, `too fast` |
+| The suspect is not weaving or turning | yaw rate under 0.25 rad/s | `swerving` |
+| A second unit close enough to pin the car afterwards | within 200 m; not needed after 2 min of pursuit, after shots, or with `chase.pitNeedsBackup` off | `no backup` |
+| Room on the side of the push | 4 m beside the car, measured with level rays now and 0.75 s and 1.5 s ahead | `no room` |
+
+The side: the car spins towards the side the patrol car pushes from, so that side needs the room. With both sides
+open a unit already 1 m to one side uses that side; a unit straight behind pushes from the right, which sends the
+car to the roadside and not into oncoming traffic. While a PIT runs only a wall on its side or a bystander calls it
+off. After a spin the blockade (above) boxes the car in at once for 6 s, even while it still slides (under 9 m/s;
+it has "broken out" above 10 m/s). Limits: a drop beside the road is not seen, parked props without static
+collision are not seen, and nothing of this has run in the game.
 
 ### Stuck units
 
@@ -260,7 +284,7 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
 `chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
 `chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (60 m/s),
-`chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
+`chase.pitEnabled`, `chase.pitNeedsBackup` (on), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).

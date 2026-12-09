@@ -197,6 +197,7 @@ local state = {
   racing = nil,        -- pog_chase_racing state: the suspect's tracks, walls found, cars around the chase
   blockade = nil,      -- pog_chase_blockade state (boxing in a slow or stopped car)
   pit = nil,           -- pog_chase_pit state (when a PIT is realistic, and from which side)
+  spunUntil = nil,     -- s: until then a car a PIT has spun is boxed in at once, even while it slides
   contained = {},      -- [vehId] = role: units the blockade drives this tick
 }
 
@@ -270,6 +271,7 @@ local function resetChase()
   if state.racing and Rc() then Rc().newChase(state.racing) end
   if state.blockade then g("pog_chase_blockade").newChase(state.blockade) end
   if state.pit then g("pog_chase_pit").reset(state.pit) end
+  state.spunUntil = nil
   state.contained = {}
 end
 
@@ -663,6 +665,9 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     tacticRadio(callsign, dec)
   end
   u.lastTactic = dec
+  if dec.pitEnded == "spun" then -- the others box it in while it is still sliding (pog_chase_blockade)
+    state.spunUntil = now() + g("pog_chase_pit").SPUN_PIN_S
+  end
   if dec.mode ~= "pit" and raceDrive(u, up, pp, press, dec.mode == "intercept") then
     return
   end
@@ -1703,7 +1708,8 @@ local function tick(dt)
     state.contained = g("pog_chase_blockade").update(state.blockade, {
       t = now(), dt = dt, enabled = cfg("chase.containEnabled") == true, pursuit = out.state == "pursuit",
       seen = seen, violent = state.heat.violent == true, boxActive = state.boxState ~= nil,
-      pitActive = state.tactics.pit.startedAt ~= nil, playerId = state.playerId, pp = pp, units = list,
+      pitActive = state.tactics.pit.startedAt ~= nil, spun = state.spunUntil ~= nil and now() < state.spunUntil,
+      playerId = state.playerId, pp = pp, units = list,
       command = commandUnit, say = function(key) say(lead, key, { unit = lead }, 2) end,
     })
   end

@@ -14,6 +14,7 @@
 --   enabled, pursuit, seen,        -- setting on, the brain is in a pursuit, a unit sees the suspect
 --   violent,                       -- shots fired on record: cover only, nobody goes to the bumpers
 --   boxActive, pitActive,          -- a rolling box or a PIT is running (they own the units meanwhile)
+--   spun,                          -- a PIT has just spun the car: box it in while it is still sliding
 --   suspect = { pos, dir, vel, length, width },
 --   roomAhead, roomBehind, roomLeft, roomRight,   -- m from its body to a wall (nil = open)
 --   units = { { id, pos, dir, speed, length, width }, ... },   -- every police car in the chase
@@ -43,6 +44,8 @@ M.DEFAULTS = {
   enterSpeed = 2.5,          -- m/s: a suspect slower than this ...
   minSlowS = 0.5,            -- ... for this long gets boxed in
   exitSpeed = 6.0,           -- m/s: faster than this it has broken out
+  spunEnterSpeed = 9.0,      -- m/s: a car a PIT has just spun is boxed in at once below this (still sliding)
+  spunExitSpeed = 10.0,      -- m/s: ... and has broken out only above this
   rangeM = 60.0,             -- m: units this close take part
   -- which way it will go
   moveSpeed = 0.7,           -- m/s along its heading that counts as rolling
@@ -310,7 +313,7 @@ function M.plan(ct, inp)
   local fx, fy = unit2(s.dir.x, s.dir.y)
   local vAlong = (s.vel and (s.vel.x * fx + s.vel.y * fy)) or 0
   local speed = s.vel and math.sqrt(s.vel.x ^ 2 + s.vel.y ^ 2) or 0
-  if ct.active and speed > c.exitSpeed then
+  if ct.active and speed > (inp.spun and c.spunExitSpeed or c.exitSpeed) then
     ct.lastEscape = vAlong >= 0 and "forward" or "reverse"
     return stop(ct, "broke out")
   end
@@ -346,7 +349,8 @@ function M.plan(ct, inp)
   local started = false
   if not ct.active then
     ct.slowFor = speed < c.enterSpeed and ct.slowFor + dt or 0
-    if ct.slowFor < c.minSlowS - 1e-9 or #near == 0 then
+    local spunOut = inp.spun and speed < c.spunEnterSpeed
+    if (ct.slowFor < c.minSlowS - 1e-9 and not spunOut) or #near == 0 then
       return finishPlan(ct, { active = false, roles = {}, pinned = false })
     end
     ct.active, ct.since, started = true, t, true

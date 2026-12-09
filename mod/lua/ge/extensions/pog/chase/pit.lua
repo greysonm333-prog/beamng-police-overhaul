@@ -62,6 +62,7 @@ M.ZONE_AHEAD_MIN_M = 30.0           -- m: ... and at least this far
 M.ZONE_BEHIND_M = 15.0              -- m behind it
 M.ZONE_LATERAL_M = 12.0             -- m to either side
 M.OBSERVE_S = 0.5                   -- s between measurements
+M.SPUN_PIN_S = 6.0                  -- s after a spin in which the units box the car in while it still slides
 M.DEFAULT_SIZE = { length = 4.6, width = 1.9 }
 
 local function g(name) return rawget(_G, name) end

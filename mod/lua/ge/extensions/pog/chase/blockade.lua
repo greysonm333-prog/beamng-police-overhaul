@@ -68,7 +68,7 @@ local function signature(role)
 end
 
 --- Plan and command the blockade for this tick.
---   env = { t, dt, enabled, pursuit, seen, violent, boxActive, pitActive, playerId, pp = suspect pose,
+--   env = { t, dt, enabled, pursuit, seen, violent, boxActive, pitActive, spun, playerId, pp = suspect pose,
 --     units = { { u = the chase's unit record, pose = its pose }, ... },
 --     command = function(u, cmd) -> ok, say = function(key) (radio, from the lead unit) }
 -- Returns the roles by vehicle id (see pog_chase_contain); units in it are driven here.
@@ -84,7 +84,7 @@ function M.update(bs, env)
     local box = a.liveBox(env.playerId)
     if box and box.length and box.width then size = box end
     local speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
-    if speed < bs.ct.cfg.exitSpeed then rooms = measureRooms(bs, t, pp, size) end
+    if speed < bs.ct.cfg.spunExitSpeed then rooms = measureRooms(bs, t, pp, size) end
     local p = pool()
     for _, e in ipairs(env.units or {}) do
       if e.u and e.pose then
@@ -96,7 +96,7 @@ function M.update(bs, env)
   end
   local plan = Ct().plan(bs.ct, {
     t = t, dt = env.dt, enabled = env.enabled, pursuit = env.pursuit, seen = env.seen, violent = env.violent,
-    boxActive = env.boxActive, pitActive = env.pitActive,
+    boxActive = env.boxActive, pitActive = env.pitActive, spun = env.spun,
     suspect = pp and { pos = pp.pos, dir = pp.dir, vel = pp.vel, length = size.length, width = size.width },
     roomAhead = rooms.ahead, roomBehind = rooms.behind, roomLeft = rooms.left, roomRight = rooms.right,
     units = units,

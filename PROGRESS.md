@@ -134,6 +134,12 @@
   magazines and reloads; units keep 30/45 m from an armed suspect while it moves (they only shoot from a stopped
   car) and hold cover 22 m back when it stops; no rolling box and no ramming chase mode on an armed suspect.
   `chase.policeFireTeam` (2). Greyson's rule kept: `chase.policeFireMode = realistic`.
+- **PIT only when it is realistic (2026-12-09, unit-tested only):** `pog_chase_pit` allows a PIT only with room
+  to spin on the side of the push (level rays now and ahead), no bystander's car near, a vehicle a patrol car can
+  turn, 18-45 mph (70 mph after shots), a suspect that is not weaving, and a second unit within 200 m to pin the
+  car (`chase.pitNeedsBackup`, not needed after 2 min). It picks the side (room; else the right, so the car spins
+  to the roadside). A running PIT is called off for a wall, a bystander, or a car that slows to a crawl. After a
+  spin the blockade boxes the car in at once, even while it slides. `pogStatus().pit`. Run sheet 3, runs 13-15.
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units

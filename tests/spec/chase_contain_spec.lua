@@ -118,6 +118,38 @@ describe("when a car gets boxed in", function()
   end)
 end)
 
+describe("after a PIT has spun the car", function()
+  it("goes for it at once, while it is still sliding", function()
+    local units = { unit("a", -12, 0), unit("b", -30, 2) }
+    local plan = Ct.plan(Ct.new(), input(0.1, suspect(6), units))
+    expect(plan.active).toBe(false)
+    plan = Ct.plan(Ct.new(), input(0.1, suspect(6), units, { spun = true }))
+    expect(plan.active).toBe(true)
+    expect(plan.started).toBe(true)
+    expect(plan.roles.a ~= nil).toBe(true)
+  end)
+
+  it("does not call a car that still slides broken out, but one that drives off", function()
+    local ct = Ct.new()
+    local units = { unit("a", -12, 0), unit("b", -30, 2) }
+    local plan, t = settle(ct, suspect(7), units, { spun = true }, 1.0)
+    expect(plan.active).toBe(true)
+    plan = Ct.plan(ct, input(t + 0.1, suspect(11), units, { spun = true }))
+    expect(plan.active).toBe(false)
+    expect(plan.ended).toBe("broke out")
+  end)
+
+  it("goes back to the usual rule once the moment has passed", function()
+    local ct = Ct.new()
+    local units = { unit("a", -12, 0), unit("b", -30, 2) }
+    local plan, t = settle(ct, suspect(7), units, { spun = true }, 1.0)
+    expect(plan.active).toBe(true)
+    plan = Ct.plan(ct, input(t + 0.1, suspect(7), units))
+    expect(plan.ended).toBe("broke out")
+    expect(Ct.plan(Ct.new(), input(0.1, suspect(9.5), units, { spun = true })).active).toBe(false)
+  end)
+end)
+
 describe("who blocks where", function()
   it("one unit behind a car that will go forward: round it and across its nose", function()
     local plan = settle(Ct.new(), suspect(0.5), { unit(1, -20) })

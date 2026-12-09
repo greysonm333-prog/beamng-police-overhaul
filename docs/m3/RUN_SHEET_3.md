@@ -2,7 +2,7 @@
 
 About 35 minutes. Nothing to send back: say "done" in the thread (videos help a lot) and the results are read from
 your user folder (`settings/pog/status.json`, `beamng.log`). **Unit-tested only: this is the first time this driver
-runs in the game**, so the first two runs are about "does it drive at all". Runs 7-10 are the new boxing-in logic, 11-12 the police shooting changes (also first time in game).
+runs in the game**, so the first two runs are about "does it drive at all". Runs 7-10 are the new boxing-in logic, 11-12 the police shooting changes, 13-15 the PIT rules (all first time in game).
 
 What changed: the cop on your tail and the one behind it no longer use the game's AI (which rams you on purpose or
 sits at your speed). They get the road ahead from the police picture (route to you, the road you will probably
@@ -32,7 +32,10 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 | 10 | Several cops | Backups on, normal chase, then stop | One across the nose, one at the rear, one beside your door, any others hang back. Nobody rams your side. Note any hit: who, how hard | 4 min |
 | 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving | Cops drop back to about 30 m and stay there; nobody rams you; nobody shoots while driving | 3 min |
 | 12 | Shots, stopped | Fire again, then stop and stay stopped | Units stop about 20 m behind you, spread out, and **two** of them return fire in pairs (the others hold). Then drive off fast: the shooting stops within a moment | 3 min |
-| 13 | Status | `pog_core_main.dumpStatus()` | | 10 s |
+| 13 | PIT, open road | Backups on, get to 3 stars or keep a chase going for a minute, then cruise at 30-40 mph on a straight open road with no traffic | Radio "attempting a PIT". The cop comes up beside your **rear** wheel (from the right if it was straight behind you), touches, steers in. If you spin: the others box you in at once | 4 min |
+| 14 | PIT, no room | Same chase, but drive 30-40 mph along a wall or barrier on one side, then between two walls (tunnel, bridge) | It pushes only from the open side, and never between two walls or next to traffic | 3 min |
+| 15 | PIT, too fast | Same chase at 60 mph and more | No PIT attempt above about 45 mph (after you have fired shots: up to about 70 mph) | 2 min |
+| 16 | Status | `pog_core_main.dumpStatus()` | | 10 s |
 
 Useful console lines:
 
@@ -42,12 +45,13 @@ pog_core_main.setSetting("chase.pursuitAggression", 0.6)   -- uses less of the g
 pog_core_main.setSetting("chase.raceWallCheck", false)     -- if cops hug the middle of wide roads or stop for nothing
 pog_core_main.setSetting("drivers.raceMaxSpeed", 45)       -- top speed in m/s (default 60 = 134 mph)
 pog_core_main.setSetting("chase.containEnabled", false)    -- old behaviour at a stop (one cop pulls in behind)
+pog_core_main.setSetting("chase.pitNeedsBackup", false)    -- a lone cop may PIT too (default: waits for a second unit)
 ```
 
 What I read afterwards: "no race corridor" lines in `beamng.log` (why a unit left the race driver: uTurn, noRoute,
 noRoad, headOn, driver ...), driver aborts (`offLine`, `stuck`), `chase.race` and the units' `raceState`, `grip`,
 `gripScale`, `gap` in `status.json`, `blockade:` lines and `chase.contain` (who took which slot, which way it
-expected you to go), "slow tick" lines, and any "reports engine error" line.
+expected you to go), `chase.pit` (why a PIT was not allowed: no backup, no room, bystanders, too fast ...), "slow tick" lines, and any "reports engine error" line.
 
 If run 1 fails outright (car does not move or steers the wrong way), turn the race driver off with the first
 console line and carry on with the other threads' run sheets: everything else works without it.

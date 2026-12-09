@@ -459,6 +459,22 @@ describe("pro pursuit tactics", function()
     expect(s.tactics.pitLastResult).toBe("bystanders")
   end)
 
+  it("boxes the car in at once after a PIT has spun it, while it still slides", function()
+    local _, p = chaseFrom(12, 15, 1, { ["chase.containEnabled"] = true })
+    step(3.6)
+    expect(chase.pogStatus().tactics.mode).toBe("pit")
+    p.vel = { x = 7, y = 0, z = 0 }
+    step(1)
+    expect(chase.pogStatus().contain.active).toBe(false)
+    drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun" })
+    step(0.5)
+    local s = chase.pogStatus()
+    expect(s.tactics.pitLastResult).toBe("spun")
+    expect(s.contain.active).toBe(true)
+    step(7) -- the moment passes: a car still doing 7 m/s has driven off
+    expect(chase.pogStatus().contain.active).toBe(false)
+  end)
+
   it("never PITs when it is switched off, and ignores telemetry older than the attempt", function()
     start({ config = { ["chase.pitEnabled"] = false } })
     step(3)

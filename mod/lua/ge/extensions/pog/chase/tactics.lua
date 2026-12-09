@@ -52,6 +52,7 @@ M.DEFAULTS = {
   pitMinSpeed = 8.0,         -- m/s (~18 mph): slower, the unit just boxes or follows
   pitMaxSpeed = 22.0,        -- m/s (~50 mph): faster, a PIT is too dangerous (US policy limits ~35-55 mph)
   pitAbortMargin = 3.0,      -- m/s: a running PIT is called off this far above the limit
+  pitSlowMargin = 2.0,       -- m/s: ... and, before the push, this far below pitMinSpeed (it gets boxed in)
   pitMaxBehindM = 25.0,      -- m: the unit must be within this behind the suspect's rear
   pitMaxAheadM = 2.0,        -- m: ... and not already past it
   pitMaxLateralM = 4.0,      -- m: roughly in the same lane or the next
@@ -121,6 +122,9 @@ local function pitStopper(tac, inp)
   if not inp.pitEnabled then return inp.pitWhy or "disabled" end
   if not inp.seen then return "lost sight" end
   if (inp.suspectSpeed or 0) > (inp.pitMaxSpeed or c.pitMaxSpeed) + c.pitAbortMargin then return "too fast" end
+  if inp.pitPhase ~= "contact" and (inp.suspectSpeed or 0) < c.pitMinSpeed - c.pitSlowMargin then
+    return "too slow"
+  end
   if inp.t - p.startedAt > c.pitTimeoutS then return "timeout" end
   return nil
 end
