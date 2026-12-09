@@ -202,5 +202,10 @@
     "information": {"authors": "POG", "name": "QUIET plates"},
     "slotType": "pog_plate",
     "pogPlates": {"text": "QUIET"}
+  },
+  "pog_plate_flip": {
+    "information": {"authors": "POG", "name": "Flip plates (key: POG plates: flip; flipped counts as no plates)"},
+    "slotType": "pog_plate",
+    "pogPlates": {"flip": true}
   }
 }

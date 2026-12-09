@@ -169,7 +169,9 @@ M.ITEMS = {
   { key = "plate", slot = "pog_plate", label = "License plates", default = "stock",
     choices = { { id = "stock", label = "Stock plates" },
       { id = "none", label = "No plates (police can stop you for it)", jbeam = { pogPlates = { hide = true } } },
-      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } } } },
+      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } },
+      { id = "flip", label = "Flip plates (key: POG plates: flip; flipped counts as no plates)",
+        jbeam = { pogPlates = { flip = true } } } } },
 }
 
 function M.items()

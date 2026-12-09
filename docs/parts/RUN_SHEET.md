@@ -40,6 +40,8 @@ Install the new zip only while BeamNG is closed. Use Borderless display mode.
 | L1 | Parts > POG > License plates: "No plates". | Front and rear plates gone (holders too). Note any car that keeps one (plate modelled into the bumper). |
 | L2 | "QUIET plates". | The car's plates read QUIET in the car's usual plate style. Ctrl+R: still QUIET. |
 | L3 | Back to "Stock plates". | Normal plate text again. |
+| L4 | License plates: "Flip plates". Bind **POG plates: flip** (Options > Controls > Gameplay) and press it. | Both plates fade out in about a third of a second; press again and they come back. No respawn, the car keeps rolling. Note any car where nothing happens (message "no plate found"). |
+| L5 | Flip the plates away and drive past a patrol unit at legal speed. | It pulls you over for no plates, like "No plates" does. |
 | K1 | Parts > POG > Drag pack: "Drag chute pack". | A tube frame off the middle of the rear bumper holding a black chute bag behind the car, strap hanging. Note if it floats or sits in the bumper. |
 | K2 | Tuning > "POG drag pack": move both sliders. | The pack moves with them. |
 | K3 | Back into a wall at about 30 mph. | The pack bends or falls off; the car is not harmed by it. |
