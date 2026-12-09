@@ -213,6 +213,27 @@ describe("parts kit: jbeam file", function()
     expect(byKey.plate.choices[3].jbeam.pogPlates.text).toBe("QUIET")
   end)
 
+  it("ships the small items with a mount kind, a mesh in the model file and two sliders", function()
+    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
+    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
+    local dae = f:read("*a")
+    f:close()
+    local byKey = {}
+    for _, item in ipairs(kit.items()) do byKey[item.key] = item end
+    for _, key in ipairs({ "detector", "jammer", "scanner", "dragy" }) do
+      local item = byKey[key]
+      expect(item ~= nil).toBe(true, key)
+      expect(item.default).toBe("none")
+      local jb = item.choices[2].jbeam
+      local kind, m = next(jb.pogMounts)
+      expect(m.kind).toBe(kind)
+      expect(mountMod.KINDS[kind] ~= nil).toBe(true, kind)
+      expect(dae).toContain('<node id="' .. jb.flexbodies[2][1] .. '"')
+      expect(#jb.variables).toBe(3)
+    end
+    expect(kit.loadout(kit.items(), { pog = "pog_kit", pog_detector = "pog_detector_radar" }).detector).toBe("radar")
+  end)
+
   it("encodes jbeam values as strict JSON", function()
     expect(kit.encode({ 1, 2.5, "a" })).toBe('[1, 2.5, "a"]')
     expect(kit.encode({ b = true, a = {} })).toBe('{"a": [], "b": true}')

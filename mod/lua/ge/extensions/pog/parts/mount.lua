@@ -121,12 +121,12 @@ function M.windshieldTop(list)
   return { x = midX, y = best.y, z = best.z }
 end
 
--- Top of the rear bumper: among the low nodes (lower BUMPER_BAND of the car's height) near the
--- centre line, the highest of the rearmost ones (within BUMPER_DEPTH of the very back).
+-- Top of the rear (or, with `front`, the front) bumper: among the low nodes (lower BUMPER_BAND of
+-- the car's height) near the centre line, the highest of the end-most ones (within BUMPER_DEPTH).
 M.BUMPER_BAND = 0.45
 M.BUMPER_DEPTH = 0.1
 
-function M.rearBumperTop(list)
+function M.rearBumperTop(list, front)
   if #list == 0 then return nil end
   local b = bounds(list)
   local halfWidth = math.max((b.maxX - b.minX) / 2, 0.1)
@@ -134,16 +134,17 @@ function M.rearBumperTop(list)
   local band = halfWidth * M.CENTER_BAND
   local topZ = b.minZ + (b.maxZ - b.minZ) * M.BUMPER_BAND
   local low = {}
+  local sign = front and -1 or 1 -- front bumper: the most negative y
   local backY = -math.huge
   for _, n in ipairs(list) do
     if math.abs(n.x - midX) <= band and n.z <= topZ then
       low[#low + 1] = n
-      if n.y > backY then backY = n.y end
+      if n.y * sign > backY then backY = n.y * sign end
     end
   end
   local best
   for _, n in ipairs(low) do
-    if n.y >= backY - M.BUMPER_DEPTH and (not best or n.z > best.z) then best = n end
+    if n.y * sign >= backY - M.BUMPER_DEPTH and (not best or n.z > best.z) then best = n end
   end
   if not best then return nil end
   return { x = midX, y = best.y, z = best.z }
@@ -227,13 +228,23 @@ function M.gapcam(spec, base)
     tip = add(knuckle, dir, length) }
 end
 
--- Dash cams: one small box behind the glass, hanging from the roof edge. `inset` moves it from
--- the roof edge node into the cabin (y: +back for the front cam, -forward for the rear cam).
+-- Small items (dash cams, radar detector, scanner, Dragy box, laser jammer): one small box placed
+-- from a spot on the car. `inset` moves it from the spot (x: +right, y: +back, z: +up); the dash
+-- cams hang from the roof edge into the cabin, the dash items sit lower on the dash, the jammer
+-- heads sit in front of the front bumper. `back` = which way the helper nodes lean (+1 rearward).
 M.DASHCAM = {
   front = { node = "pog_dcf", mesh = "pog_dashcam_front", group = "pog_dashcam_front", insetY = 0.12,
-    insetZ = -0.08, yaw = 0 },
+    insetZ = -0.08, yaw = 0, back = 1 },
   rear = { node = "pog_dcr", mesh = "pog_dashcam_rear", group = "pog_dashcam_rear", insetY = -0.12,
-    insetZ = -0.08, yaw = 180 },
+    insetZ = -0.08, yaw = 180, back = -1 },
+  detector = { node = "pog_rd", mesh = "pog_detector", group = "pog_detector", insetX = 0.1, insetY = 0.2,
+    insetZ = -0.22, yaw = 0, back = 1 },
+  scanner = { node = "pog_sc", mesh = "pog_scanner", group = "pog_scanner", insetX = 0.25, insetY = 0.3,
+    insetZ = -0.32, yaw = 0, back = 1 },
+  dragybox = { node = "pog_db", mesh = "pog_dragybox", group = "pog_dragybox", insetX = -0.15, insetY = 0.3,
+    insetZ = -0.32, yaw = 0, back = 1 },
+  jammer = { node = "pog_lj", mesh = "pog_jammer", group = "pog_jammer", insetY = -0.04, insetZ = 0.0, yaw = 0,
+    back = 1 },
   maxOffset = 0.4, weight = 0.2,
   -- Three light helper nodes above the cam make a small rigid tetrahedron: a flexbody needs three
   -- nodes not in a line to bind to, and the mount must not spin around a single node.
@@ -244,9 +255,9 @@ local function dashcam(which, spec, base)
   local D, c = M.DASHCAM, M.DASHCAM[which]
   local dy = clamp(num(spec.dy, 0), -D.maxOffset, D.maxOffset)
   local dz = clamp(num(spec.dz, 0), -D.maxOffset, D.maxOffset)
-  local p = { x = base.x, y = base.y + c.insetY + dy, z = base.z + c.insetZ + dz }
+  local p = { x = base.x + (c.insetX or 0), y = base.y + c.insetY + dy, z = base.z + c.insetZ + dz }
   local H = D.helper
-  local back = c.insetY > 0 and 1 or -1 -- helpers lean towards the cabin
+  local back = c.back or 1
   local nodes = { { name = c.node, pos = p, weight = D.weight, groups = { c.group }, attach = true,
     minTies = M.ATTACH_COUNT } }
   for i, off in ipairs({ { x = -H.spread, y = 0, z = H.rise }, { x = H.spread, y = 0, z = H.rise },
@@ -270,6 +281,10 @@ end
 
 function M.dashcamFront(spec, base) return dashcam("front", spec, base) end
 function M.dashcamRear(spec, base) return dashcam("rear", spec, base) end
+function M.detector(spec, base) return dashcam("detector", spec, base) end
+function M.scanner(spec, base) return dashcam("scanner", spec, base) end
+function M.dragybox(spec, base) return dashcam("dragybox", spec, base) end
+function M.jammer(spec, base) return dashcam("jammer", spec, base) end
 
 -- Drag pack: a tube frame off the rear bumper holding the chute bag behind the car (cosmetic).
 -- Four nodes make a rigid tetrahedron: two bumper ties, one lower tie and the bag node.
@@ -313,6 +328,10 @@ M.KINDS = {
   gapcam = { spot = M.rearGlassTop, build = M.gapcam },
   dashcamFront = { spot = M.windshieldTop, build = M.dashcamFront },
   dashcamRear = { spot = M.rearGlassTop, build = M.dashcamRear },
+  detector = { spot = M.windshieldTop, build = M.detector },
+  scanner = { spot = M.windshieldTop, build = M.scanner },
+  dragybox = { spot = M.windshieldTop, build = M.dragybox },
+  jammer = { spot = function(list) return M.rearBumperTop(list, true) end, build = M.jammer },
 }
 
 -- Rows start from the vehicle's global options, like vanilla jbeam/utils addNodeWithOptions /

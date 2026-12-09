@@ -19,6 +19,13 @@ degrees by its flexbody rotation).
     pog_dashcam_front   a small dash cam body hanging under its pad
     pog_dashcam_rear    a smaller rear cam
 
+Small items (origin = their node): radar detector and laser jammer hang below / sit at the node,
+scanner and Dragy box sit on the dash above it.
+    pog_detector   detector body with a colour screen facing the driver (+Y), suction mount on top
+    pog_jammer     two laser jammer heads 0.6 m apart facing forward (-Y) on a thin bar
+    pog_scanner    scanner body with a screen and an antenna
+    pog_dragybox   small Dragy-style GPS box with a status light
+
 Drag pack (cosmetic): origin = the mount spot on top of the rear bumper.
     pog_dragpack_frame  tube frame from the bumper out to the bag (0.35 m back, 0.18 m up)
     pog_dragpack_bag    the chute bag with its release strap hanging down; origin = bag node
@@ -45,6 +52,8 @@ MATERIAL_DEFS = {
     "pog_lens": ((0.02, 0.03, 0.05, 1.0), 0.05, 0.6),
     "pog_metal": ((0.55, 0.55, 0.57, 1.0), 0.3, 1.0),
     "pog_fabric": ((0.03, 0.03, 0.035, 1.0), 0.95, 0.0),
+    "pog_screen": ((0.02, 0.06, 0.16, 1.0), 0.08, 0.1),
+    "pog_led_red": ((0.8, 0.05, 0.03, 1.0), 0.3, 0.0),
 }
 
 
@@ -174,6 +183,30 @@ def dragpack_meshes() -> list[Mesh]:
     return [frame, bag]
 
 
+def small_item_meshes() -> list[Mesh]:
+    detector = Mesh("pog_detector")
+    box(detector, "pog_black_plastic", (0.0, 0.0, -0.006), (0.04, 0.02, 0.012))  # suction mount
+    box(detector, "pog_black_plastic", (0.0, 0.0, -0.03), (0.115, 0.075, 0.035))
+    box(detector, "pog_screen", (0.0, 0.038, -0.03), (0.085, 0.002, 0.022))
+
+    jammer = Mesh("pog_jammer")
+    cylinder(jammer, "pog_metal", (-0.3, 0.02, 0.0), (0.3, 0.02, 0.0), 0.006)
+    for x in (-0.3, 0.3):
+        box(jammer, "pog_black_plastic", (x, 0.0, 0.0), (0.06, 0.03, 0.04))
+        for dx in (-0.014, 0.014):
+            cylinder(jammer, "pog_lens", (x + dx, -0.015, 0.0), (x + dx, -0.019, 0.0), 0.009)
+
+    scanner = Mesh("pog_scanner")
+    box(scanner, "pog_black_plastic", (0.0, 0.0, 0.03), (0.07, 0.04, 0.06))
+    box(scanner, "pog_screen", (0.0, 0.021, 0.04), (0.05, 0.002, 0.02))
+    cylinder(scanner, "pog_rubber", (0.025, 0.0, 0.06), (0.025, 0.0, 0.17), 0.005)
+
+    dragy = Mesh("pog_dragybox")
+    box(dragy, "pog_black_plastic", (0.0, 0.0, 0.012), (0.06, 0.06, 0.024))
+    box(dragy, "pog_led_red", (0.0, 0.031, 0.016), (0.008, 0.002, 0.004))
+    return [detector, jammer, scanner, dragy]
+
+
 def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
 
@@ -274,7 +307,7 @@ def materials() -> dict:
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes()
+    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes() + small_item_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     tris = sum(len(t) for m in meshes for t in m.parts.values())
