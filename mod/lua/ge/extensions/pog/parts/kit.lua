@@ -160,6 +160,12 @@ M.ITEMS = {
   { key = "tires", slot = "pog_tires", label = "Tyres", default = "stock",
     choices = { { id = "stock", label = "Stock tyres" },
       { id = "runflat", label = "Run-flat tyres (drive on about 10 miles after a puncture)" } } },
+  -- Tint: pog_parts_tint points every window's outer glass at our tinted material while loading.
+  { key = "tint", slot = "pog_tint", label = "Window tint", default = "none",
+    choices = { { id = "none", label = "No tint" },
+      { id = "light", label = "Light tint (35%)", jbeam = { pogTint = { level = "light" } } },
+      { id = "dark", label = "Dark tint (20%)", jbeam = { pogTint = { level = "dark" } } },
+      { id = "limo", label = "Limo tint (5%)", jbeam = { pogTint = { level = "limo" } } } } },
   -- Switches with no model: pog_parts_lights does the work (keys in Options > Controls > Gameplay).
   { key = "blackout", slot = "pog_blackout", label = "Blackout switch", default = "none",
     choices = { { id = "none", label = "No blackout switch" },

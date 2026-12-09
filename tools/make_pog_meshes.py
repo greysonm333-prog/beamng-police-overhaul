@@ -26,6 +26,11 @@ scanner and Dragy box sit on the dash above it.
     pog_scanner    scanner body with a screen and an antenna
     pog_dragybox   small Dragy-style GPS box with a status light
 
+Window tint (pog_parts_tint puts these on each window's outer glass while the car loads):
+    pog_tint_light / pog_tint_dark / pog_tint_limo  tinted glass like vanilla's "<car>_glass.skin_glass.tint"
+    (PreMulAlpha, metallic 1, roughness 0.07) with flat textures pog_tint_b.color.png and
+    pog_tint_<level>_o.data.png (opacity; vanilla clear glass averages 0.49, its tint 0.64-0.73).
+
 Drag pack (cosmetic): origin = the mount spot on top of the rear bumper.
     pog_dragpack_frame  tube frame from the bumper out to the bag (0.35 m back, 0.18 m up)
     pog_dragpack_bag    the chute bag with its release strap hanging down; origin = bag node
@@ -35,6 +40,8 @@ from __future__ import annotations
 
 import json
 import math
+import struct
+import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -285,6 +292,67 @@ def collada(meshes: list[Mesh]) -> str:
     return "\n".join(out) + "\n"
 
 
+# Window tint: level -> opacity (0..1). VLT in the item labels: light 35%, dark 20%, limo 5%.
+TINT_LEVELS = {"light": 0.62, "dark": 0.8, "limo": 0.93}
+TINT_BASE_RGB = (6, 7, 8)          # near-black, slightly cool
+TINT_TEXTURE_PX = 8                 # flat colour; tiny is enough
+
+
+def png(path: Path, width: int, height: int, channels: int, pixel: tuple) -> None:
+    """Write a flat-colour PNG (8-bit grey or RGB) without third-party libraries."""
+    colour_type = {1: 0, 3: 2}[channels]
+    row = b"\x00" + bytes(pixel) * width
+    raw = row * height
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour_type, 0, 0, 0))
+    data += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def tint_textures() -> list[Path]:
+    out = [OUT_DIR / "pog_tint_b.color.png"]
+    png(out[0], TINT_TEXTURE_PX, TINT_TEXTURE_PX, 3, TINT_BASE_RGB)
+    for level, opacity in TINT_LEVELS.items():
+        p = OUT_DIR / f"pog_tint_{level}_o.data.png"
+        png(p, TINT_TEXTURE_PX, TINT_TEXTURE_PX, 1, (round(opacity * 255),))
+        out.append(p)
+    return out
+
+
+def tint_materials() -> dict:
+    out = {}
+    for level in TINT_LEVELS:
+        name = f"pog_tint_{level}"
+        out[name] = {
+            "name": name,
+            "mapTo": name,
+            "class": "Material",
+            "version": 1.5,
+            "Stages": [
+                {
+                    "baseColorMap": "/vehicles/common/pog/pog_tint_b.color.png",
+                    "opacityMap": f"/vehicles/common/pog/pog_tint_{level}_o.data.png",
+                    "metallicFactor": 1,
+                    "roughnessFactor": 0.07,
+                    "pixelSpecular": True,
+                },
+                {},
+                {},
+                {},
+            ],
+            "alphaRef": 0,
+            "castShadows": False,
+            "dynamicCubemap": True,
+            "materialTag0": "beamng",
+            "materialTag1": "vehicle",
+            "translucent": True,
+            "translucentBlendOp": "PreMulAlpha",
+            "translucentRecvShadows": True,
+        }
+    return out
+
+
 def materials() -> dict:
     out = {}
     for name, (rgba, rough, metal) in MATERIAL_DEFS.items():
@@ -302,6 +370,7 @@ def materials() -> dict:
                 {},
             ],
         }
+    out.update(tint_materials())
     return out
 
 
@@ -310,6 +379,7 @@ def main() -> int:
     meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes() + small_item_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
+    tint_textures()
     tris = sum(len(t) for m in meshes for t in m.parts.values())
     print(f"wrote {DAE.relative_to(REPO)} ({len(meshes)} meshes, {tris} triangles) and {MATERIALS.relative_to(REPO)}")
     return 0
