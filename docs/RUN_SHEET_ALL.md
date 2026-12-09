@@ -148,3 +148,13 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | T1 | Parts > POG > Tyres: "Run-flat tyres". Shoot one of your own tyres (or drive over a police spike strip if one is around). | A message "Run-flat holding the .. tyre: about 10 miles left". The tyre looks soft but the car drives fine. Without run-flats the same tyre goes flat. |
 | T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
 | T3 | Ctrl+R. | All tyres full again; T1 works again. |
+
+## H. Window tint (about 10 min)
+
+| # | Do | Expect |
+| --- | --- | --- |
+| W1 | Parts > POG > Window tint: "Dark tint" on a pickup (D-Series). Look from outside, then from the driver's seat. | Side and rear windows dark, windshield clear. From inside you can still see out. Screenshot both. |
+| W2 | Try Light and Limo, and two more cars (a Sunburst and a Roamer). | Three clearly different darkness levels on every car. Note any window that stays clear or any light (headlight, taillight) that went dark. |
+| W3 | Break a tinted side window (shoot it or hit something). | It shatters like vanilla glass. |
+| W4 | Only if W1 shows no tint: in POG Control settings set `parts.tintMethod` to "both", press Ctrl+R; if still nothing, "base". | Tell me which one worked. |
+| W5 | Setting `parts.tintWindshield` on, Ctrl+R. | The windshield is tinted too. |
