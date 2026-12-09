@@ -34,7 +34,7 @@ M.SETTINGS = {
 }
 
 -- true: the mode needs the target's pose fed at drivers.poseHz.
-M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false,
+M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false, aiChase = false,
   follow = true, holdBeside = true, matchSpeed = true, pit = true, boxLead = true }
 
 local POSE_BUDGET_MS = 1.0
@@ -223,8 +223,8 @@ function M.command(vehId, cmd)
   if cmd.mode == "aiGoto" and (type(cmd.node) ~= "string" or cmd.node == "") then
     return false, "aiGoto needs a road node name"
   end
-  if cmd.mode == "aiFollow" and not (cmd.targetId and adapter().exists(cmd.targetId)) then
-    return false, "aiFollow needs an existing targetId"
+  if (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and not (cmd.targetId and adapter().exists(cmd.targetId)) then
+    return false, cmd.mode .. " needs an existing targetId"
   end
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
@@ -244,7 +244,7 @@ function M.command(vehId, cmd)
   local unit = state.units[vehId]
   local changed = unit.cmd.mode ~= cmd.mode
   unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
-    node = cmd.node, targetId = cmd.mode == "aiFollow" and cmd.targetId or nil,
+    node = cmd.node, targetId = (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and cmd.targetId or nil,
     aggression = cmd.aggression, hot = cmd.hot and true or nil, offset = cmd.offset, box = cmd.box and true or nil,
     squeeze = cmd.squeeze and true or nil }
   if unit.targetId ~= cmd.targetId then
