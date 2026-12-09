@@ -671,6 +671,31 @@ describe("backup, rolling box and pulling over", function()
     expect(messages("boxed in and stopped")).toBe(1)
   end)
 
+  -- Three units in their slots round a suspect doing 15 m/s; returns the box phase after half a second.
+  local function boxAfterShots(response)
+    local cop, p = wanted({ noPit = true })
+    if response then core.config.set("chase.armedResponse", response) end
+    step(8)
+    local s = chase.pogStatus()
+    p.pos, cop.pos = { x = 200, y = 0, z = 0 }, { x = 191, y = 0, z = 0 }
+    local b1, b2 = engine.vehicle(s.backupUnits[1].vehId), engine.vehicle(s.backupUnits[2].vehId)
+    b1.pos, b1.dir, b1.vel = { x = 209, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    b2.pos, b2.dir, b2.vel = { x = 201, y = 2.6, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    chase._state().heat.violent = true
+    step(0.5)
+    return chase.pogStatus().squad
+  end
+
+  it("still boxes in a suspect who has been shooting", function()
+    expect(boxAfterShots().phase).toBe("form")
+  end)
+
+  it("does not drive alongside a suspect who has been shooting under the cautious armed response", function()
+    local squad = boxAfterShots("cautious")
+    expect(squad.phase).toBeNil()
+    expect(squad.blocker).toBe("armed")
+  end)
+
   it("breaks the box off when the suspect speeds away", function()
     local cop, p = wanted({ noPit = true })
     step(8)
@@ -1307,15 +1332,32 @@ describe("race driver in a pursuit", function()
     expect(last).toContain(",220,0,0,4,4,0}")                   -- 120 m ahead of the unit, well past the suspect
   end)
 
-  it("keeps well back from a suspect who has been shooting", function()
+  it("stays on the bumper of a suspect who has been shooting (it wants to end the chase, not watch it)", function()
     chaseFrom(20, 15)
+    chase._state().heat.violent = true
+    step(0.6)
+    expect(lastCommand(unitId())).toContain("gap=7")
+  end)
+
+  it("keeps well back from a suspect who has been shooting under the cautious armed response", function()
+    chaseFrom(20, 15, 1, { ["chase.armedResponse"] = "cautious" })
     chase._state().heat.violent = true
     step(0.6)
     expect(lastCommand(unitId())).toContain("gap=30")
   end)
 
-  it("does not press an armed suspect with the game's ramming chase mode either", function()
+  it("keeps pressing an armed suspect with the game's chase mode when the race driver is off", function()
     chaseFrom(20, 15, 1, { ["chase.raceDriver"] = false, ["chase.pitEnabled"] = false })
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    chase._state().heat.violent = true
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+  end)
+
+  it("does not press an armed suspect with the game's ramming chase mode under the cautious response", function()
+    chaseFrom(20, 15, 1, { ["chase.raceDriver"] = false, ["chase.pitEnabled"] = false,
+      ["chase.armedResponse"] = "cautious" })
     step(0.6)
     expect(lastCommand(unitId())).toContain('mode="aiChase"')
     chase._state().heat.violent = true

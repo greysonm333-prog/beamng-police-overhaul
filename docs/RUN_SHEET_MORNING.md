@@ -42,7 +42,7 @@ timing (PR 27) + race driver, boxing in, PIT rules (PR 30) + window tint (PR 29)
 |---|---|---|
 | 10 | Speed past the patrol car | Lights and siren come on 1-2 s after it reacts, not instantly |
 | 11 | Reset. Out of its sight (behind a building, < 300 m), fire a pistol a few times | It comes **dark and quiet**, lights up when it sees you or gets close |
-| 12 | In a chase, fire a few shots, then stop [R3-11, R3-12] | Cops drop back to ~30 m; stopped: they stop ~20 m back, two return fire |
+| 12 | In a chase, fire a few shots, then stop [R3-11, R3-12] | Morning build (12:33 UTC): cops drop back to ~30 m. Builds after that: they stay close, PIT and box (`chase.armedResponse`). Stopped: they stop ~20 m back, two return fire |
 | 13 | During a chase, get out on foot | The cops keep after you (no "lost sight" the moment you step out) |
 
 ## 4. Gun (8 min) [G-D]

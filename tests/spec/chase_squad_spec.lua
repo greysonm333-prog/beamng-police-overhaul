@@ -26,15 +26,19 @@ local function inp(over)
 end
 
 describe("rolling box and an armed suspect", function()
-  it("is not set up around a suspect who has been shooting, and is broken off when the shooting starts", function()
+  it("is not set up while officers stand off from an armed suspect, and is broken off when that starts", function()
     local sq = S.new()
-    expect(S.box(sq, inp({ violent = true })).phase).toBeNil()
+    expect(S.box(sq, inp({ standOff = true })).phase).toBeNil()
     expect(S.status(sq).blocker).toBe("armed")
     sq = S.new()
     expect(S.box(sq, inp()).phase).toBe("form")
-    local box = S.box(sq, inp({ t = 1, violent = true }))
+    local box = S.box(sq, inp({ t = 1, standOff = true }))
     expect(box.phase).toBeNil()
     expect(box.ended).toBe("armed")
+  end)
+
+  it("is set up around a suspect who has been shooting when officers do not stand off", function()
+    expect(S.box(S.new(), inp({ violent = true })).phase).toBe("form")
   end)
 end)
 
