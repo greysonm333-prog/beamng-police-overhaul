@@ -34,6 +34,11 @@ Window tint (pog_parts_tint puts these on each window's outer glass while the ca
 Drag pack (cosmetic): origin = the mount spot on top of the rear bumper.
     pog_dragpack_frame  tube frame from the bumper out to the bag (0.35 m back, 0.18 m up)
     pog_dragpack_bag    the chute bag with its release strap hanging down; origin = bag node
+
+Beadlock ring (tools/beadlock_wheels.lua puts it on the vanilla Alder Dragger rear wheels): wheel frame,
+axle along +X with +X the outer face, as in vanilla generic_wheels.dae. The ring's back face is the origin
+plane (x = 0), so its flexbody pos is the wheel's pos plus the rim lip.
+    pog_beadlock_ring  machined ring over the tyre bead (r 0.168-0.224 m, 9 mm thick) with 24 hex bolts
 """
 
 from __future__ import annotations
@@ -61,7 +66,20 @@ MATERIAL_DEFS = {
     "pog_fabric": ((0.03, 0.03, 0.035, 1.0), 0.95, 0.0),
     "pog_screen": ((0.02, 0.06, 0.16, 1.0), 0.08, 0.1),
     "pog_led_red": ((0.8, 0.05, 0.03, 1.0), 0.3, 0.0),
+    "pog_billet": ((0.78, 0.78, 0.8, 1.0), 0.16, 1.0),
+    "pog_bolt": ((0.32, 0.32, 0.34, 1.0), 0.35, 1.0),
 }
+
+# Beadlock ring, metres. The Dragger's rim lip reaches r 0.2076 and the drag tyre's bead sits at r 0.2025,
+# so the ring covers the bead and stops short of the bulging sidewall (measured from the game meshes).
+BEADLOCK_INNER_R = 0.168
+BEADLOCK_OUTER_R = 0.224
+BEADLOCK_THICK = 0.009
+BEADLOCK_SEGMENTS = 48
+BEADLOCK_BOLTS = 24
+BEADLOCK_BOLT_R = 0.198  # bolt circle radius
+BEADLOCK_BOLT_SIZE = 0.0055  # hex head radius
+BEADLOCK_BOLT_HEIGHT = 0.005
 
 
 class Mesh:
@@ -110,24 +128,24 @@ def box(mesh: Mesh, material: str, center, size):
         mesh.quad(material, p[f[0]], p[f[1]], p[f[2]], p[f[3]])
 
 
-def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None):
+def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None, segments=SEGMENTS):
     axis = norm(sub(b, a))
     helper = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
     u = norm(cross(axis, helper))
     v = cross(axis, u)
     ring_a, ring_b = [], []
-    for i in range(SEGMENTS):
-        ang = 2 * math.pi * i / SEGMENTS
+    for i in range(segments):
+        ang = 2 * math.pi * i / segments
         off = add(scale(u, math.cos(ang) * radius), scale(v, math.sin(ang) * radius))
         ring_a.append(add(a, off))
         ring_b.append(add(b, off))
-    for i in range(SEGMENTS):
-        j = (i + 1) % SEGMENTS
+    for i in range(segments):
+        j = (i + 1) % segments
         mesh.quad(material, ring_a[i], ring_a[j], ring_b[j], ring_b[i])
     if caps:
         cm = cap_material or material
-        for i in range(SEGMENTS):
-            j = (i + 1) % SEGMENTS
+        for i in range(segments):
+            j = (i + 1) % segments
             mesh.tri(cm, a, ring_a[j], ring_a[i])
             mesh.tri(cm, b, ring_b[i], ring_b[j])
 
@@ -212,6 +230,32 @@ def small_item_meshes() -> list[Mesh]:
     box(dragy, "pog_black_plastic", (0.0, 0.0, 0.012), (0.06, 0.06, 0.024))
     box(dragy, "pog_led_red", (0.0, 0.031, 0.016), (0.008, 0.002, 0.004))
     return [detector, jammer, scanner, dragy]
+
+
+def ring_x(mesh: Mesh, material: str, x0: float, x1: float, r_in: float, r_out: float, segments: int):
+    """Flat ring around the X axis from x0 (back) to x1 (front): front/back faces and both rims."""
+
+    def pt(x, r, i):
+        ang = 2 * math.pi * i / segments
+        return (x, r * math.cos(ang), r * math.sin(ang))
+
+    for i in range(segments):
+        j = (i + 1) % segments
+        mesh.quad(material, pt(x1, r_in, i), pt(x1, r_out, i), pt(x1, r_out, j), pt(x1, r_in, j))  # front (+X)
+        mesh.quad(material, pt(x0, r_in, i), pt(x0, r_in, j), pt(x0, r_out, j), pt(x0, r_out, i))  # back (-X)
+        mesh.quad(material, pt(x0, r_out, i), pt(x0, r_out, j), pt(x1, r_out, j), pt(x1, r_out, i))  # outer rim
+        mesh.quad(material, pt(x0, r_in, i), pt(x1, r_in, i), pt(x1, r_in, j), pt(x0, r_in, j))  # inner rim
+
+
+def beadlock_meshes() -> list[Mesh]:
+    ring = Mesh("pog_beadlock_ring")
+    ring_x(ring, "pog_billet", 0.0, BEADLOCK_THICK, BEADLOCK_INNER_R, BEADLOCK_OUTER_R, BEADLOCK_SEGMENTS)
+    for i in range(BEADLOCK_BOLTS):
+        ang = 2 * math.pi * (i + 0.5) / BEADLOCK_BOLTS
+        y, z = BEADLOCK_BOLT_R * math.cos(ang), BEADLOCK_BOLT_R * math.sin(ang)
+        cylinder(ring, "pog_bolt", (BEADLOCK_THICK, y, z), (BEADLOCK_THICK + BEADLOCK_BOLT_HEIGHT, y, z),
+                 BEADLOCK_BOLT_SIZE, segments=6)
+    return [ring]
 
 
 def fmt(values) -> str:
@@ -376,7 +420,7 @@ def materials() -> dict:
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes() + small_item_meshes()
+    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes() + small_item_meshes() + beadlock_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     tint_textures()
