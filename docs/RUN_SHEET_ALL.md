@@ -138,6 +138,7 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | R3 | Pass it and drive away. | Arrow flips to rear, bars fade over a second or two, then "SCANNING". |
 | R4 | Settings: `parts.detectorMute` on, then `parts.detectorCity` on. | Mute: screen still alerts, no beeps. City: weak 1-2 bar alerts are ignored. |
 | R5 | Get a radar stop or a chase going. | The scanner app lists the radio calls, newest on top, urgent ones in red, "RX" while a call is fresh. |
+| R6 | Take the scanner off and get a radar stop. Then turn on **Radio without scanner (test)** in POG Control and get another. | No radio messages on screen without the scanner; with the test switch on they show again. |
 | S1 | At night, press the blackout key. | Headlights, tail lights, brake lights and reverse lights all off, also when braking or reversing. Press again: back to normal. |
 | S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
 | S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |

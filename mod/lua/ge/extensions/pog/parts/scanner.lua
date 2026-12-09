@@ -3,8 +3,9 @@
 -- With "Police scanner" fitted in Ctrl+W > POG, every police radio call (event "chase.radio" from
 -- pog_chase_main) goes to the POG Police Scanner app, which shows the channel like a handheld
 -- scanner: frequency, the last calls with who said them, urgent calls in red.
--- Without the item the app says to fit one. The chase's own on-screen radio messages
--- (setting chase.radioToasts) are not changed by this item.
+-- Without the item the app says to fit one. The chase's on-screen radio messages
+-- (chase.radioToasts) also need the scanner, unless the testing switch chase.radioWithoutScanner is on
+-- (POG Control: "Radio without scanner (test)").
 --
 -- Listens: "parts.loadoutChanged", "chase.radio". Pushes UI event "PogScanner"
 -- { fitted, mhz, lines = { { speaker, text, urgent, ageS } } } (newest first), or { fitted = false }.

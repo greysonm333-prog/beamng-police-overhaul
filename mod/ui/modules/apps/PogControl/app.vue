@@ -151,6 +151,9 @@ export default defineComponent({
           onClick: () => act("pog_core_main.setSetting('dragy.primaryUnit', '" + (kmh ? "mph" : "kmh") + "')"),
         }, kmh ? "km/h" : "mph"),
       ]))
+      const radio = s.radioWithoutScanner === true
+      out.push(toggle("Radio without scanner (test)", radio,
+        "pog_core_main.setSetting('chase.radioWithoutScanner', " + (radio ? "false" : "true") + ")"))
       out.push(h("div", { style: S.row }, [
         h("span", "Status report"),
         h("button", { style: S.button + "background:#475569;", onClick: saveReport }, "Save"),

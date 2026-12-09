@@ -72,6 +72,7 @@ local function start(opts)
   chase.onExtensionLoaded()
   core.config.set("pool.size", opts.poolSize or 2)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
+  core.config.set("chase.radioWithoutScanner", true) -- radio toasts on; the scanner test turns it off
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -188,6 +189,27 @@ describe("radar stop and pursuit", function()
     expect(s.state).toBe("stop")
     expect(s.offenses).toEqual({ "no license plates" })
     expect(messages("with no plates")).toBe(1)
+  end)
+
+  it("shows radio messages only with a police scanner fitted, unless the test switch is on", function()
+    start({ config = { ["chase.radioWithoutScanner"] = false } })
+    step(3)
+    stage(80, 30) -- speeding: radar stop, radio call
+    step(2)
+    expect(#emitted > 0).toBe(true)
+    local heard = 0
+    for _, e in ipairs(emitted) do if e[1] == "chase.radio" then heard = heard + 1 end end
+    expect(heard > 0).toBe(true)
+    local toastsWithout = #engine.messages
+    expect(toastsWithout).toBe(0)
+    chase.pogStop(ctx)
+    start({ config = { ["chase.radioWithoutScanner"] = false } })
+    _G.pog_parts_main = { loadout = function() return { kit = true, scanner = "scanner" } end }
+    step(3)
+    stage(80, 30)
+    step(2)
+    _G.pog_parts_main = nil
+    expect(messages("radar hit")).toBe(1)
   end)
 
   it("pulls over a car whose flip plates are turned away", function()

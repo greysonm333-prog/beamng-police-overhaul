@@ -84,7 +84,10 @@ M.SETTINGS = {
     description = "Traffic reacts to your gunfire (flees, pulls over, honks) and witnesses may call 911: "
       .. "late and rough, but the police come even when no unit heard it." },
   ["chase.radioToasts"] = { type = "boolean", default = true,
-    description = "Show radio calls as on-screen messages (the radio HUD app comes later)." },
+    description = "Show radio calls as on-screen messages (only with a police scanner fitted, unless "
+      .. "chase.radioWithoutScanner is on)." },
+  ["chase.radioWithoutScanner"] = { type = "boolean", default = false,
+    description = "Testing: show police radio messages even without the POG police scanner fitted." },
 }
 
 M.STATE_EVENT = "PogChase"
@@ -265,11 +268,21 @@ local function say(speaker, key, fields, priority)
   R().say(state.channel, now(), { speaker = speaker, text = text, priority = priority, key = speaker .. ":" .. key })
 end
 
+-- The player hears the police radio only with a scanner fitted (Greyson 2026-12-09), or with the
+-- testing switch chase.radioWithoutScanner on.
+local function hearsRadio()
+  if cfg("chase.radioWithoutScanner") then return true end
+  local parts = rawget(_G, "pog_parts_main")
+  if type(parts) ~= "table" or type(parts.loadout) ~= "function" then return false end
+  local ok, loadout = pcall(parts.loadout)
+  return ok and type(loadout) == "table" and loadout.scanner ~= nil
+end
+
 local function broadcast(msg)
   log().info("radio", "[%s] %s", msg.speaker, msg.text)
   events().emit("chase.radio", msg)
   adapter().uiTrigger(M.RADIO_EVENT, msg)
-  if cfg("chase.radioToasts") then
+  if cfg("chase.radioToasts") and hearsRadio() then
     adapter().uiMessage(string.format("%s: %s", msg.speaker, msg.text), msg.duration + 1.5, "pogRadio")
   end
 end
