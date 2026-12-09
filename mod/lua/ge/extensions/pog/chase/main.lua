@@ -89,6 +89,9 @@ M.SETTINGS = {
   ["chase.policeFireMode"] = { type = "enum", values = { "realistic", "action" }, default = "realistic",
     description = "realistic: officers fire only from a stopped car (real policy); action: also on the move, "
       .. "less accurately the faster they go." },
+  ["chase.armedResponse"] = { type = "enum", values = { "aggressive", "cautious" }, default = "aggressive",
+    description = "After you have fired shots. aggressive: units stay on your bumper, PIT sooner and faster and "
+      .. "may still box you in. cautious: they keep 30-45 m back while you drive and never come alongside." },
   ["chase.policeAccuracy"] = { type = "number", default = 1, min = 0.25, max = 3,
     description = "How well officers shoot (1 default; 2 = half the spread, 0.5 = twice the spread)." },
   ["chase.policeFireTeam"] = { type = "number", default = 2, min = 1, max = 6,
@@ -665,7 +668,7 @@ local function raceDrive(u, up, pp, lead, intercept)
   return Rc().drive(state.racing, u, up, pp, {
     t = now(), index = state.index, playerId = state.playerId, playerRoad = state.playerRoad,
     path = predictAhead(pp, up).path, police = police, lead = lead, intercept = intercept,
-    violent = state.heat.violent == true,
+    standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
     aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
     command = commandUnit,
   })
@@ -704,8 +707,9 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     if u.applied.mode ~= "pit" or u.applied.side ~= dec.side then
       commandUnit(u, { mode = "pit", targetId = state.playerId, side = dec.side })
     end
-  elseif press and cfg("chase.pressMode") == "chase" and not state.heat.violent then
-    chaseCommand(u) -- never at a suspect who has been shooting: the game's chase mode drives into it
+  elseif press and cfg("chase.pressMode") == "chase"
+    and not H().standsOff(state.heat, cfg("chase.armedResponse")) then
+    chaseCommand(u) -- not while standing off from a shooter: the game's chase mode drives into it
   else
     aiFollowCommand(u)
   end
@@ -1060,7 +1064,7 @@ local function updateBox(dt, pp, up)
     suspectOffroad = (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM,
     straightAhead = state.prediction and state.prediction.straight == true,
     pitActive = state.tactics.pit.startedAt ~= nil, driverAbort = abort, units = boxUnits(pp, up),
-    violent = state.heat.violent == true,
+    standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
   })
   state.boxState = box.phase
   local lead = state.brain.callsign

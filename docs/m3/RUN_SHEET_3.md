@@ -30,7 +30,7 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 | 8 | Rock it | Same, but keep creeping: forward a little, stop, reverse a little, stop (stay under 10 mph) | Tell me whether it blocks the end you were about to use. If you then floor it: "box is broken" and the chase goes on | 3 min |
 | 9 | Wall | Stop with your nose 1-2 m from a wall or barrier | The cop comes to your **rear** bumper instead (you can only reverse) | 2 min |
 | 10 | Several cops | Backups on, normal chase, then stop | One across the nose, one at the rear, one beside your door, any others hang back. Nobody rams your side. Note any hit: who, how hard | 4 min |
-| 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving | Cops drop back to about 30 m and stay there; nobody rams you; nobody shoots while driving | 3 min |
+| 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving at 30-60 mph | Cops do **not** drop back: the lead stays on your bumper and goes for a PIT sooner (up to about 70 mph, no waiting for backup), others may box you. Nobody shoots while driving. (A build from before this change drops back to about 30 m instead) | 3 min |
 | 12 | Shots, stopped | Fire again, then stop and stay stopped | Units stop about 20 m behind you, spread out, and **two** of them return fire in pairs (the others hold). Then drive off fast: the shooting stops within a moment | 3 min |
 | 13 | PIT, open road | Backups on, get to 3 stars or keep a chase going for a minute, then cruise at 30-40 mph on a straight open road with no traffic | Radio "attempting a PIT". The cop comes up beside your **rear** wheel (from the right if it was straight behind you), touches, steers in. If you spin: the others box you in at once | 4 min |
 | 14 | PIT, no room | Same chase, but drive 30-40 mph along a wall or barrier on one side, then between two walls (tunnel, bridge) | It pushes only from the open side, and never between two walls or next to traffic | 3 min |
@@ -47,6 +47,7 @@ pog_core_main.setSetting("chase.raceWallCheck", false)     -- if cops hug the mi
 pog_core_main.setSetting("drivers.raceMaxSpeed", 45)       -- top speed in m/s (default 60 = 134 mph)
 pog_core_main.setSetting("chase.containEnabled", false)    -- old behaviour at a stop (one cop pulls in behind)
 pog_core_main.setSetting("chase.pitNeedsBackup", false)    -- a lone cop may PIT too (default: waits for a second unit)
+pog_core_main.setSetting("chase.armedResponse", "cautious") -- after shots cops keep 30-45 m back (default: aggressive)
 ```
 
 What I read afterwards: "no race corridor" lines in `beamng.log` (why a unit left the race driver: uTurn, noRoute,

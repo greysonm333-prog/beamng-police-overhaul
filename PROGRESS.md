@@ -154,9 +154,12 @@
   its nose. `chase.containEnabled` (on). Docs: `docs/chase.md` "Boxing in".
 - **Police shooting logic, round two (2026-12-09, unit-tested only, 1301 tests):** fire team (the two nearest
   officers who can shoot; the rest cover), no shots at a car that drives away once it has stopped shooting,
-  magazines and reloads; units keep 30/45 m from an armed suspect while it moves (they only shoot from a stopped
-  car) and hold cover 22 m back when it stops; no rolling box and no ramming chase mode on an armed suspect.
+  magazines and reloads; units hold cover 22 m back when an armed suspect stops.
   `chase.policeFireTeam` (2). Greyson's rule kept: `chase.policeFireMode = realistic`.
+- **Armed response (2026-12-09, unit-tested only; Greyson: cops that back off after a shot are less fun):**
+  `chase.armedResponse = aggressive` (default): after shots units stay on the bumper, PIT sooner (up to 70 mph,
+  no wait for backup) and may still form the rolling box. `cautious` = the first design (30/45 m back while the
+  suspect drives, no rolling box, no ramming chase mode), under which a PIT never started.
 - **PIT only when it is realistic (2026-12-09, unit-tested only):** `pog_chase_pit` allows a PIT only with room
   to spin on the side of the push (level rays now and ahead), no bystander's car near, a vehicle a patrol car can
   turn, 18-45 mph (70 mph after shots), a suspect that is not weaving, and a second unit within 200 m to pin the

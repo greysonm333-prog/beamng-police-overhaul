@@ -75,6 +75,13 @@ function M.offense(heat, name, t, detail)
   return true
 end
 
+--- Whether officers keep their distance from this suspect while it drives: only one who has been shooting,
+-- and only under the "cautious" armed response (chase.armedResponse). Under "aggressive" shots make the police
+-- end the chase sooner instead: they stay close, PIT and box.
+function M.standsOff(heat, response)
+  return heat.violent == true and response == "cautious"
+end
+
 --- Response level 0..5 from the booked points.
 function M.level(heat)
   local lvl = 0

@@ -273,9 +273,13 @@ the gunshot plays at that car), so they damage the player's car like any round; 
 - **A car that leaves is not shot at**: at 10 m/s or more with the distance growing by 8 m/s or more, 4 s after
   its last shot, officers hold fire (`"fleeing"`) although the 20 s threat window is still open.
 - **Magazines**: pistol 15 (.40: 13), rifle 30 rounds, then 2.8 s to reload (`"reloading"`).
-- **Moving**: since officers only shoot from a stopped car, racing units keep 30 m (lead) and 45 m (others)
-  from a suspect who has been shooting instead of 7 m and 25 m, and the game's ramming `chase` mode is not used
-  on one. No rolling box around an armed suspect (`"armed"`).
+- **Moving** (`chase.armedResponse`, changed 2026-12-09 on Greyson's feedback: backing off made shooting at the
+  police end the fun): `aggressive` (default) keeps everything a chase has. Units stay at 7 m and 25 m, the PIT is
+  allowed sooner and faster ("forced" level, below), the rolling box may form and the game's `chase` mode may
+  press. Shots make the police end the chase sooner, not watch it from a distance. `cautious` is the first
+  design: since officers only shoot from a stopped car, racing units keep 30 m (lead) and 45 m (others), which
+  also puts the lead outside the 25 m a PIT needs, no rolling box (`"armed"`), no ramming `chase` mode.
+  The one place this is decided is `pog_chase_heat.standsOff`.
 - **Stopped**: the blockade (above) puts units in cover 22 m back, 3 m apart, where they stand still and the
   fire team can return fire; nobody goes to the bumpers.
 
@@ -316,7 +320,7 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.pitEnabled`, `chase.pitNeedsBackup` (on), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
