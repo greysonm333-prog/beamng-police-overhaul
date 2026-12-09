@@ -7,11 +7,12 @@
 --
 --   local RL = require("pog_lib/raceline")
 --   local C = RL.corridor({ {x, y, z, wl, wr, cap}, ... })      -- centre points, half-widths in m, speed cap
---   local st = RL.stations(C, s0, 4.0, 80)                       -- every 4 m from arc position s0
---   RL.fit(st, { o1 = 0.3, o2 = 0.5 })                           -- the line: lateral offsets st.o[i]
+--   local st = RL.plan(C, s0, { shrink = 1.4 })                  -- stations every 4 m from arc position s0,
+--                                                                -- with the line fitted: offsets st.o[i]
 --   local line = RL.line(st)                                     -- points, arc length, curvature
 --   RL.envelope(line, { aLat = 8, aBrake = 8, vMax = 60, vEnd = 20 })   -- line.v[i]: fastest safe speed
 --   local pr = RL.project(line, px, py, hint)                    -- where a car is on the line
+--   RL.avoid(st, obstacle, car)                                  -- before a fit: route round a car, or slow
 --
 -- Conventions: 2D in the horizontal plane (z only for crests and slopes). A heading (tx, ty) has its
 -- left at (-ty, tx). Lateral offsets and errors are + to the left. Curvature is 1/m, + turning left.
@@ -19,8 +20,10 @@
 -- The line minimises the sum of squared second differences of its points (bending), plus a little
 -- length (shortest path) and a little distance from the centre. With the points on fixed normals of
 -- the centre line that is a quadratic in the offsets with a five-wide band matrix: solved directly,
--- with the road edges handled by an active set (clamp what leaves the road, solve again, release what
--- wants back in). The first two offsets are fixed: where the car is and where it is pointing.
+-- with the road edges handled by a primal active-set method (hold a point at the edge it reaches, solve
+-- again, release what wants back in). The first two offsets are fixed: where the car is and where it is
+-- pointing. plan() then lays the stations along the fitted line and fits again (twice), which is what
+-- lets the line reach the inside of a sharp corner.
 
 local M = {}
 
@@ -32,9 +35,11 @@ M.CENTER_WEIGHT = 0.0003      -- weight of the offset itself (keeps a straight l
 M.FIT_ROUNDS_PER_STATION = 3   -- active-set rounds at most, per station
 M.INSIDE_RADIUS_SHARE = 0.75  -- an offset to the inside of a bend stays below this share of its radius
 M.START_RETURN_SLOPE = 0.25   -- m of offset per m: how fast a car outside the corridor must come back in
+M.COMBINE_EXPONENT = 1.3      -- braking while cornering: between a diamond (1) and the friction circle (2)
 M.MIN_BRAKE_SHARE = 0.15      -- share of the brakes always left over in a corner (envelope)
 M.CREST_LOAD_SHARE = 0.5      -- share of the car's weight that must stay on the wheels over a crest
 M.Z_SMOOTH_PASSES = 3         -- moving-average passes over station heights before crests are measured
+M.CURVATURE_SMOOTH_PASSES = 1 -- [1 2 1]/4 passes over the finished line's curvature
 M.SMOOTH_PASSES = 3           -- [1 2 1]/4 passes that round the centre line's sharp vertices
 M.ROOM_STEP_M = 0.5           -- m between coarse samples along a station's normal ...
 M.ROOM_BISECTIONS = 3         -- ... refined by this many halvings (6 cm)
@@ -43,6 +48,9 @@ M.MIN_ROOM_M = 0.3            -- m of room every corridor keeps on each side, ho
 M.REPLAN_STEP = 0.6           -- share of the way a replan moves from the previous line to the new fit
 M.REPLAN_NEAR_STATIONS = 8    -- stations from the car over which that damping fades in
 M.TAIL_BLEND_M = 40.0         -- m over which a re-used line's last offset fades into the new corridor's centre
+M.NEAR_HEADWAY_S = 2.0        -- s of own speed (plus the follow gap) within which a car ahead always counts
+M.PULLING_AWAY_MS = 3.0       -- m/s faster than the driver at which even a near car is let go
+M.FOLLOW_BACKOFF = 0.5        -- (m/s) slower than the car ahead per m inside the follow gap
 M.ROOM_REACH = 1.6            -- samples reach this many half-widths out (a corner's inside is w / cos(turn/2))
 M.ROOM_SEGMENTS = 3           -- centre segments on each side of a station that can hold its room
 
@@ -336,22 +344,31 @@ end
 --- The whole plan in one call: stations from `s0`, a first fit from the car's offset and direction
 -- (opts.o1, opts.o2), then opts.refine (default REFINE_ROUNDS) rounds of re-stationing along the
 -- fitted line and fitting again. opts: ds, maxN, shrink, o1, o2, refine, prepare (function(st, round)
--- called before every fit: the place to narrow the limits around obstacles). Returns the final
--- stations (use M.line on them) or nil.
+-- called before every fit: the place to narrow the limits around obstacles; it may return the first
+-- two offsets for that fit, measured against the stations it was given, instead of o1 / o2 in round 0
+-- and 0 / 0 after). Returns the final stations (use M.line on them) or nil.
 function M.plan(C, s0, opts)
   opts = opts or {}
   local st = M.stations(C, s0, opts.ds, opts.maxN, { shrink = opts.shrink })
   if not st then
     return nil
   end
-  if opts.prepare then opts.prepare(st, 0) end
-  M.fit(st, { o1 = opts.o1, o2 = opts.o2 })
+  local o1, o2 = opts.o1, opts.o2
+  if opts.prepare then
+    local a, b = opts.prepare(st, 0)
+    o1, o2 = a or o1, b or o2
+  end
+  M.fit(st, { o1 = o1, o2 = o2 })
   for round = 1, opts.refine or M.REFINE_ROUNDS do
     local nxt = M.restation(C, st, opts.maxN)
     if not nxt then break end
     st = nxt
-    if opts.prepare then opts.prepare(st, round) end
-    M.fit(st, { o1 = 0, o2 = 0 })
+    o1, o2 = 0, 0
+    if opts.prepare then
+      local a, b = opts.prepare(st, round)
+      o1, o2 = a or 0, b or 0
+    end
+    M.fit(st, { o1 = o1, o2 = o2 })
   end
   return st
 end
@@ -624,6 +641,16 @@ function M.line(st)
     L.k[i] = menger(L.x[i - 1], L.y[i - 1], L.x[i], L.y[i], L.x[i + 1], L.y[i + 1])
   end
   L.k[1], L.k[n] = L.k[2] or 0, L.k[n - 1] or 0
+  -- Where the line touches an edge its curvature peaks at a single point. No car follows a 4 m long
+  -- spike, so the speeds must not be planned for one: spread it over the neighbours.
+  for _ = 1, M.CURVATURE_SMOOTH_PASSES do
+    local prev = L.k[1]
+    for i = 2, n - 1 do
+      local cur = L.k[i]
+      L.k[i] = (prev + 2 * cur + L.k[i + 1]) / 4
+      prev = cur
+    end
+  end
   -- Crests: second derivative of the smoothed height along the line.
   local z = {}
   for i = 1, n do z[i] = L.z[i] end
@@ -650,13 +677,16 @@ end
 --- The speed envelope: line.v[i] = the fastest speed (m/s) at each point from which the car can still
 -- make every corner ahead. opts: aLat (m/s^2 the tyres hold sideways), aBrake (m/s^2 of braking in a
 -- straight line), vMax, vEnd (speed the line's end may be reached at: what lies beyond is unknown),
--- g. Corner speed: v^2 k <= aLat with the load lost over a crest taken off; braking shares the tyres
--- with cornering (friction circle) and gets help or hindrance from the slope. Returns the line.
+-- g, combine. Corner speed: v^2 k <= aLat with the load lost over a crest taken off; braking shares the
+-- tyres with cornering and gets help or hindrance from the slope. opts.combine is the exponent of
+-- that sharing: 2 = the full friction circle (brake deep into the corner, the tail gets light), 1 = a
+-- diamond (brake almost in a straight line); default COMBINE_EXPONENT. Returns the line.
 function M.envelope(line, opts)
   local n = line.n
   local g = opts.g or M.G
   local aLat, aBrake, vMax = opts.aLat, opts.aBrake, opts.vMax or math.huge
   local mu = aLat / g
+  local combine = opts.combine or M.COMBINE_EXPONENT
   local v = line.v
   for i = 1, n do
     local k, kz = abs(line.k[i]), line.kz[i]
@@ -671,7 +701,7 @@ function M.envelope(line, opts)
     local ds = line.s[i + 1] - line.s[i]
     local vn = v[i + 1]
     local used = vn * vn * (abs(line.k[i + 1]) + abs(line.k[i])) / 2 / aLat
-    local share = used < 1 and sqrt(1 - used * used) or 0
+    local share = used < 1 and (1 - used ^ combine) ^ (1 / combine) or 0
     local a = aBrake * max(M.MIN_BRAKE_SHARE, share)
     local slope = ds > 1e-3 and (line.z[i + 1] - line.z[i]) / ds or 0
     a = max(0.5, a + g * clamp(slope, -0.3, 0.3)) -- uphill helps the brakes, downhill hurts
@@ -752,10 +782,13 @@ function M.avoid(st, ob, car, opts)
     return nil -- already past it
   end
   local closing = max(car.v, 3) - ob.u
-  if closing <= 0.5 then
+  -- A car just ahead stays in the plan even when the gap is not shrinking (the driver has matched its
+  -- speed): letting go of it would mean accelerating into it again.
+  local near = rel < followGap + M.NEAR_HEADWAY_S * car.v
+  if closing <= 0.5 and (not near or closing < -M.PULLING_AWAY_MS) then
     return nil -- it pulls away
   end
-  local t = max(0, rel) / closing
+  local t = closing > 0.5 and max(0, rel) / closing or 0
   if t > maxT then
     return nil
   end
@@ -787,6 +820,9 @@ function M.avoid(st, ob, car, opts)
   end
   -- No way round: hold its speed from followGap behind it (0 for an oncoming car: stop short of it).
   local capV = max(0, ob.u)
+  if ob.u >= 0 and rel < followGap then
+    capV = max(0, capV - M.FOLLOW_BACKOFF * (followGap - rel)) -- too close: drop back
+  end
   local stopAt = (ob.u >= 0 and ob.s or meet) - half - followGap - (car.front or 0)
   local iCap = clamp(floor(stopAt / st.ds) + 1, 1, st.n)
   for i = iCap, st.n do

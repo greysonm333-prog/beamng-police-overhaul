@@ -174,6 +174,21 @@ describe("racing line", function()
   end)
 end)
 
+describe("where a plan starts", function()
+  it("lets prepare set the first two offsets from the stations themselves", function()
+    local C = road({ { 0, 0 }, { 200, 0 } }, 5)
+    local seen = {}
+    local st = RL.plan(C, 0, { shrink = 1.4, refine = 2, prepare = function(_, round)
+      seen[#seen + 1] = round
+      if round == 0 then return 1.5, 1.5 end
+    end })
+    expect(seen).toEqual({ 0, 1, 2 })
+    local line = RL.line(st)
+    expect(line.y[1]).toBeNear(1.5, 1e-6)
+    expect(line.y[2]).toBeNear(1.5, 1e-6)
+  end)
+end)
+
 describe("planning again from the line driven so far", function()
   local function points(st)
     local out = {}
@@ -372,6 +387,23 @@ describe("obstacles", function()
     local st = RL.stations(road({ { 0, 0 }, { 300, 0 } }, 2.6), 0, 4, 70, { shrink = 1.4 })
     expect(RL.avoid(st, { s = 200, o = 0, u = -20, length = 4.6, width = 1.9 }, CAR)).toBe("stop")
     expect(st.cap[st.n]).toBe(0)
+  end)
+
+  it("keeps following a car just ahead once it has matched its speed", function()
+    local st = RL.stations(road({ { 0, 0 }, { 300, 0 } }, 2.6), 0, 4, 70, { shrink = 1.4 })
+    -- 12 m ahead of the front bumper, same speed: not closing any more, but still in the way.
+    local what = RL.avoid(st, { s = 14.3, o = 0, u = 15, length = 4.6, width = 1.9 },
+      { v = 15, halfWidth = 1.0, front = 0 })
+    expect(what).toBe("follow")
+    expect(st.cap[st.n]).toBeNear(15, 1e-9)
+  end)
+
+  it("drops back when it is closer than the follow gap", function()
+    local st = RL.stations(road({ { 0, 0 }, { 300, 0 } }, 2.6), 0, 4, 70, { shrink = 1.4 })
+    -- 3 m behind it at its speed: 5 m inside the 8 m gap.
+    RL.avoid(st, { s = 5.3, o = 0, u = 15, length = 4.6, width = 1.9 }, { v = 15, halfWidth = 1.0, front = 0 })
+    expect(st.cap[1] < 14).toBe(true)
+    expect(st.cap[1] > 10).toBe(true)
   end)
 
   it("ignores cars behind, pulling away or too far off in time", function()
