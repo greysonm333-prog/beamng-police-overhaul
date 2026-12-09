@@ -95,7 +95,7 @@ local function send(unit)
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
     node = c.node, targetId = c.targetId, aggression = c.aggression, hot = c.hot, offset = c.offset, box = c.box,
-    squeeze = c.squeeze, pass = c.pass, cmdSeq = state.cmdSeq })
+    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq })
 end
 
 --- Target pose packed for pog_driver.setTarget, or nil if unreadable/implausible.
@@ -229,7 +229,8 @@ end
 
 --- Command a car. cmd = { mode, targetId?, gap?, side? ("left"|"right"), along?, speedCap?, aggression?, hot?,
 -- offset? (follow: lateral m, + left), box? (contact expected), squeeze? (boxLead: slow the target down),
--- pass? (race: ignore the gap to the target) }. Race takes its road from setCorridor.
+-- pass? (race: ignore the gap to the target), closing? (m/s: gentlest approach to a slot at the target) }.
+-- Race takes its road from setCorridor.
 -- Attaches the car first if needed. Returns true, or false and a reason.
 function M.command(vehId, cmd)
   if type(cmd) ~= "table" or M.MODES[cmd.mode] == nil then
@@ -250,7 +251,7 @@ function M.command(vehId, cmd)
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
   end
-  for _, key in ipairs({ "gap", "along", "speedCap", "aggression", "offset" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "aggression", "offset", "closing" }) do
     local v = cmd[key]
     if v ~= nil and (type(v) ~= "number" or v ~= v or math.abs(v) == math.huge) then
       return false, key .. " must be a finite number"
@@ -267,7 +268,7 @@ function M.command(vehId, cmd)
   unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
     node = cmd.node, targetId = (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and cmd.targetId or nil,
     aggression = cmd.aggression, hot = cmd.hot and true or nil, offset = cmd.offset, box = cmd.box and true or nil,
-    squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil }
+    squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil, closing = cmd.closing }
   if unit.targetId ~= cmd.targetId then
     unit.track, unit.yawRate = nil, 0
   end

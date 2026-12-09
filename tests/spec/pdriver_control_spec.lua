@@ -997,6 +997,89 @@ describe("pit mode (closed loop)", function()
   end)
 end)
 
+describe("blocking a car that stands still (closed loop)", function()
+  local function standing()
+    return carWithFront(TARGET, 0, 0, 0, 0)
+  end
+  local function still() return 0, 0 end
+
+  -- Fastest the police car moved while its body was within `within` m of the target's.
+  local function speedNear(log, within)
+    local worst = 0
+    for _, r in ipairs(log) do
+      if r.gap < within then worst = math.max(worst, r.police.v) end
+    end
+    return worst
+  end
+
+  -- Share of the standing car's lane (its own width, straight ahead) that the police car's body covers.
+  local function laneCovered(police)
+    local lo, hi = math.huge, -math.huge
+    for _, c in ipairs(corners(police)) do lo, hi = math.min(lo, c[2]), math.max(hi, c[2]) end
+    local half = TARGET.width / 2
+    return math.max(0, math.min(hi, half) - math.max(lo, -half)) / TARGET.width
+  end
+
+  local function block(side)
+    return simulate({ known = -1, target = standing(), targetScript = still,
+      police = carWithFront(POLICE, -TARGET.length - 16, 0.3, 0, 6),
+      plan = { { { mode = "boxLead", gap = 2, box = true, closing = 2.5, side = side }, 40 } } })
+  end
+
+  it("pulls round a standing car and stops at an angle across its nose", function()
+    local ctl, log, police = block()
+    local last = log[#log]
+    expect(ctl.aborted).toBeFalsy()
+    expect(last.police.v < 0.2).toBe(true)
+    expect(minGap(log) > 0.4).toBe(true) -- never touched it on the way round
+    -- just in front of its nose (m from its front bumper to our front bumper, less our own length)
+    local nose = last.out.s - TARGET.length - POLICE.length
+    expect(nose > 1.5 and nose < 6.5).toBe(true)
+    expect(laneCovered(police) >= 0.6).toBe(true)     -- it cannot drive straight on
+    expect(police.h < -0.15).toBe(true)                -- still turned in: its length lies across the lane
+  end)
+
+  it("passes on the right when told to (a wall on the left)", function()
+    local ctl, log, police = block("right")
+    expect(ctl.aborted).toBeFalsy()
+    expect(minGap(log) > 0.4).toBe(true)
+    expect(laneCovered(police) >= 0.6).toBe(true)
+    expect(police.h > 0.15).toBe(true)
+    local passedRight = false
+    for _, r in ipairs(log) do
+      if r.out.s > 2 and r.out.s < TARGET.length and r.out.y < -1.5 then passedRight = true end
+    end
+    expect(passedRight).toBe(true)
+  end)
+
+  it("stays behind when it is too close to pull out (it cannot reverse)", function()
+    local ctl, log = simulate({ known = -1, target = standing(), targetScript = still,
+      police = carWithFront(POLICE, -TARGET.length - 3, 0, 0, 0),
+      plan = { { { mode = "boxLead", gap = 2, box = true, closing = 2.5 }, 12 } } })
+    expect(ctl.aborted).toBeFalsy()
+    expect(minGap(log) > 0.4).toBe(true)
+    expect(log[#log].out.s < 0).toBe(true)
+  end)
+
+  it("closes on a standing car no faster than the command's closing speed", function()
+    local _, log = simulate({ known = -1, target = standing(), targetScript = still,
+      police = carWithFront(POLICE, -TARGET.length - 30, 0, 0, 10),
+      plan = { { { mode = "follow", gap = 2, box = true, closing = 1.2 }, 30 } } })
+    local last = log[#log]
+    expect(last.out.s).toBeNear(-2, 0.4)
+    expect(last.police.v < 0.2).toBe(true)
+    expect(speedNear(log, 6) <= 1.5).toBe(true)
+    expect(minGap(log) > 0.5).toBe(true)
+  end)
+
+  it("refuses a closing speed that is not a positive number", function()
+    local cmd, err = C.normalizeCommand({ mode = "follow", closing = 0 })
+    expect(cmd).toBeNil()
+    expect(err).toContain("closing")
+    expect(C.normalizeCommand({ mode = "follow", closing = 2 }).closing).toBe(2)
+  end)
+end)
+
 describe("rolling box and offsets (closed loop)", function()
   it("boxLead passes the target without touching it and settles in front, centred", function()
     local ctl, log = simulate({ known = -1, plan = { { { mode = "boxLead" }, 35 } } })

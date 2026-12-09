@@ -168,6 +168,18 @@ M.DEFAULTS = {
   -- Rolling box (lead car).
   boxLeadGap = 3.0,             -- m between the target's front bumper and the lead car's rear bumper
   boxSqueezeSpeed = 1.5,        -- m/s slower than the target while squeezing (it closes up and must brake)
+  -- Blocking a slow or standing target. A car only moves sideways while it rolls forward, so beside a
+  -- target that hardly moves it needs road of its own to pull out and to cut in.
+  blockSlowSpeed = 3.0,         -- m/s: a target slower than this counts as (nearly) standing for the routing
+  pullOutLength = 9.0,          -- m of forward travel to pull out one car width from behind a standing target
+  cutClearance = 0.6,           -- m: rear bumper this far past a slow target's nose before cutting in front of it
+  blockCutLength = 3.0,         -- m further ahead the lead stops in front of a standing target: it arrives while
+                                -- still cutting in, so it stands at an angle across the target's nose
+  blockLateralBoost = 1.0,      -- the sideways setpoint moves this much faster (share on top) beside a standing target
+  blockLateralSpeed = 1.8,      -- m/s of sideways speed the steering may ask for there (maxLateralSpeed otherwise)
+  blockRelHeading = 0.6,        -- rad it may point across a standing target's heading (maxRelHeading otherwise)
+  blockExtraSide = 0.5,         -- m wider berth while passing a standing target (the car must really get clear
+                                -- of its lane before the road behind it runs out)
 }
 
 -- Not tunable: conventions and fallbacks.
@@ -361,10 +373,15 @@ end
 --   the (turning) target frame (see curveHeading; default 0). Returns the road-wheel angle
 --   (rad, + = left). With eY = 0 and no headingFF it reduces to holding the target's
 --   heading (used by matchSpeed).
-function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingFF)
+function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingFF, slowShare)
   local v = math.max(speed, cfg.minSteerSpeed)
-  local vLat = M.clamp(cfg.lateralKp * eY, -cfg.maxLateralSpeed, cfg.maxLateralSpeed)
-  local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -cfg.maxRelHeading, cfg.maxRelHeading)
+  -- slowShare (0..1, optional): how nearly the target stands still. Beside a standing car the police car
+  -- may turn across its heading much further (pull out, cut in front of it); at speed that would spin it.
+  local k = M.clamp(slowShare or 0, 0, 1)
+  local maxLat = cfg.maxLateralSpeed + (cfg.blockLateralSpeed - cfg.maxLateralSpeed) * k
+  local maxHeading = cfg.maxRelHeading + (cfg.blockRelHeading - cfg.maxRelHeading) * k
+  local vLat = M.clamp(cfg.lateralKp * eY, -maxLat, maxLat)
+  local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -maxHeading, maxHeading)
     + M.clamp(headingFF or 0, -cfg.maxRelHeading, cfg.maxRelHeading)
   local yawRateDes = cfg.headingKpLat * M.wrapAngle(headingDes - relHeading) + (targetYawRate or 0)
   return math.atan(cfg.wheelbase * yawRateDes / v)
@@ -435,13 +452,24 @@ end
 --   * changing lateral zone (in line <-> side, or left <-> right) only happens outside R;
 --   * moving through R only happens while on a side (passing on DEFAULT_SIDE when in line).
 -- A lengthways edge counts as reached only when the actual position has followed the
--- setpoint (within pathTolerance). Returns the new sDes, yDes.
-function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
+-- setpoint (within pathTolerance). passSide (1 left, -1 right; optional): the side to pass on when in line.
+-- Returns the new sDes, yDes.
+function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt, passSide)
   local clear = (fr.width + own.width) / 2 + cfg.lateralGap / 2
   local sLo = -cfg.longClearance
   local sHi = fr.length + own.length + cfg.longClearance
   local tol = cfg.pathTolerance
   local pass = clear + tol
+  -- A slow target: wait further back before pulling out (the sideways move needs forward travel that the
+  -- target's own motion no longer provides), and cut in as soon as the rear bumper is past its nose.
+  local vT = fr.targetAlong
+  local holdBack = 0
+  if vT and vT < cfg.blockSlowSpeed then
+    local share = 1 - math.max(0, vT) / cfg.blockSlowSpeed
+    holdBack = cfg.pullOutLength * share
+    sHi = fr.length + own.length + cfg.longClearance + (cfg.cutClearance - cfg.longClearance) * share
+    pass = pass + cfg.blockExtraSide * share
+  end
   local function zone(y)
     if y >= clear then return 1 elseif y <= -clear then return -1 end
     return 0
@@ -467,7 +495,12 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
   local sT, yT = sGoal, yGoal
   if cur == goalZone then
     if cur == 0 and crosses then
-      sT, yT = edge, DEFAULT_SIDE * pass -- in line and the target is in the way: pass on a side
+      sT, yT = edge, (passSide or DEFAULT_SIDE) * pass -- in line and the target is in the way: pass on a side
+      if edge == sLo and holdBack > 0 then
+        -- Pull out while still rolling up to it: the setpoint runs on only as far as the car is out.
+        local out = math.min(1, math.abs(fr.y) / clear)
+        sT = sLo - holdBack * (1 - out)
+      end
     end
   elseif sInR then
     if cur == 0 then
@@ -483,7 +516,7 @@ function M.pathSetpoints(cfg, sDes, yDes, sGoal, yGoal, fr, own, dt)
     end
   end
   return M.slewProfiled(sDes, sT, cfg.longitudinalSlewRate, cfg.setpointDecel, dt),
-    M.slew(yDes, yT, cfg.lateralSlewRate, dt)
+    M.slew(yDes, yT, cfg.lateralSlewRate * (1 + cfg.blockLateralBoost * (holdBack / cfg.pullOutLength)), dt)
 end
 
 ---------------------------------------------------------------------------
@@ -694,7 +727,12 @@ M.MODES = {
   boxLead = {
     drives = true, ai = "disabled", target = true, contactOk = true, squeeze = true,
     goal = function(ctl, fr)
-      return fr.length + ctl.own.length + (ctl.cmd.gap or ctl.cfg.boxLeadGap), 0
+      local cfg = ctl.cfg
+      local ahead = 0
+      if fr.targetAlong and fr.targetAlong < cfg.blockSlowSpeed then
+        ahead = cfg.blockCutLength * (1 - math.max(0, fr.targetAlong) / cfg.blockSlowSpeed)
+      end
+      return fr.length + ctl.own.length + (ctl.cmd.gap or cfg.boxLeadGap) + ahead, 0
     end,
   },
 }
@@ -710,7 +748,7 @@ function M.normalizeCommand(cmd)
     return nil, "unknown mode " .. tostring(cmd.mode)
   end
   local out = { mode = cmd.mode }
-  for _, key in ipairs({ "gap", "along", "speedCap", "offset" }) do
+  for _, key in ipairs({ "gap", "along", "speedCap", "offset", "closing" }) do
     local v = cmd[key]
     if v ~= nil then
       if not M.isFinite(v) then
@@ -724,6 +762,9 @@ function M.normalizeCommand(cmd)
   end
   if out.speedCap and out.speedCap <= 0 then
     return nil, "speedCap must be > 0"
+  end
+  if out.closing and out.closing <= 0 then
+    return nil, "closing must be > 0"
   end
   if cmd.aggression ~= nil then
     if not M.isFinite(cmd.aggression) then
@@ -1316,7 +1357,8 @@ function M.update(ctl, inp, dt)
       ctl.sDes = M.slew(ctl.sDes, sGoal, cfg.longitudinalSlewRate, dt)
       ctl.yDes = M.slew(ctl.yDes, yGoal, cfg.pitPushRate, dt)
     else
-      ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt)
+      ctl.sDes, ctl.yDes = M.pathSetpoints(cfg, ctl.sDes, ctl.yDes, sGoal, yGoal, fr, ctl.own, dt,
+        spec.squeeze and ctl.cmd.side or nil)
     end
     sDesRate = (ctl.sDes - sPrev) / dt
     ctl.lastOffsetS, ctl.lastOffsetY = ctl.sDes - fr.s, ctl.yDes - fr.y
@@ -1328,7 +1370,9 @@ function M.update(ctl, inp, dt)
   -- Longitudinal: gap -> relative speed (slewed) -> speed demand -> pedal.
   local relGoal = 0
   if spec.goal then
-    relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    -- `closing` (command): a gentler approach than the default, for pulling up to a car that stands still.
+    local closing = math.min(ctl.cmd.closing or cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, closing)
     if ctl.pit and ctl.pit.phase == "contact" then
       relGoal = relGoal + cfg.pitSpeedBoost
     end
@@ -1408,7 +1452,9 @@ function M.update(ctl, inp, dt)
     else
       ff = M.curveHeading(fr.yawRate, fr.s, lf, cfg.rearAxleFraction * fr.length, speed, cfg.minSteerSpeed)
     end
-    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff) + cfg.lateralKi * ctl.latI
+    local slowShare = (not fr.trail and fr.targetAlong)
+      and 1 - math.max(0, fr.targetAlong) / cfg.blockSlowSpeed or 0
+    wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff, slowShare) + cfg.lateralKi * ctl.latI
     -- Safety: lost the lateral position against the slewed setpoint (not during a PIT push or break-off,
     -- where the target pushes back by design).
     local pitBusy = ctl.pit and ctl.pit.phase ~= "align"
