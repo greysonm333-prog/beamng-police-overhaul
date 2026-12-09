@@ -157,6 +157,14 @@ M.ITEMS = {
     choices = { { id = "none", label = "No Dragy box" },
       { id = "box", label = "Dragy box on the dash",
         jbeam = smallItemJbeam("dragybox", "pog_dragybox", "POG Dragy box", "pog_db", "Dragy box") } } },
+  -- Switches with no model: pog_parts_lights does the work (keys in Options > Controls > Gameplay).
+  { key = "blackout", slot = "pog_blackout", label = "Blackout switch", default = "none",
+    choices = { { id = "none", label = "No blackout switch" },
+      { id = "switch", label = "Blackout switch (key: POG lights: blackout switch)" } } },
+  { key = "strobes", slot = "pog_strobes", label = "Strobes", default = "none",
+    choices = { { id = "none", label = "No strobes" },
+      { id = "rear", label = "Rear strobes: brake and reverse lights (key: POG lights: strobes)" },
+      { id = "all", label = "Strobes all round: rear plus headlights (key: POG lights: strobes)" } } },
   -- Plates: only "none" gives the police a reason to stop you (pog_parts_plates).
   { key = "plate", slot = "pog_plate", label = "License plates", default = "stock",
     choices = { { id = "stock", label = "Stock plates" },

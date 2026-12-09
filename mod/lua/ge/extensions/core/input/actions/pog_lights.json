@@ -1,0 +1,4 @@
+{
+"pog_lights_blackout" :{"cat":"gameplay", "order": 930, "ctx": "tlua", "onDown":"if pog_parts_lights then pog_parts_lights.toggleBlackout() end", "title": "POG lights: blackout switch", "desc": "Turns every outside light off, brake lights included (needs the Blackout switch item in Ctrl+W > POG). Press again to turn them back on." },
+"pog_lights_strobes"  :{"cat":"gameplay", "order": 931, "ctx": "tlua", "onDown":"if pog_parts_lights then pog_parts_lights.toggleStrobes() end", "title": "POG lights: strobes on/off", "desc": "Flashes the brake and reverse lights left/right (and the headlights with the 'all' strobes). Needs the Strobes item in Ctrl+W > POG." }
+}

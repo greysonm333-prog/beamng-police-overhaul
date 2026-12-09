@@ -11,6 +11,8 @@
       ["pog_jammer", ["pog_jammer"], [], "pog_jammer_none", "Laser jammer"],
       ["pog_scanner", ["pog_scanner"], [], "pog_scanner_none", "Police scanner"],
       ["pog_dragy", ["pog_dragy"], [], "pog_dragy_none", "Dragy box"],
+      ["pog_blackout", ["pog_blackout"], [], "pog_blackout_none", "Blackout switch"],
+      ["pog_strobes", ["pog_strobes"], [], "pog_strobes_none", "Strobes"],
       ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"]
     ]
   },
@@ -166,6 +168,26 @@
       ["$pog_db_dy", "range", "m", "POG Dragy box", 0, -0.4, 0.4, "Dragy box front/back", "Moves it back (+) or forward (-)"],
       ["$pog_db_dz", "range", "m", "POG Dragy box", 0, -0.4, 0.4, "Dragy box height", "Moves it up or down"]
     ]
+  },
+  "pog_blackout_none": {
+    "information": {"authors": "POG", "name": "No blackout switch"},
+    "slotType": "pog_blackout"
+  },
+  "pog_blackout_switch": {
+    "information": {"authors": "POG", "name": "Blackout switch (key: POG lights: blackout switch)"},
+    "slotType": "pog_blackout"
+  },
+  "pog_strobes_none": {
+    "information": {"authors": "POG", "name": "No strobes"},
+    "slotType": "pog_strobes"
+  },
+  "pog_strobes_rear": {
+    "information": {"authors": "POG", "name": "Rear strobes: brake and reverse lights (key: POG lights: strobes)"},
+    "slotType": "pog_strobes"
+  },
+  "pog_strobes_all": {
+    "information": {"authors": "POG", "name": "Strobes all round: rear plus headlights (key: POG lights: strobes)"},
+    "slotType": "pog_strobes"
   },
   "pog_plate_stock": {
     "information": {"authors": "POG", "name": "Stock plates"},
