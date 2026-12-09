@@ -1,0 +1,165 @@
+<script>
+// POG Cops: test panel for the police AI.
+//
+// Polls pog_chase_main.pushTestUi() twice a second, which answers with the "PogCops" event (chase
+// state, settings, every police car). Buttons call the chase test functions and pog_core_main.setSetting
+// through engineLua. Render function, no <template>, same pattern as POG Control.
+import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
+import { useBridge } from "@/bridge"
+
+const EVENT = "PogCops"
+const POLL_MS = 500
+const STALE_MS = 3000
+const PUSH = "if pog_chase_main then pog_chase_main.pushTestUi() end"
+const AGGRESSION_STEP = 0.05
+const MAX_BACKUPS = 3
+
+function decode(data) {
+  if (typeof data === "string") {
+    try { return JSON.parse(data) } catch (e) { return null }
+  }
+  return data && typeof data === "object" ? data : null
+}
+
+function connect() {
+  const out = { events: null, engineLua: null }
+  try {
+    const bridge = useBridge()
+    if (bridge && bridge.events && typeof bridge.events.on === "function") out.events = bridge.events
+    if (bridge && bridge.api && typeof bridge.api.engineLua === "function") {
+      out.engineLua = bridge.api.engineLua.bind(bridge.api)
+    }
+  } catch (e) { /* fall through to window.bngApi */ }
+  if (!out.engineLua && window.bngApi && typeof window.bngApi.engineLua === "function") {
+    out.engineLua = window.bngApi.engineLua.bind(window.bngApi)
+  }
+  return out
+}
+
+const S = {
+  root: "box-sizing:border-box;width:100%;height:100%;padding:0.6em 0.8em;background:rgba(10,14,22,0.88);" +
+    "color:#e2e8f0;font-family:sans-serif;font-size:13px;border-radius:6px;overflow:auto;" +
+    "pointer-events:auto;user-select:none;",
+  title: "font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:#94a3b8;display:flex;" +
+    "justify-content:space-between;margin-bottom:0.4em;",
+  small: "font-size:0.8em;color:#94a3b8;margin:0.2em 0;",
+  grid: "display:grid;grid-template-columns:1fr 1fr;gap:0.3em;margin:0.3em 0 0.5em;",
+  row: "display:flex;justify-content:space-between;align-items:center;margin:0.25em 0;",
+  button: "padding:0.3em 0.5em;font-size:0.85em;font-weight:700;color:#f1f5f9;border:none;border-radius:4px;" +
+    "cursor:pointer;",
+  step: "padding:0.1em 0.55em;font-size:0.9em;font-weight:700;color:#f1f5f9;border:none;border-radius:4px;" +
+    "cursor:pointer;background:#475569;margin-left:0.3em;",
+  unit: "display:flex;justify-content:space-between;font-size:0.82em;margin:0.1em 0;",
+}
+
+const LIGHTS = ["dark", "lights", "siren"]
+
+export default defineComponent({
+  name: "PogCops",
+  setup() {
+    const link = connect()
+    const st = reactive({ d: null, at: 0, now: Date.now(), note: "" })
+    let timer = null
+
+    function lua(code) {
+      if (!link.engineLua) { st.note = "no engineLua function found"; return }
+      try { link.engineLua(code) } catch (e) { st.note = "call failed: " + (e && e.message ? e.message : e) }
+    }
+    function chase(call) { lua("if pog_chase_main then pog_chase_main." + call + " end"); lua(PUSH) }
+    function setting(key, value) {
+      const v = typeof value === "string" ? JSON.stringify(value) : String(value)
+      lua("if pog_core_main then pog_core_main.setSetting(" + JSON.stringify(key) + ", " + v + ") end")
+      lua(PUSH)
+    }
+    function onData(raw) {
+      const d = decode(raw)
+      if (!d) return
+      st.d = d
+      st.at = Date.now()
+    }
+
+    onMounted(() => {
+      if (link.events) link.events.on(EVENT, onData)
+      lua(PUSH)
+      timer = setInterval(() => { st.now = Date.now(); lua(PUSH) }, POLL_MS)
+    })
+    onBeforeUnmount(() => {
+      if (timer) clearInterval(timer)
+      if (link.events && typeof link.events.off === "function") link.events.off(EVENT, onData)
+    })
+
+    function btn(label, color, onClick) {
+      return h("button", { style: S.button + "background:" + color + ";", onClick }, label)
+    }
+    function toggle(label, on, key) {
+      return h("div", { style: S.row }, [
+        h("span", label),
+        h("button", { style: S.button + "background:" + (on ? "#16a34a" : "#475569") + ";",
+          onClick: () => setting(key, !on) }, on ? "On" : "Off"),
+      ])
+    }
+    function stepper(label, value, shown, down, up) {
+      return h("div", { style: S.row }, [
+        h("span", label),
+        h("span", [h("button", { style: S.step, onClick: down }, "-"), h("span", { style: "margin-left:0.4em;" }, shown),
+          h("button", { style: S.step, onClick: up }, "+")]),
+      ])
+    }
+
+    return () => {
+      const d = st.d
+      const stale = !d || st.now - st.at > STALE_MS
+      const out = [h("div", { style: S.title }, [
+        h("span", "POG COPS"),
+        h("span", stale ? "no data" : (d.running ? (d.state + "  lvl " + d.level) : "not running")),
+      ])]
+      if (d && d.running) {
+        const tags = []
+        if (d.solo) tags.push("one-on-one")
+        if (d.held) tags.push("no cops")
+        if (d.silent) tags.push("silent approach")
+        if (tags.length) out.push(h("div", { style: S.small }, tags.join(" | ")))
+      }
+      out.push(h("div", { style: S.grid }, [
+        btn("1 cop behind me", "#b91c1c", () => chase("solo()")),
+        btn("Spawn patrol", "#2563eb", () => chase("spawn()")),
+        btn("Make me wanted", "#b45309", () => chase("offense(\"stolen\")")),
+        btn("Remove all cops", "#475569", () => chase("clearCops()")),
+        btn("Reset chase", "#475569", () => chase("reset()")),
+      ]))
+      const s = d && d.settings
+      if (s) {
+        const agg = Number(s.aggression) || 0
+        out.push(stepper("Backup units", s.maxBackups, String(s.maxBackups),
+          () => setting("chase.maxBackups", Math.max(0, s.maxBackups - 1)),
+          () => setting("chase.maxBackups", Math.min(MAX_BACKUPS, s.maxBackups + 1))))
+        out.push(stepper("Aggression", agg, agg.toFixed(2),
+          () => setting("chase.pursuitAggression", Math.max(0.3, Math.round((agg - AGGRESSION_STEP) * 100) / 100)),
+          () => setting("chase.pursuitAggression", Math.min(1, Math.round((agg + AGGRESSION_STEP) * 100) / 100))))
+        out.push(toggle("PIT", s.pit, "chase.pitEnabled"))
+        out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
+        out.push(h("div", { style: S.row }, [
+          h("span", "Lead cop drives"),
+          h("button", { style: S.button + "background:#2563eb;",
+            onClick: () => setting("chase.pressMode", s.press === "chase" ? "follow" : "chase") },
+          s.press === "chase" ? "Chase mode" : "Follow mode"),
+        ]))
+      }
+      if (d && d.units && d.units.length) {
+        out.push(h("div", { style: S.small }, "Units"))
+        for (const u of d.units) {
+          out.push(h("div", { style: S.unit }, [
+            h("span", u.callsign + "  " + u.role),
+            h("span", (u.dist != null ? u.dist + " m  " : "") + (u.mph != null ? u.mph + " mph  " : "") +
+              (LIGHTS[u.lights] || "")),
+          ]))
+        }
+      } else if (d && d.running) {
+        out.push(h("div", { style: S.small }, "No police cars out"))
+      }
+      if (st.note) out.push(h("div", { style: "font-size:0.78em;color:#f87171;" }, st.note))
+      return h("div", { style: S.root }, out)
+    }
+  },
+})
+</script>

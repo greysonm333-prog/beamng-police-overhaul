@@ -38,9 +38,10 @@ local M = {}
 
 M.DISPATCH = "Dispatch"
 
--- Distance at which a unit hears a shot, by weapon class, m. Real unsuppressed gunfire carries well over
--- a kilometre in the open; these are shorter so a shot two neighbourhoods away does not pull every car in.
-M.HEAR_M = { handgun = 500, shotgun = 700, rifle = 900, heavy = 1500 }
+-- Distance at which an officer in a patrol car recognises a shot as gunfire, by weapon class, m. Gunfire
+-- carries over a kilometre in the open, but inside a moving car with engine, tyre and radio noise, among
+-- buildings, it is heard and placed much closer (Greyson 2026-12-09: units heard shots from too far).
+M.HEAR_M = { handgun = 300, shotgun = 400, rifle = 600, heavy = 1000 }
 M.DEFAULT_CLASS = "handgun"
 M.WEAPON_CLASS = {
   -- player pool
