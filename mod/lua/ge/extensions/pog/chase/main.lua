@@ -1792,6 +1792,8 @@ function M.pushTestUi()
     -- Our own race driver (Fable thread, PR 30): shown in the app only where that setting exists.
     local okRace, race = pcall(cfg, "chase.raceDriver")
     if okRace then data.settings.raceDriver = race end
+    local okPit, pitBackup = pcall(cfg, "chase.pitNeedsBackup")
+    if okPit then data.settings.pitNeedsBackup = pitBackup end
     local function add(vehId, callsign, lights)
       local up = adapter().exists(vehId) and adapter().pose(vehId)
       local r = state.roles[vehId]

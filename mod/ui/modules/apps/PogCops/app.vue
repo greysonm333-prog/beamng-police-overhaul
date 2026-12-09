@@ -138,6 +138,9 @@ export default defineComponent({
           () => setting("chase.pursuitAggression", Math.min(1, Math.round((agg + AGGRESSION_STEP) * 100) / 100))))
         if (typeof s.raceDriver === "boolean") out.push(toggle("Race driver", s.raceDriver, "chase.raceDriver"))
         out.push(toggle("PIT", s.pit, "chase.pitEnabled"))
+        if (typeof s.pitNeedsBackup === "boolean") {
+          out.push(toggle("PIT needs backup", s.pitNeedsBackup, "chase.pitNeedsBackup"))
+        }
         out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
         out.push(h("div", { style: S.row }, [
           h("span", "Lead cop drives"),
