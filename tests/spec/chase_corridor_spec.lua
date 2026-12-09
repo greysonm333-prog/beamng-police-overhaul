@@ -374,6 +374,29 @@ describe("trail corridor (off-road)", function()
     expect(meta.toSuspect > 100).toBe(true)
   end)
 
+  it("lets a unit that arrives fast slow down over a distance, not all at once", function()
+    local idx = town()
+    local s = suspect(126, 82, 11.4, 3.8, "m1", "n1", idx)
+    s.roadDist = 14
+    -- on the tracks at 30 m/s; the suspect drove them at 12 (cap 15.8)
+    local flat = C.build(idx, { unit = unit(20, 46.67, 0.95, 0.32, 30, "o", "m0"), suspect = s, trail = trail(),
+      horizon = 300, back = 8 })
+    local cap = 12 * C.TRAIL_SPEED_SHARE + C.TRAIL_SPEED_EXTRA
+    local eased, normal = 0, 0
+    for _, p in ipairs(points(flat)) do
+      local d = math.sqrt((p.x - 20) ^ 2 + (p.y - 46.67) ^ 2)
+      if p.cap > 0 and p.x > 20 then
+        -- never a cap that would take more than 5 m/s2 of braking from the unit's speed to meet
+        local reachable = math.sqrt(math.max(0, 30 * 30 - 2 * C.TRAIL_EASE_DECEL * d))
+        expect(p.cap >= math.min(reachable, cap) - 0.6).toBe(true)
+        expect(p.cap >= cap - 1e-9).toBe(true)
+        if p.cap > cap + 1 then eased = eased + 1 else normal = normal + 1 end
+      end
+    end
+    expect(eased >= 3).toBe(true)
+    expect(normal >= 3).toBe(true) -- further on the tracks' own limit holds
+  end)
+
   it("uses the tracks too when the unit itself is far off the road", function()
     local idx = town()
     local s = suspect(126, 82, 11.4, 3.8, "m1", "n1", idx)
@@ -382,6 +405,201 @@ describe("trail corridor (off-road)", function()
     u.roadDist = 25
     local _, meta = C.build(idx, { unit = u, suspect = s, trail = trail(), horizon = 300, back = 8 })
     expect(meta.kind).toBe("trail")
+  end)
+
+  -- Tracks along the road y = 0 from x = -60, leaving it at x = 30 to the south-east.
+  local function leaving()
+    local t = {}
+    for x = -60, 30, 6 do t[#t + 1] = { x = x, y = 0, z = 0, v = 15 } end
+    for i = 1, 4 do t[#t + 1] = { x = 30 + i * 5.4, y = -i * 2.6, z = 0, v = 15 } end
+    return t -- ends at (51.6, -10.4)
+  end
+
+  it("takes the tracks as soon as the suspect is clearly driving off the road, not 8 m later", function()
+    local idx = town()
+    -- 6.4 m beyond the road's edge would be on the old rule's road side; it is heading out at 6.5 m/s
+    local s = suspect(51.6, -10.4, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 6.4
+    local _, meta = C.build(idx, { unit = unit(-20, 0, 1, 0, 25, "w1", "o"), suspect = s, trail = leaving(),
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("trail")
+  end)
+
+  it("stays with the road for a car on the verge that drives along it", function()
+    local idx = town()
+    local s = suspect(51.6, -10.4, 15, 0, "o", "e1", idx)
+    s.roadDist = 6.4
+    local _, meta = C.build(idx, { unit = unit(-20, 0, 1, 0, 25, "w1", "o"), suspect = s, trail = leaving(),
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+    -- ... or that is coming back to it
+    s = suspect(51.6, -10.4, 13.5, 6.5, "o", "e1", idx)
+    s.roadDist = 6.4
+    _, meta = C.build(idx, { unit = unit(-20, 0, 1, 0, 25, "w1", "o"), suspect = s, trail = leaving(),
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+  end)
+
+  it("merges onto the tracks at a shallow angle when the unit is beside them", function()
+    local idx = town()
+    local s = suspect(126, 82, 11.4, 3.8, "m1", "n1", idx)
+    s.roadDist = 14
+    -- 10 m to the right of the tracks, level with the crumb at (24, 48), driving the same way
+    local u = unit(27.2, 38.5, 0.95, 0.32, 10, "o", "m0")
+    local flat = C.build(idx, { unit = u, suspect = s, trail = trail(), horizon = 300, back = 8 })
+    local p = points(flat)
+    -- the first point after the unit's own is on the tracks, well ahead: 2 m along for every metre beside
+    local dx, dy = p[2].x - u.pos.x, p[2].y - u.pos.y
+    local along = dx * 0.95 + dy * 0.32
+    expect(along >= 19).toBe(true)
+    expect(math.abs(-dx * 0.32 + dy * 0.95) / along <= 0.55).toBe(true) -- under 30 degrees
+    expect((p[2].y - 40) * 3).toBeNear(p[2].x, 1e-6) -- a crumb
+  end)
+
+  -- The closest road stretch to a point, the brute-force way (the game has map.findClosestRoad).
+  local function closestRoad(idx)
+    return function(pos)
+      local best, n1, n2
+      for _, a in ipairs(idx.list) do
+        for _, l in ipairs(a.links) do
+          local b = idx.byName[l.to]
+          local ex, ey = b.x - a.x, b.y - a.y
+          local t = math.max(0, math.min(1, ((pos.x - a.x) * ex + (pos.y - a.y) * ey) / (ex * ex + ey * ey)))
+          local d = math.sqrt((pos.x - a.x - ex * t) ^ 2 + (pos.y - a.y - ey * t) ^ 2)
+          if not best or d < best then best, n1, n2 = d, a.name, b.name end
+        end
+      end
+      return n1, n2, best
+    end
+  end
+
+  it("a unit far from the tracks drives the road to where they are nearest", function()
+    local idx = town()
+    local s = suspect(51.6, -40, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 36
+    local flat, meta = C.build(idx, { unit = unit(-190, 0, 1, 0, 25, "w2", "w1"), suspect = s, trail = leaving(),
+      horizon = 300, back = 8, closestRoad = closestRoad(idx) })
+    expect(meta.kind).toBe("road")
+    expect(meta.toTrail).toBe(true)
+    local line = xy(flat)
+    expect(line).toContain("-100,0")
+    expect(line).toContain("-60,0") -- the first crumb: where its tracks begin
+    for _, p in ipairs(points(flat)) do expect(math.abs(p.y) < 0.01).toBe(true) end -- on the road all the way
+  end)
+
+  -- Tracks that lie in a field south of the road y = 0, from (40, -120) to the south-east.
+  local function inField()
+    local t = {}
+    for i = 0, 10 do t[#t + 1] = { x = 40 + i * 5.4, y = -120 - i * 2.6, z = 0, v = 14 } end
+    return t
+  end
+
+  it("a unit as near as the road gets crosses to the tracks, slowly", function()
+    local idx = town()
+    local s = suspect(100, -149, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 145
+    local flat, meta = C.build(idx, { unit = unit(45, 0, 1, 0, 9, "o", "e1"), suspect = s, trail = inField(),
+      horizon = 300, back = 8, closestRoad = closestRoad(idx) })
+    expect(meta.kind).toBe("trail")
+    expect(meta.cross).toBe(true)
+    local p = points(flat)
+    expect(p[1].x).toBeNear(45 - 8, 0.05)
+    local sawCrumb
+    for i, q in ipairs(p) do
+      if math.abs(q.x - 45.4) < 0.01 and math.abs(q.y + 122.6) < 0.01 then sawCrumb = i end
+    end
+    expect(sawCrumb ~= nil).toBe(true) -- straight to the nearest of the tracks (the newer of two as near)
+    for i = 1, sawCrumb do
+      expect(p[i].cap).toBeNear(C.TRAIL_CROSS_SPEED, 1e-9)
+      expect(p[i].wl).toBe(C.TRAIL_ROOM_M)
+    end
+    expect(p[#p].y < -150).toBe(true) -- and on along them
+  end)
+
+  it("does not cross ground with a wall in the way, nor further than it can see to be worth it", function()
+    local idx = town()
+    local s = suspect(100, -149, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 145
+    local seen
+    local flat, why = C.build(idx, { unit = unit(45, 0, 1, 0, 12, "o", "e1"), suspect = s, trail = inField(),
+      horizon = 300, back = 8, closestRoad = closestRoad(idx),
+      clear = function(from, to) seen = { from, to } return false end })
+    expect(flat).toBeNil()
+    expect(why).toBe("noTrail")
+    expect(seen[1].x).toBe(45)
+    expect(seen[2].y).toBeNear(-122.6, 1e-9)
+    -- tracks 300 m into the field: too far to cross blind
+    local far = {}
+    for i = 0, 3 do far[#far + 1] = { x = 40 + i * 6, y = -300, z = 0, v = 14 } end
+    s = suspect(64, -300, 14, 0, "o", "e1", idx)
+    s.roadDist = 296
+    flat, why = C.build(idx, { unit = unit(45, 0, 1, 0, 12, "o", "e1"), suspect = s, trail = far,
+      horizon = 300, back = 8, closestRoad = closestRoad(idx) })
+    expect(flat).toBeNil()
+    expect(why).toBe("noTrail")
+  end)
+
+  -- Tracks that begin on the verge south of the road y = 0 and run away from it to the south-east.
+  local function fromVerge()
+    local t = {}
+    for i = 0, 12 do t[#t + 1] = { x = 40 + i * 5.4, y = -8 - i * 2.6, z = 0, v = 14 } end
+    return t
+  end
+
+  it("a fast unit on the road stays with the road until it is slow enough to turn onto the tracks", function()
+    local idx = town()
+    local s = suspect(110, -42, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 38
+    local function at(speed)
+      local _, meta = C.build(idx, { unit = unit(0, 0, 1, 0, speed, "o", "e1"), suspect = s, trail = fromVerge(),
+        horizon = 300, back = 8, closestRoad = closestRoad(idx) })
+      return meta
+    end
+    local meta = at(30) -- the tracks veer off 26 degrees to the right, 40 m ahead: not at 30 m/s
+    expect(meta.kind).toBe("road")
+    expect(meta.toTrail).toBe(true)
+    expect(at(5).kind).toBe("trail")
+  end)
+
+  it("a fast unit in open country runs straight on while it brakes, then turns to the tracks", function()
+    local idx = town()
+    local tracks = {}
+    for i = 0, 30 do tracks[#tracks + 1] = { x = i * 6, y = -80, z = 0, v = 14 } end
+    local s = suspect(186, -80, 14, 0, "o", "e1", idx)
+    s.roadDist = 76
+    -- 20 m beside the tracks, driving the same way at 25 m/s, far from any road
+    local u = unit(0, -60, 1, 0, 25, "o", "e1")
+    u.roadDist = 56
+    local flat, meta = C.build(idx, { unit = u, suspect = s, trail = tracks, horizon = 300, back = 8,
+      closestRoad = closestRoad(idx) })
+    expect(meta.kind).toBe("trail")
+    local turn -- the first point that is off the unit's own line
+    local p = points(flat)
+    for i, q in ipairs(p) do
+      if not turn and math.abs(q.y + 60) > 0.5 then turn = i end
+    end
+    local runOut = (25 * 25 - C.TRAIL_KINK_FREE_SPEED ^ 2) / (2 * C.TRAIL_RUNOUT_DECEL)
+    expect(p[turn - 1].x).toBeNear(runOut, 0.5) -- straight on for the distance it takes to slow down
+    expect(p[turn - 1].y).toBeNear(-60, 1e-6)
+    -- and from there onto the tracks at a shallow angle
+    local last
+    for _, q in ipairs(p) do
+      if not last and math.abs(q.y + 80) < 0.01 then last = q end
+    end
+    expect((last.x - runOut) >= 2 * 20 - 6).toBe(true)
+  end)
+
+  it("a slow unit beside the tracks just merges onto them", function()
+    local idx = town()
+    local tracks = {}
+    for i = 0, 30 do tracks[#tracks + 1] = { x = i * 6, y = -80, z = 0, v = 14 } end
+    local s = suspect(186, -80, 14, 0, "o", "e1", idx)
+    s.roadDist = 76
+    local u = unit(0, -60, 1, 0, 9, "o", "e1")
+    u.roadDist = 56
+    local flat = C.build(idx, { unit = u, suspect = s, trail = tracks, horizon = 300, back = 8 })
+    local p = points(flat)
+    expect(p[2].y).toBe(-80) -- straight to a crumb: no run-out
   end)
 
   it("has no corridor when the tracks are nowhere near", function()

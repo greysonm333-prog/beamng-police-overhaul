@@ -1421,8 +1421,13 @@ local function refreshRoutes(pos, vel)
     local n1, n2 = adapter().closestRoad(pos)
     if n1 then
       local opts = { horizonS = ROUTE_HORIZON_S, yawRate = state.playerYaw and state.playerYaw.rate or 0 }
-      for _, route in ipairs(Pred().routes(state.index, pos, vel, n1, n2, opts)) do
-        if not route.standing then r.list[#r.list + 1] = route end
+      -- Off the road: the roads it is heading for across country, so the cutoffs wait where it comes out.
+      local off = (Roads().offRoadDistance(state.index, n1, n2, pos) or 0) > g("pog_chase_corridor").OFFROAD_SUSPECT_M
+      r.list = off and Pred().exits(state.index, pos, vel, opts) or {}
+      if #r.list == 0 then
+        for _, route in ipairs(Pred().routes(state.index, pos, vel, n1, n2, opts)) do
+          if not route.standing then r.list[#r.list + 1] = route end
+        end
       end
       if state.brain.state == "search" then
         local back = { x = -vel.x, y = -vel.y, z = 0 }

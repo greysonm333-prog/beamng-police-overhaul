@@ -118,3 +118,74 @@ describe("alternative routes", function()
     expect(#P.routes(tee(), { x = 50, y = 0 }, { x = 20, y = 0 }, "o", "e1", { maxRoutes = 1 })).toBe(1)
   end)
 end)
+
+describe("where an off-road suspect comes out", function()
+  local function first(route) return route.points[3] and route.points[3].node end
+
+  it("finds the road it is heading for across the field, and the way on from there", function()
+    -- in the field south of the east-west road, driving north
+    local exits = P.exits(tee(), { x = 170, y = -200, z = 0 }, { x = 0, y = 15 }, { horizonS = 16 })
+    expect(#exits).toBe(3) -- straight ahead, and the stretches 25 degrees to either side
+    local r = exits[1]
+    expect(r.offroad).toBe(true)
+    expect(r.standing).toBe(false)
+    expect(r.points[1].d).toBe(0)
+    expect(r.points[2].node).toBeNil() -- where it meets the road
+    expect(r.points[2].x).toBeNear(170, 1e-6)
+    expect(r.points[2].y).toBeNear(0, 1e-6)
+    expect(r.points[2].d).toBeNear(200, 1e-6)
+    expect(first(r)).toBe("e2") -- the nearer end of that stretch
+    expect(r.points[3].d).toBeNear(230, 1e-6)
+    expect(r.points[4].node).toBe("n1") -- and on the way it was heading: north
+    expect(r.length >= 330).toBe(true)
+  end)
+
+  it("lets a unit get to that road before the suspect does", function()
+    local exits = P.exits(tee(), { x = 170, y = -200, z = 0 }, { x = 0, y = 15 }, { horizonS = 16 })
+    local ic = P.intercept(exits[1], 15, { x = 300, y = 0 }, 30)
+    expect(ic.node).toBe("e2")
+    expect(ic.reachable).toBe(true)
+  end)
+
+  it("offers the roads to either side of its heading too, the one straight ahead first", function()
+    local s = math.sqrt(0.5)
+    local exits = P.exits(tee(), { x = 60, y = -100, z = 0 }, { x = 20 * s, y = 20 * s }, { horizonS = 16 })
+    expect(#exits).toBe(3)
+    expect(first(exits[1])).toBe("e2") -- straight ahead: meets the road at x = 160
+    local others = { [first(exits[2])] = true, [first(exits[3])] = true }
+    expect(others.e1).toBe(true)       -- 25 degrees left: x = 96
+    expect(others.e3).toBe(true)       -- 25 degrees right: x = 335
+  end)
+
+  it("does not repeat a road two headings lead to", function()
+    local exits = P.exits(tee(), { x = 195, y = -60, z = 0 }, { x = 0, y = 15 }, { horizonS = 16 })
+    local seen = {}
+    for _, r in ipairs(exits) do
+      expect(seen[first(r)]).toBeNil()
+      seen[first(r)] = true
+    end
+    expect(seen.e2).toBe(true)
+  end)
+
+  it("looks as far as the suspect drives in the horizon, at least 150 m", function()
+    expect(#P.exits(tee(), { x = 170, y = -400, z = 0 }, { x = 0, y = 10 }, { horizonS = 16 })).toBe(0)
+    local far = P.exits(tee(), { x = 170, y = -400, z = 0 }, { x = 0, y = 30 }, { horizonS = 16 })
+    expect(#far >= 1).toBe(true)
+    expect(first(far[1])).toBe("e2")
+    expect(#P.exits(tee(), { x = 170, y = -140, z = 0 }, { x = 0, y = 3 }, { horizonS = 16 })).toBe(1)
+  end)
+
+  it("has nothing for a car heading into open country, or standing", function()
+    expect(#P.exits(tee(), { x = 170, y = -200, z = 0 }, { x = 0, y = -15 }, { horizonS = 16 })).toBe(0)
+    expect(#P.exits(tee(), { x = 170, y = -200, z = 0 }, { x = 0, y = 0.5 }, { horizonS = 16 })).toBe(0)
+  end)
+
+  it("has nothing for a car that is about to be back on the road in front of it", function()
+    expect(#P.exits(tee(), { x = 150, y = -15, z = 0 }, { x = 0, y = 15 }, { horizonS = 16 })).toBe(0)
+  end)
+
+  it("ignores the road it is driving beside", function()
+    -- on the verge 9 m south of the road, parallel to it: the road routes cover that
+    expect(#P.exits(tee(), { x = -50, y = -9, z = 0 }, { x = 20, y = 0 }, { horizonS = 16 })).toBe(0)
+  end)
+end)

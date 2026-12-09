@@ -559,6 +559,22 @@ describe("backup, rolling box and pulling over", function()
     expect(pressing <= 1).toBe(true) -- never two cars ramming the same suspect
   end)
 
+  it("works out which road an off-road suspect will come out on, for the cutoff units", function()
+    local _, p = wanted({ noPit = true })
+    step(8)
+    -- in the field south of the road, in the lead cop's view, driving north towards the road at x = 200
+    p.pos, p.dir, p.vel = { x = 200, y = -150, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 15, z = 0 }
+    step(1.5)
+    local routes = chase._state().routes.list
+    expect(routes[1].offroad).toBe(true)
+    expect(routes[1].points[3].node).toBe("n4")
+    expect(routes[1].points[2].d).toBeNear(150, 1e-6)
+    -- back on the road: the road routes again
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    step(1.5)
+    expect(chase._state().routes.list[1].offroad).toBeNil()
+  end)
+
   it("sends backup away when it is no longer needed and returns the cars to the pool", function()
     wanted()
     step(8)
@@ -1295,6 +1311,48 @@ describe("race driver in a pursuit", function()
     local last = corridors(unitId())
     last = last[#last]
     expect(last).toContain(",3,3,") -- the narrow room of tracks
+  end)
+
+  -- A pursuit that begins with the player already out in the field south of the road: its tracks start there.
+  local function inTheField()
+    start({ config = { ["chase.raceDriver"] = true } })
+    step(3)
+    local cop, p = stage(20, 10)
+    p.pos, p.dir, p.vel = { x = 250, y = -100, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 12, y = 0, z = 0 }
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel = { x = 15, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("drives the road to where it passes tracks that begin out in a field", function()
+    inTheField()
+    step(1.5)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+    expect(chase.pogStatus().race.kind).toBe("road")
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain("200,0,") -- along the road towards the place abreast of the tracks
+    expect(last:find("-100", 1, true)).toBeNil()
+  end)
+
+  it("crosses to the tracks from there, slowly, unless a wall stands in between", function()
+    local cop = inTheField()
+    cop.pos, cop.vel = { x = 245, y = 0, z = 0 }, { x = 4, y = 0, z = 0 }
+    step(1.5)
+    expect(chase.pogStatus().race.kind).toBe("trail")
+    local last = corridors(unitId())
+    last = last[#last]
+    expect(last).toContain(",3,3,10,") -- narrow room, 10 m/s on the way across
+    expect(last).toContain("250,-100,")
+
+    cop = inTheField()
+    engine.walls = { { 0, -50, 500, -50 } }
+    cop.pos, cop.vel = { x = 245, y = 0, z = 0 }, { x = 4, y = 0, z = 0 }
+    step(1.5)
+    expect(chase.pogStatus().race.kind).toBeNil()
+    expect(chase.pogStatus().race.reason).toBe("noTrail")
   end)
 
   it("tells the race driver about traffic and other police cars on its road", function()

@@ -37,6 +37,7 @@ M.HORIZON_EXTRA_M = 80      -- ... plus this
 M.CARS_S = 0.25             -- s the list of cars around the chase is reused
 M.CARS_RANGE_M = 450        -- m from the suspect within which cars are listed
 M.TRAIL_SPACING_M = 6.0     -- m between crumbs of the suspect's tracks
+M.CLEAR_HEIGHT_M = 0.5      -- m above the ground for the ray that checks the way across to the tracks
 M.TRAIL_MAX = 120           -- crumbs kept (720 m)
 M.WALL_HEADING_BINS = 8     -- a node's walls are remembered per direction of travel, in 1/8 turns
 
@@ -160,6 +161,11 @@ function M.drive(rs, u, up, pp, env)
     suspect = { pos = pp.pos, dir = pp.dir, vel = pp.vel, speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
       n1 = road and road.n1, n2 = road and road.n2, roadDist = road and road.dist, ahead = env.path },
     trail = rs.trail, horizon = horizon, back = M.BACK_M,
+    closestRoad = function(pos) return adapter().closestRoad(pos) end,
+    clear = function(from, to) -- no wall between two points, at bumper height
+      return adapter().castRay({ x = from.x, y = from.y, z = (from.z or 0) + M.CLEAR_HEIGHT_M },
+        { x = to.x, y = to.y, z = (to.z or 0) + M.CLEAR_HEIGHT_M }) == nil
+    end,
     room = env.wallCheck and function(node, tx, ty) return wallRoom(rs, node, tx, ty) end or nil,
   })
   if not flat then

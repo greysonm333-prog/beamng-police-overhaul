@@ -140,6 +140,14 @@
   car (`chase.pitNeedsBackup`, not needed after 2 min). It picks the side (room; else the right, so the car spins
   to the roadside). A running PIT is called off for a wall, a bystander, or a car that slows to a crawl. After a
   spin the blockade boxes the car in at once, even while it slides. `pogStatus().pit`. Run sheet 3, runs 13-15.
+- **Off-road chase (2026-12-09, unit-tested and simulated only):** three simulated field chases
+  (`race_chase_spec`: cutting a corner across a field, open country, a cop that starts 140 m away at 70 mph)
+  found and fixed: the cop overshot the place where the suspect left the road by 80 m (now it takes the tracks
+  as soon as the car is clear of the road and heading away), swung 13-33 m wide of the tracks (shallow merge),
+  spun when it turned onto tracks at speed (eased caps; stays on the road or runs straight on until slow
+  enough), and had no way to tracks that begin in a field (road to where it passes them, then a slow leg
+  across). New: `pog_chase_predict.exits` tells the cutoff units which road an off-road suspect is heading for.
+  Run sheet 3, runs 5 and 16.
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
@@ -167,6 +175,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Off-road chase: simulated on flat ground only. The cops know nothing about ditches, slopes, water or rocks
+  beside the suspect's tracks: they keep within 3 m of the tracks, and the one leg across unknown ground (to
+  tracks that begin in a field) is driven at 10 m/s after one level wall ray.
 - Race driver: never run in game. Known limits: the line at a junction does not swing fully out-in-out; the gap
   behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
   logic goes into its own module, like `chase/racing.lua`).

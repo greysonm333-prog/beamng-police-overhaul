@@ -38,10 +38,23 @@ M.APPROACH_SLOPE = 2.0         -- ... and this many times the unit's distance fr
 M.APPROACH_SPEED = 12.0        -- m/s cap on the approach leg (unknown ground)
 M.OFFROAD_ROOM_M = 3.0         -- m of room each side on an approach leg
 M.OFFROAD_SUSPECT_M = 8.0      -- m outside the road: the suspect has left it, follow its tracks
+M.OFFROAD_LEAVING_M = 2.5      -- m outside the road: ... already here when it is heading away from the road
+M.OFFROAD_LEAVING_SPEED = 1.5  -- m/s away from the road that counts as heading away from it
 M.OFFROAD_UNIT_M = 15.0        -- m outside the road: the unit is off it, follow the tracks if they are near
 M.TRAIL_ROOM_M = 3.0           -- m of room each side of the suspect's tracks
 M.TRAIL_REACH_M = 60.0         -- m: tracks further than this from the unit are no use to it
 M.TRAIL_TIE_M = 3.0            -- m: an older crumb must be this much nearer to be picked over a newer one
+M.TRAIL_JOIN_SLOPE = 2.0       -- a unit beside the tracks joins them this many metres ahead per metre beside ...
+M.TRAIL_JOIN_MAX_M = 40.0      -- ... but no further ahead than this
+M.TRAIL_EASE_DECEL = 5.0       -- m/s2: a unit faster than the tracks' cap is given room to slow down at this rate
+M.TRAIL_EASE_STEP_M = 8.0      -- m between the corridor points that carry the easing caps
+M.TRAIL_KINK_K = 5.0           -- rad x m/s: the turn a unit can take right where it is, by its speed (5 / speed) ...
+M.TRAIL_KINK_FREE_SPEED = 6.0  -- m/s: ... any turn at all below this
+M.TRAIL_RUNOUT_DECEL = 7.0     -- m/s2: braking assumed for the straight run-out before a turn it is too fast for
+M.TRAIL_ARRIVED_M = 15.0       -- m: this close to where the road passes the tracks the road corridor has done its job
+M.TRAIL_CROSS_NEAR_M = 25.0    -- m: a unit this close to where the road passes the tracks leaves the road for them
+M.TRAIL_CROSS_MAX_M = 200.0    -- m: ... if they are no further away than this
+M.TRAIL_CROSS_SPEED = 10.0     -- m/s cap on the way across to the tracks (ground nobody has driven)
 M.TRAIL_SPEED_SHARE = 1.15     -- speed cap on the tracks: this share of what the suspect drove there ...
 M.TRAIL_SPEED_EXTRA = 2.0      -- ... plus this, m/s (enough to catch up, on ground nobody else has tested)
 M.TRAIL_AHEAD_S = 3.0          -- s of the suspect's speed the corridor runs on beyond it, off-road ...
@@ -393,42 +406,143 @@ local function junctionCap(index, node, before, nextName, speed, d)
   return cap < math.huge and cap or 0
 end
 
+-- Distance (m) from point p to the segment a-b (2D).
+local function toSegment(p, a, b)
+  local ex, ey = b.x - a.x, b.y - a.y
+  local len2 = ex * ex + ey * ey
+  local t = len2 > 1e-9 and max(0, min(1, ((p.x - a.x) * ex + (p.y - a.y) * ey) / len2)) or 0
+  return sqrt((p.x - a.x - ex * t) ^ 2 + (p.y - a.y - ey * t) ^ 2)
+end
+
+-- Is the suspect driving away from its closest road stretch (and already clear of its edge)? A car that
+-- turns off the road is followed on its tracks at once; one on the verge alongside the road is not.
+local function leavingRoad(index, s)
+  if (s.roadDist or 0) <= M.OFFROAD_LEAVING_M or not s.vel then return false end
+  local a, b = s.n1 and index.byName[s.n1], s.n2 and index.byName[s.n2]
+  if not a or not b then return false end
+  local ex, ey = b.x - a.x, b.y - a.y
+  local len2 = ex * ex + ey * ey
+  if len2 < 1e-9 then return false end
+  local t = max(0, min(1, ((s.pos.x - a.x) * ex + (s.pos.y - a.y) * ey) / len2))
+  local ox, oy = unit2(s.pos.x - (a.x + ex * t), s.pos.y - (a.y + ey * t))
+  return s.vel.x * ox + s.vel.y * oy > M.OFFROAD_LEAVING_SPEED
+end
+
 -- The suspect's tracks as a corridor.
-local function trailCorridor(u, s, trail, horizon, back)
+-- A unit that reaches the tracks faster than their cap cannot obey it on the spot: braking flat out while
+-- it turns onto them spins it. The caps start from what it can reach at TRAIL_EASE_DECEL and come down to
+-- the tracks' own over the distance that takes. pts[1] lies `back` m behind the unit.
+local function easeCaps(pts, back, speed)
+  local v2, a = speed * speed, M.TRAIL_EASE_DECEL
+  local out = { pts[1] }
+  local arc = -back
+  for i = 2, #pts do
+    local p, q = pts[i - 1], pts[i]
+    local len = dist(p, q)
+    local n = 1
+    if q.cap > 0 and v2 - 2 * a * max(0, arc) > q.cap * q.cap and len > M.TRAIL_EASE_STEP_M then
+      n = math.ceil(len / M.TRAIL_EASE_STEP_M)
+    end
+    for k = 1, n do
+      local f = k / n
+      local reach = sqrt(max(0, v2 - 2 * a * max(0, arc + len * f)))
+      out[#out + 1] = { x = p.x + (q.x - p.x) * f, y = p.y + (q.y - p.y) * f, z = p.z + (q.z - p.z) * f,
+        wl = p.wl + (q.wl - p.wl) * f, wr = p.wr + (q.wr - p.wr) * f, cap = q.cap > 0 and max(q.cap, reach) or 0 }
+    end
+    arc = arc + len
+  end
+  return out
+end
+
+-- The crumb of `trail` nearest to pos (a newer one wins a near tie) and its distance.
+local function nearestCrumb(trail, pos)
   local best, bestD
   for i = #trail, 1, -1 do
-    local d = dist(u.pos, trail[i])
+    local d = dist(pos, trail[i])
     if not bestD or d < bestD - M.TRAIL_TIE_M then best, bestD = i, d end
   end
-  if not best or bestD > M.TRAIL_REACH_M then
-    return nil, "noTrail"
-  end
-  local hx, hy = unit2(u.dir.x, u.dir.y)
+  return best, bestD
+end
+
+-- The crumb where a unit at `o`, heading (hx, hy), joins the tracks, how far the nearest crumb is and how
+-- far beside the tracks it is:
+-- the nearest one (the next if that lies behind it), moved on along the tracks for a unit that is beside
+-- them, so that it joins at a shallow angle (a square turn onto them costs all its speed and swings it
+-- wide over ground nobody has driven).
+local function joinCrumb(trail, o, hx, hy)
+  local best, bestD = nearestCrumb(trail, o)
+  if not best then return nil end
   local c = trail[best]
-  if (c.x - u.pos.x) * hx + (c.y - u.pos.y) * hy < 0 and best < #trail then
+  if (c.x - o.x) * hx + (c.y - o.y) * hy < 0 and best < #trail then
     best = best + 1 -- the nearest crumb is behind the unit: start with the next one
+  end
+  local beside = math.huge
+  if best > 1 then beside = toSegment(o, trail[best - 1], trail[best]) end
+  if best < #trail then beside = min(beside, toSegment(o, trail[best], trail[best + 1])) end
+  -- (A unit that has not reached the start of the tracks yet goes to their first crumb: they begin there.)
+  local a, b = trail[1], trail[2]
+  local before = best == 1 and b ~= nil and (o.x - a.x) * (b.x - a.x) + (o.y - a.y) * (b.y - a.y) < 0
+  if beside < math.huge and not before then
+    local want = min(M.TRAIL_JOIN_MAX_M, M.TRAIL_JOIN_SLOPE * beside)
+    while best < #trail and sqrt(max(0, dist(o, trail[best]) ^ 2 - beside * beside)) < want do
+      best = best + 1
+    end
+  end
+  return best, bestD, beside
+end
+
+-- The suspect's tracks as a corridor. `cross` = index of the crumb to drive straight to from far away
+-- (slowly, over ground nobody has driven); without it the tracks must be within TRAIL_REACH_M.
+-- A corridor turns towards the tracks right where the unit is, and a fast unit cannot follow a turn that
+-- starts under its wheels (TRAIL_KINK_K): it gets nil, "fast"; or, with `runOut`, a corridor that first runs
+-- straight on for the distance it takes to slow down and turns towards the tracks from there.
+local function trailCorridor(u, s, trail, horizon, back, cross, runOut)
+  local hx, hy = unit2(u.dir.x, u.dir.y)
+  local best = cross
+  local ox, oy = u.pos.x, u.pos.y -- where the corridor turns towards the tracks
+  if not cross then
+    local bestD, beside
+    best, bestD, beside = joinCrumb(trail, u.pos, hx, hy)
+    if not best or bestD > M.TRAIL_REACH_M then
+      return nil, "noTrail"
+    end
+    -- (A unit on the tracks has their bends ahead of it in its corridor and brakes for them in time.)
+    local speed = u.speed or 0
+    local jx, jy, len = unit2(trail[best].x - ox, trail[best].y - oy)
+    if beside > M.TRAIL_ROOM_M and speed > M.TRAIL_KINK_FREE_SPEED and len > M.MIN_POINT_GAP_M
+        and math.acos(max(-1, min(1, jx * hx + jy * hy))) > M.TRAIL_KINK_K / speed then
+      if not runOut then
+        return nil, "fast"
+      end
+      local run = (speed * speed - M.TRAIL_KINK_FREE_SPEED ^ 2) / (2 * M.TRAIL_RUNOUT_DECEL)
+      ox, oy = ox + hx * run, oy + hy * run
+      best = joinCrumb(trail, { x = ox, y = oy }, hx, hy)
+    end
   end
   local room = M.TRAIL_ROOM_M
   local function capOf(v)
     return max(0, v or 0) * M.TRAIL_SPEED_SHARE + M.TRAIL_SPEED_EXTRA
   end
   local pts = {}
-  push(pts, u.pos.x - hx * back, u.pos.y - hy * back, u.pos.z, room, room, 0)
+  local slow = cross and M.TRAIL_CROSS_SPEED or 0
+  push(pts, u.pos.x - hx * back, u.pos.y - hy * back, u.pos.z, room, room, slow)
+  if cross or ox ~= u.pos.x or oy ~= u.pos.y then push(pts, ox, oy, u.pos.z, room, room, slow) end
   for i = best, #trail do
     local p = trail[i]
-    push(pts, p.x, p.y, p.z, room, room, capOf(p.v))
+    push(pts, p.x, p.y, p.z, room, room, (cross and i == best) and min(slow, capOf(p.v)) or capOf(p.v))
   end
   push(pts, s.pos.x, s.pos.y, s.pos.z, room, room, capOf(s.speed))
   local toSuspect = arcOf(pts) - back
   local dx, dy = unit2(s.dir.x, s.dir.y)
   local on = max(M.TRAIL_AHEAD_MIN_M, (s.speed or 0) * M.TRAIL_AHEAD_S)
   push(pts, s.pos.x + dx * on, s.pos.y + dy * on, s.pos.z, room, room, capOf(s.speed))
+  pts = easeCaps(pts, back, u.speed or 0)
   local flat, length = finish(pts, back + horizon)
   if #flat < 12 or length < M.MIN_LENGTH_M then
     return nil, "short"
   end
   return flat, { kind = "trail", length = length, toSuspect = toSuspect, vEnd = 0, headOn = false,
-    approach = false }
+    approach = false, cross = cross ~= nil or nil }
 end
 
 --- Build a corridor for one unit.
@@ -439,22 +553,72 @@ end
 --               or nil with goalNode = road node name to drive to,
 --     trail   = { { x, y, z, v }, ... } the suspect's breadcrumbs, oldest first (optional),
 --     horizon = m of corridor ahead of the unit, back = m of corridor behind it (default 8),
+--     closestRoad = function(pos) -> n1, n2: the closest road stretch to a point (optional; with it a unit
+--               far from an off-road suspect's tracks drives the road to where it passes them, then crosses),
+--     clear   = function(from, to) -> false when a wall stands between two points (optional, for that crossing),
 --     room    = function(node, tx, ty) -> roomLeft, roomRight (m) or nil for the node's radius; node is
 --               a pog_chase_roads entry, (tx, ty) the direction of travel there (optional),
 --     routeOpts = see M.route,
 --   }
 -- Returns flat = { x, y, z, roomLeft, roomRight, speedCap, ... } and meta = { kind = "road" | "trail",
 -- length (m), toSuspect (m of corridor from the unit to the suspect, nil without one), headOn,
--- approach (starts with a leg onto the road), vEnd = 0 }; or nil and a reason.
+-- approach (starts with a leg onto the road), toTrail (a road corridor that leads to the tracks), cross (a
+-- trail corridor that starts with a slow leg across to the tracks), vEnd = 0 }; or nil and a reason.
 function M.build(index, inp)
   local u, s = inp.unit, inp.suspect
   local horizon, back = inp.horizon or 200, inp.back or 8
+  local toTrail = nil -- the road corridor leads to the suspect's tracks, not to the suspect
   if s and inp.trail and #inp.trail > 0 then
     local suspectOff = (s.roadDist or 0) > M.OFFROAD_SUSPECT_M
-    if suspectOff or (u.roadDist or 0) > M.OFFROAD_UNIT_M then
+    if suspectOff or leavingRoad(index, s) or (u.roadDist or 0) > M.OFFROAD_UNIT_M then
       local flat, meta = trailCorridor(u, s, inp.trail, horizon, back)
-      if flat or suspectOff then
+      if flat then
         return flat, meta
+      end
+      local fast = meta == "fast"
+      local byRoad = inp.closestRoad and (u.roadDist or 0) <= M.OFFROAD_UNIT_M
+      if fast and not (suspectOff and byRoad) then
+        -- Too fast to turn onto them here and no road to slow down on: straight on first, then the turn.
+        flat, meta = trailCorridor(u, s, inp.trail, horizon, back, nil, true)
+        if flat then
+          return flat, meta
+        end
+      end
+      if suspectOff then
+        if not ((meta == "noTrail" or fast) and inp.closestRoad) then
+          return nil, meta
+        end
+        -- Too far from the tracks, or too fast to turn onto them: by road to where the road passes them
+        -- (the corridor ends there, so the unit slows down); from there across to them.
+        local entry = nearestCrumb(inp.trail, u.pos)
+        local c = inp.trail[entry]
+        local n1, n2 = inp.closestRoad(c)
+        local a, b = n1 and index.byName[n1], n2 and index.byName[n2]
+        if not a then a, b = b, nil end
+        if not a then
+          return nil, "noTrail"
+        end
+        local px, py = a.x, a.y
+        if b then
+          local ex, ey, len = unit2(b.x - a.x, b.y - a.y)
+          local t = max(0, min(len, (c.x - a.x) * ex + (c.y - a.y) * ey))
+          px, py = a.x + ex * t, a.y + ey * t
+        end
+        local hx0, hy0 = unit2(u.dir.x, u.dir.y)
+        local toPlace = sqrt((u.pos.x - px) ^ 2 + (u.pos.y - py) ^ 2)
+        if fast and (toPlace <= M.TRAIL_ARRIVED_M or (px - u.pos.x) * hx0 + (py - u.pos.y) * hy0 < 0) then
+          -- At that place or past it: straight on for as long as it still brakes, then the turn to the tracks.
+          return trailCorridor(u, s, inp.trail, horizon, back, nil, true)
+        end
+        local there = toPlace <= M.TRAIL_CROSS_NEAR_M
+        if not fast and (there or (u.roadDist or 0) > M.OFFROAD_UNIT_M) then
+          if dist(u.pos, c) > M.TRAIL_CROSS_MAX_M or (inp.clear and not inp.clear(u.pos, c)) then
+            return nil, "noTrail"
+          end
+          return trailCorridor(u, s, inp.trail, horizon, back, entry)
+        end
+        s = { pos = { x = c.x, y = c.y, z = c.z }, dir = s.dir, vel = { x = 0, y = 0 }, speed = 0, n1 = n1, n2 = n2 }
+        toTrail = true
       end
     end
   end
@@ -544,8 +708,9 @@ function M.build(index, inp)
     local moving = ahead and not ahead.standing and ahead.points and #ahead.points > 1
     if r.headOn or not moving then
       addPoint(sx, sy, sz, c and c.radius or 4)
-      if not r.headOn then
-        -- On to the end of the suspect's stretch, the way the unit arrives.
+      if not r.headOn and not toTrail then
+        -- On to the end of the suspect's stretch, the way the unit arrives. (Not on the way to its tracks:
+        -- that corridor ends where the road passes them, so the unit arrives there slowly.)
         local far = (c and c.name ~= lastName) and c or d
         if lastName == nil then far = toward end
         if far and far.name ~= lastName then addNode(far) end
@@ -686,7 +851,7 @@ function M.build(index, inp)
     return nil, "short"
   end
   return flat, { kind = "road", length = length, toSuspect = toSuspect, headOn = r.headOn, approach = approach,
-    vEnd = 0, nodes = #r.names }
+    vEnd = 0, nodes = #r.names, toTrail = toTrail }
 end
 
 -- Obstacles ----------------------------------------------------------------------------------------

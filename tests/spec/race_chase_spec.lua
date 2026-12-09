@@ -109,16 +109,23 @@ end
 -- Run the chase. Returns a log of what the cop did.
 local function run(opts)
   local idx, main = town()
-  local sus = newSuspect(main, opts.suspectStart or 70, opts.vFast or 24, opts.vCorner or 9)
+  local way = opts.path or main -- the suspect's way: the main road, or its own line across country
+  local sus = newSuspect(way, opts.suspectStart or 70, opts.vFast or 24, opts.vCorner or 9)
   local car = Sim.new({ x = opts.copX or 5, y = opts.copY or 0, heading = 0, speed = opts.copSpeed or 18 })
   local d = RD.new()
   RD.command(d, { gap = opts.gap or 7, aggression = opts.aggression or 0.75 })
-  local log = { outside = -math.huge, minGap = math.huge, faults = {}, kinds = {}, refused = {}, top = 0 }
+  local log = { outside = -math.huge, minGap = math.huge, faults = {}, kinds = {}, refused = {}, top = 0,
+    astray = 0, topOff = 0 }
   local t, nextFeed = 0, 0
+  local trail = {} -- the suspect's tracks, as pog_chase_racing.recordTrail keeps them (a crumb every 6 m)
   for _ = 1, math.floor((opts.seconds or 60) / DT) do
     sus.step(DT)
     local sp = sus.pose()
     local inp = Sim.pose(car)
+    local crumb = trail[#trail]
+    if opts.path and (not crumb or (crumb.x - sp.pos.x) ^ 2 + (crumb.y - sp.pos.y) ^ 2 >= 36) then
+      trail[#trail + 1] = { x = sp.pos.x, y = sp.pos.y, z = 0, v = sp.speed }
+    end
     if t >= nextFeed then
       nextFeed = nextFeed + 0.5
       local n1, n2, off = closestEdge(idx, inp.x, inp.y)
@@ -130,7 +137,8 @@ local function run(opts)
         suspect = { pos = sp.pos, dir = sp.dir, vel = sp.vel, speed = sp.speed, n1 = s1, n2 = s2,
           roadDist = math.max(0, soff - HALF),
           ahead = P.path(idx, sp.pos, sp.vel, s1, s2, { horizonS = 8 }) },
-        horizon = horizon, back = 8 })
+        trail = opts.path and trail or nil, horizon = horizon, back = 8,
+        closestRoad = function(pos) return closestEdge(idx, pos.x, pos.y) end })
       if flat then
         log.kinds[meta.kind] = (log.kinds[meta.kind] or 0) + 1
         RD.setCorridor(d, flat, { vEnd = meta.vEnd })
@@ -146,6 +154,18 @@ local function run(opts)
     if out.fault then log.faults[#log.faults + 1] = out.fault end
     local _, _, off = closestEdge(idx, car.x, car.y)
     log.outside = math.max(log.outside, off + car.width / 2 - HALF)
+    if opts.path and off > HALF then
+      -- off the road: how far from the suspect's tracks (the only ground known to be drivable)?
+      local away = math.huge
+      for i = 2, #trail do
+        local a, b = trail[i - 1], trail[i]
+        local ex, ey = b.x - a.x, b.y - a.y
+        local u = math.max(0, math.min(1, ((car.x - a.x) * ex + (car.y - a.y) * ey) / (ex * ex + ey * ey)))
+        away = math.min(away, math.sqrt((car.x - a.x - ex * u) ^ 2 + (car.y - a.y - ey * u) ^ 2))
+      end
+      log.astray = math.max(log.astray, away)
+      log.topOff = math.max(log.topOff, car.speed)
+    end
     local gap = math.sqrt((inp.target.x - inp.x) ^ 2 + (inp.target.y - inp.y) ^ 2)
     log.minGap = math.min(log.minGap, gap)
     log.top = math.max(log.top, car.speed)
@@ -200,5 +220,58 @@ describe("race driver on corridors built from the road graph", function()
     below(log.outside, 5.5, "car outside the road (it starts 5.5 m outside)")
     above(log.top, 20, "top speed")
     below(log.gap, 40, "gap after 30 s")
+  end)
+end)
+
+describe("race driver off the road", function()
+  -- The suspect leaves the road at x = 120 and cuts the first corner across a field, back onto the road north
+  -- of the junction; then it follows the road.
+  local function cornerCut()
+    return {
+      { 0, 0 }, { 60, 0 }, { 120, 0 }, { 160, 12 }, { 198, 45 }, { 224, 90 }, { 240, 130 }, { 240, 180 },
+      { 280, 215 }, { 330, 235 }, { 390, 235 }, { 450, 235 }, { 500, 200 }, { 520, 150 }, { 520, 90 },
+      { 520, 30 }, { 520, -30 }, { 520, -90 },
+    }
+  end
+  -- Off at x = 120 into open country to the south-east, in a long bend, and it stops out there.
+  local function field()
+    return { { 0, 0 }, { 60, 0 }, { 120, 0 }, { 170, -25 }, { 220, -70 }, { 280, -100 }, { 350, -105 },
+      { 420, -90 }, { 480, -60 }, { 530, -150 } }
+  end
+
+  it("follows the suspect's tracks across a field and takes the road again behind it", function()
+    local log = run({ seconds = 45, path = cornerCut(), vFast = 20, vCorner = 12 })
+    expect(#log.faults).toBe(0)
+    expect(next(log.refused)).toBeNil()
+    above(log.kinds.trail or 0, 3, "corridors along the tracks")
+    above(log.kinds.road or 0, 10, "corridors along the road")
+    below(log.astray, 3.5, "off the road and away from the tracks")
+    above(log.minGap, 2.5, "closest to the suspect")
+    below(log.gap, 30, "gap at the end")
+  end)
+
+  it("stays on the tracks in open country, at a speed near the suspect's, and stops behind it", function()
+    local log = run({ seconds = 60, path = field(), vFast = 17, vCorner = 11 })
+    expect(#log.faults).toBe(0)
+    expect(next(log.refused)).toBeNil()
+    below(log.astray, 3.5, "away from the tracks")
+    below(log.topOff, 17 * 1.15 + 2 + 0.5, "top speed off the road")
+    above(log.minGap, 2.5, "closest to the suspect")
+    below(log.car.speed, 0.3, "final speed")
+    below(log.gap, 14, "final gap")
+  end)
+
+  it("catches up across the field with a suspect that has a lead", function()
+    -- Its tracks begin where it was first seen: on the verge, 9 m outside the road's edge. The cop comes
+    -- along the road at 70 mph, brakes on the road, and turns off where the road passes the tracks.
+    local slowest = math.huge
+    local log = run({ seconds = 40, path = field(), suspectStart = 150, vFast = 15, vCorner = 11,
+      each = function(t, car) if t > 2 and t < 12 then slowest = math.min(slowest, car.speed) end end })
+    expect(#log.faults).toBe(0)
+    expect(next(log.refused)).toBeNil()
+    below(log.astray, 10, "away from the tracks (the verge between the road and where they begin)")
+    above(slowest, 5, "slowest while joining the tracks (a spin shows as a sudden stop)")
+    above(log.minGap, 2.5, "closest to the suspect")
+    below(log.gap, 20, "gap after 40 s")
   end)
 end)

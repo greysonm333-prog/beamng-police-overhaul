@@ -71,7 +71,25 @@ its own racing line (`docs/driver.md`, "Race mode").
     narrowed by two wall rays per node (`chase.raceWallCheck`, cached per node).
   - **Ready for a turn the suspect could still make**: at a junction ahead of the suspect (within 4 s or 60 m)
     that it is slow enough to turn off at, the corridor caps the speed so the unit can take that turn too.
-  - **Trail corridor** (suspect or unit off the road): the suspect's tracks (6 m spacing, 3 m room each side).
+  - **Trail corridor** (suspect or unit off the road): the suspect's tracks (6 m spacing, 3 m room each side,
+    speed cap 1.15 x what the suspect drove there + 2 m/s). Unit-tested and simulated only:
+    - The suspect counts as off the road 8 m outside the road's edge, or already 2.5 m outside it when it is
+      heading away from the road at 1.5 m/s or more (a car that turns off is followed on its tracks at once; a
+      car on the verge alongside the road is not).
+    - A unit beside the tracks joins them 2 m further along per metre beside (at most 40 m); a unit that has
+      not reached their start goes to their first crumb.
+    - A unit that is faster than the tracks' cap gets caps it can meet at 5 m/s2 of braking (no flat-out
+      braking while it turns onto them).
+    - A unit that is beside the tracks and too fast to turn onto them where it is (turn angle above 5 / speed
+      rad, any angle under 6 m/s) stays on the road corridor to where the road passes the tracks (`toTrail`; it
+      ends there, so the unit arrives slowly); in open country it first runs straight on for its braking
+      distance, then turns.
+    - Tracks further than 60 m away (they begin out in a field): by road to where the road passes them, then
+      a slow leg straight across (10 m/s, at most 200 m, not through a wall: one level ray).
+  - **Where an off-road suspect comes out** (`pog_chase_predict.exits`): the roads its heading, and 25 degrees
+    to either side of it, meets within 16 s of driving (at least 150 m). The commander's cutoff units get those
+    as routes, so they wait where the suspect will reach a road instead of on the road it left. Roads nearer
+    than 25 m are ignored (it is driving beside that road; the road routes cover it).
   - **Obstacles**: the nearest 8 cars on or beside the corridor (police, wrecks, traffic).
 - `racing.lua` (glue) sends command `race` (`gap` 7 m for the lead, 25 m for a secondary) and the corridors. When
   there is no corridor (`uTurn`, `noRoute`, `noRoad`, `noTrail`, `short`, `headOn`, `far` > 700 m) or the car's
