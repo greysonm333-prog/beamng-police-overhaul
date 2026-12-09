@@ -60,6 +60,12 @@
   Side fix: `adapter.vehicleSetup` read `config.parts`, which the 0.40.6 loader sets to nil after loading (only
   `partsTree` stays), so Dragy setup keys never included parts; it now flattens `partsTree` (existing Dragy bests
   are keyed under the old setup).
+  First in-game run (2026-12-09, etkc) crashed every mount item; fixed in PR 23 (beam link keys `id1:`/`id2:`,
+  three non-collinear nodes per mesh group). Overnight 2026-12-09 (unit-tested only): radar detector with the
+  POG Radar Detector app (bars, arrow, beeps), police scanner with the POG Police Scanner app (police radio feed),
+  blackout switch and strobes (keys "POG lights: ...", vehicle extension `pog_lights` writes the electrics light
+  values; chase perception sees a blacked-out car at night from 70 m), models for laser jammer and Dragy box.
+  Run sheet steps R1-R5, S1-S4.
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at

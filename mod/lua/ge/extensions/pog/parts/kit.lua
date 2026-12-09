@@ -147,7 +147,7 @@ M.ITEMS = {
         jbeam = smallItemJbeam("detector", "pog_detector", "POG radar detector", "pog_rd", "Detector") } } },
   { key = "jammer", slot = "pog_jammer", label = "Laser jammer", default = "none",
     choices = { { id = "none", label = "No laser jammer" },
-      { id = "laser", label = "Laser jammer heads (front bumper)",
+      { id = "laser", label = "Laser jammer heads (front bumper; looks only until police get laser guns)",
         jbeam = smallItemJbeam("jammer", "pog_jammer", "POG laser jammer", "pog_lj", "Jammer") } } },
   { key = "scanner", slot = "pog_scanner", label = "Police scanner", default = "none",
     choices = { { id = "none", label = "No police scanner" },

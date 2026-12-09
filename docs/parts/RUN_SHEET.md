@@ -44,6 +44,25 @@ Install the new zip only while BeamNG is closed. Use Borderless display mode.
 | K2 | Tuning > "POG drag pack": move both sliders. | The pack moves with them. |
 | K3 | Back into a wall at about 30 mph. | The pack bends or falls off; the car is not harmed by it. |
 
+## Radar detector, scanner, lights
+
+Fit in **Parts > POG**: Radar detector, Police scanner, Laser jammer, Dragy box, Blackout switch, Strobes "all round".
+Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > Controls > Gameplay** bind
+**POG lights: blackout switch** and **POG lights: strobes**.
+
+| # | Do | Expect |
+| --- | --- | --- |
+| R1 | Look at the windshield from inside and outside, and at the front bumper. | Detector at the top middle of the windshield, scanner and Dragy box low on the dash side by side, two small jammer heads on the front bumper. Note anything floating or inside the dash. |
+| R2 | Drive toward a patrol car that faces you (chase on). | From about 500 m the detector app shows bars, a front arrow and "Ka 3x.xxx GHz" and beeps; the beeps speed up as you close in and the bars turn red. Tell me if you hear no beeps (sound from the UI app is unverified). |
+| R3 | Pass it and drive away. | Arrow flips to rear, bars fade over a second or two, then "SCANNING". |
+| R4 | Settings: `parts.detectorMute` on, then `parts.detectorCity` on. | Mute: screen still alerts, no beeps. City: weak 1-2 bar alerts are ignored. |
+| R5 | Get a radar stop or a chase going. | The scanner app lists the radio calls, newest on top, urgent ones in red, "RX" while a call is fresh. |
+| S1 | At night, press the blackout key. | Headlights, tail lights, brake lights and reverse lights all off, also when braking or reversing. Press again: back to normal. |
+| S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
+| S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
+| S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
+
 Results land in `beamng.log` (lines tagged `parts`) and `pog_core_main.dumpStatus()` -> `settings/pog/status.json`
 (`pog_parts_main` entry: `hooked`, `slotsAdded`, `hook.errors`, `platesHidden`; `pog_parts_dashcam`: `rear`, `rearNode`,
-`frames`, `failures`, `lastError`).
+`frames`, `failures`, `lastError`; `pog_parts_detector`: `fitted`, `scans`, `alerts`; `pog_parts_scanner`: `heard`;
+`pog_parts_lights`: `fitted`, `blackout`, `strobe`, `sends`).
