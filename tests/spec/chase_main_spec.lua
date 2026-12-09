@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "command", "gunfire", "lightbar", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -1043,5 +1043,8 @@ describe("POG Cops app data", function()
     expect(#d.units).toBe(1)
     expect(d.settings.maxBackups).toBe(0)
     expect(type(d.units[1].callsign)).toBe("string")
+    local prof = chase.pogStatus().tickProfile -- where the tick spends its time, for the next run's report
+    expect(prof.ticks > 0).toBe(true)
+    expect(prof.sections.look ~= nil).toBe(true)
   end)
 end)

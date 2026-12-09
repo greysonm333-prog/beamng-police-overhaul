@@ -33,7 +33,7 @@ local M = {}
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
   "pog_chase_knowledge", "pog_chase_heat", "pog_chase_perception", "pog_chase_radio", "pog_chase_brain",
   "pog_chase_roads", "pog_chase_predict", "pog_chase_tactics", "pog_chase_squad",
-  "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar",
+  "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar", "pog_chase_profile",
   "pog_chase_shooting", "pog_chase_witness" }
 
 M.SETTINGS = {
@@ -199,6 +199,7 @@ local function T() return g("pog_chase_tactics") end
 local function S() return g("pog_chase_squad") end
 local function Cmd() return g("pog_chase_command") end
 local function Lb() return g("pog_chase_lightbar") end
+local function Prof() return g("pog_chase_profile") end
 local function G() return g("pog_chase_gunfire") end
 local function F() return g("pog_chase_shooting") end
 local function W() return g("pog_chase_witness") end
@@ -247,6 +248,7 @@ local function resetChase()
   state.squad = S().new()
   state.command, state.roles, state.routes = Cmd().new(), {}, nil
   state.lightbar = Lb().new()
+  state.profile = state.profile or Prof().new()
   state.boxState, state.boxAbort, state.parking, state.backupCalled = nil, false, false, false
   state.gunfire, state.pendingAlert = G().new(), nil
   state.witness = W().new()
@@ -1467,7 +1469,11 @@ local function maintainUnit(playerPose)
   end
 end
 
-local function tick(dt)
+local function mark(name)
+  if state.profile then Prof().mark(state.profile, name, adapter().clock()) end
+end
+
+local function tickInner(dt)
   if not state.levelReady or not cfg("chase.enabled") then
     return
   end
@@ -1485,6 +1491,7 @@ local function tick(dt)
   if not pp or not pp.valid then
     return
   end
+  mark("setup")
   maintainUnit(pp)
   updateWrecks(pp)
   if state.witness then
@@ -1494,6 +1501,7 @@ local function tick(dt)
     end
   end
   pumpRadio()
+  mark("spawn/radio")
   local u = state.unit
   local up = u and a.pose(u.vehId)
   if u and (not up or not up.valid) then
@@ -1516,7 +1524,9 @@ local function tick(dt)
     state.lastSightReason = why
   end
   state.unitSeesPlayer = seen
+  mark("look")
   local backupSeen, backupDist = lookBackups(dt, pp)
+  mark("lookBackups")
   if backupSeen then
     -- The brain is the primary's, but any unit's eyes count: the closest seeing unit gives the distance.
     dist = (seen and dist) and math.min(dist, backupDist or dist) or backupDist
@@ -1556,6 +1566,7 @@ local function tick(dt)
     inp.vehicle = state.vehicleLabel
   end
   local from = bstate
+  mark("picture")
   local out = B().tick(state.brain, inp)
   for _, name in ipairs(out.offenses) do
     H().offense(state.heat, name, t)
@@ -1598,15 +1609,21 @@ local function tick(dt)
     state.parking = false
   end
   if QUIET_STATES[out.state] and state.lightbar then Lb().setSilent(state.lightbar, false) end
+  mark("brain")
   updateBox(dt, pp, (not out.respawn) and up or nil)
+  mark("box")
   updateCommand(pp, (not out.respawn) and up or nil)
+  mark("command")
   driveBackups(dt, pp)
+  mark("backups")
   policeFire(dt, pp, (not out.respawn) and up or nil)
+  mark("fire")
   if out.respawn or not u then
     releaseUnit() -- the replacement is counted when it arrives (no-op while there is no car)
     return
   end
   applyDriver(out.driver, up, pp)
+  mark("driver")
   applyLights(out.lights, up)
   applyHeadlights()
   local stuck = watchStuck(dt, up, out.driver, est)
@@ -1727,6 +1744,20 @@ function M.solo()
   H().offense(state.heat, "stolen", now())
   log().info("chase", "test: one-on-one with a sedan behind the player, no backup")
   return true
+end
+
+-- The scheduled tick: the work, timed section by section (pog_chase_profile).
+local function tick(dt)
+  local prof = state.profile
+  if not prof then return tickInner(dt) end
+  Prof().start(prof, adapter().clock())
+  tickInner(dt)
+  mark("rest")
+  local slow = Prof().finish(prof, adapter().clock())
+  if slow then
+    log().info("chase", "slow tick with %d unit(s) out, %s", (state.unit and 1 or 0) + #state.backups,
+      Prof().describe(slow))
+  end
 end
 
 local TEST_UI_EVENT = "PogCops"
@@ -1885,6 +1916,7 @@ function M.pogStatus()
   s.squad = state.squad and S().status(state.squad) or nil
   s.silentApproach = state.lightbar ~= nil and state.lightbar.silent or false
   s.solo, s.held = state.solo == true, state.held == true
+  s.tickProfile = state.profile and Prof().status(state.profile) or nil
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,
