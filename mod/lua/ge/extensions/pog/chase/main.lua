@@ -1947,6 +1947,8 @@ function M.pushTestUi()
     if okRace then data.settings.raceDriver = race end
     local okPit, pitBackup = pcall(cfg, "chase.pitNeedsBackup")
     if okPit then data.settings.pitNeedsBackup = pitBackup end
+    local okArmed, armed = pcall(cfg, "chase.armedResponse")
+    if okArmed then data.settings.armedResponse = armed end
     local function add(vehId, callsign, lights)
       local up = adapter().exists(vehId) and adapter().pose(vehId)
       local r = state.roles[vehId]

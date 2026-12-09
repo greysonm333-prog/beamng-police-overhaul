@@ -142,6 +142,14 @@ export default defineComponent({
           out.push(toggle("PIT needs backup", s.pitNeedsBackup, "chase.pitNeedsBackup"))
         }
         out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
+        if (typeof s.armedResponse === "string") {
+          out.push(h("div", { style: S.row }, [
+            h("span", "After shots"),
+            h("button", { style: S.button + "background:#2563eb;",
+              onClick: () => setting("chase.armedResponse", s.armedResponse === "aggressive" ? "cautious" : "aggressive") },
+            s.armedResponse === "aggressive" ? "Stay close" : "Hang back"),
+          ]))
+        }
         out.push(h("div", { style: S.row }, [
           h("span", "Lead cop drives"),
           h("button", { style: S.button + "background:#2563eb;",
