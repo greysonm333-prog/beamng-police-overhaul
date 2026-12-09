@@ -103,6 +103,15 @@
   POG plates are "No plates" (`pog_parts_main.loadout()`, PR 20; nothing happens without it). Setting
   `chase.noPlateStops`. Run sheet step P14. Test runner failures now name the spec line.
 
+- **Gun run-7 fixes (2026-12-09, unit-tested only, 1077 tests):** arm-out-the-window firing zone (Greyson's markup;
+  forward along the car is in, passenger side across the cabin), car asked which windows it has (no glass = clear),
+  gunshots rebuilt from near + mid mic tracks with thump and outdoor tail. Run sheet G-A..G-C.
+- **Gun run-8 fixes (2026-12-09, unit-tested only, 1086 tests):** tighter front zone + rear-glass shots, inside/
+  outside shot cross-fade by lean, louder; 4-line kick crosshair with white/red hit X; windshield shots off target
+  fixed (on foot = fire from the camera; aim converges 1 m inside the target car); solid muzzle flash both views;
+  depth-tested sparks; range 600 m; lighter car holes (no ring, 40 nearest, 30 m). docs/weapons.md "Run 8",
+  run sheet G-D.
+
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.

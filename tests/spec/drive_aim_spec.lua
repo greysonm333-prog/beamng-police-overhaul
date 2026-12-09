@@ -1,4 +1,4 @@
--- pog_lib/drive_aim: the drive-by aiming rules (crosshair ray, hidden muzzle, window, zones).
+-- pog_lib/drive_aim: the drive-by aiming rules (crosshair ray, the gun hand, windows, the firing zone).
 local DA = require("pog_lib/drive_aim")
 
 local function near(a, b, tol) return math.abs(a - b) <= (tol or 1e-9) end
@@ -35,14 +35,20 @@ describe("drive_aim", function()
     expect(near(d3.z, 0)).toBeTruthy()
   end)
 
-  it("puts the muzzle just outside the box side, at the driver's eye height", function()
+  it("holds the gun at arm's reach out of the driver window, ahead of and below the eye", function()
     local fr = DA.frame({ x = 0, y = 1, z = 0 })
-    local hw = DA.halfWidth(BOX, fr.right)
-    expect(near(hw, 1)).toBeTruthy()
-    local m = DA.muzzle({ x = 0, y = 0, z = 0 }, fr, { f = 0.2, u = 1.1 }, -1, hw)
-    expect(near(m.x, -1 - DA.MUZZLE_OUT) and near(m.y, 0.2) and near(m.z, 1.1 + DA.MUZZLE_UP)).toBeTruthy()
-    local guess = DA.muzzle({ x = 0, y = 0, z = 0 }, fr, nil, 1, hw)
-    expect(near(guess.x, 1 + DA.MUZZLE_OUT)).toBeTruthy()
+    expect(near(DA.halfWidth(BOX, fr.right), 1)).toBeTruthy()
+    local eye = DA.eyeWorld({ x = 0, y = 0, z = 0 }, fr, { f = 0.2, r = -0.4, u = 1.1 }, BOX, -1)
+    expect(near(eye.x, -0.4) and near(eye.y, 0.2) and near(eye.z, 1.1)).toBeTruthy()
+    local h = DA.armHand(BOX, fr, eye, -1)
+    expect(near(h.x, -1 - DA.ARM_OUT) and near(h.y, 0.2 + DA.ARM_FWD) and near(h.z, 1.1 - DA.ARM_DOWN))
+      .toBeTruthy()
+    local rhd = DA.armHand(BOX, fr, { x = 0.4, y = 0.2, z = 1.1 }, 1)
+    expect(near(rhd.x, 1 + DA.ARM_OUT)).toBeTruthy()
+    local guess = DA.eyeWorld({ x = 0, y = 0, z = 0 }, fr, nil, BOX, -1) -- no eye from the car
+    expect(guess.x < 0 and guess.z > BOX.center.z).toBeTruthy()
+    local cabin = DA.cabinHand(fr, eye, -1)
+    expect(near(cabin.x, -0.4 + DA.CABIN_REACH)).toBeTruthy()
   end)
 
   it("names the driver window on the eye's side (left-hand drive by default)", function()
@@ -60,13 +66,85 @@ describe("drive_aim", function()
     expect(DA.crossesBox(muzzle, muzzle, BOX)).toBe(false)
   end)
 
-  it("blocks the front cone and own-car lines, yellow over closed glass, else clear", function()
-    expect(DA.status({ yawDeg = 10, frontBlockDeg = 25, windowIntact = false })).toBe("blocked")
-    expect(DA.status({ yawDeg = -24.9, windowIntact = false })).toBe("blocked") -- default cone
-    expect(DA.status({ yawDeg = 10, frontBlockDeg = 0, windowIntact = true })).toBe("glass")
-    expect(DA.status({ yawDeg = 90, crossesOwn = true })).toBe("blocked")
-    expect(DA.status({ yawDeg = 90, windowIntact = true })).toBe("glass")
-    expect(DA.status({ yawDeg = -170, windowIntact = false })).toBe("clear")
+  it("finds the face a ray from inside leaves the box through", function()
+    local axis, sign = DA.exitFace({ x = 0, y = 0, z = 1 }, { x = 0, y = 1, z = 0 }, BOX)
+    expect(axis).toBe(2)
+    expect(sign).toBe(1)
+    axis, sign = DA.exitFace({ x = 0, y = 0, z = 1 }, { x = -1, y = 0.1, z = 0 }, BOX)
+    expect(axis).toBe(1)
+    expect(sign).toBe(-1)
+    expect(DA.exitFace({ x = 5, y = 0, z = 1 }, { x = 1, y = 0, z = 0 }, BOX)).toBe(nil) -- starts outside
+  end)
+
+  describe("the firing zone (Greyson's markup: the arm out of the driver window)", function()
+    local fr = DA.frame({ x = 0, y = 1, z = 0 })
+    local EYE = { f = 0.2, r = -0.4, u = 1.1 } -- left-hand drive
+    local function solve(target, over)
+      local a = { box = BOX, fr = fr, carPos = { x = 0, y = 0, z = 0 }, eye = EYE, eyeSide = -1, target = target,
+        windows = { driver = false, passenger = false } }
+      for k, v in pairs(over or {}) do a[k] = v end
+      return DA.solve(a)
+    end
+
+    it("shoots anywhere on the driver's side from the hand outside the window, forward included", function()
+      local side = solve({ x = -30, y = 0, z = 1 })
+      expect(side.status).toBe("clear")
+      expect(side.which).toBe("driver")
+      expect(side.muzzle.x < -1).toBeTruthy() -- outside the car
+      expect(solve({ x = 0, y = 60, z = 1 }).status).toBe("clear")  -- straight ahead, down the road
+      expect(solve({ x = 0, y = 60, z = 1 }).which).toBe("driver")
+      expect(solve({ x = -3, y = 8, z = 0.5 }).status).toBe("clear") -- ahead-left, close
+      expect(solve({ x = 0.3, y = -30, z = 1 }).status).toBe("clear") -- behind, down the road
+    end)
+
+    it("is yellow while the window the round passes is closed glass", function()
+      expect(solve({ x = -30, y = 0, z = 1 }, { windows = { driver = true } }).status).toBe("glass")
+      expect(solve({ x = 30, y = 0.5, z = 1 }, { windows = { passenger = true } }).status).toBe("glass")
+    end)
+
+    it("shoots across the cabin out of the passenger window, never through the windshield or rear glass", function()
+      local across = solve({ x = 30, y = 0.5, z = 1 })
+      expect(across.status).toBe("clear")
+      expect(across.which).toBe("passenger")
+      expect(math.abs(across.muzzle.x) < 1).toBeTruthy() -- the hand is inside the cabin
+      expect(solve({ x = 0.5, y = 4, z = 0.5 }).status).toBe("blocked")  -- through the hood / windshield
+      expect(solve({ x = 0.5, y = -4, z = 0.2 }).status).toBe("blocked") -- through the trunk lid
+    end)
+
+    it("shoots back over the seat through the rear window, not through the trunk lid", function()
+      local back = solve({ x = 1.0, y = -30, z = 1.4 })
+      expect(back.which).toBe("rear")
+      expect(back.status).toBe("clear")
+      expect(solve({ x = 1.0, y = -30, z = 1.4 }, { windows = { rear = true } }).status).toBe("glass")
+      expect(solve({ x = 0.5, y = -4, z = 0.2 }).status).toBe("blocked") -- the ground just behind: trunk lid
+    end)
+
+    it("will not point the arm in across the car, nor shoot out the passenger side through a pillar", function()
+      expect(solve({ x = 40, y = 200, z = 1 }).status).toBe("blocked")   -- far ahead, right of centre
+      expect(solve({ x = -10, y = 200, z = 1 }).status).toBe("clear")    -- far ahead, left of centre
+      expect(solve({ x = 6, y = 6, z = 1.2 }).status).toBe("blocked")    -- right-front: A-pillar / windshield
+      expect(solve({ x = 30, y = 0.5, z = 1.2 }).which).toBe("passenger") -- straight out the passenger window
+    end)
+
+    it("mirrors for right-hand drive", function()
+      local r = solve({ x = 30, y = 0, z = 1 }, { eye = { f = 0.2, r = 0.4, u = 1.1 }, eyeSide = 1 })
+      expect(r.which).toBe("driver")
+      expect(r.muzzle.x > 1).toBeTruthy()
+    end)
+
+    it("keeps the old no-shot cone around straight ahead only when the setting asks for it", function()
+      expect(solve({ x = -5, y = 30, z = 1 }).status).toBe("clear")
+      expect(solve({ x = -5, y = 30, z = 1 }, { frontBlockDeg = 25 }).status).toBe("blocked")
+    end)
+  end)
+
+  it("fades the gunshot from inside to outside as the head leans out of the window", function()
+    local fr = DA.frame({ x = 0, y = 1, z = 0 })
+    expect(DA.outsideMix({ x = -0.4, y = 0.2, z = 1.1 }, BOX, fr)).toBe(0)     -- in the seat
+    local half = DA.outsideMix({ x = -0.8, y = 0.2, z = 1.1 }, BOX, fr)
+    expect(half > 0.3 and half < 0.8).toBeTruthy()                          -- leaning out
+    expect(DA.outsideMix({ x = -1.2, y = 0.2, z = 1.1 }, BOX, fr)).toBe(1)     -- head out
+    expect(DA.outsideMix({ x = 0, y = -9, z = 2.5 }, BOX, fr)).toBe(1)         -- chase camera
   end)
 
   it("turns the spread into a crosshair gap (fraction of half the screen)", function()

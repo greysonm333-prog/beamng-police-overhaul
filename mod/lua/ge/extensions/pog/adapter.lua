@@ -171,6 +171,15 @@ local function idOf(veh)
 end
 
 -- Id of the vehicle the player is driving, or nil. [verified]
+--- True while the player walks (vanilla walking mode; the player vehicle is then the walker).
+-- [unverified] gameplay_walk.isWalking() as vanilla's flowgraph "Is Walking" node and race markers call it.
+function M.isWalking()
+  local walk = global("gameplay_walk")
+  if type(walk) ~= "table" or type(walk.isWalking) ~= "function" then return false end
+  local ok, walking = pcall(walk.isWalking)
+  return ok and walking == true
+end
+
 function M.playerVehicleId()
   local be = global("be")
   local ok, veh = method(be, "getPlayerVehicle", 0)
@@ -1004,9 +1013,33 @@ end
 
 -- colours are { r, g, b, a } in 0..1
 -- Solid triangle through the vanilla FFI wrapper utils/debugDraw (packed colour from the global color(),
--- depth tested). [unverified in game; signature drawTriSolid(posA, posB, posC, packedCol, useZ) from atlas
--- 0.40.5 common/utils/debugDraw.lua; debugDrawer:drawTriSolid itself has 179 vanilla call sites]
+-- depth tested). [verified run 8: car hole shapes show; signature drawTriSolid(posA, posB, posC, packedCol,
+-- useZ) from atlas 0.40.5 common/utils/debugDraw.lua] Colours are cached per rgba table and the three
+-- vec3 are reused (fields set in place) [unverified: in-place vec3 field writes], which cut the per-triangle
+-- garbage that made many holes lag (run 8).
 local debugDraw = nil
+local triColours = setmetatable({}, { __mode = "k" }) -- rgba table -> packed colour (looks are constant tables)
+local triScratch -- three vec3 reused for every triangle: the draw call copies them
+
+local function fillScratch(a, b, c)
+  local pa, pb, pc = triScratch[1], triScratch[2], triScratch[3]
+  pa.x, pa.y, pa.z = a.x, a.y, a.z
+  pb.x, pb.y, pb.z = b.x, b.y, b.z
+  pc.x, pc.y, pc.z = c.x, c.y, c.z
+end
+
+local function drawTriNow(a, b, c, col)
+  if triScratch and not pcall(fillScratch, a, b, c) then
+    triScratch = false -- vec3 fields not writable here: a fresh vec3 per corner from now on
+    warn("drawTriSolid: vec3 fields not writable, allocating per triangle")
+  end
+  if triScratch then
+    debugDraw.drawTriSolid(triScratch[1], triScratch[2], triScratch[3], col, true)
+  else
+    debugDraw.drawTriSolid(vec3(a), vec3(b), vec3(c), col, true)
+  end
+end
+
 function M.drawTriSolid(a, b, c, rgba)
   if drawFailures.triSolid then
     return false
@@ -1021,13 +1054,22 @@ function M.drawTriSolid(a, b, c, rgba)
     warn("drawTriSolid unavailable: %s", drawFailures.triSolid)
     return false
   end
-  local okC, col = pcall(pack, math.floor(rgba[1] * 255), math.floor(rgba[2] * 255), math.floor(rgba[3] * 255),
-    math.floor((rgba[4] or 1) * 255))
-  if not okC then
-    drawFailures.triSolid = tostring(col)
-    return false
+  local col = triColours[rgba]
+  if col == nil then
+    local okC
+    okC, col = pcall(pack, math.floor(rgba[1] * 255), math.floor(rgba[2] * 255), math.floor(rgba[3] * 255),
+      math.floor((rgba[4] or 1) * 255))
+    if not okC then
+      drawFailures.triSolid = tostring(col)
+      return false
+    end
+    triColours[rgba] = col
   end
-  local ok, err = pcall(debugDraw.drawTriSolid, vec3(a), vec3(b), vec3(c), col, true)
+  if triScratch == nil then
+    local o = { x = 0, y = 0, z = 0 }
+    triScratch = { vec3(o), vec3(o), vec3(o) }
+  end
+  local ok, err = pcall(drawTriNow, a, b, c, col)
   if not ok then
     drawFailures.triSolid = tostring(err)
     warn("drawTriSolid failed, car holes will not show: %s", tostring(err))

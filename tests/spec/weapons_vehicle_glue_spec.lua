@@ -116,7 +116,8 @@ local function lastReply()
     onVehicleResult = function(r) captured = r end, onVehicleInfo = function(i) captured = i end,
     onVehicleReset = function(id) captured = { reset = id } end,
   }
-  _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end }
+  _G.pog_weapons_gun = { onEye = function(r) captured = r end, onWindow = function(r) captured = r end,
+    onWindowInfo = function(r) captured = r end }
   assert(loadstring(vm.toGE[#vm.toGE]))()
   _G.pog_weapons_main, _G.pog_weapons_gun, _G.pog_selftest_main = savedMain, savedGun, savedTest
   return captured
@@ -325,6 +326,27 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
   end)
 
+  it("cross-fades the inside and outside gunshot as the head leans out of the window", function()
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file)
+      created[#created + 1] = file
+      return 200 + #created
+    end
+    _G.obj.setVolumePitch = function(_, _, vol) played[#played + 1] = vol end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    ext.shot("event:>Test", 1, 1, "pistol", true, true, 0.5) -- halfway out
+    ext.shot("event:>Test", 1, 1, "pistol", true, true, 0)   -- in the seat: inside version only
+    uninstall()
+    expect(#played).toBe(3)
+    expect(created[1]:find("_int_", 1, true) ~= nil).toBeTruthy()
+    expect(created[2]:find("_ext_", 1, true) ~= nil).toBeTruthy()
+    expect(played[1]).toBeNear(math.sqrt(0.5), 1e-9) -- equal power
+    expect(played[2]).toBeNear(math.sqrt(0.5), 1e-9)
+    expect(played[3]).toBeNear(1, 1e-9)
+  end)
+
   it("falls back to the placeholder event when a sound file cannot be loaded, and stops retrying", function()
     local tries = 0
     _G.v.data.refNodes = { [0] = { ref = 5 } }
@@ -401,6 +423,21 @@ describe("pog_ballistics: player gun support", function()
     local r = lastReply()
     uninstall()
     expect(#r.crossings).toBe(0)
+  end)
+
+  it("tells the gun which side windows the car has and whether they are broken", function()
+    ext.windowInfo(21)
+    local r = lastReply()
+    expect(r.id).toBe(21)
+    expect(r.driver.found).toBe(true)
+    expect(r.driver.broken).toBe(false)
+    expect(r.passenger.found).toBe(true)
+    _G.beamstate.brokenBreakGroups.doorglass_FL = true -- the passenger pane, broken in a crash
+    ext.windowInfo(22)
+    local after = lastReply()
+    uninstall()
+    expect(after.passenger.broken).toBe(true)
+    expect(after.driver.broken).toBe(false)
   end)
 
   it("tells the gun where the driver's eye is, in the car's frame", function()

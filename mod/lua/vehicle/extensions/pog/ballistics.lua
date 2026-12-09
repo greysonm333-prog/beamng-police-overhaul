@@ -366,6 +366,7 @@ local function eyeNode()
   return refNode()
 end
 
+local MIN_MIX_VOLUME = 0.03 -- a cross-fade half quieter than this is not played
 local lastVariant = {} -- "ext:<weapon>" -> variant played last (the next shot picks another)
 local failedSound = {} -- "ext:<weapon>" -> true once a file of it could not be loaded
 
@@ -427,9 +428,19 @@ end
 --- Gunshot sound at this car (the shooter). With useFiles and a weapon that has one, a recorded gunshot
 -- (inside-the-car version when the camera is in this car), else the placeholder event: an exhaust
 -- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
-function M.shot(event, volume, pitch, weapon, interior, useFiles)
+-- outsideMix (0..1, optional): how far the listener is out of the car (head out of the window). The inside
+-- and outside versions play together, equal-power cross-faded, so leaning out changes the sound gradually.
+function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix)
   volume = volume or 1
-  if useFiles and weapon and playGunFile(weapon, interior, volume) then return end
+  if useFiles and weapon then
+    local mix = tonumber(outsideMix) or (interior and 0 or 1)
+    mix = math.max(0, math.min(1, mix))
+    local vIn, vOut = volume * math.cos(mix * math.pi / 2), volume * math.sin(mix * math.pi / 2)
+    local played = false
+    if vIn >= MIN_MIX_VOLUME then played = playGunFile(weapon, true, vIn) or played end
+    if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut) or played end
+    if played then return end
+  end
   if not (sounds and sounds.playSoundOnceAtNode) then return end
   guard("shotSound", sounds.playSoundOnceAtNode, event, refNode(), volume, pitch or 1)
 end
@@ -636,10 +647,25 @@ M.FRONT_BONUS = 0.25 -- m: a pane named like a front door window wins over a rea
 -- side, whose centre is nearest the eye along the car (front door glass sits beside the driver).
 -- All positions relative to the car position (its ref node, on the centre line). panes = { name -> pane },
 -- centreOf(pane) -> relative centre, eyeRel, side = +1/-1 (eye right/left of the centre line), ax = axes.
+M.REAR_MAX_LATERAL = 0.6 -- m: a rear window pane sits within this of the centre line
+
 function M.choosePane(panes, centreOf, eyeRel, side, ax, which)
   local wantSide = which == "passenger" and -side or side
   local best, bestD
   local eyeF = dot(eyeRel, ax.fwd)
+  if which == "rear" then
+    -- the rearmost glass near the centre line, behind the eye
+    for name, pane in pairs(panes) do
+      if pane.kind == "glass" and pane.used ~= false then
+        local c = centreOf(pane)
+        if c and math.abs(dot(c, ax.right)) <= M.REAR_MAX_LATERAL and dot(c, ax.fwd) < eyeF then
+          local d = dot(c, ax.fwd)
+          if not bestD or d < bestD or (d == bestD and name < best) then best, bestD = name, d end
+        end
+      end
+    end
+    return best
+  end
   for name, pane in pairs(panes) do
     if pane.kind == "glass" and pane.used ~= false then
       local c = centreOf(pane)
@@ -717,6 +743,29 @@ function M.breakWindow(which, id)
     shatterPane({ pane = name, breakGroup = pane.brittle and pane.breakGroup or nil })
     reply.broken, reply.broke = true, true
   end)
+end
+
+--- Which side windows this car has, for the gun's crosshair (a convertible or a car without door glass shoots
+-- clear on that side). Replies pog_weapons_gun.onWindowInfo({ id, vehId, driver = { found, broken },
+-- passenger = { found, broken } }); error = text when the hit model is unavailable (GE asks again later).
+function M.windowInfo(id)
+  local reply = { id = id, vehId = obj:getID() }
+  if ensureModel() then
+    local p = refreshBase()
+    local ok, err = pcall(function()
+      for _, which in ipairs({ "driver", "passenger", "rear" }) do
+        local name, pane = findPane(which, p)
+        reply[which] = { found = name ~= nil, broken = name ~= nil and paneBroken(name, pane) or false }
+      end
+    end)
+    if not ok then
+      fail("windowInfo", err)
+      reply.error = tostring(err)
+    end
+  else
+    reply.error = loadError or "no model"
+  end
+  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onWindowInfo(%s) end", B and B.encode(reply) or "{}"))
 end
 
 -- Self-test (GE pog_selftest_main) -----------------------------------------------------------------------

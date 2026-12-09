@@ -43,7 +43,7 @@ M.SETTINGS = {
   ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
     description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
-    description = "Short muzzle flash just outside the window (first person only)." },
+    description = "Short muzzle flash at the gun, in first and third person." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -56,7 +56,7 @@ local OWNER = "weapons.gun"
 local FRAME_HZ = 240              -- scheduler runs at most once per frame: every frame
 local AIM_HZ = 30                 -- aim point, status and crosshair updates per second
 local UI_HZ = 8
-local FLASH_S = 0.05
+local FLASH_S = 0.06
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
 local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
@@ -67,7 +67,7 @@ local state = {
   ctx = nil, out = false, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil, hitToken = nil,
   held = false, ammo = {}, reloading = nil, aim = nil, lastAimT = -1, flashUntil = -1, flashAt = nil,
   eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 },
-  windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }, fades = {},
+  windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }, fades = {},
   hits = 0, stats = nil, rngState = 1,
   steady = S.new(), steadyFor = nil, steadyAt = nil, -- the car's speed and jolts (pog_lib/gun_steadiness)
   cars = nil, carFor = nil, carKey = nil,           -- gun per car: { [key] = weaponId }, the car it was read for
@@ -134,19 +134,58 @@ function M.onEye(r)
   if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side } end
 end
 
+--- Ask the player's car once which side windows it has (a car with no glass on a side shoots clear there).
+-- Replies come to M.onWindowInfo; asked again after EYE_RETRY_S without an answer and after a reset.
+local function probeWindows(id)
+  local key = tostring(id)
+  local w = state.windows
+  if w.known[key] then return end
+  local asked = w.probed[key]
+  if asked and now() - asked < EYE_RETRY_S then return end
+  w.probed[key] = now()
+  w.nextId = w.nextId + 1
+  state.stats.windowProbes = (state.stats.windowProbes or 0) + 1
+  adapter().callVehicleExtensionEnsure(id, weapons().VEHICLE_EXTENSION, "windowInfo", w.nextId)
+end
+
+--- The car's answer: { vehId, driver = { found, broken }, passenger = { found, broken } }. No pane or a
+-- broken one on a side = nothing to break there (clear crosshair).
+function M.onWindowInfo(r)
+  if not state.ctx or type(r) ~= "table" or not r.vehId or r.error then return end
+  local key = tostring(r.vehId)
+  local w = state.windows
+  w.known[key] = true
+  w.broken[key] = w.broken[key] or {}
+  for _, which in ipairs({ "driver", "passenger", "rear" }) do
+    local side = r[which]
+    if type(side) == "table" and (side.found == false or side.broken) then w.broken[key][which] = true end
+  end
+end
+
 --- First thing under the crosshair: castRayStatic for the world, box tests for other cars (own car ignored).
+-- Returns the point rounds are sent at, the distance to what is under the crosshair, and the car hit.
+-- On a car the point is CONVERGE_DEPTH_M inside its box along the eye ray, not the box face: the hand
+-- sits away from the eye, and a round aimed at the face (often the glass) kept climbing past it into the
+-- roof or the sky (run 8 windshield video). Aimed inside, it crosses the eye ray where the player looks.
+local CONVERGE_DEPTH_M = 1.0
+local WALK_MUZZLE_BELOW_TOP_M = 0.3 -- about shoulder height on the walking character
 local function aimPoint(origin, dir, ownId)
   local a = adapter()
   local dist = a.castRay(origin, B.add(origin, B.scale(dir, DA.RANGE)))
-  local targetId
+  local targetId, aimDist
   for _, vid in ipairs(a.vehicleIds() or {}) do
     if vid ~= ownId then
       local box = a.objectBox(vid)
-      local tIn = box and B.rayBox(origin, dir, dist or DA.RANGE, box, 0)
-      if tIn and tIn > 0 and tIn < (dist or DA.RANGE) then dist, targetId = tIn, vid end
+      local tIn, tOut
+      if box then tIn, tOut = B.rayBox(origin, dir, dist or DA.RANGE, box, 0) end
+      if tIn and tIn > 0 and tIn < (dist or DA.RANGE) then
+        dist, targetId = tIn, vid
+        aimDist = tIn + math.min(CONVERGE_DEPTH_M, ((tOut or tIn) - tIn) / 2)
+      end
     end
   end
-  return B.add(origin, B.scale(dir, dist or DA.RANGE)), dist, targetId
+  aimDist = targetId and aimDist or dist or DA.RANGE
+  return B.add(origin, B.scale(dir, aimDist)), dist, targetId
 end
 
 --- Everything about the shot the player would fire now (see pog_lib/drive_aim), or nil without a camera.
@@ -159,22 +198,30 @@ local function computeAim()
   local target, dist, targetId = aimPoint(origin, dir, id)
   local aim = { inside = cam.inside, fovDeg = cam.fovDeg, target = target, dist = dist, targetId = targetId,
     status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)) }
+  -- On foot (vanilla walking mode) there is no window to shoot from: rounds leave from the camera in
+  -- first person, from just under the top of the walker in third person.
+  if a.isWalking() then
+    local body = id and a.objectBox(id)
+    if not cam.inside and body then
+      aim.muzzle = B.add(body.center, { x = 0, y = 0, z = body.half[3] - WALK_MUZZLE_BELOW_TOP_M })
+    end
+    aim.outsideMix = 1
+    return aim
+  end
   local carPos = id and a.position(id)
   local fwd = id and a.direction(id)
   local box = id and a.objectBox(id)
   if not (carPos and fwd and box) then return aim end
-  local fr = DA.frame(fwd)
   local eye = eyeOf(id)
-  local toTarget = B.sub(target, box.center)
-  local _, r = DA.toLocal(toTarget, fr)
-  local side = r >= 0 and 1 or -1
-  aim.side = side
-  aim.which = DA.windowFor(side, eye and eye.side)
-  aim.muzzle = DA.muzzle(carPos, fr, eye, side, DA.halfWidth(box, fr.right))
+  probeWindows(id)
   local key = tostring(id)
   local open, broken = state.windows.open[key] or {}, state.windows.broken[key] or {}
-  aim.status = DA.status({ yawDeg = DA.yawDeg(toTarget, fr), frontBlockDeg = cfg("gun.frontBlockDeg"),
-    crossesOwn = DA.crossesBox(aim.muzzle, target, box), windowIntact = not (open[aim.which] or broken[aim.which]) })
+  local shot = DA.solve({ box = box, fr = DA.frame(fwd), carPos = carPos, eye = eye, eyeSide = eye and eye.side,
+    target = target, frontBlockDeg = cfg("gun.frontBlockDeg"),
+    windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger),
+      rear = not broken.rear } })
+  aim.status, aim.which, aim.muzzle = shot.status, shot.which, shot.muzzle
+  aim.outsideMix = DA.outsideMix(cam.pos, box, DA.frame(fwd))
   return aim
 end
 
@@ -199,16 +246,34 @@ function M.steadiness()
   return S.factor(state.steady, cfg("gun.movingAccuracy"))
 end
 
-local function drawFlash(at, dir)
+-- Muzzle flash: a bright core cone along the shot and FLASH_PETALS short side petals, as depth-tested solid
+-- triangles (seen through glass, hidden behind the body). Petal lengths change every shot.
+local FLASH_CORE = { 1, 0.95, 0.75, 0.95 }
+local FLASH_OUTER = { 1, 0.62, 0.18, 0.7 }
+local FLASH_PETALS = 5
+local FLASH_LEN_M = 0.22           -- core cone length
+local FLASH_PETAL_M = 0.09         -- petal length
+local FLASH_WIDTH_M = 0.035        -- half-width of the core at the muzzle
+local function drawFlash(f)
   local a = adapter()
+  local at, dir = f.pos, f.dir
   local right = B.norm({ x = dir.y, y = -dir.x, z = 0 }) or { x = 1, y = 0, z = 0 }
   local up = { x = right.y * dir.z - right.z * dir.y, y = right.z * dir.x - right.x * dir.z,
     z = right.x * dir.y - right.y * dir.x }
-  local colour = { 1, 0.85, 0.45, 1 }
-  for i = 0, 5 do
-    local th = i / 6 * 2 * math.pi
+  local tip = B.add(at, B.scale(dir, FLASH_LEN_M * f.scale))
+  local function rim(th)
+    return B.add(at, B.add(B.scale(right, math.cos(th) * FLASH_WIDTH_M), B.scale(up, math.sin(th) * FLASH_WIDTH_M)))
+  end
+  for i = 0, 3 do -- core: four triangles around the shot line
+    a.drawTriSolid(rim(i / 4 * 2 * math.pi), rim((i + 1) / 4 * 2 * math.pi), tip, FLASH_CORE)
+  end
+  for i = 1, FLASH_PETALS do
+    local th = f.roll + i / FLASH_PETALS * 2 * math.pi
     local spoke = B.add(B.scale(right, math.cos(th)), B.scale(up, math.sin(th)))
-    a.drawLine(at, B.add(at, B.add(B.scale(spoke, 0.06), B.scale(dir, 0.08))), colour)
+    local side = B.add(B.scale(right, -math.sin(th)), B.scale(up, math.cos(th)))
+    local base = B.add(at, B.scale(dir, 0.02))
+    local petalTip = B.add(base, B.add(B.scale(spoke, FLASH_PETAL_M * f.petals[i]), B.scale(dir, 0.04)))
+    a.drawTriSolid(B.add(base, B.scale(side, 0.012)), B.sub(base, B.scale(side, 0.012)), petalTip, FLASH_OUTER)
   end
 end
 
@@ -224,6 +289,7 @@ function M.aimState()
     out = true, status = state.reloading and "reload" or aim.status or "clear",
     raise = aim.inside == false and cfg("gun.crosshairRaise") or 0,
     spread = DA.spreadFrac(spread, aim.fovDeg), steadiness = steadiness, hits = state.hits, dist = aim.dist,
+    crits = state.crits or 0, shots = state.stats.shots,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     reloadS = state.reloading and w.reloadS or nil,
@@ -239,7 +305,7 @@ local function aimFrame()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
-  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt.pos, state.flashAt.dir) end
+  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt) end
 end
 
 local function onHit(entry)
@@ -248,6 +314,18 @@ local function onHit(entry)
   if id == nil or entry.shooterId ~= id or entry.vehId == id then return end
   state.hits = state.hits + 1
   state.stats.hits = state.stats.hits + 1
+  if M.isCritical(entry.effects) then state.crits = (state.crits or 0) + 1 end
+end
+
+--- A hit that disables something (tire, engine, radiator, oil, fuel tank): the red hit marker.
+function M.isCritical(effects)
+  for _, e in ipairs(effects or {}) do
+    if e.type == "engineDamage" or e.type == "puncture" or e.kind == "fuelTank" or e.kind == "radiator"
+      or e.kind == "oilPan" or e.kind == "oilRadiator" then
+      return true
+    end
+  end
+  return false
 end
 
 -- Fire, ammo, reload ----------------------------------------------------------------------------------
@@ -309,7 +387,8 @@ function M.fire()
   local dir = B.norm(B.sub(aim.target, aim.muzzle))
   if not dir then return nil, "no target" end
   local shot, why = weapons().fire({ origin = aim.muzzle, dir = dir, weapon = w.id, shooterId = id,
-    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness() })
+    hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness(),
+    outsideMix = aim.outsideMix })
   if not shot then
     if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
     return nil, why or "fire failed"
@@ -318,8 +397,12 @@ function M.fire()
   if cfg("gun.ammo") then state.ammo[w.id] = ammoOf(w) - 1 end
   state.stats.shots = state.stats.shots + 1
   local t = now()
-  if aim.inside and cfg("gun.muzzleFlash") then
-    state.flashUntil, state.flashAt = t + FLASH_S, { pos = aim.muzzle, dir = dir }
+  if cfg("gun.muzzleFlash") then
+    local petals = {}
+    for i = 1, FLASH_PETALS do petals[i] = 0.5 + rand() end
+    state.flashUntil = t + FLASH_S
+    state.flashAt = { pos = aim.muzzle, dir = dir, roll = rand() * 2 * math.pi, petals = petals,
+      scale = (w.flashScale or 1) * (0.8 + rand() * 0.4) }
   end
   if cfg("gun.brass") then
     local delay = BRASS_DELAY[1] + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
@@ -528,7 +611,7 @@ end
 function M.onWindow(r)
   if not state.ctx or type(r) ~= "table" or not r.vehId then return end
   local w = state.windows
-  local which = r.which == "passenger" and "passenger" or "driver"
+  local which = (r.which == "passenger" or r.which == "rear") and r.which or "driver"
   if w.pending[which] and w.pending[which].id == r.id then w.pending[which] = nil end
   local a = adapter()
   local key = tostring(r.vehId)
@@ -576,6 +659,7 @@ function M.onVehicleReset(vehId)
     for mesh in pairs(faded) do adapter().setMeshAlpha(vehId, 1, mesh) end
   end
   state.windows.faded[key], state.windows.open[key], state.windows.broken[key] = nil, nil, nil
+  state.windows.known[key], state.windows.probed[key] = nil, nil
   if state.eye.vehId == vehId then state.eye.data, state.eye.askedAt = nil, -math.huge end
   if state.steadyFor == vehId then
     S.reset(state.steady) -- the reset moved the car: not a bump
@@ -624,9 +708,10 @@ end
 function M.pogStart(ctx)
   state.ctx = ctx
   state.ammo, state.reloading, state.fades = {}, nil, {}
-  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }
+  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
   state.eye = { vehId = nil, askedAt = -math.huge, data = nil, nextId = 0 }
   state.out, state.aim, state.flashUntil, state.held, state.lastAimT, state.hits = false, nil, -1, false, -1, 0
+  state.crits = 0
   state.stats = newStats()
   S.reset(state.steady)
   state.steadyFor, state.steadyAt = nil, nil
@@ -649,7 +734,7 @@ function M.pogLevelEnd()
   if not state.ctx then return end
   M.setOut(false)
   state.fades, state.reloading = {}, nil
-  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, nextId = 0 }
+  state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
 end
 
 function M.pogStop(ctx)

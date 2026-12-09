@@ -8,19 +8,38 @@
 --     third person so it sits over the car instead of on it. The camera aims; nothing lags behind it.
 --   * The aim point is what lies under the crosshair: a ray from the camera through the crosshair that
 --     ignores your own car (castRayStatic for the world, box tests for other cars).
---   * The round leaves from a hidden muzzle just outside the window on the side you aim at (driver or
---     passenger window) and flies to the aim point, so it lands under the crosshair.
---   * Zones instead of probes: no shot within frontBlockDeg of straight ahead (the windshield) or when the line
---     from the muzzle to the aim point runs through your own car; a closed, unbroken side window breaks on the
---     first shot (yellow crosshair); open or broken = clear (white).
+--   * Where the gun is (Greyson's markup, 2026-12-09 run): the driver holds it out of the driver window at
+--     arm's reach (ARM_OUT beyond the car's side, a little ahead of and below the eye). Any line from there
+--     that does not run through your own car is a shot: the whole half of the world on the driver's side,
+--     forward along the car included (not just what the head sees through the window).
+--   * Targets on the passenger side: the driver points the gun across the cabin from inside (CABIN_REACH
+--     toward the passenger) and the round has to leave through the passenger window; a line that leaves
+--     through the windshield, the rear window or the roof is no shot.
+--   * Targets behind (Greyson, run 8: "shoot through the rear glass during a getaway"): turned back over the seat,
+--     out through the rear window (upper half of the tail; the trunk lid below blocks).
+--   * A closed, unbroken window the round has to pass breaks on the first shot (yellow crosshair); open,
+--     broken or no window on that side = clear (white). The old "no shots near straight ahead" cone is off by
+--     default (gun.frontBlockDeg).
 local B = require("pog_lib/ballistics")
 
 local M = {}
 
-M.FRONT_BLOCK_DEG = 25   -- default: no shots this close to straight ahead (through the windshield)
+M.FRONT_BLOCK_DEG = 0    -- default off: optional cone around straight ahead with no shots (old rule)
 M.TP_RAISE = 0.18        -- third person: crosshair height above the screen centre, fraction of half the height
-M.MUZZLE_OUT = 0.25      -- m beyond the side of the car's box
-M.MUZZLE_UP = 0.08       -- m above the driver's eye
+M.ARM_OUT = 0.35         -- m: the gun hand beyond the side of the car's box (driver window, arm out)
+M.ARM_FWD = 0.30         -- m: ... ahead of the driver's eye
+M.ARM_DOWN = 0.12        -- m: ... below the driver's eye
+M.CABIN_REACH = 0.35     -- m: the gun hand inside the cabin toward the passenger window (across-the-car shots)
+M.EYE_GUESS = { f = 0, r = 0.38, u = 0.40 } -- m from the box centre when the car reports no driver eye
+-- Run-8 limits (Greyson's walkthrough, 2026-12-09):
+M.ARM_INWARD_DEG = 4     -- deg: the arm out of the window can point at most this far in toward the car's other
+                         -- side (no shots across the hood / right-front from the driver's hand)
+M.WINDOW_FWD = 0.55      -- m: the passenger window reaches this far ahead of the eye (A-pillar beyond) ...
+M.WINDOW_BACK = 0.95     -- m: ... and this far behind it (B-pillar / rear door glass)
+M.BELT_BELOW = 0.45      -- m: the window sill is this far below the eye (lower = door / body)
+M.REAR_REACH = 0.35      -- m: shooting back over the seat: the hand behind the eye ...
+M.REAR_IN = 0.20         -- m: ... and toward the car's centre
+M.REAR_SILL_BELOW = 0.25 -- m: the rear window's lower edge below the eye (lower = trunk lid)
 M.OWN_BOX_SHRINK = 0.15  -- m: the own-car test uses a slightly smaller box (mirrors, rounded corners)
 M.RANGE = 400            -- m: aim ray length; beyond it the aim point is this far along the ray
 
@@ -68,14 +87,6 @@ function M.halfWidth(box, right)
   return w
 end
 
---- The hidden muzzle: just outside the car's side on `side` (+1 right, -1 left), level with the driver's eye.
--- eye = { f, u } car-frame offsets of the driver's eye from the car position (nil: a guess near the B-pillar).
-function M.muzzle(carPos, fr, eye, side, halfWidth)
-  local f = eye and eye.f or -0.3
-  local u = (eye and eye.u or 0.9) + M.MUZZLE_UP
-  return B.add(carPos, M.fromLocal(fr, f, side * (halfWidth + M.MUZZLE_OUT), u))
-end
-
 --- Which window a side is: "driver" if it is the driver's eye side (eyeSide +1 right / -1 left; nil = left-hand
 -- drive), else "passenger".
 function M.windowFor(side, eyeSide)
@@ -91,14 +102,140 @@ function M.crossesBox(p, q, box)
   return tIn ~= nil
 end
 
---- Shot status: "blocked" (no shot), "glass" (the side window breaks first) or "clear".
--- a = { yawDeg (aim point from the car), frontBlockDeg, crossesOwn, windowIntact }
-function M.status(a)
+--- Index of the box axis closest to the given direction (1..3).
+function M.axisAlong(box, dir)
+  local best, bestDot = 1, -1
+  for i = 1, 3 do
+    local d = math.abs(B.dot(box.axes[i], dir))
+    if d > bestDot then best, bestDot = i, d end
+  end
+  return best
+end
+
+--- Where a ray starting inside the box leaves it: (axis index of the face, sign of that face), or nil when the
+-- start is outside or the direction is zero.
+function M.exitFace(p, dir, box)
+  local rel = B.sub(p, box.center)
+  local tExit, axis, sign = math.huge, nil, nil
+  for i = 1, 3 do
+    local e = B.dot(box.axes[i], rel)
+    if math.abs(e) > box.half[i] then return nil end
+    local f = B.dot(box.axes[i], dir)
+    if math.abs(f) > 1e-9 then
+      local t = ((f > 0 and box.half[i] or -box.half[i]) - e) / f
+      if t < tExit then tExit, axis, sign = t, i, f > 0 and 1 or -1 end
+    end
+  end
+  return axis, sign
+end
+
+--- The driver's eye in the world: from the car's reported eye (car-frame offsets from carPos) or a guess
+-- beside the box centre on the eye side.
+function M.eyeWorld(carPos, fr, eye, box, eyeSide)
+  if eye and eye.f and eye.u then return B.add(carPos, M.fromLocal(fr, eye.f, eye.r or 0, eye.u)) end
+  local g = M.EYE_GUESS
+  return B.add(box.center, M.fromLocal(fr, g.f, (eyeSide or -1) * g.r, g.u))
+end
+
+--- The gun hand out of the driver window: ARM_OUT beyond the box side on the eye side, ARM_FWD ahead of and
+-- ARM_DOWN below the eye.
+function M.armHand(box, fr, eyePos, eyeSide)
+  local f, _, u = M.toLocal(B.sub(eyePos, box.center), fr)
+  local side = eyeSide or -1
+  return B.add(box.center, M.fromLocal(fr, f + M.ARM_FWD, side * (M.halfWidth(box, fr.right) + M.ARM_OUT),
+    u - M.ARM_DOWN))
+end
+
+--- The gun hand pointed across the cabin: CABIN_REACH from the eye toward the passenger side, ARM_FWD ahead,
+-- ARM_DOWN below (inside the car).
+function M.cabinHand(fr, eyePos, eyeSide)
+  return B.add(eyePos, M.fromLocal(fr, M.ARM_FWD, -(eyeSide or -1) * M.CABIN_REACH, -M.ARM_DOWN))
+end
+
+--- The gun hand turned back over the seat (rear-window shots): REAR_REACH behind the eye, REAR_IN toward the centre.
+function M.rearHand(fr, eyePos, eyeSide)
+  return B.add(eyePos, M.fromLocal(fr, -M.REAR_REACH, -(eyeSide or -1) * M.REAR_IN, -M.ARM_DOWN))
+end
+
+-- Where a ray from inside the box leaves it, in car-frame offsets from the eye: f, r, u (nil if it does not).
+local function exitLocal(p, dir, box, fr, eyePos)
+  local axis = M.exitFace(p, dir, box)
+  if not axis then return nil end
+  local rel = B.sub(p, box.center)
+  local tExit = math.huge
+  for i = 1, 3 do
+    local e, f = B.dot(box.axes[i], rel), B.dot(box.axes[i], dir)
+    if math.abs(f) > 1e-9 then tExit = math.min(tExit, ((f > 0 and box.half[i] or -box.half[i]) - e) / f) end
+  end
+  return M.toLocal(B.sub(B.add(p, B.scale(dir, tExit)), eyePos), fr)
+end
+
+--- The shot the player would fire at `target`:
+-- a = { box, fr, carPos, eye (car report or nil), eyeSide (+1/-1, nil = left-hand drive), target,
+--       frontBlockDeg, windows = { driver, passenger, rear = true/false } (true = closed glass there) }
+-- Returns { status = "clear" | "glass" | "blocked", which = "driver" | "passenger" | "rear", muzzle }.
+-- Order: the arm out of the driver window (not pointing more than ARM_INWARD_DEG in toward the car); a target
+-- behind: back over the seat through the rear window (upper half of the tail); a target on the passenger side:
+-- across the cabin through the passenger window (between the pillars, above the sill); else no shot.
+function M.solve(a)
+  local box, fr, side = a.box, a.fr, a.eyeSide or -1
+  local eyePos = M.eyeWorld(a.carPos or box.center, fr, a.eye, box, side)
+  local hand = M.armHand(box, fr, eyePos, side)
+  local windows = a.windows or {}
   local block = a.frontBlockDeg or M.FRONT_BLOCK_DEG
-  if block > 0 and math.abs(a.yawDeg) < block then return "blocked" end
-  if a.crossesOwn then return "blocked" end
-  if a.windowIntact then return "glass" end
-  return "clear"
+  if block > 0 and math.abs(M.yawDeg(B.sub(a.target, box.center), fr)) < block then
+    return { status = "blocked", which = "driver", muzzle = hand }
+  end
+  local armDir = B.norm(B.sub(a.target, hand))
+  local inward = armDir and B.dot(armDir, fr.right) * -side or 0
+  if armDir and inward <= math.sin(math.rad(M.ARM_INWARD_DEG)) and not M.crossesBox(hand, a.target, box) then
+    return { status = windows.driver and "glass" or "clear", which = "driver", muzzle = hand }
+  end
+  local tf = M.toLocal(B.sub(a.target, eyePos), fr)
+  if tf < 0 then
+    local rear = M.rearHand(fr, eyePos, side)
+    local dir = B.norm(B.sub(a.target, rear))
+    local axis, sign
+    if dir then axis, sign = M.exitFace(rear, dir, box) end
+    local lonAxis = M.axisAlong(box, fr.fwd)
+    if axis == lonAxis and sign * B.dot(box.axes[lonAxis], fr.fwd) < 0 then
+      local _, _, u = exitLocal(rear, dir, box, fr, eyePos)
+      if u and u >= -M.REAR_SILL_BELOW then
+        return { status = windows.rear and "glass" or "clear", which = "rear", muzzle = rear }
+      end
+    end
+  end
+  local _, lat = M.toLocal(B.sub(a.target, box.center), fr)
+  if (lat >= 0 and 1 or -1) ~= side then
+    local cabin = M.cabinHand(fr, eyePos, side)
+    local dir = B.norm(B.sub(a.target, cabin))
+    local axis, sign
+    if dir then axis, sign = M.exitFace(cabin, dir, box) end
+    local latAxis = M.axisAlong(box, fr.right)
+    if axis == latAxis and sign * B.dot(box.axes[latAxis], fr.right) * side < 0 then
+      local f, _, u = exitLocal(cabin, dir, box, fr, eyePos)
+      if f and f <= M.WINDOW_FWD and f >= -M.WINDOW_BACK and u >= -M.BELT_BELOW then
+        return { status = windows.passenger and "glass" or "clear", which = "passenger", muzzle = cabin }
+      end
+    end
+    return { status = "blocked", which = "passenger", muzzle = cabin }
+  end
+  return { status = "blocked", which = "driver", muzzle = hand }
+end
+
+M.LEAN_START = 0.45 -- m inside the car's side where the gunshot starts to sound like outside (head moving out)
+M.LEAN_SPAN = 0.55  -- m further out where it is fully the outside sound
+
+--- How far the listener (camera) is out of the car, 0 = in the seat .. 1 = outside (head out of the window,
+-- or any camera away from the car), for the gunshot's inside/outside cross-fade. Gradual, unlike the camera's
+-- inside/outside flag, which flips when the head crosses the car's side.
+function M.outsideMix(camPos, box, fr)
+  local f, r, u = M.toLocal(B.sub(camPos, box.center), fr)
+  local len = M.halfWidth(box, fr.fwd)
+  local hgt = M.halfWidth(box, fr.up)
+  if math.abs(f) > len + 0.5 or math.abs(u) > hgt + 0.8 then return 1 end
+  local x = (math.abs(r) - (M.halfWidth(box, fr.right) - M.LEAN_START)) / M.LEAN_SPAN
+  return math.max(0, math.min(1, x))
 end
 
 --- Spread as a fraction of half the screen height (for the crosshair gap), fovDeg vertical.

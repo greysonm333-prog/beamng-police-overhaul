@@ -351,3 +351,63 @@ Cost: 36 triangles per visible hole (cap 48 per car, `weapons.holeDrawDistance`)
 - Sounds: the gunshot is our own synthesized file per weapon (see run 4); the old placeholder
   (`event:>Vehicle>Afterfire>01_Single_EQ1`) is the fallback. World impact and near-miss sounds are non-positional with distance-scaled volume (see above);
   car hits play the vanilla part-impact sound at the hit node (positional).
+
+## Run 7 (2026-12-09, PR 19 build): arm-out-the-window aiming, window probe, layered gunshots (unit-tested only)
+
+Greyson's run (two videos and a markup; the build was the PR 19 zip, but the aim code was unchanged since PR 18):
+third person "doesn't even work", first person inconsistent ("red on car", "yellow even if car comes with no
+windows"), "audio still is terrible and the shots come from strange positions around the car". His markup: the
+driver holds the gun out of the driver window at arm's reach (red dot), so the zone is the wide arc on the driver
+side from there, forward along the car included, not the head's line of sight.
+
+- **Why third person was red:** the old zone refused anything within 25 deg of straight ahead, and the chase camera
+  mostly aims down the road. **Why shots came from odd spots:** the hidden muzzle went to the side the target was
+  on, so a target right of the car fired from 0.25 m outside the passenger door, 1.2 m from the driver.
+- **New zone (`pog_lib/drive_aim.solve`):** the gun hand is `ARM_OUT` 0.35 m beyond the driver side of the box,
+  0.30 m ahead of and 0.12 m below the driver's eye (the car's internal camera node). Any line from the hand that
+  misses the own car (box shrunk 0.15 m for mirrors) is a shot. Passenger-side targets the hand cannot reach
+  around the car: the gun points across the cabin (hand inside, 0.35 m toward the passenger) and the round has to
+  leave the box through the passenger side face; windshield, rear window or roof = no shot (red). The front cone
+  (`gun.frontBlockDeg`) is now 0 = off.
+- **Windows:** the car is asked once (`pog_ballistics.windowInfo`, again after a reset) which side panes exist and
+  whether they are broken; a side with no glass (convertible, no door glass) is clear (white) from the start instead
+  of yellow until the first shot.
+- **Gunshots rebuilt (`tools/import_gun_sounds.py` v2):** the old files were the near-mic track only, a ~40 ms click
+  that fell 50 dB in 60 ms. Now near crack + mid-mic body + synthesized low thump + outdoor tail (slapbacks at
+  70-450 ms, diffuse decay rt60 1.0-2.0 s, darkening), soft saturation. Measured on the files (old -> new):
+  first 100 ms RMS vs peak -17 -> -14 dB (pistol), -15 -> -10 dB (AK); 100-300 ms -45 -> -26 dB (pistol),
+  -39 -> -20 dB (AK); tail to -40 dB 0.34 -> 0.61 s (pistol), 0.33 -> 1.02 s (AK). Not heard in game yet.
+  A/B file for a quick listen: `/mnt/project-files/builds/gun-audio/old_vs_new_gunshots.mp3`.
+
+## Run 8 (2026-12-09, main + PR 24/25 build): zones, audio blend, crosshair, windshield aim, FX, lag (unit-tested only)
+
+Greyson's list after run 8, with what changed:
+
+- **Zones (`drive_aim`):** the arm cannot point back into the car (`ARM_INWARD_DEG` 4), so front and right-front
+  angles are refused; passenger-side shots must leave between the pillars and above the sill (`WINDOW_FWD` 0.55,
+  `WINDOW_BACK` 0.95, `BELT_BELOW` 0.45); targets behind the driver go out of the rear glass (`which = "rear"`,
+  the hand turns back over the seat, the rear pane breaks on the first shot). Look-back range is vanilla's 160 deg
+  occupant-camera cap (core/cameraModes/occupant.lua), not ours.
+- **Audio:** the interior and exterior shot are cross-faded by how far the camera is out of the window
+  (`drive_aim.outsideMix`, 0 inside to 1 at 0.55 m past the side; equal-power), instead of switching. Shots are
+  louder (`weapons.shotVolume` 1.5, regenerated files with more drive).
+- **Crosshair (PogGun app):** four short thick translucent lines, no centre dot; every shot kicks them out a few
+  px and fast fire stacks the kick (bloom), easing back in ~0.1 s. Hit marker = small faint X, white for a hit, red
+  for a critical (tire, engine, radiator, oil, fuel tank: `gun.isCritical`).
+- **Windshield shots off target (root cause, from the 22.23 video):** he was on foot. The gun treated the walker
+  like a car and fired from a hand out of its "driver window", ~0.7 m left of and below the eye, at the target's
+  box face (the glass). Rounds crossed the crosshair at the glass and kept climbing into the A-pillar, roof and the
+  wall behind. Now on foot (`gameplay_walk.isWalking`, [unverified]) rounds leave from the camera, and on any car
+  the aim point is 1 m inside its box along the eye ray (`CONVERGE_DEPTH_M`), so from the window hand the round
+  crosses the eye line inside the cabin instead of at the glass.
+- **Muzzle flash:** solid depth-tested core cone + 5 random petals for 0.06 s, first and third person
+  (`gun.muzzleFlash`).
+- **Impact FX:** the old ricochet streaks were debug lines with no depth test, so they showed through walls and
+  looked like "yellow lines in random spots". Now sparks are small glowing slivers (solid triangles, depth tested)
+  that fly, fall and fade (7 per ricochet, 3 when concrete stops a round; none beyond 120 m). World hits use the
+  round's own hit point when the surface probe lands more than 0.5 m away.
+- **Lag:** `weapons.maxRange` 1500 -> 600 m (sky shots stop being simulated sooner, so the debug trails stay short).
+  Car holes: hole disc only by default (`weapons.carHoleRing` off = a third of the triangles), at most 40 drawn per
+  frame nearest car first (`weapons.carHoleMaxDrawn`), only within 30 m (`weapons.carHoleDrawDistance`), and the
+  triangle call reuses its colour and three vec3 instead of allocating per triangle.
+

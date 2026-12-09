@@ -112,7 +112,7 @@ describe("weapons main: world", function()
     expect(main.pogStatus().stats.fxSpawned).toBe(1)
   end)
 
-  it("draws short spark streaks for a ricochet instead of an emitter, and they go away", function()
+  it("draws depth-tested spark slivers for a ricochet instead of an emitter, and they go away", function()
     core.config.set("weapons.tracers", false)
     local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
     main.fire({ origin = { x = 0, y = 0, z = 0.5 }, dir = d, weapon = "pistol", spreadDeg = 0 })
@@ -121,19 +121,39 @@ describe("weapons main: world", function()
     expect(st.ricochets).toBe(1)
     expect(st.sparks).toBe(1)
     expect(#engine.objects).toBe(0) -- no emitter for sparks
-    local function lines()
+    local function tris()
       local n = 0
-      for _, e in ipairs(engine.draws) do if e[1] == "line" then n = n + 1 end end
+      for _, e in ipairs(engine.draws) do
+        if e[1] == "tri" then n = n + 1; expect(e[6]).toBe(true) end
+        expect(e[1] ~= "line").toBeTruthy() -- no undepth-tested lines (run 8: seen through walls)
+      end
       return n
     end
     engine.draws = {}
     frames(1)
-    expect(lines() >= 6).toBeTruthy()
+    expect(tris() >= 6).toBeTruthy()
     frames(30)
     main.pogStatus()
     engine.draws = {}
     frames(1)
-    expect(lines()).toBe(0)
+    expect(tris()).toBe(0)
+  end)
+
+  it("puts a world hit where the round hit, not where a stray surface probe landed (run 8)", function()
+    core.config.set("weapons.tracers", false)
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    local real = _G.pog_adapter.castRaySurface
+    _G.pog_adapter.castRaySurface = function()
+      return { pos = { x = 30, y = 80, z = 5 }, normal = { x = 0, y = -1, z = 0 } }
+    end
+    main.fire({ origin = { x = 0, y = 0, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(5)
+    _G.pog_adapter.castRaySurface = real
+    engine.decals = {}
+    frames(1)
+    expect(#engine.decals >= 1).toBeTruthy()
+    expect(engine.decals[1].position.y).toBeNear(20, 0.05)
+    expect(engine.decals[1].position.x).toBeNear(0, 0.05)
   end)
 
   it("gives up on world effects after repeated failures", function()
@@ -282,13 +302,24 @@ describe("weapons main: cars", function()
       return n
     end
     local facing = tris()
+    if facing > 0 then
+      core.config.set("weapons.carHoleRing", true)
+      expect(tris()).toBe(36) -- with the chipped ring: 6 hole + 12 ring triangles, both windings
+      core.config.set("weapons.carHoleRing", false)
+      core.config.set("weapons.carHoleMaxDrawn", 0)
+      expect(tris()).toBe(0) -- over the per-frame budget
+      core.config.set("weapons.carHoleMaxDrawn", 40)
+      core.config.set("weapons.carHoleDrawDistance", 5)
+      expect(tris()).toBe(0) -- the car is further than the car-hole draw distance
+      core.config.set("weapons.carHoleDrawDistance", 30)
+    end
     main.clearHoles()
     main.fireFromCamera()
     frames(3)
     result(requestsTo(car)[1].id, -1)
     local other = tris()
-    -- one of the two sides faces the camera: 6 hole + 12 ring triangles, both windings
-    expect(math.max(facing, other)).toBe(36)
+    -- one of the two sides faces the camera: 6 hole triangles, both windings (ring off by default)
+    expect(math.max(facing, other)).toBe(12)
     expect(math.min(facing, other)).toBe(0)
     expect(main.pogStatus().stats.holesDrawn).toBe(other > 0 and 1 or 0)
     core.config.set("weapons.carHoleShapes", false)

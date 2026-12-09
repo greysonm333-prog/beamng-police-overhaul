@@ -67,9 +67,9 @@ local function recordFire()
   return specs, function() main.fire = real end
 end
 
-local function lineCount()
+local function triCount()
   local n = 0
-  for _, d in ipairs(engine.draws) do if d[1] == "line" then n = n + 1 end end
+  for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
   return n
 end
 
@@ -331,7 +331,7 @@ describe("player gun: HUD picker and one gun per car", function()
 end)
 
 describe("player gun: aim (first person)", function()
-  it("aims where the camera looks: the round leaves just outside the driver window and lands on the crosshair",
+  it("aims where the camera looks: the round leaves the hand out of the driver window and lands on the crosshair",
     function()
       wallAt(-20)
       local specs, restore = recordFire()
@@ -339,7 +339,7 @@ describe("player gun: aim (first person)", function()
       expect(gun.fire()).toBeTruthy()
       restore()
       local spec = specs[1]
-      expect(near(spec.origin.x, -1.25, 1e-6)).toBeTruthy() -- half width 1 m + 0.25 m
+      expect(near(spec.origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy() -- half width 1 m + arm
       expect(spec.hitOwnCar).toBe(false)
       expect(spec.interior).toBe(true)
       local p = landsAt(spec, -20)
@@ -347,7 +347,7 @@ describe("player gun: aim (first person)", function()
       expect(near(gun.aimState().dist, 19.6, 1e-6)).toBeTruthy()
     end)
 
-  it("puts the hidden muzzle level with the driver's eye the car reports", function()
+  it("puts the gun hand ahead of and below the driver's eye the car reports", function()
     gun.setOut(true)
     local asks = named(callsTo(car), "eyeInfo")
     expect(#asks).toBe(1)
@@ -355,8 +355,8 @@ describe("player gun: aim (first person)", function()
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    expect(near(specs[1].origin.y, 0.1, 1e-6)).toBeTruthy()
-    expect(near(specs[1].origin.z, 1.1 + 0.08, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.y, 0.1 + DA.ARM_FWD, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.z, 1.1 - DA.ARM_DOWN, 1e-6)).toBeTruthy()
     frames(60 * 3)
     expect(#named(callsTo(car), "eyeInfo")).toBe(0) -- asked once per car
   end)
@@ -367,7 +367,9 @@ describe("player gun: aim (first person)", function()
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    expect(near(specs[1].origin.z, 0.98, 1e-6)).toBeTruthy() -- default eye height 0.9 + 0.08
+    local v = engine.vehicle(car)
+    local guessZ = v.pos.z + v.height / 2 + DA.EYE_GUESS.u - DA.ARM_DOWN -- the eye guessed from the box
+    expect(near(specs[1].origin.z, guessZ, 1e-6)).toBeTruthy()
   end)
 
   it("shows yellow over a closed window, breaks it on the first shot, then shows clear", function()
@@ -396,7 +398,7 @@ describe("player gun: aim (first person)", function()
     expect(#named(callsTo(car), "breakWindow")).toBe(0)
   end)
 
-  it("uses the passenger window when aiming to the right", function()
+  it("shoots across the cabin out of the passenger window when aiming to the right", function()
     look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 1, y = 0, z = 0 })
     wallAt(20)
     local specs, restore = recordFire()
@@ -404,49 +406,78 @@ describe("player gun: aim (first person)", function()
     expect(aimNow().status).toBe("glass")
     gun.fire()
     restore()
-    expect(near(specs[1].origin.x, 1.25, 1e-6)).toBeTruthy()
+    expect(math.abs(specs[1].origin.x) < 1).toBeTruthy() -- the hand inside the cabin
     local p = landsAt(specs[1], 20)
     expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy()
     expect(named(callsTo(car), "breakWindow")[1].args[1]).toBe("passenger")
   end)
 
-  it("refuses to shoot through the windshield (red crosshair) unless the cone is set to 0", function()
+  it("shoots straight ahead with the arm out of the driver window; the old front cone only when set", function()
     look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 0, y = 1, z = 0 })
     gun.setOut(true)
+    expect(aimNow().status).toBe("glass") -- the closed driver window breaks first
+    core.config.set("gun.frontBlockDeg", 25)
     expect(aimNow().status).toBe("blocked")
     local shot, why = gun.fire()
     expect(shot).toBe(nil)
     expect(why).toBe("blocked")
     expect(gun.pogStatus().stats.refused).toBe(1)
     expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine) -- a refused shot costs nothing
-    core.config.set("gun.frontBlockDeg", 0)
+    local yaw = math.rad(30) -- just outside that cone
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -math.sin(yaw), y = math.cos(yaw), z = 0 })
     expect(aimNow().status).toBe("glass")
-    expect(gun.fire()).toBeTruthy()
   end)
 
-  it("allows shots just outside the front cone", function()
-    local yaw = math.rad(30) -- default cone 25 deg
-    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -math.sin(yaw), y = math.cos(yaw), z = 0 })
+  it("will not shoot through its own hood at something just ahead on the passenger side", function()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 0.15, y = 1, z = -0.25 }) -- the road just ahead, right of centre
+    gun.setOut(true)
+    expect(aimNow().status).toBe("blocked")
+  end)
+
+  it("asks the car which windows it has; a side with no glass is clear from the start", function()
     gun.setOut(true)
     expect(aimNow().status).toBe("glass")
+    local asks = named(callsTo(car), "windowInfo")
+    expect(#asks).toBe(1)
+    gun.onWindowInfo({ id = asks[1].args[1], vehId = car, driver = { found = false }, passenger = { found = true } })
+    expect(aimNow().status).toBe("clear") -- convertible / no door glass on the driver side
+    frames(60 * 3)
+    expect(#named(callsTo(car), "windowInfo")).toBe(0) -- asked once per car
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 1, y = 0, z = 0 })
+    expect(aimNow().status).toBe("glass") -- the passenger side still has its glass
+    gun.onVehicleReset(car)
+    frames(2)
+    expect(#named(callsTo(car), "windowInfo")).toBe(1) -- asked again after a reset
   end)
 
-  it("draws a short muzzle flash after a first-person shot, nothing when off", function()
+  it("shoots a car behind through the rear window and breaks it (run 8)", function()
+    engine.addVehicle({ pos = { x = 1.5, y = -30, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = 0.065, y = -1, z = -0.01 }) -- behind, right of the centre line
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.status).toBe("glass")
+    callsTo(car)
+    expect(gun.fire()).toBeTruthy()
+    expect(named(callsTo(car), "breakWindow")[1].args[1]).toBe("rear")
+  end)
+
+  it("draws a short solid muzzle flash after a shot, nothing when off", function()
     gun.setOut(true)
     engine.draws = {}
     gun.fire()
     frames(1)
-    expect(lineCount() > 0).toBeTruthy()
+    expect(triCount() > 0).toBeTruthy()
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then expect(d[6]).toBe(true) end end -- depth tested
     frames(10)
     engine.draws = {}
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount()).toBe(0)
     core.config.set("gun.muzzleFlash", false)
     frames(30)
     gun.fire()
     engine.draws = {}
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount()).toBe(0)
   end)
 
   it("opens the crosshair gap with recoil and closes it again", function()
@@ -541,7 +572,7 @@ describe("player gun: aim (first person)", function()
 end)
 
 describe("player gun: aim (third person)", function()
-  it("aims through the raised crosshair and fires from the window on that side", function()
+  it("aims through the raised crosshair and fires out of the window on that side", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     wallAt(26)
     local specs, restore = recordFire()
@@ -552,11 +583,26 @@ describe("player gun: aim (third person)", function()
     restore()
     local spec = specs[1]
     expect(spec.interior).toBe(false)
-    expect(near(spec.origin.x, 1.25, 1e-6)).toBeTruthy()
+    expect(math.abs(spec.origin.x) < 1).toBeTruthy() -- across the cabin, out of the passenger window
     local p = landsAt(spec, 26)
     local lift = 20 * DA.TP_RAISE * math.tan(math.rad(65 / 2))
     expect(near(p.y, -1, 1e-6)).toBeTruthy()
     expect(near(p.z, 2 + lift, 1e-6)).toBeTruthy()
+  end)
+
+  it("shoots a car ahead from behind the car: forward over the hood is in the zone (run-7 bug)", function()
+    core.config.set("gun.crosshairRaise", 0)
+    local ahead = engine.addVehicle({ pos = { x = 0, y = 40, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    look({ x = 0, y = -8, z = 2.5 }, { x = 0, y = 48, z = -1.7 }, false) -- chase camera, cop car down the road
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.status).toBe("glass") -- not red: the arm is out of the driver window
+    gun.fire()
+    restore()
+    expect(near(specs[1].origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy()
+    expect(aimNow().status).toBe("clear") -- the window broke on the first shot
+    expect(ahead ~= car).toBeTruthy()
   end)
 
   it("ignores its own car under the crosshair and finds the car behind it", function()
@@ -578,13 +624,13 @@ describe("player gun: aim (third person)", function()
     expect(select(2, gun.fire())).toBe("blocked")
   end)
 
-  it("shows no muzzle flash in third person", function()
+  it("shows the muzzle flash in third person too (run 8)", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     gun.setOut(true)
     engine.draws = {}
     gun.fire()
     frames(1)
-    expect(lineCount()).toBe(0)
+    expect(triCount() > 0).toBeTruthy()
   end)
 end)
 
@@ -677,5 +723,47 @@ describe("player gun: lifecycle", function()
     expect(active).toBe(0)
     expect(gun.pogStatus().running).toBe(false)
     expect(engine.vehicle(car).meshAlpha.car_w).toBe(1)
+  end)
+end)
+
+describe("player gun: critical hits for the red hit marker", function()
+  it("calls tires, engine, radiator, oil and fuel tank hits critical, plain body hits not", function()
+    expect(gun.isCritical({ { type = "puncture" } })).toBe(true)
+    expect(gun.isCritical({ { type = "engineDamage" } })).toBe(true)
+    expect(gun.isCritical({ { type = "component", kind = "radiator" } })).toBe(true)
+    expect(gun.isCritical({ { type = "component", kind = "fuelTank" } })).toBe(true)
+    expect(gun.isCritical({ { type = "dent" } })).toBe(false)
+    expect(gun.isCritical(nil)).toBe(false)
+  end)
+end)
+
+describe("player gun: rounds go where the crosshair is on a car (run-8 windshield video)", function()
+  it("aims inside the target car, so a round through its glass crosses the eye line in the cabin", function()
+    local other = engine.addVehicle({ pos = { x = -8, y = 0.2, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    aimNow()
+    gun.fire()
+    restore()
+    local p = landsAt(specs[1], -8) -- the car's middle, 1 m past its near side
+    expect(near(p.y, 0.2, 1e-6)).toBeTruthy()
+    expect(near(p.z, 1.2, 1e-6)).toBeTruthy()
+    expect(near(gun.aimState().dist, 6.6, 1e-6)).toBeTruthy() -- the HUD still shows the distance to the car
+    expect(other ~= car).toBeTruthy()
+  end)
+
+  it("fires from the camera when walking, not out of a window of the walker", function()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    wallAt(-20)
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    local st = aimNow()
+    gun.fire()
+    restore()
+    _G.gameplay_walk = nil
+    expect(st.status).toBe("clear")
+    expect(near(specs[1].origin.x, -0.45, 1e-6)).toBeTruthy()
+    local p = landsAt(specs[1], -20)
+    expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy()
   end)
 end)

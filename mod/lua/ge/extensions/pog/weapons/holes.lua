@@ -149,8 +149,8 @@ M.SHAPE_SEGMENTS = 6
 
 --- Triangles of a car hole at pos (normal n, forward f), lifted `offset` m along n:
 -- { { a, b, c, rgba } ... }, the hole disc first, then the ring. Both windings, so the hole shows whichever
--- side the renderer culls.
-function M.shape(pos, n, f, kind, diameter, offset)
+-- side the renderer culls. noRing = the hole disc alone (a third of the triangles).
+function M.shape(pos, n, f, kind, diameter, offset, noRing)
   local look = M.SHAPES[kind] or M.SHAPES.steel
   local r = (diameter or 0.009) * 0.5
   local rHole, rRing = r * look.holeScale, r * look.ringScale
@@ -170,6 +170,7 @@ function M.shape(pos, n, f, kind, diameter, offset)
   for k = 0, M.SHAPE_SEGMENTS - 1 do
     both(c, at(k, rHole), at(k + 1, rHole), look.hole)
   end
+  if noRing then return tris end
   for k = 0, M.SHAPE_SEGMENTS - 1 do
     local i0, i1, o0, o1 = at(k, rHole), at(k + 1, rHole), at(k, rRing), at(k + 1, rRing)
     both(i0, o0, o1, look.ring)
