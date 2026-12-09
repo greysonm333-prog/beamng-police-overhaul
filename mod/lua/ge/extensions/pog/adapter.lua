@@ -171,6 +171,15 @@ local function idOf(veh)
 end
 
 -- Id of the vehicle the player is driving, or nil. [verified]
+--- True while the player walks (vanilla walking mode; the player vehicle is then the walker).
+-- [unverified] gameplay_walk.isWalking() as vanilla's flowgraph "Is Walking" node and race markers call it.
+function M.isWalking()
+  local walk = global("gameplay_walk")
+  if type(walk) ~= "table" or type(walk.isWalking) ~= "function" then return false end
+  local ok, walking = pcall(walk.isWalking)
+  return ok and walking == true
+end
+
 function M.playerVehicleId()
   local be = global("be")
   local ok, veh = method(be, "getPlayerVehicle", 0)

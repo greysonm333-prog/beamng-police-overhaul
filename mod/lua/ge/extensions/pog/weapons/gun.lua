@@ -163,18 +163,29 @@ function M.onWindowInfo(r)
 end
 
 --- First thing under the crosshair: castRayStatic for the world, box tests for other cars (own car ignored).
+-- Returns the point rounds are sent at, the distance to what is under the crosshair, and the car hit.
+-- On a car the point is CONVERGE_DEPTH_M inside its box along the eye ray, not the box face: the hand
+-- sits away from the eye, and a round aimed at the face (often the glass) kept climbing past it into the
+-- roof or the sky (run 8 windshield video). Aimed inside, it crosses the eye ray where the player looks.
+local CONVERGE_DEPTH_M = 1.0
+local WALK_MUZZLE_BELOW_TOP_M = 0.3 -- about shoulder height on the walking character
 local function aimPoint(origin, dir, ownId)
   local a = adapter()
   local dist = a.castRay(origin, B.add(origin, B.scale(dir, DA.RANGE)))
-  local targetId
+  local targetId, aimDist
   for _, vid in ipairs(a.vehicleIds() or {}) do
     if vid ~= ownId then
       local box = a.objectBox(vid)
-      local tIn = box and B.rayBox(origin, dir, dist or DA.RANGE, box, 0)
-      if tIn and tIn > 0 and tIn < (dist or DA.RANGE) then dist, targetId = tIn, vid end
+      local tIn, tOut
+      if box then tIn, tOut = B.rayBox(origin, dir, dist or DA.RANGE, box, 0) end
+      if tIn and tIn > 0 and tIn < (dist or DA.RANGE) then
+        dist, targetId = tIn, vid
+        aimDist = tIn + math.min(CONVERGE_DEPTH_M, ((tOut or tIn) - tIn) / 2)
+      end
     end
   end
-  return B.add(origin, B.scale(dir, dist or DA.RANGE)), dist, targetId
+  aimDist = targetId and aimDist or dist or DA.RANGE
+  return B.add(origin, B.scale(dir, aimDist)), dist, targetId
 end
 
 --- Everything about the shot the player would fire now (see pog_lib/drive_aim), or nil without a camera.
@@ -187,6 +198,16 @@ local function computeAim()
   local target, dist, targetId = aimPoint(origin, dir, id)
   local aim = { inside = cam.inside, fovDeg = cam.fovDeg, target = target, dist = dist, targetId = targetId,
     status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)) }
+  -- On foot (vanilla walking mode) there is no window to shoot from: rounds leave from the camera in
+  -- first person, from just under the top of the walker in third person.
+  if a.isWalking() then
+    local body = id and a.objectBox(id)
+    if not cam.inside and body then
+      aim.muzzle = B.add(body.center, { x = 0, y = 0, z = body.half[3] - WALK_MUZZLE_BELOW_TOP_M })
+    end
+    aim.outsideMix = 1
+    return aim
+  end
   local carPos = id and a.position(id)
   local fwd = id and a.direction(id)
   local box = id and a.objectBox(id)
