@@ -158,3 +158,12 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | W3 | Break a tinted side window (shoot it or hit something). | It shatters like vanilla glass. |
 | W4 | Only if W1 shows no tint: in the console (~) run `pog_core_main.setSetting("parts.tintMethod", "both")`, press Ctrl+R; if still nothing, the same with `"base"`. | Tell me which one worked. |
 | W5 | Console: `pog_core_main.setSetting("parts.tintWindshield", true)`, then Ctrl+R. | The windshield is tinted too. |
+
+## I. Beadlock drag wheels (about 10 min)
+
+| # | Do | Expect |
+| --- | --- | --- |
+| B1 | Spawn a Gavril Barstow. Parts > Rear Wheels (under the rear suspension): pick "POG Beadlock Dragger Rear Wheels 15x10". | The car keeps rolling normally with Dragger rears on 28x10 drag tyres, and a polished ring with 24 small bolts on the outer edge of each rear wheel. Screenshot one rear wheel up close. Note any ring that floats off the rim, sits inside the tyre or spins differently from the wheel. |
+| B2 | Try 15x12 and 15x14. | Same ring on each, wider wheels and tyres. Note a size where the ring looks too big or too small. |
+| B3 | Do a few launches and a burnout. | Drives like the vanilla Dragger (the beadlocks add about 2 kg per wheel). No shaking, no wheel falling off. |
+| B4 | Crash a rear wheel hard into a wall. | The ring bends with the wheel. Note if it stays floating in place while the wheel deforms. |

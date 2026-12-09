@@ -71,6 +71,8 @@
   Run sheet steps R1-R6, S1-S4, L4-L5, T1-T3.
   Window tint on every car (2026-12-09, unit-tested): Light/Dark/Limo via materialOverride on each window's
   outer glass row (names read from the game files); run sheet W1-W5.
+  Beadlock drag wheels (2026-12-09, unit-tested): "POG Beadlock Dragger Rear Wheels" 15x10/12/14 in the Rear
+  Wheels list of 5-lug cars (vanilla Dragger physics + a bolted beadlock ring); run sheet B1-B4.
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at
