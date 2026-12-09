@@ -127,6 +127,14 @@
 
 
 ## Next
+- **Bullet damage overhaul, step 1 (2026-12-09, Greyson picked "painted into the car's paint"):** holes are to be
+  baked into the body paint texture with the game's livery engine (C++ `DecalProjection`, the Dynamic Textures
+  paint design every vanilla car ships). Throwaway test tool `pog_spike_runner.run("paint")` (devmod spike,
+  unit-tested only, every engine call `[unverified]`): stamps hole rows and clusters on the player car and a
+  sheriff Roamer, times bakes and frame cost, saves `spike_results/paint.json`. Run sheet `docs/spikes/paint.md`.
+  Waiting on Greyson's in-game run; the real feature gets a design doc after the numbers are in. Engine limits
+  found: no runtime mesh cutting, dents only at jbeam node spacing, no vanilla body damage texture, livery has
+  no dynamic normal map and covers painted panels only (glass, lights, trim need another kind of mark).
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
 - **Pursuit commander (2026-12-09, unit-tested only, 1084 tests):** after Greyson's run (cops matched his speed,
   traced his path, crashed into each other; his saved `pursuitDriver = "trail"` had disabled the pro driver):
