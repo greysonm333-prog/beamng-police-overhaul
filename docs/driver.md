@@ -24,6 +24,7 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 | `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
 | `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
 | `aiGoto` / `aiFollow` / `aiChase` | no / id / id | Vanilla AI drives to a road node / follows a vehicle / vanilla `chase` mode on a vehicle (presses it, aims ahead); `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
+| `race` | optional | Drives a corridor from the GE side (`setCorridor`) on its own racing line, as fast as the grip allows; with a target it holds `gap` m plus 0.35 s behind its rear bumper. `aggression` 0.3-1 = share of the grip used, `pass` = may overtake obstacles. See "Race mode" |
 | `pit` | yes | PIT from `side`: align with the front bumper 1.2 m past the target's rear bumper, steer firmly into it for 1.2 s (1 m/s faster), break off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
 | `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort |
 
@@ -80,6 +81,29 @@ box, read right after the pool spawns the car). Target width comes from `pog_ada
 4. **GE:** the target car disappears → `stop` and `drivers.aborted {reason = "targetGone"}`. Implausible target
    readings (`pose.valid == false`) are never sent.
 
+## Race mode (`pog_lib/raceline.lua`, `pog_lib/race_driver.lua`; unit-tested only)
+
+The car plans and drives its own line; the GE side only says where the road is.
+
+- **Corridor** (GE -> car, about 2 Hz): `setCorridor {seq, vEnd, flat, obstacles}`. `flat` = 6 numbers per point
+  (`x, y, z, roomLeft, roomRight, speedCap`; cap 0 = none), 2 to 120 points, starting a few metres behind the car.
+  `obstacles` = up to 8 cars `{x, y, vx, vy, length, width}`. `vEnd` = speed allowed at the corridor's end (0: the
+  car plans to be able to stop there, so it never outdrives what it has been told about the road).
+- **Line**: the path of least bending inside the corridor (banded least squares with the walls as active
+  constraints, half a car width plus a margin kept clear), which gives late-apex, out-in-out lines by itself.
+- **Speed**: forward/backward pass over the line with a friction circle (cornering uses up braking grip), crests,
+  the point caps and `vEnd`. Obstacles: pass on the side with room, else follow at their speed, else stop.
+- **Driving**: steering = curvature feed-forward + lookahead feedback + a per-corner trim + yaw damping; brakes as
+  late as the envelope allows; the next 0.4 s of the line are kept when a new corridor arrives (no twitch).
+- **Grip**: `obj:getStaticFrictionCoef()` x `aggression` share x a learned scale that drops when the car slides,
+  the wheels slip under braking (`wheels.wheels[i].lastSlip`) or it runs wide, and recovers slowly.
+- **Inputs** go out with `FILTER_AI` like the game's own AI (steering only rate-limited, pedals as sent), not
+  `FILTER_PAD` (pad smoothing and the player's steering assists). `configure {raceInputs = "pad"}` switches back.
+- **Gives up** (abort, mode `stop`, GE falls back to the game's AI): `offLine` (far outside the corridor),
+  `stuck`. A corridor that stops arriving is driven to its end, where the car stands still (`stale`).
+- Telemetry adds `raceState`, `gap`, `remaining` (m of corridor left), `grip`, `gripScale`, `corridorSeq`,
+  `badCorridors`. Setting `drivers.raceMaxSpeed` (60 m/s).
+
 ## GE ↔ vehicle protocol
 
 - GE → car: `pog_adapter.callVehicleExtension(id, "pog_driver", fn, arg)` with literal tables:
@@ -107,6 +131,9 @@ box, read right after the pool spawns the car). Target width comes from `pog_ada
 | `ai.setMode("traffic")`, `ai.setSpeedMode("limit")`, `ai.setSpeed` | vanilla traffic driving | atlas 0.40.5 vehicle/ai | unverified |
 | `onReset` vehicle hook | called on reset | atlas 0.40.5 hooks | unverified |
 | `be:getObjectOOBBCenterXYZ`, `be:getObjectOOBBHalfExtentsXYZ` (adapter `liveBox`) | live box of the target; axis order assumed | atlas 0.40.5 cpp.md (centre present in M0) | unverified |
+| `input.event(name, v, FILTER_AI, nil, nil, nil, "ai")`-style inputs from our driver | steering rate-capped only, pedals as sent | game `ai.lua:437`, `input.lua` | unverified |
+| `obj:getStaticFrictionCoef()` | tyre/ground friction estimate | game `ai.lua:5208` | unverified |
+| `wheels.wheels[i].lastSlip / downForceRaw / isPropulsed`, `sensors.gz` | wheel slip, load, airborne | game `ai.lua:538-565` | unverified |
 | `electrics.values.steering_input` | steering echo (diagnostic only) | atlas | unverified |
 
 ## How to test in game (for the run sheet)

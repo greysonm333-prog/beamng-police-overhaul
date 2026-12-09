@@ -114,6 +114,15 @@
   unit list); lights/siren after 0.8-2.2 s; units sent to unseen gunfire approach dark until contact; hearing
   ranges cut (handgun 500 -> 300 m); commander intercepts cached per route refresh. Lag with several cops close
   is mostly the cars' own physics/AI (our chase tick stayed ~1 ms with rare 4-9 ms spikes in his log).
+- **Race driver for police cars (2026-12-09, unit-tested only, 1240 tests):** the primary and secondary units
+  no longer use the game's ramming `chase` mode or speed-matching `follow`. `pog_chase_corridor` gives each of them
+  the road (route to the suspect, its predicted road beyond, widths, walls, other cars, speed caps at junctions
+  the suspect could still turn off at; its tracks when off-road); the car plans a racing line through it and
+  drives it at the grip limit (`pog_lib/raceline`, `pog_lib/race_driver`, driver mode `race`, inputs like the
+  game's AI). Game AI remains the fallback (turn-rounds, no road, intercept/cutoff/post/search legs).
+  `chase.raceDriver` (on) switches it. End-to-end town chase spec on a simulated tyre-limited car
+  (`tests/spec/race_chase_spec.lua`). Run sheet `docs/m3/RUN_SHEET_3.md`. Docs: `docs/chase.md` "Race driver",
+  `docs/driver.md` "Race mode".
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
@@ -141,6 +150,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Race driver: never run in game. Known limits: the line at a junction does not swing fully out-in-out; the gap
+  behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
+  logic goes into its own module, like `chase/racing.lua`).
 - Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
   game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.

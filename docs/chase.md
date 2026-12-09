@@ -48,9 +48,33 @@ are the only POG item that gives the police a reason to stop you (tint and strob
 |---|---|
 | patrol | `aiTraffic` (vanilla traffic mode, legal speeds) |
 | pursue, traffic stop | `aiFollow`; once the car stops within 60 m, our `follow` pulls in 7 m behind it, 1 m to the left |
-| pursue, pursuit | `chase.pursuitDriver = "pro"` (default): the commander's role (below). `"aiFollow"` / `"trail"` = M2 drivers, test only (not saved) |
+| pursue, pursuit | `chase.pursuitDriver = "pro"` (default): the commander's role (below); primary and secondary drive with the **race driver** (below), the game's AI is the fallback. `"aiFollow"` / `"trail"` = M2 drivers, test only (not saved) |
 | goto | `aiGoto` to the road node nearest the position (route changes at most every 3 s) |
 | hold | `stop` |
+
+### Race driver (`corridor.lua`, `racing.lua`; `chase.raceDriver`, default on; unit-tested only)
+
+Why: the game's `chase` mode rams on purpose (target speed = suspect + 10 m/s), `follow` matches speed by
+design and our trail driver traces the suspect's path. A racing unit instead gets **the road** and drives it on
+its own racing line (`docs/driver.md`, "Race mode").
+
+- `corridor.lua` (pure) builds the corridor twice a second per racing unit:
+  - **Route** unit -> suspect over the road graph (A*, one-way roads cost double against the flow, turning round
+    costs 200 m; a way that starts behind the unit is refused as `uTurn`).
+  - **Road corridor**: the stretch the unit came along, the route, then the suspect's **predicted road**
+    (`predict.lua`) for `horizon` m (80 m + braking distance x 1.2, 120-400 m). Room left/right = node radius,
+    narrowed by two wall rays per node (`chase.raceWallCheck`, cached per node).
+  - **Ready for a turn the suspect could still make**: at a junction ahead of the suspect (within 4 s or 60 m)
+    that it is slow enough to turn off at, the corridor caps the speed so the unit can take that turn too.
+  - **Trail corridor** (suspect or unit off the road): the suspect's tracks (6 m spacing, 3 m room each side).
+  - **Obstacles**: the nearest 8 cars on or beside the corridor (police, wrecks, traffic).
+- `racing.lua` (glue) sends command `race` (`gap` 7 m for the lead, 25 m for a secondary) and the corridors. When
+  there is no corridor (`uTurn`, `noRoute`, `noRoad`, `noTrail`, `short`, `headOn`, `far` > 700 m) or the car's
+  driver gave up (`driver`), the unit is driven the old way (game AI / trail) for 3-8 s, then racing is tried
+  again. `pogStatus().race` = `{on, kind, reason, corridors, length, wallsProbed, trail}`; log lines
+  "no race corridor (reason)".
+- Still the game's AI: intercept legs, cutoff, post, search, respond, and every turn-round.
+- Cost on a 6400-node grid: 0.04-0.2 ms per corridor, about 1 ms for a route that fails at its search limit.
 
 ### Pro pursuit tactics (`tactics.lua`, decided at 10 Hz, prediction every 0.5 s)
 
@@ -185,7 +209,8 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 ## Settings
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
-`chase.pressMode` (chase | follow),
+`chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
+`chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (60 m/s),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
@@ -193,6 +218,9 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 
 ## Unverified in game
 
+- Race driver (everything): `FILTER_AI` inputs from our own driver, `obj:getStaticFrictionCoef`, wheel
+  `lastSlip`/`downForceRaw`, `sensors.gz`, node radius as half the road width, wall rays at 0.8 m above the node,
+  hand-overs between the race driver and the game's AI, the cost of a corridor on the real map.
 - `ai.setMode("follow")` with `setTargetObjectID` as a pursuit driver (atlas notes a suspicious id comparison
   in `setTargetObjectID`); `ai.setSpeedMode("legal")`; `ai.setTarget(node)` routing over long distances.
 - Road edge fields `speedLimit`, `drivability`, `oneWay`, `inNode` in `map.getMap()` (defaults used if absent).
