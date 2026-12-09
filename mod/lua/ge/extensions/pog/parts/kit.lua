@@ -178,9 +178,19 @@ M.ITEMS = {
   { key = "plate", slot = "pog_plate", label = "License plates", default = "stock",
     choices = { { id = "stock", label = "Stock plates" },
       { id = "none", label = "No plates (police can stop you for it)", jbeam = { pogPlates = { hide = true } } },
-      { id = "quiet", label = "QUIET plates", jbeam = { pogPlates = { text = "QUIET" } } },
+      { id = "quiet", label = "QUIET plates: Lone Star black (text: setting parts.plateText)",
+        jbeam = { pogPlates = { text = "QUIET", design = "lonestar" } } },
+      { id = "blackout", label = "QUIET plates: Blackout, dark grey on black",
+        jbeam = { pogPlates = { text = "QUIET", design = "blackout" } } },
+      { id = "legacy", label = "QUIET plates: black and yellow",
+        jbeam = { pogPlates = { text = "QUIET", design = "legacy" } } },
       { id = "flip", label = "Flip plates (key: POG plates: flip; flipped counts as no plates)",
         jbeam = { pogPlates = { flip = true } } } } },
+  -- Plate cover: a smoked cover painted over whatever plate the car shows (pog_lib/plate_design).
+  { key = "platecover", slot = "pog_platecover", label = "Plate cover", default = "none",
+    choices = { { id = "none", label = "No plate cover" },
+      { id = "smoked", label = "Smoked plate cover", jbeam = { pogPlateCover = "smoked" } },
+      { id = "dark", label = "Dark smoked plate cover", jbeam = { pogPlateCover = "dark" } } } },
 }
 
 function M.items()

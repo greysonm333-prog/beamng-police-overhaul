@@ -167,3 +167,13 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | B2 | Try 15x12 and 15x14. | Same ring on each, wider wheels and tyres. Note a size where the ring looks too big or too small. |
 | B3 | Do a few launches and a burnout. | Drives like the vanilla Dragger (the beadlocks add about 2 kg per wheel). No shaking, no wheel falling off. |
 | B4 | Crash a rear wheel hard into a wall. | The ring bends with the wheel. Note if it stays floating in place while the wheel deforms. |
+
+## J. Street plates and plate cover (about 10 min)
+
+| # | Do | Expect |
+| --- | --- | --- |
+| Q1 | West Coast USA, any car. Parts > POG > License plates: "QUIET plates: Lone Star black". Look at the rear plate up close. | Black plate, white star on the left cut off at the edge, TEXAS on top, big QUIET, LONE STAR STATE at the bottom. Screenshot it. Note if the star is missing (then image files from the mod don't load) or the text overlaps. |
+| Q2 | Try "Blackout" and "black and yellow". | Dark grey QUIET on black; yellow QUIET on black. |
+| Q3 | Console (~): `pog_core_main.setSetting("parts.plateText", "SHHH")`, then Ctrl+R. | The street plate now says SHHH. |
+| Q4 | Plates back to "Stock plates", then Parts > POG > Plate cover: "Smoked plate cover", then "Dark smoked". | The normal West Coast plate looks behind dark glossy glass, still readable with Smoked, barely with Dark. Screenshot both. Tell me if the plate turns fully black (then the see-through colour is not supported and I'll change the method). |
+| Q5 | Plate cover back to "No plate cover". | The normal plate is back. |

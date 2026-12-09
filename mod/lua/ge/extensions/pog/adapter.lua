@@ -505,13 +505,23 @@ function M.vehicleParts(id)
   return parts, nil, type(data.vdata) == "table" and data.vdata or nil
 end
 
--- Put text on a car's license plates (keeps the car's plate design and formats).
+-- Put text and/or a design on a car's license plates.
 -- [unverified in game: core_vehicles.setPlateText(txt, vehId, designPath, formats), vanilla 0.40.6
--- core/vehicles.lua; nil design/formats mean "keep the car's current ones"]
-function M.setPlateText(id, text)
-  local ok, err = callGlobal("core_vehicles.setPlateText", text, id)
+-- core/vehicles.lua; nil text keeps the car's text, nil design/formats keep the car's current ones; a
+-- design path that does not load falls back to the level's default design]
+function M.setPlateText(id, text, designPath)
+  local ok, err = callGlobal("core_vehicles.setPlateText", text, id, designPath)
   if not ok then return false, err end
   return true
+end
+
+-- Design file a car's plates use now ("" or nil when it has none set yet).
+-- [unverified in game: veh:getDynDataFieldbyName("licenseDesign", 0), as vanilla 0.40.6
+-- core/vehicles.lua setPlateText reads and writes it]
+function M.plateDesignPath(id)
+  local ok, path = method(M.getVehicle(id), "getDynDataFieldbyName", "licenseDesign", 0)
+  if ok and type(path) == "string" and path ~= "" then return path end
+  return nil
 end
 
 -- Jbeam part hook: lets pog_parts_main add its slot to every car without overwriting files.

@@ -1,0 +1,138 @@
+{
+  "format": {
+    "30-15": {
+      "background": "#0b0b0b",
+      "emboss": 1,
+      "normal": "vehicles/common/licenseplates/default/licenseplate-default_n.png",
+      "root": {
+        "children": [
+          {
+            "name": "star",
+            "src": "vehicles/common/licenseplates/pog/pog_star.png",
+            "style": {
+              "height": 228,
+              "left": -44,
+              "position": "absolute",
+              "top": 14,
+              "width": 200
+            },
+            "type": "image"
+          },
+          {
+            "color": "#f4f4f4",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 52,
+            "fontWeight": "bold",
+            "letterSpacing": 10,
+            "name": "state",
+            "style": {
+              "height": 56,
+              "left": 172,
+              "position": "absolute",
+              "top": 20,
+              "width": 300
+            },
+            "text": "TEXAS",
+            "type": "text"
+          },
+          {
+            "color": "#f4f4f4",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 128,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "height": 132,
+              "left": 166,
+              "position": "absolute",
+              "top": 72,
+              "width": 330
+            },
+            "text": "{plate}",
+            "type": "text"
+          },
+          {
+            "color": "#f4f4f4",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 24,
+            "fontWeight": "bold",
+            "letterSpacing": 2,
+            "name": "motto",
+            "style": {
+              "height": 28,
+              "left": 186,
+              "position": "absolute",
+              "top": 206,
+              "width": 270
+            },
+            "text": "LONE STAR STATE",
+            "type": "text"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      "size": [512, 256]
+    },
+    "52-11": {
+      "background": "#0b0b0b",
+      "emboss": 1,
+      "root": {
+        "children": [
+          {
+            "name": "star",
+            "src": "vehicles/common/licenseplates/pog/pog_star.png",
+            "style": {
+              "height": 168,
+              "left": 20,
+              "position": "absolute",
+              "top": 14,
+              "width": 150
+            },
+            "type": "image"
+          },
+          {
+            "color": "#f4f4f4",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 170,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "height": 170,
+              "left": 190,
+              "position": "absolute",
+              "top": 14,
+              "width": 800
+            },
+            "text": "{plate}",
+            "type": "text"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      "size": [1024, 196]
+    }
+  },
+  "name": "POG Lone Star black",
+  "type": "licenseplate",
+  "vars": {
+    "plate": {
+      "default": "QUIET",
+      "maxLength": 8,
+      "minLength": 0,
+      "type": "string"
+    }
+  },
+  "version": 3
+}

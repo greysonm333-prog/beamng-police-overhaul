@@ -1,0 +1,74 @@
+{
+  "format": {
+    "30-15": {
+      "background": "#050505",
+      "emboss": 1,
+      "normal": "vehicles/common/licenseplates/default/licenseplate-default_n.png",
+      "root": {
+        "children": [
+          {
+            "color": "#2c2c2e",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 120,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "position": "absolute",
+              "width": "94%"
+            },
+            "text": "{plate}",
+            "type": "text"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center",
+          "paddingLeft": 24,
+          "paddingRight": 24
+        }
+      },
+      "size": [512, 256]
+    },
+    "52-11": {
+      "background": "#050505",
+      "emboss": 1,
+      "root": {
+        "children": [
+          {
+            "color": "#2c2c2e",
+            "fit": "shrink",
+            "font": "plate",
+            "fontSize": 170,
+            "letterSpacing": 2,
+            "name": "plate",
+            "style": {
+              "position": "absolute",
+              "width": "90%"
+            },
+            "text": "{plate}",
+            "type": "text"
+          }
+        ],
+        "name": "root",
+        "style": {
+          "alignItems": "center",
+          "justifyContent": "center"
+        }
+      },
+      "size": [1024, 196]
+    }
+  },
+  "name": "POG Blackout",
+  "type": "licenseplate",
+  "vars": {
+    "plate": {
+      "default": "QUIET",
+      "maxLength": 8,
+      "minLength": 0,
+      "type": "string"
+    }
+  },
+  "version": 3
+}

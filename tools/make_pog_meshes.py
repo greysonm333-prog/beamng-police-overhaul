@@ -39,6 +39,8 @@ Beadlock ring (tools/beadlock_wheels.lua puts it on the vanilla Alder Dragger re
 axle along +X with +X the outer face, as in vanilla generic_wheels.dae. The ring's back face is the origin
 plane (x = 0), so its flexbody pos is the wheel's pos plus the rim lip.
     pog_beadlock_ring  machined ring over the tyre bead (r 0.168-0.224 m, 9 mm thick) with 24 hex bolts
+
+Plate image (pog_lib/plate_design uses it): mod/vehicles/common/licenseplates/pog/pog_star.png, a white star.
 """
 
 from __future__ import annotations
@@ -53,6 +55,9 @@ REPO = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO / "mod" / "vehicles" / "common" / "pog"
 DAE = OUT_DIR / "pog_items.dae"
 MATERIALS = OUT_DIR / "main.materials.json"
+PLATE_DIR = REPO / "mod" / "vehicles" / "common" / "licenseplates" / "pog"
+STAR_W, STAR_H = 200, 228  # px, the star image box in pog_lib/plate_design (Lone Star plate)
+STAR_TILT_DEG = -12
 
 SEGMENTS = 14  # cylinder sides
 
@@ -354,6 +359,53 @@ def png(path: Path, width: int, height: int, channels: int, pixel: tuple) -> Non
     path.write_bytes(data)
 
 
+def png_rgba(path: Path, width: int, height: int, pixels: list) -> None:
+    """Write an 8-bit RGBA PNG from rows of (r, g, b, a) tuples."""
+    raw = b"".join(b"\x00" + b"".join(bytes(px) for px in row) for row in pixels)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+    data += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    path.write_bytes(data)
+
+
+def inside(poly, x, y) -> bool:
+    hit = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            hit = not hit
+        j = i
+    return hit
+
+
+def plate_textures() -> list[Path]:
+    """White five-point star (tilted like the reference plate) for the Lone Star street plate."""
+    PLATE_DIR.mkdir(parents=True, exist_ok=True)
+    w, h, ss = STAR_W, STAR_H, 4
+    cx, cy, r_out = w / 2, h * 0.53, min(w, h) * 0.5
+    r_in = r_out * 0.382  # regular star
+    poly = []
+    for k in range(10):
+        ang = math.radians(-90 + STAR_TILT_DEG + k * 36)
+        r = r_out if k % 2 == 0 else r_in
+        poly.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    rows = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            n = sum(inside(poly, x + (i + 0.5) / ss, y + (j + 0.5) / ss) for i in range(ss) for j in range(ss))
+            row.append((244, 244, 244, round(255 * n / (ss * ss))))
+        rows.append(row)
+    path = PLATE_DIR / "pog_star.png"
+    png_rgba(path, w, h, rows)
+    return [path]
+
+
 def tint_textures() -> list[Path]:
     out = [OUT_DIR / "pog_tint_b.color.png"]
     png(out[0], TINT_TEXTURE_PX, TINT_TEXTURE_PX, 3, TINT_BASE_RGB)
@@ -424,6 +476,7 @@ def main() -> int:
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     tint_textures()
+    plate_textures()
     tris = sum(len(t) for m in meshes for t in m.parts.values())
     print(f"wrote {DAE.relative_to(REPO)} ({len(meshes)} meshes, {tris} triangles) and {MATERIALS.relative_to(REPO)}")
     return 0

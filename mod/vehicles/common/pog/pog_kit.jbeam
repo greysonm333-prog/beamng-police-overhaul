@@ -15,7 +15,8 @@
       ["pog_tint", ["pog_tint"], [], "pog_tint_none", "Window tint"],
       ["pog_blackout", ["pog_blackout"], [], "pog_blackout_none", "Blackout switch"],
       ["pog_strobes", ["pog_strobes"], [], "pog_strobes_none", "Strobes"],
-      ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"]
+      ["pog_plate", ["pog_plate"], [], "pog_plate_stock", "License plates"],
+      ["pog_platecover", ["pog_platecover"], [], "pog_platecover_none", "Plate cover"]
     ]
   },
   "pog_gapcam_none": {
@@ -228,13 +229,37 @@
     "pogPlates": {"hide": true}
   },
   "pog_plate_quiet": {
-    "information": {"authors": "POG", "name": "QUIET plates"},
+    "information": {"authors": "POG", "name": "QUIET plates: Lone Star black (text: setting parts.plateText)"},
     "slotType": "pog_plate",
-    "pogPlates": {"text": "QUIET"}
+    "pogPlates": {"design": "lonestar", "text": "QUIET"}
+  },
+  "pog_plate_blackout": {
+    "information": {"authors": "POG", "name": "QUIET plates: Blackout, dark grey on black"},
+    "slotType": "pog_plate",
+    "pogPlates": {"design": "blackout", "text": "QUIET"}
+  },
+  "pog_plate_legacy": {
+    "information": {"authors": "POG", "name": "QUIET plates: black and yellow"},
+    "slotType": "pog_plate",
+    "pogPlates": {"design": "legacy", "text": "QUIET"}
   },
   "pog_plate_flip": {
     "information": {"authors": "POG", "name": "Flip plates (key: POG plates: flip; flipped counts as no plates)"},
     "slotType": "pog_plate",
     "pogPlates": {"flip": true}
+  },
+  "pog_platecover_none": {
+    "information": {"authors": "POG", "name": "No plate cover"},
+    "slotType": "pog_platecover"
+  },
+  "pog_platecover_smoked": {
+    "information": {"authors": "POG", "name": "Smoked plate cover"},
+    "slotType": "pog_platecover",
+    "pogPlateCover": "smoked"
+  },
+  "pog_platecover_dark": {
+    "information": {"authors": "POG", "name": "Dark smoked plate cover"},
+    "slotType": "pog_platecover",
+    "pogPlateCover": "dark"
   }
 }
