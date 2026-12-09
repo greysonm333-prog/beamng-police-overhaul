@@ -84,6 +84,17 @@ describe("vehicles", function()
     expect(adapter.playerVehicleId()).toBe(b)
   end)
 
+  it("reads a car's paint colour for the screen (the engine keeps it linear)", function()
+    local id = engine.addVehicle({})
+    expect(adapter.vehicleColor(id)).toBeNil()                    -- no colour on the object
+    engine.vehicle(id).obj.color = { x = 1, y = 0.2140, z = 0, w = 1 }
+    local c = adapter.vehicleColor(id)
+    expect(c[1]).toBeNear(1, 1e-6)
+    expect(c[2]).toBeNear(0.5, 0.01)                              -- linear 0.214 is sRGB 0.5
+    expect(c[3]).toBe(0)
+    expect(adapter.vehicleColor(9999)).toBeNil()
+  end)
+
   it("deletes and marks vehicles", function()
     local id = engine.addVehicle({})
     expect(adapter.markIgnoredByTraffic(id)).toBe(true)

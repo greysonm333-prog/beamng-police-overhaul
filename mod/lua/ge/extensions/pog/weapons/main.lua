@@ -29,6 +29,7 @@
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local Tune = require("pog_lib/hit_tuning")
+local FX = require("pog_lib/impact_fx")
 
 local M = {}
 
@@ -94,6 +95,8 @@ M.SETTINGS = {
       .. "the body, lower it if they float." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
     description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
+  ["weapons.carImpactFx"] = { type = "boolean", default = true,
+    description = "Paint chips, sparks and glass bits fly off where a round hits a car." },
   ["weapons.tracers"] = { type = "boolean", default = false,
     description = "Tracer streak on every round (off = realistic: only every 4th round of tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
@@ -177,6 +180,8 @@ local VEHICLE_ERRORS_LOGGED = 5
 local PLAYER_HIT = { messageS = 4, repeatS = 5 } -- s a hit line stays up; s before the same line shows again
 -- Test volley at the player's car (M.policeTest): from this far off its left side, this high above its
 -- centre, spread over this share of its length and height.
+-- Debris off car hits (pog_lib/impact_fx): bits alive at most, and no bursts further than this from the camera.
+local DEBRIS = { max = 320, drawM = 80 }
 local POLICE_TEST = { rounds = 10, weapon = "rifle", distanceM = 15, heightM = 0.4, alongShare = 0.8,
   upShare = 0.5, tag = "policeTest" }
 
@@ -764,6 +769,21 @@ local function playerHit(b, vehId, effects)
   if #fresh > 0 then adapter().uiMessage(table.concat(fresh, ". "), PLAYER_HIT.messageS, "pogHit") end
 end
 
+-- Paint chips, sparks and glass bits where a round entered (and left) a car, see pog_lib/impact_fx.
+local function carDebris(p, r, vehId, crossings)
+  if not cfg("weapons.carImpactFx") then return end
+  local a = adapter()
+  local cam = a.camera()
+  if cam and cam.pos and B.len(B.sub(crossings[1].pos, cam.pos)) > DEBRIS.drawM then return end
+  local vel = a.velocity(vehId)
+  if vel and B.len(vel) > a.MAX_PLAUSIBLE_SPEED then vel = nil end
+  state.debris:add(FX.bursts(crossings, { dir = p.dir, exitDir = r.exit and r.exit.dir,
+    exited = (not r.stopped) and r.exit ~= nil, rand = rand, paint = a.vehicleColor(vehId), carVel = vel }))
+  state.debrisAt = state.ctx.scheduler.time()
+  state.stats.debrisBursts = (state.stats.debrisBursts or 0) + 1
+  ensureDrawTask()
+end
+
 --- Reply from a car's pog_ballistics.hit (called through queueGameEngineLua).
 function M.onVehicleResult(r)
   if not state.ctx or type(r) ~= "table" then return end
@@ -818,6 +838,7 @@ function M.onVehicleResult(r)
       ensureDrawTask()
     end
     local victim = r.vehId or p.vehId
+    if crossings[1].normal then carDebris(p, r, victim, crossings) end
     if victim == state.playerId and b.shooterId ~= victim then playerHit(b, victim, r.effects or {}) end
     logHit({ kind = "vehicle", vehId = r.vehId or p.vehId, weapon = b.weapon, shooterId = b.shooterId,
       crossings = crossings,
@@ -1112,6 +1133,18 @@ local function drawSparks(camPos)
   end
 end
 
+-- Debris bits: moved by the time since they were last drawn, each triangle drawn from both sides.
+local function drawDebris(camPos)
+  local a = adapter()
+  local now = state.ctx.scheduler.time()
+  local dt = math.max(0, now - (state.debrisAt or now))
+  state.debrisAt = now
+  state.debris:update(dt, camPos, function(p1, p2, p3, rgba)
+    a.drawTriSolid(p1, p2, p3, rgba)
+    a.drawTriSolid(p2, p1, p3, rgba)
+  end)
+end
+
 local function guardDraw(what, fn, ...)
   local ok, err = pcall(fn, ...)
   if not ok then
@@ -1204,6 +1237,7 @@ function M.draw()
   end
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
   if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
+  if state.debris:count() > 0 then guardDraw("debris", drawDebris, cam and cam.pos) end
   if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
@@ -1211,7 +1245,7 @@ function M.draw()
   local c = state.holes:counts()
   local carHoles = (cfg("weapons.carHoleDecals") or cfg("weapons.carHoleShapes")) and c.carHoles or 0
   if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
-      and not state.decalTest and #state.sparks == 0 then
+      and not state.decalTest and #state.sparks == 0 and state.debris:count() == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
@@ -1376,6 +1410,7 @@ function M.pogStart(ctx)
   state.ctx = ctx
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
   state.sparks = {}
+  state.debris = FX.newStore(DEBRIS.max)
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.lastShotAt = {}
   state.hitLineAt = {}
@@ -1409,6 +1444,7 @@ function M.pogLevelEnd()
   for _, h in ipairs(state.fxAll) do adapter().deleteEmitter(h) end
   state.fx, state.fxPool, state.fxAll, state.fxCount = {}, {}, {}, {}
   M.clearHoles()
+  state.debris:clear()
   state.vehicles = {}
 end
 
@@ -1428,7 +1464,8 @@ function M.pogStatus()
   local pending = 0
   for _ in pairs(state.pending) do pending = pending + 1 end
   return { running = true, inFlight = #state.bullets, pending = pending, holes = state.holes:counts(),
-    stats = state.stats, fxDisabled = state.fxFailed, vehicles = #state.vehicles }
+    stats = state.stats, fxDisabled = state.fxFailed, vehicles = #state.vehicles,
+    debris = state.debris:count() }
 end
 
 function M.onExtensionLoaded()

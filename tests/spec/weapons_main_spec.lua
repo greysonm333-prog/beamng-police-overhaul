@@ -789,3 +789,79 @@ describe("weapons main: police rounds on the player's car", function()
     expect(err).toBe("no player car")
   end)
 end)
+
+describe("weapons main: debris off car hits", function()
+  local car
+
+  before_each(function()
+    car = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.vehicle(car).obj.color = { x = 0.5, y = 0.02, z = 0.02, w = 1 }
+    core.scheduler.update(0.6) -- refresh the vehicle list
+  end)
+
+  local function hitCar(extra)
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    local reply = { id = r.id, vehId = car, ok = true, stopped = true, ms = 0.3, holes = {}, effects = {},
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "stop", speedIn = 350, speedOut = 0, absorbed = 400 } } }
+    for k, v in pairs(extra or {}) do reply[k] = v end
+    main.onVehicleResult(reply)
+  end
+
+  local function tris()
+    local n = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
+    return n
+  end
+
+  it("throws paint chips and sparks off a car hit and draws them while they live", function()
+    hitCar()
+    local n = main.pogStatus().debris
+    expect(n >= 5).toBeTruthy()
+    engine.draws = {}
+    frames(1)
+    expect(tris() >= 2 * n).toBeTruthy()             -- each bit drawn from both sides
+    frames(90)                                        -- 1.5 s: every bit has landed or burnt out
+    expect(main.pogStatus().debris).toBe(0)
+    engine.draws = {}
+    frames(1)
+    expect(tris()).toBe(0)
+  end)
+
+  it("adds the exit burst when the round leaves the car again", function()
+    hitCar()
+    local entryOnly = main.pogStatus().debris
+    frames(120)
+    local far = { pos = { x = 0.2, y = 12, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+      result = "penetrate", speedIn = 200, speedOut = 120, absorbed = 200 }
+    hitCar({ stopped = false, exit = { pos = { x = 0.2, y = 12.1, z = 0.8 }, dir = { x = 0, y = 1, z = 0 },
+      speed = 120 }, crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 },
+        kind = "steel", result = "penetrate", speedIn = 350, speedOut = 200, absorbed = 400 }, far } })
+    expect(main.pogStatus().debris > entryOnly).toBeTruthy()
+  end)
+
+  it("makes none with weapons.carImpactFx off, or for a hit too far away to see", function()
+    core.config.set("weapons.carImpactFx", false)
+    hitCar()
+    expect(main.pogStatus().debris).toBe(0)
+    core.config.set("weapons.carImpactFx", true)
+    engine.camera.pos = { x = 0, y = -400, z = 1 }
+    frames(2)
+    main.onVehicleResult({ id = 999, vehId = car, ok = true }) -- unknown round: ignored
+    main.fire({ origin = { x = 0, y = 0, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local r = requestsTo(car)[1]
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, holes = {}, effects = {},
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+        result = "stop", speedIn = 350, speedOut = 0, absorbed = 400 } } })
+    expect(main.pogStatus().debris).toBe(0)
+  end)
+
+  it("drops the debris when the level ends", function()
+    hitCar()
+    main.pogLevelEnd()
+    expect(main.pogStatus().debris).toBe(0)
+  end)
+end)
