@@ -20,6 +20,7 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
+| `lightbar.lua` | pure | When lights and siren really come on: reaction delay, silent approach to unseen gunfire |
 | `command.lua` | pure | The pursuit commander: one role per unit (primary, secondary, cutoff, respond, search, post) from the shared picture |
 | `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
 | `witness.lua` | pure | Traffic reactions to gunfire (flee, pull over, honk) and 911 calls from witnesses |
@@ -113,7 +114,10 @@ cone + 15 degrees or behind static geometry; one-way roads in their direction.
 
 ### Lights
 
-Light bar 2 (lights and siren) in stop/pursuit/lost/search. Headlights at night (`core_environment`
+Light bar 2 (lights and siren) in stop/pursuit/lost/search, switched on after a 0.8-2.2 s reaction time (off at
+once; `lightbar.lua`). Silent approach (Greyson's pick, 2026-12-09): gunfire nobody saw (heard, 911 call) while no
+stop or chase runs sends units dark and quiet; all light up once one sees the suspect or gets within 150 m of the
+believed position (`status.json` `chase.silentApproach`). Hearing ranges: handgun 300 m, shotgun 400, rifle 600. Headlights at night (`core_environment`
 `getLightState().isNight`): low beams on patrol, high beams in an active chase, off by day.
 
 ## Gunfire (unit-tested only, 2026-12-08)
@@ -169,6 +173,14 @@ A caller within 60 m with a clear view describes the car: dispatch broadcasts it
 `shootingAtCivilians` (16 points, violent) and units respond to the location (placed up to 25 m off,
 confidence 0.3). A call without a description is radio only (nobody to look for). A 911 call is not a current
 threat: it never allows officers to fire. Setting `chase.witnesses`.
+
+## Test tools (POG Cops app)
+
+UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`): **1 cop behind me** (`solo()`: chase
+reset, one sedan from the pool placed ~120 m behind on the road, wanted level 3, no backup until `reset()`),
+**Spawn patrol** (`spawn()`), **Make me wanted** (`offense("stolen")`), **Remove all cops** (`clearCops()`: every
+car back to the pool, none placed until spawn/solo), **Reset chase**; steppers for backup units and aggression,
+PIT / box switches, lead-cop chase/follow mode, and a list of units (role, distance, mph, lights).
 
 ## Settings
 

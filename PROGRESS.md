@@ -109,8 +109,11 @@
   gives roles (primary presses with vanilla chase mode, secondaries follow police cars in a chain, cutoffs to
   intercept nodes on other likely routes from `predict.routes`, posts on exits in a search); aggression 0.75.
   Run sheet `docs/m3/RUN_SHEET_2.md`.
-
-## Next
+- **Cop test tools, siren delay, silent approach (2026-12-09, unit-tested only, 1093 tests):** POG Cops app
+  (one-on-one sedan behind you with no backup, spawn/remove cops, wanted, backup/aggression/PIT/box switches,
+  unit list); lights/siren after 0.8-2.2 s; units sent to unseen gunfire approach dark until contact; hearing
+  ranges cut (handgun 500 -> 300 m); commander intercepts cached per route refresh. Lag with several cops close
+  is mostly the cars' own physics/AI (our chase tick stayed ~1 ms with rare 4-9 ms spikes in his log).
 - Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units

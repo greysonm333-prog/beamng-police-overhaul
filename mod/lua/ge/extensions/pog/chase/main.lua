@@ -134,6 +134,8 @@ local CUTOFF_SPEED_CAP = 32        -- m/s (~72 mph): cutoffs drive fast but in l
 local CUTOFF_AGGRESSION = 0.7
 local SECONDARY_AGGRESSION = 0.6   -- followers drive calmer than the lead unit
 local SECONDARY_TRAIL_GAP = 30     -- m: a follower behind an off-road suspect keeps this far back on its tracks
+local SOLO_BEHIND_M = 120          -- m behind the player where the one-on-one test car is placed ...
+local SOLO_RADIUS_M = 60           -- ... on a road within this radius of that point
 local POST_DIST_M = 300            -- m along each route out of the search area where a unit is posted
 local BACKUP_AHEAD_M = 300         -- m along the predicted road where backup is placed (ahead of the suspect)
 local BACKUP_MIN_M, BACKUP_MAX_M = 40, 180    -- m around that point
@@ -314,7 +316,7 @@ local function hiddenFromPlayer(pos)
 end
 
 -- Bring a parked pool car onto a road near `center`. Returns true if a car is on its way.
-local function spawnNear(center, minR, maxR, purpose)
+local function spawnNear(center, minR, maxR, purpose, role)
   local p = pool()
   if not p then
     state.lastSpawnError = "no pool"
@@ -330,7 +332,7 @@ local function spawnNear(center, minR, maxR, purpose)
       why = "in view"
       return false
     end
-    local slot, err = p.materialize(s.pos, s.dir, 0)
+    local slot, err = p.materialize(s.pos, s.dir, 0, role)
     if not slot then
       why = err
       return false
@@ -975,6 +977,7 @@ local function driveBackups(dt, pp)
   local want = S().backupsWanted(state.squad, { state = bstate, heatLevel = H().level(state.heat),
     pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0, maxBackups = cfg("chase.maxBackups"),
     violent = state.heat.violent == true })
+  if state.solo then want = 0 end -- one-on-one test: nobody joins
   local active = 0
   for i = #state.backups, 1, -1 do
     local b = state.backups[i]
@@ -1364,7 +1367,13 @@ local function updateCommand(pp, up)
     if not b.leaving then add(b, b.pose) end
   end
   local options, posts = {}, {}
-  if CHASE_ACTIVE[bstate] and #units > 1 then
+  local cache = state.commandCache
+  if CHASE_ACTIVE[bstate] and #units > 1 and cache and state.routes and cache.t == state.routes.t
+      and cache.n == #units and now() - state.routes.t < PREDICT_S then
+    -- Intercepts are worked out once per route refresh (every PREDICT_S), not every tick: with several
+    -- units and routes that is most of the commander's cost.
+    options, posts = cache.options, cache.posts
+  elseif CHASE_ACTIVE[bstate] and #units > 1 then
     local routes = refreshRoutes(pos, vel).list
     local speed = math.sqrt(vel.x ^ 2 + vel.y ^ 2)
     for _, u in ipairs(units) do
@@ -1381,6 +1390,7 @@ local function updateCommand(pp, up)
         if pt.node then posts[#posts + 1] = { node = pt.node, x = pt.x, y = pt.y } end
       end
     end
+    state.commandCache = { t = state.routes.t, n = #units, options = options, posts = posts }
   end
   local roles, changed = Cmd().assign(state.command, { t = now(), state = bstate, units = units, options = options,
     posts = posts })
@@ -1414,6 +1424,18 @@ local function maintainUnit(playerPose)
     state.unit, state.lastLights = nil, nil
     state.lastHeadlights = nil
   end
+  if state.soloSpawn and not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
+    -- One-on-one test: a fast sedan on the road behind the player (out of view), any spot near if none.
+    state.lastSpawnTry = t
+    local behind = { x = playerPose.pos.x - playerPose.dir.x * SOLO_BEHIND_M,
+      y = playerPose.pos.y - playerPose.dir.y * SOLO_BEHIND_M, z = playerPose.pos.z }
+    if spawnNear(behind, 0, SOLO_RADIUS_M, "solo", "sedan")
+        or spawnNear(playerPose.pos, SOLO_BEHIND_M, SOLO_BEHIND_M * 2, "solo", "sedan") then
+      state.soloSpawn = nil
+    end
+    return
+  end
+  if state.held then return end -- cops removed from the test app: none until one is asked for
   if not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
     local est = K().estimate(state.track, t)
@@ -1426,11 +1448,12 @@ local function maintainUnit(playerPose)
     local ok, purpose
     if respawn then
       purpose = "respawn"
-      ok = spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose)
+      ok = spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose, state.solo and "sedan" or nil)
     else
       local minR = cfg("chase.spawnMinM")
       purpose = (state.relocating and "relocate") or (state.brain.state ~= "patrol" and "respawn") or "spawn"
-      ok = spawnNear(playerPose.pos, minR * grow, math.max(cfg("chase.spawnMaxM"), minR + 30) * grow, purpose)
+      ok = spawnNear(playerPose.pos, minR * grow, math.max(cfg("chase.spawnMaxM"), minR + 30) * grow, purpose,
+        state.solo and "sedan" or nil)
     end
     if ok then
       state.spawnFails = 0
@@ -1653,6 +1676,7 @@ end
 --- Put the unit on a road near the player now (replaces the current one).
 function M.spawn()
   if not state.ctx then return false, "chase not started" end
+  state.held = nil
   releaseUnit()
   state.pending, state.lastSpawnTry = nil, -math.huge
   return true
@@ -1673,6 +1697,7 @@ end
 --- Forget the chase and the record; the unit goes back to patrol.
 function M.reset()
   if not state.ctx then return false end
+  state.solo, state.soloSpawn, state.held = nil, nil, nil
   releaseAllBackups()
   releaseAllWrecks()
   resetChase()
@@ -1680,6 +1705,59 @@ function M.reset()
   state.lastLights = nil
   state.lastHeadlights = nil
   return true
+end
+
+--- Test (POG Cops app): every police car goes back to the pool, the record is cleared, and no unit is
+-- placed until `spawn` or `solo` is called.
+function M.clearCops()
+  if not M.reset() then return false end
+  releaseUnit()
+  state.pending, state.held = nil, true
+  log().info("chase", "test: all police cars removed")
+  return true
+end
+
+--- Test (POG Cops app): one fast sedan on the road behind the player, chasing at once (wanted, level 3),
+-- with no backup for the rest of this chase. `reset` ends the one-on-one mode.
+function M.solo()
+  if not M.reset() then return false end
+  releaseUnit()
+  state.pending, state.lastSpawnTry = nil, -math.huge
+  state.solo, state.soloSpawn = true, true
+  H().offense(state.heat, "stolen", now())
+  log().info("chase", "test: one-on-one with a sedan behind the player, no backup")
+  return true
+end
+
+local TEST_UI_EVENT = "PogCops"
+local MPS_TO_MPH = 2.23694
+
+--- Test (POG Cops app): push the chase and every police car to the app as the "PogCops" event.
+function M.pushTestUi()
+  local data = { running = state.ctx ~= nil and state.levelReady == true, units = {} }
+  if state.ctx and state.heat then
+    local pp = state.playerId and adapter().pose(state.playerId)
+    data.state = state.brain and state.brain.state or "patrol"
+    data.level = H().level(state.heat)
+    data.solo, data.held = state.solo == true, state.held == true
+    data.silent = state.lightbar ~= nil and state.lightbar.silent or false
+    data.settings = { maxBackups = cfg("chase.maxBackups"), pit = cfg("chase.pitEnabled"),
+      box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode"),
+      driver = cfg("chase.pursuitDriver") }
+    local function add(vehId, callsign, lights)
+      local up = adapter().exists(vehId) and adapter().pose(vehId)
+      local r = state.roles[vehId]
+      data.units[#data.units + 1] = { callsign = callsign, role = r and r.role or "-",
+        dist = (up and pp) and math.floor(dist2d(up.pos, pp.pos) + 0.5) or nil,
+        mph = up and math.floor(up.speed * MPS_TO_MPH + 0.5) or nil, lights = lights or 0 }
+    end
+    if state.unit then add(state.unit.vehId, state.brain.callsign, state.lastLights) end
+    for _, bk in ipairs(state.backups) do
+      if not bk.leaving then add(bk.vehId, bk.callsign, bk.lastLights) end
+    end
+  end
+  adapter().uiTrigger(TEST_UI_EVENT, data)
+  return data
 end
 
 -- Subsystem ------------------------------------------------------------------------------------
@@ -1806,6 +1884,7 @@ function M.pogStatus()
   s.tactics = state.tactics and T().status(state.tactics) or nil
   s.squad = state.squad and S().status(state.squad) or nil
   s.silentApproach = state.lightbar ~= nil and state.lightbar.silent or false
+  s.solo, s.held = state.solo == true, state.held == true
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,
