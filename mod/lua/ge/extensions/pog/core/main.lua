@@ -42,6 +42,7 @@ M.SUBSYSTEMS = {
   "pog_parts_main",       -- POG slot in the parts editor (gap cam and other POG items)
   "pog_parts_dashcam",    -- dash cam split screen (rear dash cam drawn under the front view)
   "pog_parts_lights",     -- blackout switch and strobes POG items (keys; vehicle extension pog_lights)
+  "pog_parts_scanner",    -- police scanner POG item (police radio feed for the POG Police Scanner app)
   "pog_parts_detector",   -- radar detector POG item (scans police radar, feeds the POG Radar Detector app)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)
