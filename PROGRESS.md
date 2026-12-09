@@ -103,9 +103,15 @@
   POG plates are "No plates" (`pog_parts_main.loadout()`, PR 20; nothing happens without it). Setting
   `chase.noPlateStops`. Run sheet step P14. Test runner failures now name the spec line.
 
+- **Pursuit commander (2026-12-09, unit-tested only, 1084 tests):** after Greyson's run (cops matched his speed,
+  traced his path, crashed into each other; his saved `pursuitDriver = "trail"` had disabled the pro driver):
+  `chase.pursuitDriver` is session-only (`spec.session`, never saved, dropped from old files); `pog_chase_command`
+  gives roles (primary presses with vanilla chase mode, secondaries follow police cars in a chain, cutoffs to
+  intercept nodes on other likely routes from `predict.routes`, posts on exits in a search); aggression 0.75.
+  Run sheet `docs/m3/RUN_SHEET_2.md`.
 
 ## Next
-- Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
+- Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
 - Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
   keep back from an armed suspect), player injury (idea 4, not picked yet).

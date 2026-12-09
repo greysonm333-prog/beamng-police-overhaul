@@ -23,7 +23,7 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 | `holdBeside` | yes | Holds a slot beside the target: `side` = `"left"`/`"right"`, `along` = m from the target's rear bumper (default: its rear axle) |
 | `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
 | `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
-| `aiGoto` / `aiFollow` | no / id | Vanilla AI drives to a road node / follows a vehicle; `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
+| `aiGoto` / `aiFollow` / `aiChase` | no / id / id | Vanilla AI drives to a road node / follows a vehicle / vanilla `chase` mode on a vehicle (presses it, aims ahead); `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
 | `pit` | yes | PIT from `side`: align with the front bumper 1.2 m past the target's rear bumper, steer firmly into it for 1.2 s (1 m/s faster), break off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
 | `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort |
 
