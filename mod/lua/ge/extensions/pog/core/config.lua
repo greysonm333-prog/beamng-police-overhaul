@@ -16,6 +16,8 @@
 -- so systems can declare their settings in any order.
 --
 -- Types: "boolean", "number", "integer", "string", "enum" (needs `values`).
+-- `session = true` marks a test/debug setting that lasts until the game restarts: it is never saved, and a
+-- value for it found in the file is dropped (a run sheet's "trail" driver stayed on for a whole later test).
 -- No BeamNG dependencies (file access is injectable); unit-tested outside the game.
 
 local M = {}
@@ -140,7 +142,11 @@ function M.define(key, spec)
   if current ~= nil and validate(key, spec, current) == nil then
     current = nil
   end
-  if pending[key] ~= nil then
+  if pending[key] ~= nil and spec.session then
+    warn("dropping saved value of session-only setting %s (%s)", key, describeValue(pending[key]))
+    pending[key] = nil
+    dirty = true
+  elseif pending[key] ~= nil then
     local fromFile, reason = validate(key, spec, pending[key])
     pending[key] = nil
     if fromFile == nil then
@@ -231,7 +237,7 @@ function M.overrides()
     out[key] = raw
   end
   for key, spec in pairs(specs) do
-    if values[key] ~= spec.default then
+    if values[key] ~= spec.default and not spec.session then
       out[key] = values[key]
     end
   end
@@ -254,9 +260,13 @@ function M.load()
     dirty = false
     return false, "malformed file"
   end
+  local dirtyAfterLoad = false
   for key, raw in pairs(data.values) do
     local spec = specs[key]
-    if spec then
+    if spec and spec.session then
+      warn("dropping saved value of session-only setting %s (%s)", key, describeValue(raw))
+      dirtyAfterLoad = true
+    elseif spec then
       local v, reason = validate(key, spec, raw)
       if v == nil then
         warn("ignoring saved value: %s", reason)
@@ -267,7 +277,7 @@ function M.load()
       pending[key] = raw
     end
   end
-  dirty = false
+  dirty = dirtyAfterLoad -- rewrite the file without the dropped values on the next save
   return true
 end
 

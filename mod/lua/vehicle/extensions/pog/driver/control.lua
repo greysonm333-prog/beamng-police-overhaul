@@ -40,6 +40,7 @@
 --   aiTraffic   hand the car to vanilla AI traffic mode (the glue calls ai.setMode)
 --   aiGoto      vanilla AI drives to a road-graph node (`node`), at `speedCap` or the limit
 --   aiFollow    vanilla AI follows the vehicle `targetId` (pursuit at a distance)
+--   aiChase     vanilla AI chase mode on the vehicle `targetId` (presses it; vanilla police pursuit driver)
 --   pit         PIT manoeuvre on the target from `side`: align at its rear quarter, push, break off
 --   boxLead     rolling box, lead car: get in front of the target (`gap` between bumpers) and, with
 --               `squeeze`, drive slower than it to bring it to a stop
@@ -646,6 +647,7 @@ M.MODES = {
   -- Vanilla AI navigation (M2): drive to a road-graph node, or follow a vehicle by id.
   aiGoto = { drives = false, ai = "manual", target = false },
   aiFollow = { drives = false, ai = "follow", target = false },
+  aiChase = { drives = false, ai = "chase", target = false },
   stop = { drives = true, ai = "disabled", target = false },
   follow = {
     drives = true, ai = "disabled", target = true,
@@ -738,9 +740,9 @@ function M.normalizeCommand(cmd)
     end
     out.node = cmd.node
   end
-  if cmd.mode == "aiFollow" then
+  if cmd.mode == "aiFollow" or cmd.mode == "aiChase" then
     if type(cmd.targetId) ~= "number" then
-      return nil, "aiFollow needs a targetId"
+      return nil, cmd.mode .. " needs a targetId"
     end
     out.targetId = cmd.targetId
   end

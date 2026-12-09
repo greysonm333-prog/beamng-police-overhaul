@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "gunfire", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "lightbar", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -171,9 +171,11 @@ describe("radar stop and pursuit", function()
     local s = chase.pogStatus()
     expect(s.state).toBe("stop")
     expect(s.offenses).toEqual({ "speeding" })
-    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(true)
+    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(false) -- the officer needs a moment to flick it on
     expect(lastCommand(id)).toContain('mode="aiFollow"')
     expect(lastCommand(id)).toContain("targetId=" .. player)
+    step(2.5)
+    expect(anyLua(id, "pog_driver.setLights(2)")).toBe(true)
     expect(messages("radar hit")).toBe(1)
     expect(messages("the Covet")).toBe(1)
   end)
@@ -392,16 +394,23 @@ describe("pro pursuit tactics", function()
     expect(cmd).toContain('mode="aiGoto"')
     expect(cmd).toContain('node="n3"') -- x = 150: the first node it reaches before the suspect
     expect(cmd).toContain("hot=true")
-    expect(cmd).toContain("aggression=0.9")
+    expect(cmd).toContain("aggression=0.75")
   end)
 
-  it("follows at race aggression when close", function()
+  it("presses the suspect with vanilla chase mode when close", function()
     chaseFrom(20, 15)
     step(0.6)
     expect(chase.pogStatus().tactics.mode).toBe("follow")
     local cmd = lastCommand(unitId())
-    expect(cmd).toContain('mode="aiFollow"')
-    expect(cmd).toContain("aggression=0.9")
+    expect(cmd).toContain('mode="aiChase"')
+    expect(cmd).toContain("aggression=0.75")
+  end)
+
+  it("uses follow mode close in when chase.pressMode asks for it", function()
+    chaseFrom(20, 15)
+    core.config.set("chase.pressMode", "follow")
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
   end)
 
   it("tracks an off-road suspect with our controller and hands over to AI when it gives up", function()
@@ -416,7 +425,7 @@ describe("pro pursuit tactics", function()
     step(0.3)
     local s = chase.pogStatus()
     expect(s.state).toBe("pursuit")
-    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
     -- a stuck car is still taken out
     core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck (at s 1.0 y 0.0, 0.0 m/s)" })
     step(0.3)
@@ -438,7 +447,7 @@ describe("pro pursuit tactics", function()
     s = chase.pogStatus()
     expect(s.tactics.mode).toBe("follow")
     expect(s.tactics.pitLastResult).toBe("spun")
-    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
     step(3)
     expect(messages("PIT successful")).toBe(1)
   end)
@@ -494,8 +503,37 @@ describe("backup, rolling box and pulling over", function()
       expect(b.leaving).toBe(false)
       expect(b.callsign ~= s.callsign).toBe(true)
       expect(anyLua(b.vehId, "pog_driver.setLights(2)")).toBe(true)
-      expect(b.tactic ~= nil).toBe(true)
     end
+  end)
+
+  it("gives every unit a role: one presses the suspect, the others cut off or follow a police car", function()
+    wanted()
+    step(8)
+    local s = chase.pogStatus()
+    expect(#s.roles).toBe(3)
+    local counts, ids = {}, {}
+    for _, r in ipairs(s.roles) do
+      counts[r.role] = (counts[r.role] or 0) + 1
+      ids[r.vehId] = r
+    end
+    expect(counts.primary).toBe(1)
+    local pressing = 0
+    for id, r in pairs(ids) do
+      local cmd = lastCommand(id)
+      if r.role == "primary" then
+        expect(cmd:find('mode="aiChase"', 1, true) ~= nil or cmd:find('mode="pit"', 1, true) ~= nil
+          or cmd:find('mode="aiGoto"', 1, true) ~= nil).toBe(true)
+      elseif r.role == "secondary" then
+        expect(cmd).toContain('mode="aiFollow"')
+        expect(cmd:find("targetId=" .. player, 1, true)).toBeNil() -- follows a police car, not the suspect
+        expect(r.follows ~= nil).toBe(true)
+      elseif r.role == "cutoff" then
+        expect(cmd).toContain('mode="aiGoto"')
+        expect(cmd).toContain("speedCap=32")
+      end
+      if cmd:find('mode="aiChase"', 1, true) then pressing = pressing + 1 end
+    end
+    expect(pressing <= 1).toBe(true) -- never two cars ramming the same suspect
   end)
 
   it("sends backup away when it is no longer needed and returns the cars to the pool", function()
@@ -736,8 +774,9 @@ describe("gunfire", function()
     expect(s.picture).toBe("visual") -- the heard position is in the police picture
     expect(lastCommand(unitId())).toContain('mode="aiGoto"')
     expect(lastCommand(unitId())).toContain("speedCap=30")
-    expect(anyLua(unitId(), "pog_driver.setLights(2)")).toBe(true)
+    expect(s.silentApproach).toBe(true) -- nobody saw the shooter: respond dark and quiet
     step(8)
+    expect(anyLua(unitId(), "pog_driver.setLights(2)")).toBe(false)
     expect(messages("hearing shots fired")).toBe(1)
     expect(messages("suspect is armed")).toBe(1)
     expect(s.gunfire.perceived).toBe(1)
@@ -1002,5 +1041,55 @@ describe("bystanders and 911 calls", function()
     trafficCar(30)
     core.events.emit("weapons.shot", { shooterId = player, weapon = "glock", origin = { x = 0, y = 0, z = 1 } })
     expect(#actions).toBe(0)
+  end)
+end)
+
+describe("test tools (POG Cops app)", function()
+  it("removes every police car and places none until one is asked for", function()
+    start({ poolSize = 3 })
+    step(3)
+    expect(unitId() ~= nil).toBe(true)
+    expect(chase.clearCops()).toBe(true)
+    step(10)
+    expect(unitId()).toBeNil()
+    expect(pool.counts().active or 0).toBe(0)
+    expect(chase.pogStatus().held).toBe(true)
+    chase.spawn()
+    step(3)
+    expect(unitId() ~= nil).toBe(true)
+    expect(chase.pogStatus().held).toBe(false)
+  end)
+
+  it("one-on-one: one sedan behind the player, wanted at once, no backup however long it lasts", function()
+    start({ poolSize = 3, config = { ["chase.maxBackups"] = 2 } })
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    expect(chase.solo()).toBe(true)
+    step(2)
+    local id = unitId()
+    expect(id ~= nil).toBe(true)
+    expect(engine.vehicle(id).pos.x < 200).toBe(true) -- behind the player
+    local s = chase.pogStatus()
+    expect(s.solo).toBe(true)
+    expect(s.level >= 3).toBe(true)
+    chase.force("pursuit")
+    step(40)
+    expect(#chase.pogStatus().backupUnits).toBe(0)
+    chase.reset()
+    expect(chase.pogStatus().solo).toBe(false)
+  end)
+end)
+
+describe("POG Cops app data", function()
+  it("lists the chase, settings and every police car", function()
+    start({ poolSize = 2 })
+    step(3)
+    local d = chase.pushTestUi()
+    expect(d.running).toBe(true)
+    expect(d.state).toBe("patrol")
+    expect(#d.units).toBe(1)
+    expect(d.settings.maxBackups).toBe(0)
+    expect(type(d.units[1].callsign)).toBe("string")
   end)
 end)

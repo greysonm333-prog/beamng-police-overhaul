@@ -99,6 +99,71 @@ function M.path(index, pos, vel, n1, n2, opts)
   return out
 end
 
+M.ROUTE_BRANCH_M = 250     -- routes split at junctions within this distance of the suspect
+M.MAX_ROUTES = 4
+
+-- Walk on from `cur` (coming from `prev`) along the straightest allowed branch until `horizon`.
+local function extend(index, pts, cur, prev, d, horizon, hx, hy, maxCos)
+  local lastX, lastY = pts[#pts].x, pts[#pts].y
+  for _ = 1, M.MAX_STEPS do
+    if d >= horizon then break end
+    local best, bestCos
+    for _, l in ipairs(cur.links) do
+      local nxt = index.byName[l.to]
+      if nxt and nxt ~= prev and allowed(l, cur.name) then
+        local ex, ey = unit(nxt.x - cur.x, nxt.y - cur.y)
+        local c = ex * hx + ey * hy
+        if c >= maxCos and (not bestCos or c > bestCos) then best, bestCos = nxt, c end
+      end
+    end
+    if not best then break end
+    local sx, sy, seg = unit(best.x - lastX, best.y - lastY)
+    if seg > 0.5 then hx, hy = sx, sy end
+    d = d + seg
+    pts[#pts + 1] = { x = best.x, y = best.y, z = best.z, node = best.name, d = d }
+    lastX, lastY, prev, cur = best.x, best.y, cur, best
+  end
+  return d
+end
+
+--- Up to `opts.maxRoutes` (MAX_ROUTES) distinct routes the suspect could take: the main prediction
+-- (M.path) first, then one route per other branch at each junction within ROUTE_BRANCH_M, each continued
+-- along its straightest line. Routes are { points, length, branchD (m to the junction where it leaves
+-- the main route), branchNode }. Units sent to different routes cover different escapes.
+function M.routes(index, pos, vel, n1, n2, opts)
+  opts = opts or {}
+  local main = M.path(index, pos, vel, n1, n2, opts)
+  local out = { main }
+  if main.standing then
+    return out
+  end
+  local maxRoutes = opts.maxRoutes or M.MAX_ROUTES
+  local maxCos = math.cos(math.rad(M.MAX_TURN_DEG))
+  local pts = main.points
+  for i = 2, #pts - 1 do
+    if #out >= maxRoutes or pts[i].d > M.ROUTE_BRANCH_M then break end
+    local node, prevNode, nextNode = index.byName[pts[i].node], pts[i - 1].node and index.byName[pts[i - 1].node],
+      index.byName[pts[i + 1].node]
+    local hx, hy = unit(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    for _, l in ipairs(node and node.links or {}) do
+      local nxt = index.byName[l.to]
+      if #out >= maxRoutes then break end
+      if nxt and nxt ~= nextNode and nxt ~= prevNode and allowed(l, node.name) then
+        local ex, ey, seg = unit(nxt.x - node.x, nxt.y - node.y)
+        if ex * hx + ey * hy >= maxCos then
+          local branch = {}
+          for j = 1, i do branch[j] = pts[j] end
+          local d = pts[i].d + seg
+          branch[#branch + 1] = { x = nxt.x, y = nxt.y, z = nxt.z, node = nxt.name, d = d }
+          d = extend(index, branch, nxt, node, d, main.length, ex, ey, maxCos)
+          out[#out + 1] = { points = branch, length = d, standing = false, branchD = pts[i].d, branchNode = node.name }
+        end
+      end
+    end
+  end
+  return out
+end
+
 --- Position `dist` metres along the path (clamped to its ends): { x, y, z, node (next node) }.
 function M.pointAt(path, dist)
   local pts = path.points

@@ -20,6 +20,8 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `predict.lua` | pure | Where the suspect is going on the road graph (straightest branch, biased by its turn), intercept point, curvature ahead |
 | `tactics.lua` | pure | Per unit: intercept / follow / trail (off-road) / PIT, with hysteresis and PIT rules |
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
+| `lightbar.lua` | pure | When lights and siren really come on: reaction delay, silent approach to unseen gunfire |
+| `command.lua` | pure | The pursuit commander: one role per unit (primary, secondary, cutoff, respond, search, post) from the shared picture |
 | `shooting.lua` | pure | When an officer may shoot back (use-of-force rules), which weapon, how accurately |
 | `witness.lua` | pure | Traffic reactions to gunfire (flee, pull over, honk) and 911 calls from witnesses |
 | `gunfire.lua` | pure | Which of the player's shots and hits the police perceive (seen, heard, a round in a police car) and what follows |
@@ -46,7 +48,7 @@ are the only POG item that gives the police a reason to stop you (tint and strob
 |---|---|
 | patrol | `aiTraffic` (vanilla traffic mode, legal speeds) |
 | pursue, traffic stop | `aiFollow`; once the car stops within 60 m, our `follow` pulls in 7 m behind it, 1 m to the left |
-| pursue, pursuit | `chase.pursuitDriver = "pro"` (default): the tactic below. `"aiFollow"` / `"trail"` = M2 drivers |
+| pursue, pursuit | `chase.pursuitDriver = "pro"` (default): the commander's role (below). `"aiFollow"` / `"trail"` = M2 drivers, test only (not saved) |
 | goto | `aiGoto` to the road node nearest the position (route changes at most every 3 s) |
 | hold | `stop` |
 
@@ -54,8 +56,8 @@ are the only POG item that gives the police a reason to stop you (tint and strob
 
 | Tactic | When | Car does |
 |---|---|---|
-| intercept | farther than 80 m (back to follow under 45 m) and a node on the predicted road can be reached first | `aiGoto` hot: no speed limit, whole road (`driveInLane off`), aggression `chase.pursuitAggression` (0.9) |
-| follow | otherwise | `aiFollow` at the same aggression (vanilla race lines) |
+| intercept | farther than 80 m (back to follow under 45 m) and a node on the predicted road can be reached first | `aiGoto` hot: no speed limit, whole road (`driveInLane off`), aggression `chase.pursuitAggression` (0.75) |
+| follow | otherwise | vanilla `chase` mode on the player (`chase.pressMode = "chase"`, default: aims ahead of the car and presses, does not match speed) or `aiFollow` (`"follow"`), aggression `chase.pursuitAggression` (0.75) |
 | trail | suspect or unit more than 6 m outside the road edge (back under 2 m) | our `follow` on the suspect's tracks (works off-road) |
 | pit | heat 3+ or 60 s pursuit, suspect 8-22 m/s, unit within 25 m behind, lined up (20 deg), next 80 m straight (radius > 150 m), 3 s of steady follow, 20 s cooldown, 3 per pursuit, `chase.pitEnabled` | our `pit` mode: align at the rear quarter, push, break off; result (spun / pushed / alignTimeout) read from telemetry |
 
@@ -63,11 +65,33 @@ Each choice is kept 2 s (no flapping); going off-road switches to trail at once 
 25 m/s, sight lost, off-road, 16 s without a result) is called off at once. When our controller gives up in
 trail or PIT (not stuck), vanilla AI follows for 8 s instead of the unit being written off.
 
+### Pursuit commander (`command.lua`, 10 Hz, routes every 0.5 s)
+
+Greyson's run on 2026-12-08: every unit chased the player the same way, so they matched his speed, drove his
+exact path and crashed into each other. All units already shared one picture (`knowledge.lua`: last sighting,
+dead reckoning, uncertainty); now a commander also gives each unit a job. Used when `chase.pursuitDriver` is
+`pro`; the rolling box, parking at a stop and off-road trail still take priority.
+
+`predict.routes` gives the main predicted road (16 s ahead) plus up to 3 branch routes that leave it within
+250 m. For every unit and route, `predict.intercept` says whether the unit can reach a node on it first.
+
+| Role | Who | Car does |
+|---|---|---|
+| primary | closest unit; changes only when another is 40% closer and 40 m+ closer for 2 s | the pro tactics above (chase / intercept / trail / PIT) |
+| cutoff | a free unit that can reach a route first; one unit per route, nodes 60 m+ apart; kept while it can still get there first (2 s grace), joins the chase within 40 m of the suspect | `aiGoto` to the intercept node, in lane, 32 m/s cap, aggression 0.7; radio "I'll cut it off ahead" |
+| secondary | everyone else | `aiFollow` the unit ahead in a chain (primary, then the previous secondary) at aggression 0.6; off-road: our trail driver 30 m back |
+| respond | primary and secondaries when sight is lost | drive to the believed position |
+| search | the searching unit (kept while the search lasts) | roam around the last sighting |
+| post | other units in a search | `aiGoto` to a node 300 m out on a free exit route (both directions); radio "I'm posted on an exit route" |
+
+Cutoffs stay put through a short loss of sight. Role changes are logged (`role: Adam-36 cutoff n5`) and listed in
+`status.json` (`chase.roles`).
+
 ### Backup and the rolling box (`squad.lua`)
 
 Heat 2+ or a 30 s pursuit: dispatch sends up to `chase.maxBackups` (2) more units, placed out of view about
 300 m ahead on the suspect's predicted road (fallback 200-350 m from it). Backups have their own callsign,
-lights and siren, their own tactics (no PIT), and their eyes count: a sighting by any unit keeps the pursuit
+lights and siren, a commander role (their own tactics, no PIT, only if they end up primary), and their eyes count: a sighting by any unit keeps the pursuit
 going and the closest seeing unit gives the arrest distance. In lost/search they converge on the believed
 position. When the chase ends (or fewer are wanted) they switch to traffic, lights off, and go back to the
 pool once out of view.
@@ -90,7 +114,10 @@ cone + 15 degrees or behind static geometry; one-way roads in their direction.
 
 ### Lights
 
-Light bar 2 (lights and siren) in stop/pursuit/lost/search. Headlights at night (`core_environment`
+Light bar 2 (lights and siren) in stop/pursuit/lost/search, switched on after a 0.8-2.2 s reaction time (off at
+once; `lightbar.lua`). Silent approach (Greyson's pick, 2026-12-09): gunfire nobody saw (heard, 911 call) while no
+stop or chase runs sends units dark and quiet; all light up once one sees the suspect or gets within 150 m of the
+believed position (`status.json` `chase.silentApproach`). Hearing ranges: handgun 300 m, shotgun 400, rifle 600. Headlights at night (`core_environment`
 `getLightState().isNight`): low beams on patrol, high beams in an active chase, off by day.
 
 ## Gunfire (unit-tested only, 2026-12-08)
@@ -147,9 +174,18 @@ A caller within 60 m with a clear view describes the car: dispatch broadcasts it
 confidence 0.3). A call without a description is radio only (nobody to look for). A 911 call is not a current
 threat: it never allows officers to fire. Setting `chase.witnesses`.
 
+## Test tools (POG Cops app)
+
+UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`): **1 cop behind me** (`solo()`: chase
+reset, one sedan from the pool placed ~120 m behind on the road, wanted level 3, no backup until `reset()`),
+**Spawn patrol** (`spawn()`), **Make me wanted** (`offense("stolen")`), **Remove all cops** (`clearCops()`: every
+car back to the pool, none placed until spawn/solo), **Reset chase**; steppers for backup units and aggression,
+PIT / box switches, lead-cop chase/follow mode, and a list of units (role, distance, mph, lights).
+
 ## Settings
 
-`chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail), `chase.pursuitAggression` (0.9),
+`chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
+`chase.pressMode` (chase | follow),
 `chase.pitEnabled`, `chase.maxBackups` (2), `chase.boxEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
@@ -160,6 +196,8 @@ threat: it never allows officers to fire. Setting `chase.witnesses`.
 - `ai.setMode("follow")` with `setTargetObjectID` as a pursuit driver (atlas notes a suspicious id comparison
   in `setTargetObjectID`); `ai.setSpeedMode("legal")`; `ai.setTarget(node)` routing over long distances.
 - Road edge fields `speedLimit`, `drivability`, `oneWay`, `inNode` in `map.getMap()` (defaults used if absent).
+- Commander: vanilla `ai.setMode("chase")` with `setTargetObjectID` (documented mode, never run by us); `aiFollow`
+  on a police car for secondaries; whether 32 m/s in-lane cutoffs arrive in time.
 - M3: `ai.setAggression`, `ai.setAvoidCars`, `driveInLane("off")` with speed mode `off` (hot goto); whether vanilla
   follow at aggression 0.9 takes good lines; our PIT and box modes against a real car (contact physics, tuning of
   `pitPush`, `boxSqueezeSpeed`); `core_environment.getLightState`; `electrics.setLightsState`; node radius as half

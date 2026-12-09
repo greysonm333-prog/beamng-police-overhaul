@@ -109,11 +109,13 @@ local function setAi(mode, cmd)
       ai.driveInLane(hot and "off" or "on")
       ai.setTarget(cmd.node)
       ai.setMode("manual")
-    elseif mode == "follow" then
+    elseif mode == "follow" or mode == "chase" then
+      -- [unverified] "chase" is a documented vanilla AI mode (documentation.beamng.com/tutorials/ai), target
+      -- set like follow.
       ai.setSpeedMode(speedCap and "limit" or "off")
       if speedCap then ai.setSpeed(speedCap) end
       ai.setTargetObjectID(cmd.targetId)
-      ai.setMode("follow")
+      ai.setMode(mode)
     else
       ai.setMode(mode)
       if mode == "traffic" and speedCap then
@@ -157,7 +159,8 @@ local function enterMode(mode, cmd)
   end
   inputsSent = not spec.drives
   -- AI modes with parameters are re-applied on every command (GE only sends on change).
-  local parametric = mode == "aiGoto" or mode == "aiFollow" or (mode == "aiTraffic" and cmd and cmd.speedCap)
+  local parametric = mode == "aiGoto" or mode == "aiFollow" or mode == "aiChase"
+    or (mode == "aiTraffic" and cmd and cmd.speedCap)
   if spec.ai ~= aiMode or parametric then
     setAi(spec.ai, cmd)
   end
