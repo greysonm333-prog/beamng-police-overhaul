@@ -39,8 +39,9 @@ M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
     description = "Police patrol and chase you (M2). Off removes the patrol unit." },
   ["chase.pursuitDriver"] = { type = "enum", values = { "pro", "aiFollow", "trail" }, default = "pro",
+    session = true,
     description = "Who drives a pursuit: pro (intercepts ahead, race-line follow, off-road tracking, PIT), "
-      .. "vanilla AI follow only, or our trail-following controller only." },
+      .. "vanilla AI follow only, or our trail-following controller only. Test setting: not saved." },
   ["chase.pursuitAggression"] = { type = "number", default = 0.9, min = 0.3, max = 1.0,
     description = "How hard vanilla AI drives in a pursuit (0.3 normal traffic .. 1 limit of grip)." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
@@ -1364,6 +1365,9 @@ local function tick(dt)
     if (out.state == "pursuit" and from ~= "lost") or responding then
       H().newEpisode(state.heat)
       state.pursuitSince = t
+      log().info("chase", "pursuit driver: %s, aggression %.2f, PIT %s, box %s, backups %d",
+        cfg("chase.pursuitDriver"), cfg("chase.pursuitAggression"), tostring(cfg("chase.pitEnabled")),
+        tostring(cfg("chase.boxEnabled")), cfg("chase.maxBackups"))
       T().reset(state.tactics)
     end
     if out.state ~= "search" then
