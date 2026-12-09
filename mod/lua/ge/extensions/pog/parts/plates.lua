@@ -8,8 +8,9 @@
 -- slot type containing "_licenseplate" (vanilla jbeam/sections/licenseplatesSkins.lua); we match any
 -- slot type containing "licenseplate" except plate designs, since the first in-game run hid nothing
 -- on etkc. Parts that only carry a licenseplateFormat (e.g. a bumper with the plate) are left alone.
--- pog_parts_main notes those part names as jbeam/io hands them out, and after jbeam/tableSchema.process every flexbody row carries the name of the part it came
--- from (partOrigin, set by jbeam/slotSystem). hide() drops the flexbody rows of plate parts; the
+-- pog_parts_main notes those part names as jbeam/io hands them out, and after
+-- jbeam/tableSchema.process every flexbody row carries the name of the part it came from
+-- (partOrigin, set by jbeam/slotSystem). hide() drops the flexbody rows of plate parts; the
 -- loader already skips disabled rows, so gaps in the row list are normal.
 -- Unverified in game. Cars whose plate is modelled into a bumper mesh keep it.
 --
