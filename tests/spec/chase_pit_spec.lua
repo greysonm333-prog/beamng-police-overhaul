@@ -1,0 +1,171 @@
+-- pog_chase_pit: when a PIT is realistic, and from which side.
+local P = require("modfile")("lua/ge/extensions/pog/chase/pit.lua")
+
+-- A serious chase at 15 m/s (~34 mph) on an open road, the unit right behind, a backup close.
+local function inp(over)
+  local base = {
+    t = 100, enabled = true, heatLevel = 3, pursuitAge = 90, violent = false, suspectSpeed = 15,
+    suspect = { length = 4.6, width = 1.9 }, suspectYawRate = 0, lateral = 0.2,
+    roomLeft = nil, roomRight = nil, bystanders = 0, backupDist = 60,
+    boxActive = false, containActive = false, activeSide = nil,
+  }
+  for k, v in pairs(over or {}) do
+    if v == "nil" then base[k] = nil else base[k] = v end
+  end
+  return base
+end
+
+describe("pog_chase_pit", function()
+  describe("when a PIT is allowed", function()
+    it("allows it in a serious chase at moderate speed, with room and a backup close", function()
+      local a = P.assess(P.new(), inp())
+      expect(a.allowed).toBe(true)
+      expect(a.level).toBe("standard")
+      expect(a.maxSpeed).toBeNear(20, 1e-9)
+      expect(a.why).toBeNil()
+    end)
+
+    it("refuses when it is switched off or a box is being built", function()
+      expect(P.assess(P.new(), inp({ enabled = false })).why).toBe("disabled")
+      expect(P.assess(P.new(), inp({ boxActive = true })).why).toBe("boxing")
+      expect(P.assess(P.new(), inp({ containActive = true })).why).toBe("boxing")
+    end)
+
+    it("refuses above the speed its justification allows, and at a crawl", function()
+      expect(P.assess(P.new(), inp({ suspectSpeed = 21 })).why).toBe("too fast")
+      expect(P.assess(P.new(), inp({ suspectSpeed = 6 })).why).toBe("too slow")
+      expect(P.assess(P.new(), inp({ suspectSpeed = 19 })).allowed).toBe(true)
+    end)
+
+    it("goes faster against a suspect who has been shooting (deadly force is justified)", function()
+      local a = P.assess(P.new(), inp({ violent = true, suspectSpeed = 28 }))
+      expect(a.allowed).toBe(true)
+      expect(a.level).toBe("forced")
+      expect(a.maxSpeed).toBeNear(31, 1e-9)
+      expect(P.assess(P.new(), inp({ violent = true, suspectSpeed = 33 })).why).toBe("too fast")
+    end)
+
+    it("refuses with bystanders close, shooting suspect or not", function()
+      expect(P.assess(P.new(), inp({ bystanders = 1 })).why).toBe("bystanders")
+      expect(P.assess(P.new(), inp({ bystanders = 2, violent = true })).why).toBe("bystanders")
+    end)
+
+    it("refuses on a vehicle too big to spin with a patrol car", function()
+      expect(P.assess(P.new(), inp({ suspect = { length = 9.5, width = 2.5 } })).why).toBe("too big")
+      expect(P.assess(P.new(), inp({ suspect = { length = 5.6, width = 2.1 } })).allowed).toBe(true)
+    end)
+
+    it("waits while the suspect is weaving or turning", function()
+      expect(P.assess(P.new(), inp({ suspectYawRate = 0.3 })).why).toBe("swerving")
+      expect(P.assess(P.new(), inp({ suspectYawRate = -0.3 })).why).toBe("swerving")
+      expect(P.assess(P.new(), inp({ suspectYawRate = 0.1 })).allowed).toBe(true)
+    end)
+
+    it("wants a second unit close enough to pin the car, unless the chase has gone on long", function()
+      expect(P.assess(P.new(), inp({ backupDist = "nil" })).why).toBe("no backup")
+      expect(P.assess(P.new(), inp({ backupDist = 400 })).why).toBe("no backup")
+      expect(P.assess(P.new(), inp({ backupDist = "nil", pursuitAge = 130 })).allowed).toBe(true)
+      expect(P.assess(P.new(), inp({ backupDist = "nil", violent = true })).allowed).toBe(true)
+      expect(P.assess(P.new(), inp({ backupDist = "nil", needsBackup = false })).allowed).toBe(true)
+    end)
+  end)
+
+  describe("the side", function()
+    it("is the side with room for the patrol car and the spin", function()
+      local a = P.assess(P.new(), inp({ roomRight = 2.0 }))
+      expect(a.allowed).toBe(true)
+      expect(a.side).toBe("left")
+      a = P.assess(P.new(), inp({ roomLeft = 3.0, lateral = 1.5 }))
+      expect(a.side).toBe("right")
+      a = P.assess(P.new(), inp({ roomLeft = 3.0, roomRight = 2.0 }))
+      expect(a.allowed).toBe(false)
+      expect(a.why).toBe("no room")
+    end)
+
+    it("is the side the unit is already on when both are open", function()
+      expect(P.assess(P.new(), inp({ lateral = 1.5 })).side).toBe("left")
+      expect(P.assess(P.new(), inp({ lateral = -1.5 })).side).toBe("right")
+      expect(P.assess(P.new(), inp({ lateral = 1.5, roomLeft = 6, roomRight = 6 })).side).toBe("left")
+    end)
+
+    it("is the right for a unit straight behind: the car spins to the roadside, not into oncoming traffic",
+      function()
+        expect(P.assess(P.new(), inp({ lateral = 0.2 })).side).toBe("right")
+        expect(P.assess(P.new(), inp({ lateral = -0.4 })).side).toBe("right")
+        expect(P.assess(P.new({ preferLeft = 1 }), inp({ lateral = 0.2 })).side).toBe("left")
+      end)
+  end)
+
+  describe("while a PIT is running", function()
+    it("keeps its side and ignores what the push itself causes", function()
+      local a = P.assess(P.new(), inp({ activeSide = "left", lateral = -0.5, suspectYawRate = 0.9,
+        backupDist = "nil", suspectSpeed = 7 }))
+      expect(a.allowed).toBe(true)
+      expect(a.side).toBe("left")
+    end)
+
+    it("is called off when a wall comes up on its side or bystanders come close", function()
+      expect(P.assess(P.new(), inp({ activeSide = "left", roomLeft = 2 })).why).toBe("no room")
+      expect(P.assess(P.new(), inp({ activeSide = "left", roomRight = 2 })).allowed).toBe(true)
+      expect(P.assess(P.new(), inp({ activeSide = "right", bystanders = 1 })).why).toBe("bystanders")
+    end)
+  end)
+
+  describe("measuring", function()
+    -- A wall along the road: every point with y >= wallY (left of a car heading +x) is solid.
+    local function wallCast(wallY)
+      return function(from, to)
+        if (from.y < wallY) == (to.y < wallY) then return nil end
+        local f = (wallY - from.y) / (to.y - from.y)
+        return f * math.sqrt((to.x - from.x) ^ 2 + (to.y - from.y) ^ 2)
+      end
+    end
+    local pose = { pos = { x = 0, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 15, y = 0 } }
+
+    it("finds the room beside the suspect's body on each side", function()
+      local left, right = P.sideRooms(wallCast(4.0), pose, { length = 4.6, width = 1.9 })
+      expect(left).toBeNear(4.0 - 0.95, 1e-6)
+      expect(right).toBeNil()
+    end)
+
+    it("looks ahead along its way, where the spin will happen", function()
+      -- A building corner that starts 20 m ahead on the right.
+      local function cast(from, to)
+        if from.x < 15 then return nil end
+        if to.y > -3 then return nil end
+        return (from.y + 3) / (from.y - to.y) * math.abs(from.y - to.y)
+      end
+      local left, right = P.sideRooms(cast, pose, { length = 4.6, width = 1.9 })
+      expect(left).toBeNil()
+      expect(right).toBeNear(3 - 0.95, 1e-6)
+    end)
+
+    it("counts the vehicles a spinning car could reach", function()
+      local n = P.bystanders(pose, {
+        { x = 30, y = 3 },     -- ahead in the next lane: in the way
+        { x = -40, y = 0 },    -- far behind: no
+        { x = 20, y = 30 },    -- a parking lot away: no
+        { x = 90, y = 0 },     -- far ahead: no
+        { x = -8, y = -3 },    -- just behind, next lane: in the way
+      })
+      expect(n).toBe(2)
+    end)
+  end)
+
+  describe("status", function()
+    it("reports the last assessment", function()
+      local ps = P.new()
+      P.assess(ps, inp({ bystanders = 1 }))
+      local s = P.status(ps)
+      expect(s.allowed).toBe(false)
+      expect(s.why).toBe("bystanders")
+      P.assess(ps, inp({ roomRight = 1 }))
+      s = P.status(ps)
+      expect(s.allowed).toBe(true)
+      expect(s.side).toBe("left")
+      expect(s.level).toBe("standard")
+      P.reset(ps)
+      expect(P.status(ps).allowed).toBeNil()
+    end)
+  end)
+end)

@@ -1,0 +1,234 @@
+-- pog_chase_pit: when a PIT is realistic, and from which side. Pure rules plus a small measuring step.
+--
+-- A PIT (precision immobilisation technique) is a use of force. Officers are trained to use it only
+-- when the chase is serious enough, at a speed their policy allows (roughly 35-45 mph; higher only when
+-- deadly force is justified), on a stretch with room for the car to spin without hitting a wall or a
+-- bystander, on a vehicle a patrol car can turn, and with another unit close enough to pin the car
+-- once it has spun. The car spins towards the side the patrol car pushes from, so that side needs the
+-- room; with a free choice the push comes from the right, which sends the car to the roadside and not
+-- into oncoming traffic (right-hand traffic).
+--
+-- pog_chase_tactics still owns the moment (unit lined up behind, straight road, attempts, cooldown);
+-- this module answers "may it, and from which side" and feeds it (pitEnabled, pitSide, pitMaxSpeed).
+--
+--   local P = pog_chase_pit
+--   local ps = P.new()
+--   local a = P.assess(ps, inp)            -- pure: { allowed, why, side, level, maxSpeed }
+--   local a = P.update(ps, env)            -- in the game: observe (rooms, bystanders, size), then assess
+--
+-- inp = {
+--   t, enabled,                 -- setting chase.pitEnabled and nobody else owns the unit
+--   boxActive, containActive,   -- a rolling box or a blockade is running
+--   violent,                    -- shots fired on record: deadly force is justified ("forced" level)
+--   pursuitAge,                 -- s since the pursuit started
+--   suspectSpeed,               -- m/s
+--   suspectYawRate,             -- rad/s (weaving or turning: wait)
+--   suspect = { length, width },
+--   lateral,                    -- m, the unit's place in the suspect's frame (+ = to its left)
+--   roomLeft, roomRight,        -- m of clear room beside the suspect's body over the next stretch (nil = open)
+--   bystanders,                 -- vehicles a spinning car could reach (see M.bystanders)
+--   backupDist,                 -- m from the suspect to the closest other unit (nil = none)
+--   needsBackup,                -- false: setting chase.pitNeedsBackup is off (a lone unit may PIT)
+--   activeSide,                 -- "left" | "right" while this unit's PIT is running, else nil
+-- }
+--
+-- Engine calls (through pog_adapter, in observe only): castRay [verified, static geometry only], pose
+-- [verified], trafficIds [verified], liveBox [unverified]. Limits: a drop beside the road is not seen
+-- (the rays are level), and the rules themselves have not run in the game yet.
+
+local M = {}
+
+M.dependencies = { "pog_adapter" }
+
+M.DEFAULTS = {
+  minSpeed = 8.0,            -- m/s (~18 mph): slower, the car is boxed in instead
+  standardMaxSpeed = 20.0,   -- m/s (~45 mph): the usual policy limit
+  forcedMaxSpeed = 31.0,     -- m/s (~70 mph): against a suspect who has been shooting
+  maxLength = 6.5,           -- m: longer vehicles (trucks, buses) are not spun with a patrol car
+  maxWidth = 2.4,            -- m
+  swerveYawRate = 0.25,      -- rad/s: the suspect is weaving or turning harder than this
+  sideRoomM = 4.0,           -- m of room beside the suspect that the patrol car and the spin need
+  backupM = 200.0,           -- m: a second unit this close can pin the car after the spin
+  soloAgeS = 120.0,          -- s: a pursuit this old is ended by a lone unit too
+  sideHoldM = 1.0,           -- m: a unit this far to one side pushes from that side
+  preferLeft = 0,            -- 1 = with a free choice push from the left (left-hand traffic maps)
+}
+
+M.LOOK_AHEAD_S = { 0, 0.75, 1.5 }   -- s ahead along the suspect's way where the room is measured
+M.SIDE_REACH_M = 8.0                -- m beyond the suspect's body that the rays look
+M.RAY_HEIGHT_M = 0.5                -- m above its position (bumper height)
+M.ZONE_AHEAD_S = 3.0                -- s of the suspect's speed ahead: bystanders there are in the way
+M.ZONE_AHEAD_MIN_M = 30.0           -- m: ... and at least this far
+M.ZONE_BEHIND_M = 15.0              -- m behind it
+M.ZONE_LATERAL_M = 12.0             -- m to either side
+M.OBSERVE_S = 0.5                   -- s between measurements
+M.SPUN_PIN_S = 6.0                  -- s after a spin in which the units box the car in while it still slides
+M.DEFAULT_SIZE = { length = 4.6, width = 1.9 }
+
+local function g(name) return rawget(_G, name) end
+local function adapter() return g("pog_adapter") end
+local function pool() return g("pog_police_pool") end
+
+--- A new state. overrides: DEFAULTS keys.
+function M.new(overrides)
+  local cfg = {}
+  for k, v in pairs(M.DEFAULTS) do cfg[k] = v end
+  for k, v in pairs(overrides or {}) do
+    if M.DEFAULTS[k] ~= nil and type(v) == "number" then cfg[k] = v end
+  end
+  return { cfg = cfg, last = {}, seen = nil }
+end
+
+--- A new pursuit: nothing is remembered. Keeps the configuration.
+function M.reset(ps)
+  ps.last, ps.seen = {}, nil
+end
+
+local function done(ps, a)
+  ps.last = a
+  return a
+end
+
+local function hasRoom(c, room)
+  return room == nil or room >= c.sideRoomM
+end
+
+--- May a PIT start (or carry on) now, and from which side? See the header for inp.
+-- Returns { allowed, why (when not allowed), side, level ("standard" | "forced"), maxSpeed (m/s) }.
+function M.assess(ps, inp)
+  local c = ps.cfg
+  local level = inp.violent and "forced" or "standard"
+  local maxSpeed = inp.violent and c.forcedMaxSpeed or c.standardMaxSpeed
+  local function no(why)
+    return done(ps, { allowed = false, why = why, level = level, maxSpeed = maxSpeed, side = inp.activeSide })
+  end
+  if not inp.enabled then return no("disabled") end
+  if inp.boxActive or inp.containActive then return no("boxing") end
+  if (inp.bystanders or 0) > 0 then return no("bystanders") end
+
+  local running = inp.activeSide
+  if running then
+    -- The push is on: only what makes it dangerous calls it off (pog_chase_tactics watches the speed).
+    local open
+    if running == "left" then open = hasRoom(c, inp.roomLeft) else open = hasRoom(c, inp.roomRight) end
+    if not open then return no("no room") end
+    return done(ps, { allowed = true, side = running, level = level, maxSpeed = maxSpeed })
+  end
+
+  local size = inp.suspect or M.DEFAULT_SIZE
+  if (size.length or 0) > c.maxLength or (size.width or 0) > c.maxWidth then return no("too big") end
+  local v = inp.suspectSpeed or 0
+  if v > maxSpeed then return no("too fast") end
+  if v < c.minSpeed then return no("too slow") end
+  if math.abs(inp.suspectYawRate or 0) > c.swerveYawRate then return no("swerving") end
+  local backup = inp.backupDist ~= nil and inp.backupDist <= c.backupM
+  local alone = not backup and inp.needsBackup ~= false
+  if alone and not inp.violent and (inp.pursuitAge or 0) < c.soloAgeS then return no("no backup") end
+
+  local left, right = hasRoom(c, inp.roomLeft), hasRoom(c, inp.roomRight)
+  if not left and not right then return no("no room") end
+  local side
+  if left and right then
+    local lateral = inp.lateral or 0
+    if math.abs(lateral) >= c.sideHoldM then
+      side = lateral > 0 and "left" or "right"
+    else
+      side = c.preferLeft == 1 and "left" or "right"
+    end
+  else
+    side = left and "left" or "right"
+  end
+  return done(ps, { allowed = true, side = side, level = level, maxSpeed = maxSpeed })
+end
+
+local function heading(pose)
+  local l = math.sqrt(pose.dir.x ^ 2 + pose.dir.y ^ 2)
+  if l < 1e-9 then return 1, 0 end
+  return pose.dir.x / l, pose.dir.y / l
+end
+
+--- Clear room (m) beside the suspect's body, left and right, over the stretch it covers in the next
+-- LOOK_AHEAD_S seconds. cast(from, to) returns the distance to static geometry or nil. nil = open.
+function M.sideRooms(cast, pose, size)
+  local fx, fy = heading(pose)
+  local speed = pose.vel and math.sqrt(pose.vel.x ^ 2 + pose.vel.y ^ 2) or 0
+  local half = (size and size.width or M.DEFAULT_SIZE.width) / 2
+  local reach = half + M.SIDE_REACH_M
+  local z = (pose.pos.z or 0) + M.RAY_HEIGHT_M
+  local left, right
+  for _, s in ipairs(M.LOOK_AHEAD_S) do
+    local from = { x = pose.pos.x + fx * speed * s, y = pose.pos.y + fy * speed * s, z = z }
+    local hitL = cast(from, { x = from.x - fy * reach, y = from.y + fx * reach, z = z })
+    local hitR = cast(from, { x = from.x + fy * reach, y = from.y - fx * reach, z = z })
+    if hitL then left = math.min(left or math.huge, math.max(0, hitL - half)) end
+    if hitR then right = math.min(right or math.huge, math.max(0, hitR - half)) end
+  end
+  return left, right
+end
+
+--- How many of `positions` ({x, y}: vehicles that are neither police nor the suspect) a spinning car
+-- could reach: ahead on its way, just behind it, or beside it.
+function M.bystanders(pose, positions)
+  local fx, fy = heading(pose)
+  local speed = pose.vel and math.sqrt(pose.vel.x ^ 2 + pose.vel.y ^ 2) or 0
+  local ahead = math.max(M.ZONE_AHEAD_MIN_M, speed * M.ZONE_AHEAD_S)
+  local n = 0
+  for _, p in ipairs(positions or {}) do
+    local dx, dy = p.x - pose.pos.x, p.y - pose.pos.y
+    local along, lateral = dx * fx + dy * fy, -dx * fy + dy * fx
+    if along >= -M.ZONE_BEHIND_M and along <= ahead and math.abs(lateral) <= M.ZONE_LATERAL_M then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+--- Measure what assess needs from the world (every OBSERVE_S, else the last reading).
+--   env = { t, pp = suspect pose, playerId, police = { vehId, ... } }
+-- Returns { t, size = { length, width }, roomLeft, roomRight, bystanders }.
+function M.observe(ps, env)
+  local seen = ps.seen
+  if seen and env.t - seen.t < M.OBSERVE_S then
+    return seen
+  end
+  local a, p = adapter(), pool()
+  local police = {}
+  for _, id in ipairs(env.police or {}) do police[id] = true end
+  local others = {}
+  for _, id in ipairs(a.trafficIds()) do
+    if id ~= env.playerId and not police[id] and not (p and p.isPoolVehicle(id)) then
+      local pose = a.pose(id)
+      if pose and pose.valid then others[#others + 1] = pose.pos end
+    end
+  end
+  local size = a.liveBox(env.playerId)
+  if not (size and size.length and size.width) then size = M.DEFAULT_SIZE end
+  local left, right = M.sideRooms(a.castRay, env.pp, size)
+  ps.seen = { t = env.t, size = size, roomLeft = left, roomRight = right,
+    bystanders = M.bystanders(env.pp, others) }
+  return ps.seen
+end
+
+--- Measure and assess in one step (what the chase calls every tick for the unit that may PIT).
+--   env = observe's env plus assess's inp without suspect, suspectSpeed, rooms and bystanders.
+function M.update(ps, env)
+  local seen = M.observe(ps, env)
+  local pp = env.pp
+  return M.assess(ps, {
+    t = env.t, enabled = env.enabled, boxActive = env.boxActive, containActive = env.containActive,
+    violent = env.violent, pursuitAge = env.pursuitAge, suspectYawRate = env.suspectYawRate,
+    suspectSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), suspect = seen.size, lateral = env.lateral,
+    roomLeft = seen.roomLeft, roomRight = seen.roomRight, bystanders = seen.bystanders,
+    backupDist = env.backupDist, needsBackup = env.needsBackup, activeSide = env.activeSide,
+  })
+end
+
+--- Status for logs and pogStatus: the last assessment and the last measurement.
+function M.status(ps)
+  local a, seen = ps.last, ps.seen
+  return { allowed = a.allowed, why = a.why, side = a.side, level = a.level, maxSpeed = a.maxSpeed,
+    roomLeft = seen and seen.roomLeft, roomRight = seen and seen.roomRight,
+    bystanders = seen and seen.bystanders }
+end
+
+return M

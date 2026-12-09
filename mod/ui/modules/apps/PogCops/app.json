@@ -1,0 +1,13 @@
+{
+  "name": "POG Cops",
+  "description": "Test the police AI: one-on-one with a fast sedan, spawn or remove cops, wanted, backup, PIT and box switches",
+  "author": "POG",
+  "version": "0.1.0",
+  "directive": "pogCops",
+  "domElement": "<pog-cops></pog-cops>",
+  "vue": true,
+  "types": ["ui.apps.categories.utility"],
+  "interactive": "yes",
+  "preserveAspectRatio": false,
+  "css": { "top": "120px", "right": "20px", "width": "260px", "height": "300px", "min-width": "200px", "min-height": "160px" }
+}

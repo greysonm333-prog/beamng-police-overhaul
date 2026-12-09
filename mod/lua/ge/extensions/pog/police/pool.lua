@@ -124,7 +124,7 @@ local function spawnNext()
     return false
   end
   local car = state.fleet[index]
-  local slot = { slot = index, model = car.model, config = car.config, source = car.source,
+  local slot = { slot = index, model = car.model, config = car.config, source = car.source, role = car.role,
     parkPos = parkPosition(index), state = "spawning" }
   state.slots[index] = slot
   local a = adapter()
@@ -227,12 +227,13 @@ end
 -- Bring a parked car to `pos` facing `dir`, moving at `speed` m/s along it.
 -- Returns the slot number (the car appears on the next frame, then "pool.materialized"
 -- is emitted), or nil and a reason ("no parked car", "no ground under the spot", ...).
-function M.materialize(pos, dir, speed)
+-- `role` ("sedan" | "suv", optional) prefers a parked car of that role; any parked car otherwise.
+function M.materialize(pos, dir, speed, role)
   local slot
   for _, s in ipairs(state.slots) do
-    if s.state == "parked" then
+    if s.state == "parked" and (not slot or (role and s.role == role and slot.role ~= role)) then
       slot = s
-      break
+      if not role or s.role == role then break end
     end
   end
   if not slot then

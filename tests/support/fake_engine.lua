@@ -237,15 +237,35 @@ function M.install(opts)
   }
   _G.map = {
     getMap = function() return { nodes = engine.roadNodes } end,
+    -- Like the game: the two nodes of the closest road edge and the distance to it. Ties (a point on a
+    -- node belongs to every edge of it) go to the edge whose names sort first, so runs are repeatable.
     findClosestRoad = function(pos)
       assert(type(pos) == "table" and pos.x, "findClosestRoad needs a vec3")
-      local best, bestD, second = nil, math.huge, nil
+      local bestA, bestB, bestD = nil, nil, math.huge
       for name, n in pairs(engine.roadNodes) do
-        local d = math.sqrt((n.pos.x - pos.x) ^ 2 + (n.pos.y - pos.y) ^ 2)
-        if d < bestD then best, bestD = name, d end
+        local linked = false
+        for other in pairs(n.links or {}) do
+          local o = engine.roadNodes[other]
+          if o then
+            linked = true
+            local ex, ey = o.pos.x - n.pos.x, o.pos.y - n.pos.y
+            local len2 = ex * ex + ey * ey
+            local t = len2 > 0 and ((pos.x - n.pos.x) * ex + (pos.y - n.pos.y) * ey) / len2 or 0
+            t = math.max(0, math.min(1, t))
+            local d = math.sqrt((n.pos.x + ex * t - pos.x) ^ 2 + (n.pos.y + ey * t - pos.y) ^ 2)
+            local a, b = name, other
+            if b < a then a, b = b, a end
+            if d < bestD - 1e-9 or (math.abs(d - bestD) <= 1e-9 and (a < bestA or (a == bestA and b < bestB))) then
+              bestA, bestB, bestD = a, b, d
+            end
+          end
+        end
+        if not linked then
+          local d = math.sqrt((n.pos.x - pos.x) ^ 2 + (n.pos.y - pos.y) ^ 2)
+          if d < bestD - 1e-9 then bestA, bestB, bestD = name, nil, d end
+        end
       end
-      for name in pairs(engine.roadNodes[best] and engine.roadNodes[best].links or {}) do second = name end
-      return best, second, bestD
+      return bestA, bestB, bestD
     end,
   }
   -- Flat ground at engine.groundZ; optional walls of two kinds:
