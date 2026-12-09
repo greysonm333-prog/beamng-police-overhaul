@@ -3,7 +3,9 @@
 -- Real officers contain a car that has stopped or is crawling: one car across its nose, one at its
 -- rear bumper, one against the driver's door, the rest in cover behind. They block the way it is about
 -- to go and they arrive slowly (a touch at most), because a rammed door hurts people and wrecks both
--- cars. An armed suspect is not pinned at all: everyone holds cover well back.
+-- cars. A suspect who has been shooting is boxed in the same way (the units that pin it return fire, see
+-- pog_chase_shooting) unless the officers stand off (cautious armed response): then everyone holds cover
+-- well back and nobody goes to the bumpers.
 --
 --   local Ct = pog_chase_contain
 --   local ct = Ct.new()
@@ -12,7 +14,7 @@
 -- inp = {
 --   t, dt,
 --   enabled, pursuit, seen,        -- setting on, the brain is in a pursuit, a unit sees the suspect
---   violent,                       -- shots fired on record: cover only, nobody goes to the bumpers
+--   standOff,                      -- officers keep their distance from a shooter: cover only
 --   boxActive, pitActive,          -- a rolling box or a PIT is running (they own the units meanwhile)
 --   spun,                          -- a PIT has just spun the car: box it in while it is still sliding
 --   suspect = { pos, dir, vel, length, width },
@@ -79,7 +81,7 @@ M.DEFAULTS = {
   coverGapM = 12.0,          -- m behind the rear bumper for a cover unit
   coverOffsetM = 2.2,        -- m to the side (sees past the car in front)
   coverClosing = 4.0,        -- m/s
-  violentGapM = 22.0,        -- m: cover distance from an armed suspect
+  violentGapM = 22.0,        -- m: cover distance from an armed suspect when standing off
   violentOffsetM = 3.0,      -- m between cover units side by side
   holdNearM = 20.0,          -- m: a unit crossing the suspect's side this close stops where it is
   violentHoldM = 40.0,       -- m: ... from an armed suspect
@@ -283,7 +285,7 @@ local function commandFor(c, s, g, slot, inp, coverOffset)
     end
     return { mode = "race", pass = true, speedCap = c.noseSpeed }, noseCorridor(c, s, g)
   elseif slot == "cover" then
-    return { mode = "follow", gap = inp.violent and c.violentGapM or c.coverGapM, offset = coverOffset,
+    return { mode = "follow", gap = inp.standOff and c.violentGapM or c.coverGapM, offset = coverOffset,
       closing = c.coverClosing }
   end
   return { mode = "stop" }
@@ -368,7 +370,7 @@ function M.plan(ct, inp)
   for _, g in ipairs(near) do
     if g.tooFast and g.kind == "behind" then g.slot = "none" end -- still braking: no slot yet
   end
-  if inp.violent then
+  if inp.standOff then
     for _, g in ipairs(near) do
       if g.slot then -- luacheck: ignore 542
       elseif g.kind == "behind" then
@@ -434,7 +436,7 @@ function M.plan(ct, inp)
       local offset
       if slot == "cover" then
         covers = covers + 1
-        local width = inp.violent and c.violentOffsetM or c.coverOffsetM
+        local width = inp.standOff and c.violentOffsetM or c.coverOffsetM
         local first = taken.left and not taken.right and -1 or 1
         offset = first * ((covers % 2 == 1) and 1 or -1) * width * math.ceil(covers / 2)
       end

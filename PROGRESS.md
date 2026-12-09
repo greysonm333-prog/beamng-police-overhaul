@@ -149,7 +149,8 @@
 - **Boxing in a slow or stopped car (2026-12-09, unit-tested only, 1288 tests):** `pog_chase_contain` predicts
   whether the car will go forward or back (movement, walls, where the police are, "just backed up") and gives
   units slots: across the nose, rear bumper, driver's side, cover; head-on units stop nose to nose; units crossing
-  its side stop instead of driving into the door; an armed suspect gets cover at 22 m, no pin. Slots are approached
+  its side stop instead of driving into the door; an armed suspect gets the same box (cover at 22 m only under the
+  cautious armed response). Slots are approached
   at 2.5 m/s at most (driver command `closing`); `boxLead` can now pull round a standing car and stop angled across
   its nose. `chase.containEnabled` (on). Docs: `docs/chase.md` "Boxing in".
 - **Police shooting logic, round two (2026-12-09, unit-tested only, 1301 tests):** fire team (the two nearest
@@ -160,6 +161,11 @@
   `chase.armedResponse = aggressive` (default): after shots units stay on the bumper, PIT sooner (up to 70 mph,
   no wait for backup) and may still form the rolling box. `cautious` = the first design (30/45 m back while the
   suspect drives, no rolling box, no ramming chase mode), under which a PIT never started.
+  Stopped and armed (Greyson: "block in my car then while I'm trapped they shoot"): the normal box, the two
+  nearest units fire from their slots while the suspect is a threat (shot perceived in the last 20 s), and no
+  arrest or surrender during that time (before, a stopped shooter was "arrested" after 5 s). Police rounds pass
+  police cars (`ignoreIds`), and a police car blocks a line of fire only where the line goes through it.
+  Greyson plans player damage from police rounds later (idea 4).
 - **PIT only when it is realistic (2026-12-09, unit-tested only):** `pog_chase_pit` allows a PIT only with room
   to spin on the side of the push (level rays now and ahead), no bystander's car near, a vehicle a patrol car can
   turn, 18-45 mph (70 mph after shots), a suspect that is not weaving, and a second unit within 200 m to pin the

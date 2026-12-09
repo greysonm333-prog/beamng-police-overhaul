@@ -68,7 +68,7 @@ local function signature(role)
 end
 
 --- Plan and command the blockade for this tick.
---   env = { t, dt, enabled, pursuit, seen, violent, boxActive, pitActive, spun, playerId, pp = suspect pose,
+--   env = { t, dt, enabled, pursuit, seen, standOff, boxActive, pitActive, spun, playerId, pp = suspect pose,
 --     units = { { u = the chase's unit record, pose = its pose }, ... },
 --     command = function(u, cmd) -> ok, say = function(key) (radio, from the lead unit) }
 -- Returns the roles by vehicle id (see pog_chase_contain); units in it are driven here.
@@ -95,7 +95,7 @@ function M.update(bs, env)
     end
   end
   local plan = Ct().plan(bs.ct, {
-    t = t, dt = env.dt, enabled = env.enabled, pursuit = env.pursuit, seen = env.seen, violent = env.violent,
+    t = t, dt = env.dt, enabled = env.enabled, pursuit = env.pursuit, seen = env.seen, standOff = env.standOff,
     boxActive = env.boxActive, pitActive = env.pitActive, spun = env.spun,
     suspect = pp and { pos = pp.pos, dir = pp.dir, vel = pp.vel, length = size.length, width = size.width },
     roomAhead = rooms.ahead, roomBehind = rooms.behind, roomLeft = rooms.left, roomRight = rooms.right,
