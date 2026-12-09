@@ -105,12 +105,15 @@ end
 --   vEnd      = speed allowed at the end of each corridor (default 0 at the track's end only),
 --   each      = function(sample, car, out) called every frame (optional),
 --   stopAtEnd = false to keep running after the car reaches the end of the track,
+--   api       = { setCorridor(driver, flat, meta), update(driver, inp, dt) -> { steer, throttle, brake } }
+--               to drive through another layer (default: pog_lib/race_driver itself),
 -- }
 -- Returns log = { samples, outside (max m any side of the car was beyond the road edge, <= 0 = never),
 --   maxLat (m/s^2), maxSlip (rad), finished (reached the last 15 m), time (s when finished or stopped),
 --   minGap (m, with a target), last (final driver output) }.
 function M.run(opts)
   local C, car, d = opts.track, opts.car, opts.driver
+  local api = opts.api or RD
   local log = { samples = {}, outside = -math.huge, maxLat = 0, maxSlip = 0, finished = false, minGap = math.huge }
   local nextFeed = 0
   local t = 0
@@ -123,7 +126,7 @@ function M.run(opts)
       local sFront = RL.locate(C, inp.x, inp.y)
       local horizon = M.horizon(car.speed)
       local atEnd = sFront + horizon >= C.length
-      RD.setCorridor(d, M.window(C, sFront, horizon), {
+      api.setCorridor(d, M.window(C, sFront, horizon), {
         obstacles = opts.obstacles and opts.obstacles(t) or nil,
         vEnd = atEnd and 0 or opts.vEnd or 0,
       })
@@ -137,7 +140,7 @@ function M.run(opts)
     if target then
       inp.target, inp.targetAge = target, 0
     end
-    local out = RD.update(d, inp, M.FRAME_S)
+    local out = api.update(d, inp, M.FRAME_S)
     local sample = { t = t, s = s, o = o, v = car.speed, ay = car.ay, ax = car.ax, steer = out.steer,
       throttle = out.throttle, brake = out.brake, state = out.state, slip = Sim.slip(car), x = car.x, y = car.y }
     if target then

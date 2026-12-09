@@ -44,12 +44,18 @@
 --   pit         PIT manoeuvre on the target from `side`: align at its rear quarter, push, break off
 --   boxLead     rolling box, lead car: get in front of the target (`gap` between bumpers) and, with
 --               `squeeze`, drive slower than it to bring it to a stop
+--   race        drive the corridor from the GE side (setCorridor) on the racing line, on the tyre limit
+--               (pog_lib/race_driver): `gap` behind the target when one is fed, `pass` to ignore it,
+--               `speedCap`, `aggression`. No steering probe, own speed cap (raceMaxSpeed), inputs
+--               marked for the game's AI input filter (out.filter = "ai").
 -- Command flags: `box` (contact with the target is expected, no contact abort), `offset` (follow:
 -- lateral offset from the target's centre line, m, + = left; officers park offset to the left).
 --
 -- Smooth transitions: position setpoints are slewed and routed around the target
 -- (never through it), the relative speed demand is slewed, and both outputs (steering
 -- and pedal) are rate limited, so no mode change produces a step.
+
+local RD = require("pog_lib/race_driver")
 
 local M = {}
 
@@ -116,6 +122,7 @@ M.DEFAULTS = {
   brakeMax = 0.6,               -- pedal, position modes (M0)
   brakeDeadband = 0.03,         -- pedal demand below which neither pedal is pressed (M0)
   maxSpeed = 25.0,              -- m/s, hard cap on the speed demand (GE setting drivers.maxSpeed)
+  raceMaxSpeed = 60.0,          -- m/s, the same for race mode (GE setting drivers.raceMaxSpeed)
 
   -- stopping
   stopBrake = 0.6,              -- pedal while braking to a stop (stop mode, stale target, aborts) (M0)
@@ -665,6 +672,8 @@ M.MODES = {
     end,
   },
   matchSpeed = { drives = true, ai = "disabled", target = true },
+  -- Racing line through the corridor from the GE side; the target (optional) only sets the gap.
+  race = { drives = true, ai = "disabled", target = false, race = true },
   -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
   pit = {
     drives = true, ai = "disabled", target = true, pit = true, contactOk = true,
@@ -731,6 +740,9 @@ function M.normalizeCommand(cmd)
   if cmd.squeeze ~= nil then
     out.squeeze = cmd.squeeze == true
   end
+  if cmd.pass ~= nil then
+    out.pass = cmd.pass == true
+  end
   if out.offset and math.abs(out.offset) > 5 then
     return nil, "offset must be within 5 m"
   end
@@ -761,9 +773,30 @@ end
 -- controller
 ---------------------------------------------------------------------------
 
+-- Race driver geometry from the car's length (m): typical saloon proportions, used until something
+-- better is known. The race driver trims its steering per corner, so a few percent do not matter.
+local RACE_WHEELBASE_SHARE = 0.58
+local RACE_FRONT_OVERHANG_SHARE = 0.19
+local RACE_WHEELBASE_MIN_M, RACE_WHEELBASE_MAX_M = 2.2, 4.2
+
+local function sizeRace(ctl)
+  local rc = ctl.race.cfg
+  rc.wheelbase = M.clamp(RACE_WHEELBASE_SHARE * ctl.own.length, RACE_WHEELBASE_MIN_M, RACE_WHEELBASE_MAX_M)
+  rc.frontOverhang = RACE_FRONT_OVERHANG_SHARE * ctl.own.length
+  rc.halfWidth = ctl.own.width / 2
+end
+
+-- The orders the race driver works to, from the current command.
+local function raceOrders(ctl)
+  local cap = ctl.cfg.raceMaxSpeed
+  RD.command(ctl.race, { gap = ctl.cmd.gap, pass = ctl.cmd.pass, aggression = ctl.cmd.aggression,
+    speedCap = math.min(ctl.cmd.speedCap or cap, cap) })
+end
+
 --- Create a controller. `overrides` replaces any key of M.DEFAULTS (unknown keys and
--- values of the wrong type are ignored and listed in ctl.ignoredOverrides).
-function M.new(overrides)
+-- values of the wrong type are ignored and listed in ctl.ignoredOverrides). `raceOverrides`
+-- does the same for pog_lib/race_driver's DEFAULTS.
+function M.new(overrides, raceOverrides)
   local cfg, ignored = {}, {}
   for k, v in pairs(M.DEFAULTS) do
     cfg[k] = v
@@ -803,7 +836,9 @@ function M.new(overrides)
     aborted = false, abortReason = nil,
     releasing = false,            -- release(): stop, then go idle with the parking brake on
     parked = false,               -- stopped and holding the parking brake
+    race = RD.new(raceOverrides), -- race mode's driver (line, grip learning); see raceStep
   }
+  sizeRace(ctl)
   return ctl
 end
 
@@ -829,7 +864,30 @@ function M.setOwnDims(ctl, dims)
     ctl.own.front = ctl.own.length / 2
     ok = false
   end
+  sizeRace(ctl)
   return ok
+end
+
+--- Race mode: a new corridor from the GE side (see pog_lib/race_driver.setCorridor for the format).
+-- Only taken while racing, so a corridor from before a mode change can never be driven later.
+-- Returns true, or false and a reason.
+function M.setCorridor(ctl, flat, meta)
+  if ctl.mode ~= "race" then
+    return false, "not racing"
+  end
+  if not RD.setCorridor(ctl.race, flat, meta) then
+    return false, "bad corridor"
+  end
+  return true
+end
+
+--- Race mode's driver at a glance: { hasLine, points, plans, gripScale, grip, fault, corridorAge,
+-- wheelbase, halfWidth, frontOverhang }.
+function M.raceStatus(ctl)
+  local st = RD.status(ctl.race)
+  local rc = ctl.race.cfg
+  st.wheelbase, st.halfWidth, st.frontOverhang = rc.wheelbase, rc.halfWidth, rc.frontOverhang
+  return st
 end
 
 --- Use a known steering sign (+1/-1 = the raw input that turns left) and skip the probe.
@@ -867,9 +925,16 @@ function M.setMode(ctl, cmd)
   local prevSpec = M.MODES[ctl.mode]
   local spec = M.MODES[norm.mode]
   local wasFollow = ctl.mode == "follow"
+  local wasRace = ctl.mode == "race"
   ctl.cmd = norm
   ctl.mode = norm.mode
   ctl.modeTime = 0
+  if wasRace ~= (norm.mode == "race") then
+    RD.reset(ctl.race) -- a line belongs to one stint in race mode
+  end
+  if norm.mode == "race" then
+    raceOrders(ctl)
+  end
   if (norm.mode == "follow") ~= wasFollow and ctl.sDes ~= nil then
     -- The trail frame differs from the target frame: re-latch the setpoints in the new frame,
     -- keeping the same offset from the car (so the demand does not step).
@@ -920,6 +985,7 @@ function M.onTeleport(ctl)
   ctl.stopHeading = nil
   ctl.relCmd = 0
   ctl.lateralTime, ctl.overspeedTime, ctl.stuckTime = 0, 0, 0
+  RD.reset(ctl.race)
   resetLoops(ctl)
 end
 
@@ -1109,11 +1175,41 @@ local function pitStep(ctl, fr, dt, gapErr, latErr)
   end
 end
 
+-- Race mode: pog_lib/race_driver drives; this maps its inputs and outputs and turns its faults into
+-- aborts. A corridor feed that dried up is reported (out.stale) but is no abort: the driver brakes
+-- to a stop at the end of the road it knows, and the GE side decides what comes next.
+local function raceStep(ctl, out, inp, speed, heading, dt)
+  local p, t = inp.police, inp.target
+  local r = RD.update(ctl.race, {
+    x = p.x, y = p.y, fx = p.fx, fy = p.fy, vx = p.vx, vy = p.vy, speed = speed, yawRate = p.yawRate or 0,
+    grip = inp.grip, wheelSlip = inp.wheelSlip, driveSlip = inp.driveSlip, airborne = inp.airborne,
+    target = t and { x = t.rearX, y = t.rearY, vx = t.vx, vy = t.vy } or nil,
+    targetAge = inp.targetAge,
+  }, dt)
+  if r.fault then
+    abort(ctl, r.fault, { err = r.lateralError or 0, s = r.s or 0, y = r.lateralError or 0, headingDeg = 0,
+      speed = speed, trail = false })
+    RD.reset(ctl.race)
+    return brakeStep(ctl, out, speed, heading, dt)
+  end
+  ctl.leftCmd = r.steer
+  ctl.pedal = r.throttle > 0 and r.throttle or -r.brake
+  out.leftCmd, out.steer = r.steer, r.steer * ctl.inputForLeft
+  out.throttle, out.brake, out.parkingbrake = M.standstillPedals(ctl.cfg, speed, r.throttle, r.brake)
+  out.filter = "ai"
+  out.stale = r.stale == true
+  out.raceState = r.state
+  out.lateralError, out.speedCmd, out.gap = r.lateralError, r.speedCmd, r.gap
+  out.grip, out.gripScale, out.remaining = r.grip, r.gripScale, r.remaining
+  return out
+end
+
 --- One control step.
 -- inp = {
 --   police = { x, y (front bumper), fx, fy (unit heading), vx, vy, speed, yawRate },
 --   target = { rearX, rearY (rear bumper), fx, fy, vx, vy, length, width, yawRate } or nil,
 --   targetAge = s since the target pose was measured (stale above cfg.targetTimeout),
+--   grip, wheelSlip, driveSlip, airborne = race mode only, all optional (see pog_lib/race_driver),
 -- }
 -- Returns out = { drive, mode, steer (raw input sign), leftCmd, throttle, brake,
 --   parkingbrake, gapError, lateralError, s, y, sDes, yDes, stale, aborted, abortReason,
@@ -1136,13 +1232,17 @@ function M.update(ctl, inp, dt)
   local heading = M.heading(p.fx, p.fy)
 
   -- Safety: sustained overspeed (any driving mode).
-  if speed > cfg.maxSpeed + cfg.overspeedMargin then
+  if speed > (spec.race and cfg.raceMaxSpeed or cfg.maxSpeed) + cfg.overspeedMargin then
     ctl.overspeedTime = ctl.overspeedTime + dt
     if ctl.overspeedTime > cfg.overspeedHold and not ctl.aborted then
       abort(ctl, "overspeed")
     end
   else
     ctl.overspeedTime = 0
+  end
+
+  if ctl.mode == "race" then
+    return finish(ctl, raceStep(ctl, out, inp, speed, heading, dt))
   end
 
   -- Target freshness.
