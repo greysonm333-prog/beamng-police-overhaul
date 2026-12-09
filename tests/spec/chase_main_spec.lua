@@ -62,7 +62,7 @@ local function start(opts)
   drivers = load("lua/ge/extensions/pog/police/drivers.lua")
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
-    "squad", "gunfire", "shooting", "witness" }) do
+    "squad", "command", "gunfire", "shooting", "witness" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -344,16 +344,23 @@ describe("pro pursuit tactics", function()
     expect(cmd).toContain('mode="aiGoto"')
     expect(cmd).toContain('node="n3"') -- x = 150: the first node it reaches before the suspect
     expect(cmd).toContain("hot=true")
-    expect(cmd).toContain("aggression=0.9")
+    expect(cmd).toContain("aggression=0.75")
   end)
 
-  it("follows at race aggression when close", function()
+  it("presses the suspect with vanilla chase mode when close", function()
     chaseFrom(20, 15)
     step(0.6)
     expect(chase.pogStatus().tactics.mode).toBe("follow")
     local cmd = lastCommand(unitId())
-    expect(cmd).toContain('mode="aiFollow"')
-    expect(cmd).toContain("aggression=0.9")
+    expect(cmd).toContain('mode="aiChase"')
+    expect(cmd).toContain("aggression=0.75")
+  end)
+
+  it("uses follow mode close in when chase.pressMode asks for it", function()
+    chaseFrom(20, 15)
+    core.config.set("chase.pressMode", "follow")
+    step(0.6)
+    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
   end)
 
   it("tracks an off-road suspect with our controller and hands over to AI when it gives up", function()
@@ -368,7 +375,7 @@ describe("pro pursuit tactics", function()
     step(0.3)
     local s = chase.pogStatus()
     expect(s.state).toBe("pursuit")
-    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
     -- a stuck car is still taken out
     core.events.emit("drivers.aborted", { vehId = unitId(), reason = "stuck (at s 1.0 y 0.0, 0.0 m/s)" })
     step(0.3)
@@ -390,7 +397,7 @@ describe("pro pursuit tactics", function()
     s = chase.pogStatus()
     expect(s.tactics.mode).toBe("follow")
     expect(s.tactics.pitLastResult).toBe("spun")
-    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
     step(3)
     expect(messages("PIT successful")).toBe(1)
   end)
@@ -446,8 +453,37 @@ describe("backup, rolling box and pulling over", function()
       expect(b.leaving).toBe(false)
       expect(b.callsign ~= s.callsign).toBe(true)
       expect(anyLua(b.vehId, "pog_driver.setLights(2)")).toBe(true)
-      expect(b.tactic ~= nil).toBe(true)
     end
+  end)
+
+  it("gives every unit a role: one presses the suspect, the others cut off or follow a police car", function()
+    wanted()
+    step(8)
+    local s = chase.pogStatus()
+    expect(#s.roles).toBe(3)
+    local counts, ids = {}, {}
+    for _, r in ipairs(s.roles) do
+      counts[r.role] = (counts[r.role] or 0) + 1
+      ids[r.vehId] = r
+    end
+    expect(counts.primary).toBe(1)
+    local pressing = 0
+    for id, r in pairs(ids) do
+      local cmd = lastCommand(id)
+      if r.role == "primary" then
+        expect(cmd:find('mode="aiChase"', 1, true) ~= nil or cmd:find('mode="pit"', 1, true) ~= nil
+          or cmd:find('mode="aiGoto"', 1, true) ~= nil).toBe(true)
+      elseif r.role == "secondary" then
+        expect(cmd).toContain('mode="aiFollow"')
+        expect(cmd:find("targetId=" .. player, 1, true)).toBeNil() -- follows a police car, not the suspect
+        expect(r.follows ~= nil).toBe(true)
+      elseif r.role == "cutoff" then
+        expect(cmd).toContain('mode="aiGoto"')
+        expect(cmd).toContain("speedCap=32")
+      end
+      if cmd:find('mode="aiChase"', 1, true) then pressing = pressing + 1 end
+    end
+    expect(pressing <= 1).toBe(true) -- never two cars ramming the same suspect
   end)
 
   it("sends backup away when it is no longer needed and returns the cars to the pool", function()
