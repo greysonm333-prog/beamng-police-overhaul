@@ -25,6 +25,20 @@ dark holes with a light ring (glass: a wider pale halo) that stay on the panel a
 move with the car when it is pushed. Tell me if they are hidden inside the body (raise
 `weapons.carHoleOffset`, 0.02 now) or float off it (lower it), and which car you used.
 
+**G-A Arm out of the window (run 7 fix).** Third person (chase camera), gun out, a car or wall ahead down the
+road. Expect: the crosshair is white or yellow, not red, and the round lands on it. Aim just ahead of your own hood
+on the passenger side: red (it would go through your hood). Aim out the passenger side: the shot goes across the
+cabin through the passenger window (yellow until it breaks). In first person, rounds should visibly leave just
+outside your driver window, never from the passenger side. Tell me if the hand point feels too far out or too
+close (`ARM_OUT` 0.35 m).
+
+**G-B Cars with no glass.** Take a convertible (the Scintilla Spyder you used): gun out, the crosshair should be
+white on the open sides from the start, not yellow.
+
+**G-C New gunshots.** Fire each gun once inside the car and once with the camera outside. They should have a
+punch, a low boom and an echo now, not a tick. Say which guns still sound wrong and how (too boomy, too long,
+too quiet next to the engine).
+
 **P13 Gun picker and one gun per car.** In the POG Gun app (it is a little taller now; drag it bigger if
 the buttons are cut off) open the gun dropdown while driving at ~50 mph and pick another gun. Expect: the gun
 changes at once, the car keeps its speed (no reset). Pick the AK in car A, switch to car B (another model or

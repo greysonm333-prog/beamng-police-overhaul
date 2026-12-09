@@ -103,6 +103,10 @@
   POG plates are "No plates" (`pog_parts_main.loadout()`, PR 20; nothing happens without it). Setting
   `chase.noPlateStops`. Run sheet step P14. Test runner failures now name the spec line.
 
+- **Gun run-7 fixes (2026-12-09, unit-tested only, 1077 tests):** arm-out-the-window firing zone (Greyson's markup;
+  forward along the car is in, passenger side across the cabin), car asked which windows it has (no glass = clear),
+  gunshots rebuilt from near + mid mic tracks with thump and outdoor tail. Run sheet G-A..G-C.
+
 
 ## Next
 - Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
