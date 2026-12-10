@@ -153,15 +153,18 @@ M.DEFAULTS = {
   pitAlong = 1.2,               -- m: police front bumper this far ahead of the target's rear bumper (front
                                 -- wheel at the target's rear wheel: the contact point real officers aim for)
   pitLateralGap = 0.4,          -- m side clearance while aligning
-  pitAlignTol = 0.7,            -- m along-error accepted to start the push
-  pitAlignLatTol = 0.4,         -- m lateral error accepted to start the push
-  pitAlignHeading = 0.12,       -- rad heading difference accepted to start the push
-  pitAlignHold = 0.4,           -- s the alignment must hold
+  pitClosingSpeed = 8.0,        -- m/s: how much faster than the target it may come up to the slot
+  pitAlignTol = 1.0,            -- m along-error accepted to start the push
+  pitAlignLatTol = 0.5,         -- m lateral error accepted to start the push
+  pitAlignHeading = 0.2,        -- rad heading difference accepted to start the push
+  pitAlignHold = 0.25,          -- s the alignment must hold
   pitAlignTimeout = 10.0,       -- s to get aligned before giving up
-  pitPush = 1.0,                -- m: the lateral goal in the push lies this far inside the touching line
-  pitPushRate = 2.0,            -- m/s: lateral setpoint speed in the push (a firm, steady steer-in)
-  pitSpeedBoost = 1.0,          -- m/s faster than the target during the push (keeps the contact point)
-  pitContactTime = 1.2,         -- s of push before breaking off
+  -- The push is committed (in-game run 2026-12-09: "it brakes in the middle and doesn't commit"): no brake,
+  -- never slower than it went in plus pitSpeedBoost, and long enough to turn the car, not to tap it.
+  pitPush = 1.6,                -- m: the lateral goal in the push lies this far inside the touching line
+  pitPushRate = 3.0,            -- m/s: lateral setpoint speed in the push (a firm, steady steer-in)
+  pitSpeedBoost = 2.5,          -- m/s faster than the target, and than its own speed at first contact
+  pitContactTime = 2.5,         -- s of push before breaking off
   pitSpinYawRate = 0.7,         -- rad/s target yaw rate that means it is rotating (success)
   pitSpinHeading = 0.6,         -- rad heading difference to the target that also means it rotated
   pitClearBack = 10.0,          -- m behind the target's rear bumper after breaking off
@@ -708,8 +711,10 @@ M.MODES = {
   -- Racing line through the corridor from the GE side; the target (optional) only sets the gap.
   race = { drives = true, ai = "disabled", target = false, race = true },
   -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
+  -- `fast`: capped by raceMaxSpeed like race mode, not by maxSpeed (a PIT is taken over from the race driver
+  -- at chase speed; under the slow cap the car braked as the PIT began and could not line up above 56 mph).
   pit = {
-    drives = true, ai = "disabled", target = true, pit = true, contactOk = true,
+    drives = true, ai = "disabled", target = true, pit = true, contactOk = true, fast = true,
     goal = function(ctl, fr)
       local side = ctl.cmd.side or DEFAULT_SIDE
       local cfg = ctl.cfg
@@ -1273,7 +1278,7 @@ function M.update(ctl, inp, dt)
   local heading = M.heading(p.fx, p.fy)
 
   -- Safety: sustained overspeed (any driving mode).
-  if speed > (spec.race and cfg.raceMaxSpeed or cfg.maxSpeed) + cfg.overspeedMargin then
+  if speed > ((spec.race or spec.fast) and cfg.raceMaxSpeed or cfg.maxSpeed) + cfg.overspeedMargin then
     ctl.overspeedTime = ctl.overspeedTime + dt
     if ctl.overspeedTime > cfg.overspeedHold and not ctl.aborted then
       abort(ctl, "overspeed")
@@ -1371,18 +1376,26 @@ function M.update(ctl, inp, dt)
   local relGoal = 0
   if spec.goal then
     -- `closing` (command): a gentler approach than the default, for pulling up to a car that stands still.
-    local closing = math.min(ctl.cmd.closing or cfg.maxClosingSpeed, cfg.maxClosingSpeed)
+    local fastest = ctl.pit and cfg.pitClosingSpeed or cfg.maxClosingSpeed
+    local closing = math.min(ctl.cmd.closing or fastest, fastest)
     relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, closing)
     if ctl.pit and ctl.pit.phase == "contact" then
-      relGoal = relGoal + cfg.pitSpeedBoost
+      relGoal = math.max(relGoal, 0) + cfg.pitSpeedBoost -- through the car, never backing out of the push
     end
   end
   ctl.relCmd = M.slew(ctl.relCmd, relGoal, cfg.relSpeedSlewRate, dt)
-  local cap = math.min(ctl.cmd.speedCap or cfg.maxSpeed, cfg.maxSpeed)
+  local top = spec.fast and cfg.raceMaxSpeed or cfg.maxSpeed
+  local cap = math.min(ctl.cmd.speedCap or top, top)
   if fr.curveSpeed then
     cap = math.min(cap, fr.curveSpeed) -- slow down for the trail's curves ahead
   end
   local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
+  local pushing = ctl.pit ~= nil and ctl.pit.phase == "contact"
+  if pushing then
+    -- Committed: the pushed car slows down and turns, the unit keeps driving through it.
+    ctl.pit.entrySpeed = ctl.pit.entrySpeed or speed
+    vCmd = math.min(cap, math.max(vCmd, ctl.pit.entrySpeed + cfg.pitSpeedBoost))
+  end
   if spec.squeeze and ctl.cmd.squeeze then
     -- Squeeze: never faster than the target minus boxSqueezeSpeed, so it closes up behind us and has to brake.
     vCmd = math.max(0, math.min(vCmd, fr.targetAlong - cfg.boxSqueezeSpeed))
@@ -1397,6 +1410,7 @@ function M.update(ctl, inp, dt)
   end
   local pedalGoal = M.pidStep(ctl.speedPid, speedErr, dt)
   ctl.pedal = M.slew(ctl.pedal, pedalGoal, cfg.pedalSlewRate, dt)
+  if pushing and ctl.pedal < 0 then ctl.pedal = 0 end -- no brake in the push
   pedalsOut(ctl, out, speed)
   out.speedCmd = vCmd
 

@@ -141,6 +141,28 @@
   line ~3 m behind the player's bumper, same heading, at the player's speed; 10/13/17/22 m if a car is in the
   way; nearest road node within 40 m if a wall is behind. Log: "solo: unit placed X m behind the player".
 
+- **PIT and close following after Greyson's 2026-12-10 run (unit-tested and simulated only, 1594 tests):**
+  first in-game evidence for the race driver and the PIT, from his `beamng.log` / `beamng.1.log`:
+  - What ran in game: the race driver drove the lead unit (corridors, gap), PITs started twice, the blockade
+    took cover after shots. What went wrong: (1) no PIT in chase 1: `chase.pitNeedsBackup` on (lone unit waits
+    120 s), then his saved `chase.armedResponse` was "cautious"; (2) chase 2: "pit pushed" (no spin) and "pit
+    alignTimeout" at about 55 mph: `pit` mode was capped at `drivers.maxSpeed` 25 m/s with 4 m/s of closing, so
+    the car braked when the PIT began and could not line up, and pushed for 1.2 s at +1 m/s; (3) "slows down
+    with me": the gap law's emergency rule braked gently from far back; (4) "no race corridor (noRoute)" 35
+    times in two sessions, also 8 m behind him in line: 3 s of game AI each time (cause not found).
+  - Fixes: PIT up to 40.3 m/s (90 mph; 45 after shots), from 20 s of pursuit, 8 s cooldown, 8 per pursuit;
+    `chase.pitNeedsBackup` default off; `pit` mode fast (`drivers.raceMaxSpeed`), 8 m/s closing, wider line-up
+    window, 10 s to line up, push 2.5 s at +2.5 m/s and never on the brake. Gap law by aggression (headway
+    0.35 .. 0.12 s, closing share 0.4 .. 0.9), lead gap 4.5 m, emergency only beyond the plan, brake-check
+    handling (suspect's braking estimated and fed forward: 2.6-3.8 m kept at 5-8 m/s2 in simulation).
+  - Off-road, found by the simulated chase with the closer unit: follows from the road's edge when the suspect
+    darts off, told with the next tick (road lookup every tick in a pursuit, corridor at once), "sweep"
+    corridor for a unit that is past the turn-off, no corridor back to a crumb it has passed (2.9-3.8 m wide
+    of the tracks over 21 timings; before 12-27 m in some).
+  - No road route: the unit follows the suspect's tracks (`race.fallback`), and the log lines say where the
+    cars were. "PIT ended (...)" log line with speeds and how far the unit was from its place.
+  - Run sheet `docs/m3/RUN_SHEET_4.md` (7 runs, 12 min). Not done here: lightbars and small parts falling off
+    police cars under fire (bullet damage), swerving round a brake-checking suspect.
 
 ## Next
 - **Fixes from Greyson's first run of the 2026-12-09 build (2026-12-10, unit-tested only, 1611 tests):**
@@ -260,7 +282,10 @@
 - Off-road chase: simulated on flat ground only. The cops know nothing about ditches, slopes, water or rocks
   beside the suspect's tracks: they keep within 3 m of the tracks, and the one leg across unknown ground (to
   tracks that begin in a field) is driven at 10 m/s after one level wall ray.
-- Race driver: never run in game. Known limits: the line at a junction does not swing fully out-in-out; the gap
+- Race driver: ran in game once (Greyson, 2026-12-10, before the fixes above; nothing after them has run in
+  game). A brake check harder than the patrol car can brake still ends in a touch (it does not swerve). Why the
+  game's road graph gives `noRoute` for a unit right behind the suspect is unknown (it follows the tracks
+  meanwhile). Known limits: the line at a junction does not swing fully out-in-out; the gap
   behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
   logic goes into its own module, like `chase/racing.lua`).
 - Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
