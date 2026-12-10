@@ -1,12 +1,10 @@
--- pog_chase_shooting: when an officer may shoot back (use-of-force rules) and how well.
+-- pog_chase_shooting: one officer's trigger discipline (the ladder clears him, the marksman aims).
 local F = require("modfile")("lua/ge/extensions/pog/chase/shooting.lua")
 
-local STILL = { x = 0, y = 0, z = 0 }
-
--- Inputs for a justified shot at 20 m from a stopped car; `over` changes fields.
+-- Inputs for a justified shot at 20 m from a stopped car, cleared because of shots; `over` changes fields.
 local function inp(t, over)
-  local i = { t = t, dt = 0.1, enabled = true, mode = "realistic", lastThreatT = 0, sees = true, dist = 20,
-    ownVel = STILL, targetSpeed = 0, lineClear = true, accuracy = 1, rand = function() return 0 end }
+  local i = { t = t, enabled = true, force = 2, reason = "shots", lastThreatT = 0, sees = true, dist = 20,
+    ownSpeed = 0, targetSpeed = 0, lineClear = true, rand = function() return 0 end }
   for k, v in pairs(over or {}) do i[k] = v end
   return i
 end
@@ -24,14 +22,28 @@ local function run(o, t0, seconds, over)
   return shots, last
 end
 
-describe("police shooting: use-of-force rules", function()
-  it("never fires without a current threat: no shot perceived, or the last one too long ago", function()
+describe("police shooting: the ladder decides whether an officer may fire", function()
+  it("keeps the gun holstered at rung 0 and holds fire with it drawn at rung 1", function()
     local o = F.newOfficer()
-    local _, d = run(o, 0, 2, { lastThreatT = false })
-    expect(d.reason).toBe("no threat")
-    _, d = run(o, 30, 2, { lastThreatT = 0 }) -- 30 s after the last perceived shot
-    expect(d.reason).toBe("no threat")
+    local _, d = run(o, 0, 3, { force = 0 })
+    expect(d.reason).toBe("holstered")
+    expect(o.drawnSince).toBeNil()
+    local shots
+    shots, d = run(o, 3, 3, { force = 1 })
+    expect(d.reason).toBe("hold fire")
+    expect(#shots).toBe(0)
     expect(o.shots).toBe(0)
+  end)
+
+  it("gets on target sooner when the gun was already out", function()
+    local cold = F.newOfficer()
+    local first = run(cold, 0, 3)[1].t
+    expect(first > 0.75).toBe(true)            -- from the holster: 0.8 s (rand 0)
+    local ready = F.newOfficer()
+    run(ready, 0, 2, { force = 1 })            -- two seconds at "drawn"
+    first = run(ready, 2, 3)[1].t
+    expect(first - 2 < 0.4).toBe(true)         -- 0.25 s
+    expect(first - 2 > 0.2).toBe(true)
   end)
 
   it("holds without eyes on, out of range, or with someone in the line of fire", function()
@@ -50,27 +62,33 @@ describe("police shooting: use-of-force rules", function()
     expect(shots[3].t - shots[2].t).toBeNear(1.2, 0.051)
     expect(#shots).toBe(6)
     expect(shots[1].d.weapon).toBe("pistol")
-    expect(shots[1].d.spreadScale).toBeNear(2.0, 1e-9) -- stressed officer, still target
+    expect(shots[1].d.lead).toBe(F.LEAD)
   end)
 
-  it("in realistic mode only fires from a (nearly) stopped car, and keeps the gun up meanwhile", function()
+  it("an officer who may not fire on the move waits until his car has stopped, gun up", function()
     local o = F.newOfficer()
-    local _, d = run(o, 0, 2, { ownVel = { x = 10, y = 0, z = 0 } })
+    local _, d = run(o, 0, 2, { ownSpeed = 10 })
     expect(d.reason).toBe("moving")
-    local shots = run(o, 2, 0.3) -- stops: already drawn, fires at once
+    local shots = run(o, 2, 0.3) -- stops: already on target, fires at once
     expect(#shots).toBe(1)
   end)
 
-  it("in action mode also fires on the move, with the car's motion opening the spread", function()
-    local o = F.newOfficer()
-    local shots = run(o, 0, 3, { mode = "action", ownVel = { x = 30, y = 0, z = 0 }, targetSpeed = 30 })
+  it("an officer who may (the partner, or action mode) fires from the moving car", function()
+    local o = F.newOfficer({ seat = "passenger" })
+    expect(o.seat).toBe("passenger")
+    local shots = run(o, 0, 3, { mobile = true, ownSpeed = 30, targetSpeed = 30 })
     expect(#shots > 0).toBe(true)
-    local s = shots[#shots].d.spreadScale
-    -- 2 (stress) x (1 + 1.5 x 30/40) moving x (1 + 1.5) target = 10.6, capped at 8
-    expect(s).toBe(8)
   end)
 
-  it("uses the patrol rifle beyond 25 m when the car has one, out to 150 m", function()
+  it("holds with no position that bears on the suspect, and fires once he has one", function()
+    local o = F.newOfficer()
+    local shots, d = run(o, 0, 3, { canBear = false })
+    expect(#shots).toBe(0)
+    expect(d.reason).toBe("no angle")
+    expect(F.decide(o, inp(3.1)).fire).toBe(true) -- the gun was up the whole time
+  end)
+
+  it("uses the patrol rifle beyond 25 m when the officer has one, out to 150 m", function()
     local o = F.newOfficer({ rifle = true, sidearm = "pistol40" })
     expect(F.weaponFor(o, 10)).toBe("pistol40")
     expect(F.weaponFor(o, 40)).toBe("rifle")
@@ -79,10 +97,7 @@ describe("police shooting: use-of-force rules", function()
     expect(select(2, run(F.newOfficer(), 0, 1, { dist = 120 })).reason).toBe("too far")
   end)
 
-  it("shoots better with the accuracy setting, and is switched off as a whole", function()
-    local o = F.newOfficer()
-    local shots = run(o, 0, 2, { accuracy = 2 })
-    expect(shots[1].d.spreadScale).toBeNear(1.0, 1e-9)
+  it("is switched off as a whole", function()
     expect(select(2, run(F.newOfficer(), 0, 2, { enabled = false })).reason).toBe("off")
   end)
 
@@ -93,6 +108,7 @@ describe("police shooting: use-of-force rules", function()
     F.reset(o)
     expect(o.engaged).toBe(false)
     expect(o.readyAt).toBeNil()
+    expect(o.drawnSince).toBeNil()
   end)
 end)
 
@@ -118,6 +134,13 @@ describe("police shooting: fire discipline", function()
     -- driving at the officers is no flight
     shots = run(F.newOfficer(), 8, 4, { targetSpeed = 20, rangeRate = -15 })
     expect(#shots > 0).toBe(true)
+  end)
+
+  it("cleared because of a ram or the heat level, a car driving away is a target", function()
+    for _, reason in ipairs({ "ram", "heat" }) do
+      local shots = run(F.newOfficer(), 8, 4, { reason = reason, targetSpeed = 20, rangeRate = 18 })
+      expect(#shots > 0).toBe(true)
+    end
   end)
 
   it("reloads after a magazine", function()
@@ -149,35 +172,42 @@ describe("police shooting: who is on the fire team", function()
   end
 
   it("the two nearest officers who could shoot", function()
-    local team = F.fireTeam({ c(1, 30), c(2, 12), c(3, 20), c(4, 40) }, { mode = "realistic" })
+    local team = F.fireTeam({ c(1, 30), c(2, 12), c(3, 20), c(4, 40) })
     expect(team[2]).toBe(true)
     expect(team[3]).toBe(true)
     expect(team[1]).toBeNil()
     expect(team[4]).toBeNil()
   end)
 
-  it("skips officers who cannot shoot anyway: no sight, out of range, still moving", function()
-    local team = F.fireTeam({ c(1, 10, { sees = false }), c(2, 60), c(3, 15, { speed = 9 }), c(4, 30), c(5, 35) },
-      { mode = "realistic" })
+  it("skips officers who cannot shoot anyway: no sight, out of range, no angle, still moving", function()
+    local team = F.fireTeam({ c(1, 10, { sees = false }), c(2, 60), c(3, 15, { speed = 9 }), c(4, 30), c(5, 35),
+      c(6, 5, { canBear = false }) })
     expect(team[4]).toBe(true)
     expect(team[5]).toBe(true)
-    expect(team[1] or team[2] or team[3]).toBeNil()
-    -- on the move counts in action mode
-    team = F.fireTeam({ c(3, 15, { speed = 9 }), c(4, 30), c(5, 35) }, { mode = "action" })
+    expect(team[1] or team[2] or team[3] or team[6]).toBeNil()
+    -- an officer who may fire on the move counts while his car drives
+    team = F.fireTeam({ c(3, 15, { speed = 9, mobile = true }), c(4, 30), c(5, 35) })
     expect(team[3]).toBe(true)
     expect(team[5]).toBeNil()
   end)
 
   it("keeps an officer who is already firing on the team when another comes a little closer", function()
-    local team = F.fireTeam({ c(1, 20, { engaged = true }), c(2, 22, { engaged = true }), c(3, 18) },
-      { mode = "realistic" })
+    local team = F.fireTeam({ c(1, 20, { engaged = true }), c(2, 22, { engaged = true }), c(3, 18) })
     expect(team[1]).toBe(true)
     expect(team[2]).toBe(true)
     expect(team[3]).toBeNil()
   end)
 
+  it("counts cars, not officers: the partner of a car on the team fires too", function()
+    local team = F.fireTeam({ c("a:driver", 20, { group = "a" }), c("a:passenger", 21, { group = "a" }),
+      c("b:driver", 25, { group = "b" }), c("c:driver", 30, { group = "c" }),
+      c("c:passenger", 22, { group = "c", canBear = false }) })
+    expect(team["a:driver"] and team["a:passenger"] and team["b:driver"]).toBe(true)
+    expect(team["c:driver"] or team["c:passenger"]).toBeNil()
+  end)
+
   it("takes a size", function()
-    local team = F.fireTeam({ c(1, 20), c(2, 22), c(3, 18) }, { mode = "realistic", size = 1 })
+    local team = F.fireTeam({ c(1, 20), c(2, 22), c(3, 18) }, { size = 1 })
     expect(team[3]).toBe(true)
     expect(team[1] or team[2]).toBeNil()
   end)

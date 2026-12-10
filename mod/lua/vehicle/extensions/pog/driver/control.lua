@@ -34,7 +34,7 @@
 --   idle        released: no inputs from us, vanilla AI off
 --   stop        brake in a straight line to a standstill, then parking brake
 --   follow      hold `gap` behind the target, centred on it
---   holdBeside  hold a slot beside the target (`side`, `along`)
+--   holdBeside  hold a slot beside the target (`side`, `along`; `gap` = side clearance, default lateralGap)
 --   matchSpeed  match the target's speed; steer by holding the heading relative to the
 --               target (vanilla lane keeping is not available while our inputs drive)
 --   aiTraffic   hand the car to vanilla AI traffic mode (the glue calls ai.setMode)
@@ -701,7 +701,9 @@ M.MODES = {
     goal = function(ctl, fr)
       local along = ctl.cmd.along or ctl.cfg.rearAxleFraction * fr.length
       local side = ctl.cmd.side or DEFAULT_SIDE
-      return along, side * M.besideOffset(fr.width, ctl.own.width, ctl.cfg.lateralGap)
+      -- `gap` on the command: a wider side clearance than the default (a unit that pulls alongside to
+      -- fire wants a clear shot, not paint contact)
+      return along, side * M.besideOffset(fr.width, ctl.own.width, ctl.cmd.gap or ctl.cfg.lateralGap)
     end,
   },
   matchSpeed = { drives = true, ai = "disabled", target = true },

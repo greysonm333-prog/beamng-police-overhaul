@@ -63,7 +63,7 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -1006,17 +1006,26 @@ describe("shot-up units", function()
   end)
 end)
 
+-- Offenses that add up to heat level 5 (32 points; the same offense books only once in 20 s).
+local LEVEL5 = { "stolen", "ramPolice", "evading", "hitAndRun" }
+
 describe("police shoot back", function()
   local fired
+  -- The lead unit's crew, fixed: a driver and (unless partner = false) a partner, no rifle.
+  local function crew(id, partner)
+    return _G.pog_chase_gunfight.crew(chase._state().gunfight, id or unitId(),
+      { partner = partner ~= false, rifle = false, figures = true })
+  end
   local function armed(opts)
     start(opts)
     fired = {}
-    _G.pog_weapons_main = { fireFromVehicle = function(id, aim, weapon, o)
-      fired[#fired + 1] = { id = id, aim = aim, weapon = weapon, opts = o }
+    _G.pog_weapons_main = { fire = function(spec)
+      fired[#fired + 1] = spec
       return #fired
     end }
     step(3)
     local cop, p = stage(20, 0) -- both stopped, 20 m apart, eyes on
+    crew()
     step(1)
     return cop, p
   end
@@ -1024,34 +1033,91 @@ describe("police shoot back", function()
     local p = engine.vehicle(player)
     core.events.emit("weapons.shot", { shooterId = player, weapon = "glock", origin = p.pos })
   end
+  local function reason(seatName) return chase.pogStatus().crew[seatName or "driver"].reason end
   before_each(function() _G.pog_weapons_main = nil end)
 
-  it("never fires at a driver who has not fired", function()
+  it("never fires at a driver who has not fired: holstered for traffic, drawn in a serious chase", function()
     armed()
-    chase.offense("stolen")
+    step(2)
+    expect(reason()).toBe("holstered")
+    expect(chase.wanted().force).toBe("holstered")
+    chase.offense("stolen") -- heat level 3
     chase.force("pursuit")
     step(5)
     expect(#fired).toBe(0)
-    expect(chase.pogStatus().officer.reason).toBe("no threat")
+    expect(chase.wanted().force).toBe("drawn")
+    expect(reason()).toBe("hold fire")
+    expect(chase.pogStatus().officer.reason).toBe("hold fire") -- the old status field: the driver
+    expect(messages("Guns out, hold your fire")).toBe(1)
   end)
 
-  it("returns fire after the suspect shoots: pairs from the unit's own car, tagged, radio call", function()
+  it("returns fire after the suspect shoots: pairs from the open doors, tagged, one radio call each", function()
     armed()
     shoot()
     step(3)
     expect(#fired >= 2).toBe(true)
-    expect(fired[1].id).toBe(unitId())
-    expect(fired[1].opts.tag).toContain("police:")
-    expect(fired[1].opts.spreadScale >= 2).toBe(true)
+    expect(fired[1].shooterId).toBe(unitId())
+    expect(fired[1].tag).toContain("police:")
+    expect(fired[1].spreadScale >= 2).toBe(true)
     expect(fired[1].weapon == "pistol" or fired[1].weapon == "pistol40").toBe(true)
+    expect(math.abs(fired[1].origin.y) > 1).toBe(true) -- beside the car, not from its middle
+    expect(chase.wanted().force).toBe("free")
+    expect(chase.wanted().forceReason).toBe("shots")
     step(8)
-    expect(messages("returning fire")).toBe(1)
-    -- the threat is over 20 s after the last shot: officers hold fire again
-    step(12)
+    expect(messages("returning fire")).toBe(1) -- one call per car, not one per round or officer
+    -- the threat is over 20 s after the last shot: officers hold fire again, guns still out
+    step(13)
     local n = #fired
     step(3)
     expect(#fired).toBe(n)
-    expect(chase.pogStatus().officer.reason).toBe("no threat")
+    expect(chase.wanted().force ~= "free").toBe(true)
+    expect(chase.pogStatus().policeShots).toBe(n)
+  end)
+
+  it("fires to stop the car at a high heat level, on dispatch's word, though the driver never fired", function()
+    armed()
+    for _, name in ipairs(LEVEL5) do chase.offense(name) end
+    chase.force("pursuit")
+    step(3)
+    expect(chase.wanted().force).toBe("free")
+    expect(chase.wanted().forceReason).toBe("heat")
+    expect(#fired >= 2).toBe(true)
+    expect(messages("is a danger to the public")).toBe(1)
+    step(4) -- dispatch first, then the unit
+    expect(messages("firing on the vehicle")).toBe(1)
+    expect(messages("returning fire")).toBe(0)
+  end)
+
+  it("holds fire at that heat level when the setting says never", function()
+    armed({ config = { ["chase.weaponsFreeLevel"] = 6 } })
+    for _, name in ipairs(LEVEL5) do chase.offense(name) end
+    chase.force("pursuit")
+    step(3)
+    expect(#fired).toBe(0)
+    expect(chase.wanted().force).toBe("drawn")
+  end)
+
+  it("books a ram on a unit and clears officers to fire after a hard one", function()
+    local cop, p = armed()
+    -- the suspect comes from behind into the stopped unit at 12 m/s
+    p.pos, p.vel = { x = cop.pos.x - 8.5, y = 0, z = 0 }, { x = 12, y = 0, z = 0 }
+    for _ = 1, 8 do
+      p.pos = { x = math.min(p.pos.x + p.vel.x * 0.1, cop.pos.x - 5.05), y = 0, z = 0 }
+      step(0.1)
+    end
+    p.vel = { x = 0, y = 0, z = 0 }
+    expect(chase.pogStatus().force.force.rams).toBe(1)
+    step(1)
+    expect(messages("rammed my unit")).toBe(1)
+    local booked = false
+    for _, o in ipairs(chase._state().heat.ledger) do
+      if o.name == "ramPolice" then booked = true end
+    end
+    expect(booked).toBe(true)
+    expect(chase.wanted().force).toBe("free")
+    expect(chase.wanted().forceReason).toBe("ram")
+    step(4) -- the unit's call first, then dispatch's answer
+    expect(messages("is ramming units")).toBe(1)
   end)
 
   it("holds fire with a bystander's car in the line of fire", function()
@@ -1060,7 +1126,7 @@ describe("police shoot back", function()
     shoot()
     step(3)
     expect(#fired).toBe(0)
-    expect(chase.pogStatus().officer.reason).toBe("crossfire")
+    expect(reason()).toBe("crossfire")
   end)
 
   it("fires with another police car behind the suspect, and its rounds pass police cars", function()
@@ -1072,7 +1138,7 @@ describe("police shoot back", function()
     step(3)
     expect(#fired >= 2).toBe(true)
     local ignored = {}
-    for _, id in ipairs(fired[1].opts.ignoreIds) do ignored[id] = true end
+    for _, id in ipairs(fired[1].ignoreIds) do ignored[id] = true end
     expect(ignored[other]).toBe(true)
     expect(ignored[player]).toBeNil()
   end)
@@ -1085,7 +1151,7 @@ describe("police shoot back", function()
     shoot()
     step(3)
     expect(#fired).toBe(0)
-    expect(chase.pogStatus().officer.reason).toBe("crossfire")
+    expect(reason()).toBe("crossfire")
   end)
 
   it("does not arrest a stopped suspect who is still shooting; it does once the threat is over", function()
@@ -1099,6 +1165,8 @@ describe("police shoot back", function()
     expect(#outcomes()).toBe(0)
     step(27) -- 20 s until the threat is over, 5 s stopped
     expect(#outcomes()).toBe(1)
+    -- the chase is over: nobody stands around with a gun in his hand
+    expect(chase.wanted().force).toBe("holstered")
   end)
 
   it("does not shoot at a car that drives away once it has stopped shooting", function()
@@ -1113,10 +1181,10 @@ describe("police shoot back", function()
       step(0.1)
     end
     expect(#fired).toBe(n)
-    expect(chase.pogStatus().officer.reason).toBe("fleeing")
+    expect(reason()).toBe("fleeing")
   end)
 
-  it("only the fire team shoots: the two nearest stopped units, the third covers", function()
+  it("only the fire team shoots: the crews of the two nearest stopped units, the third covers", function()
     local cop, p = armed({ poolSize = 4, config = { ["chase.maxBackups"] = 2, ["chase.relocateM"] = 3000 } })
     chase.offense("stolen")
     chase.force("pursuit")
@@ -1126,29 +1194,26 @@ describe("police shoot back", function()
     expect(#s.backupUnits).toBe(2)
     p.pos, p.vel = { x = 200, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
     cop.pos, cop.vel = { x = 180, y = 3, z = 0 }, { x = 0, y = 0, z = 0 }
-    local b1, b2 = engine.vehicle(s.backupUnits[1].vehId), engine.vehicle(s.backupUnits[2].vehId)
+    local id1, id2 = s.backupUnits[1].vehId, s.backupUnits[2].vehId
+    local b1, b2 = engine.vehicle(id1), engine.vehicle(id2)
     -- rolling at walking pace: stopped enough to shoot, but not "stuck" for the watchdog that replaces units
     b1.pos, b1.dir, b1.vel = { x = 170, y = -3, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }
-    b2.pos, b2.dir, b2.vel = { x = 162, y = 6, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }
+    b2.pos, b2.dir, b2.vel = { x = 162, y = 14, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 2, y = 0, z = 0 }
     step(0.6) -- everyone has eyes on
     fired = {}
     shoot()
     step(2.4) -- before the stopped suspect counts as given up
     local by = {}
-    for _, f in ipairs(fired) do by[f.id] = (by[f.id] or 0) + 1 end
+    for _, f in ipairs(fired) do by[f.shooterId] = (by[f.shooterId] or 0) + 1 end
     expect((by[unitId()] or 0) >= 1).toBe(true)
-    expect((by[s.backupUnits[1].vehId] or 0) >= 1).toBe(true)
-    expect(by[s.backupUnits[2].vehId]).toBeNil()
-    local function onTeam(id)
-      for _, b in ipairs(chase._state().backups) do
-        if b.vehId == id then return b.onFireTeam end
-      end
-    end
-    expect(onTeam(s.backupUnits[2].vehId)).toBe(false)
+    expect((by[id1] or 0) >= 1).toBe(true)
+    expect(by[id2]).toBeNil()
+    local gf = chase._state().gunfight
+    expect(_G.pog_chase_gunfight.crewStatus(gf, id2).driver.reason).toBe("covering")
     -- a bigger team when asked for
     core.config.set("chase.policeFireTeam", 3)
     step(0.2)
-    expect(onTeam(s.backupUnits[2].vehId)).toBe(true)
+    expect(_G.pog_chase_gunfight.crewStatus(gf, id2).driver.reason ~= "covering").toBe(true)
   end)
 
   it("holds fire when switched off", function()
@@ -1156,6 +1221,89 @@ describe("police shoot back", function()
     shoot()
     step(3)
     expect(#fired).toBe(0)
+    expect(chase.wanted().force).toBe("holstered")
+  end)
+end)
+
+describe("officers in the cars", function()
+  local function seats(id) return engine.seats[id] or {} end
+
+  it("puts a driver in every police car that comes out, in uniform, and takes him out when it goes back", function()
+    start()
+    step(3)
+    local id = unitId()
+    expect(seats(id).FL ~= nil).toBe(true)
+    expect(seats(id).FL.color.b).toBe(_G.pog_adapter.OFFICER_COLOR.b)
+    expect(chase.pogStatus().crew.figures >= 1).toBe(true)
+    chase.pogLevelEnd(ctx)
+    expect(engine.seats[id]).toBeNil()
+  end)
+
+  it("shows nobody with the setting off; the officers are there all the same", function()
+    start({ config = { ["chase.officerFigures"] = false } })
+    step(3)
+    expect(engine.seats[unitId()]).toBeNil()
+    expect(chase.pogStatus().crew.driver.reason).toBe("holstered")
+  end)
+
+  it("sends backup with two officers and a rifle once guns are out", function()
+    start({ poolSize = 4, config = { ["chase.maxBackups"] = 2, ["chase.relocateM"] = 3000 } })
+    step(3)
+    local cop = stage(20, 15)
+    cop.vel = { x = 15, y = 0, z = 0 }
+    chase.offense("stolen") -- a serious chase (heat level 3): guns drawn before the backup leaves
+    chase.force("pursuit")
+    step(8)
+    local s = chase.pogStatus()
+    expect(#s.backupUnits >= 1).toBe(true)
+    local gf = chase._state().gunfight
+    for _, b in ipairs(s.backupUnits) do
+      local st = _G.pog_chase_gunfight.crewStatus(gf, b.vehId)
+      expect(st.passenger ~= nil).toBe(true)
+      expect(st.passenger.rifle).toBe(true)
+      expect(seats(b.vehId).FR ~= nil).toBe(true)
+    end
+  end)
+
+  it("a backup unit pulls alongside to fire when officers are cleared and the car keeps running", function()
+    -- no backup by the setting: a car officers are cleared to fire on still gets one more unit, at once
+    start({ config = { ["chase.relocateM"] = 3000 } })
+    _G.pog_weapons_main = { fire = function() return 1 end }
+    step(3)
+    local cop, p = stage(26, 15)
+    cop.vel = { x = 15, y = 0, z = 0 }
+    -- the lead car's officer is alone: he cannot make the pass himself (his window is on the wrong side)
+    _G.pog_chase_gunfight.crew(chase._state().gunfight, unitId(), { partner = false, rifle = false })
+    for _, name in ipairs(LEVEL5) do chase.offense(name) end
+    chase.force("pursuit")
+    local function roll(seconds, cars)
+      for _ = 1, math.floor(seconds * 10 + 0.5) do
+        for _, c in ipairs(cars) do c.pos = { x = c.pos.x + 1.5, y = c.pos.y, z = 0 } end
+        step(0.1)
+      end
+    end
+    roll(1, { cop, p })
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(1)
+    local id = s.backupUnits[1].vehId
+    -- backup sent to a car officers are cleared to fire on comes with two officers
+    expect(_G.pog_chase_gunfight.crewStatus(chase._state().gunfight, id).passenger ~= nil).toBe(true)
+    local b = engine.vehicle(id)
+    -- in the next lane, so the lead car keeps its view of the suspect
+    b.pos, b.dir, b.vel = { x = p.pos.x - 12, y = 3.5, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 15, y = 0, z = 0 }
+    roll(1, { cop, p, b })
+    expect(lastCommand(id)).toContain('mode="holdBeside"')
+    expect(lastCommand(id)).toContain('side="left"')
+    expect(chase.pogStatus().force.gunner.id).toBe(id)
+    expect(lastCommand(unitId()):find('mode="holdBeside"', 1, true)).toBeNil() -- the lead car keeps pressing
+    roll(3, { cop, p, b })
+    expect(chase.pogStatus().force.gunner.id).toBe(id) -- still on its pass
+    -- switched off: the unit goes back to its normal driving
+    core.config.set("chase.alongsideShooter", false)
+    roll(1, { cop, p, b })
+    expect(lastCommand(id):find('mode="holdBeside"', 1, true)).toBeNil()
+    expect(chase.pogStatus().force.gunner.id).toBeNil()
+    _G.pog_weapons_main = nil
   end)
 end)
 
