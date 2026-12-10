@@ -272,9 +272,31 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().pending).toBe(1)
   end)
 
+  it("draws a tracer while a car traces the round and leaves it glowing where the round stopped", function()
+    core.config.set("weapons.carImpactFx", false)
+    main.fireFromCamera()
+    frames(3)
+    local r = requestsTo(car)[1]
+    engine.draws = {}
+    frames(1)
+    local during = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then during = during + 1 end end
+    expect(during >= 2).toBeTruthy() -- the round waits at the car's box: its streak stays on screen
+    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
+      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
+        speedOut = 0 } } })
+    engine.draws = {}
+    frames(1)
+    local heads = {}
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then heads[#heads + 1] = d[2] end end
+    expect(#heads >= 2).toBeTruthy()
+    expect(heads[1].y).toBeNear(8, 0.05) -- the afterglow ends where the round stopped
+  end)
+
   it("puts no bullet holes on cars: the stick-on holes are gone (misplaced, cost fps)", function()
     -- Greyson 2026-12-10: 10 shots took 90 fps to 50, holes landed off the paint, window holes on panels
     core.config.set("weapons.carImpactFx", false)
+    core.config.set("weapons.tracers", false) -- tracer slivers are triangles too
     main.fireFromCamera()
     frames(3)
     local r = requestsTo(car)[1]
@@ -477,36 +499,72 @@ describe("weapons main: ui and lifecycle", function()
     expect(engine.files[main.REPORT_FILE]).toBeNil()
   end)
 
-  it("draws no tracer on ball rounds by default (realistic)", function()
-    core.config.set("weapons.weapon", "pistol")
-    main.fireFromCamera()
-    frames(4)
-    local lines = 0
-    for _, d in ipairs(engine.draws) do if d[1] == "line" then lines = lines + 1 end end
-    expect(lines).toBe(0)
+  -- tracer triangles: the colours pog_lib/tracers draws with, packed like the adapter packs them
+  local function tracerTris()
+    local T = require("pog_lib/tracers")
+    local packed = {}
+    for i = 1, T.ALPHA_STEPS do
+      local c = T.colour(i / T.ALPHA_STEPS)
+      packed[_G.color(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255),
+        math.floor(c[4] * 255))] = true
+    end
+    local out = {}
+    for _, d in ipairs(engine.draws) do
+      if d[1] == "tri" and packed[d[5]] then out[#out + 1] = d end
+      expect(d[1] ~= "line").toBeTruthy() -- debug lines are not depth tested (seen through walls, run 8)
+    end
+    return out
+  end
+
+  it("has tracers on by default (Greyson 2026-12-10: \"MAKE tracers work for guns\")", function()
+    expect(core.config.get("weapons.tracers")).toBe(true)
   end)
 
-  it("draws tracers as the path covered each frame, invisible near the muzzle", function()
-    core.config.set("weapons.tracers", true)
+  it("draws no tracer on ball rounds with tracers off (realistic)", function()
+    core.config.set("weapons.tracers", false)
     core.config.set("weapons.weapon", "pistol")
     main.fireFromCamera()
-    local segs = {}
-    for _ = 1, 8 do
+    local n = 0
+    for _ = 1, 4 do
       engine.draws = {}
       frames(1)
-      for _, d in ipairs(engine.draws) do if d[1] == "line" then segs[#segs + 1] = d end end
+      n = n + #tracerTris()
     end
-    expect(#segs >= 3).toBeTruthy()
-    -- consecutive streaks join up: no gaps between frames
-    for i = 2, #segs do
-      expect(segs[i][2].y).toBeNear(segs[i - 1][3].y, 1e-6)
-    end
-    -- nothing drawn until the round is 15 m from the muzzle
+    expect(n).toBe(0)
+  end)
+
+  it("draws a pistol round's streak in the air every frame, depth tested, starting past the muzzle", function()
+    core.config.set("weapons.weapon", "pistol")
+    main.fireFromCamera()
     local muzzleY = engine.camera.pos.y + 0.6
-    expect(segs[1][3].y - muzzleY > 15).toBeTruthy()
-    expect(main.tracerAlpha(5)).toBe(0)
-    expect(main.tracerAlpha(37.5)).toBeNear(0.5, 1e-9)
-    expect(main.tracerAlpha(100)).toBe(1)
+    local framesWith = 0
+    for _ = 1, 6 do
+      engine.draws = {}
+      frames(1)
+      local tris = tracerTris()
+      if #tris > 0 then framesWith = framesWith + 1 end
+      for _, t in ipairs(tris) do
+        expect(t[6]).toBe(true)
+        expect(t[4].y - muzzleY >= 2 - 1e-6).toBeTruthy() -- the tail never reaches back to the gun
+      end
+    end
+    expect(framesWith >= 5).toBeTruthy()
+  end)
+
+  it("shows a round that hits a wall 8 m away before it was ever drawn, then the streak goes", function()
+    core.config.set("weapons.weapon", "pistol")
+    local y = engine.camera.pos.y + 8
+    engine.planes = { { p = { x = 0, y = y, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    main.fireFromCamera()
+    engine.draws = {}
+    frames(2)
+    local tris = tracerTris()
+    expect(#tris > 0).toBeTruthy()
+    expect(tris[1][2].y).toBeNear(y, 0.05) -- the head sits where it hit
+    frames(30)
+    engine.draws = {}
+    frames(1)
+    expect(#tracerTris()).toBe(0)
   end)
 
   it("refuses a rate-limited shot sooner than the weapon cycles", function()

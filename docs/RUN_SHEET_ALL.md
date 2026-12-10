@@ -182,3 +182,7 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L10 | Shoot a car's door and hood with the pistol. | Holes, paint chips and small dents, but no little orange spark particle on the panel. |
 | L11 | Shoot your own car and a parked car 20 times each, any gun, watching the fps (POG Debug). | No bullet holes are drawn on cars any more, and the fps stays where it was. Paint chips, dents, glass and lights still react. |
 | L12 | Open POG Weapons, Tune tab. | No carHole... settings, no maxHolesPerCar. Fire tab has no Decal test buttons. Walls and roads still get holes. |
+| L13 | First person, pistol. Fire single shots down an empty road, then at a wall about 10 m away. | An orange streak flies out from just past the gun on every shot, also at the close wall (it glows for a moment where it hits). Nothing pokes back at your eye. Tell me if you want another colour, a thicker or thinner streak, or only every few rounds. |
+| L14 | Same with the rifle, firing fast, while watching the fps (POG Debug). | A streak on every round; the fps stays where it was. |
+| L15 | Let the police shoot at you (or POG Weapons > Police volley at my car), watch from first person. | You can see their rounds coming as streaks too. Say if you would rather only see your own. |
+| L16 | Driver camera, gun out. Look all the way left out of the window, then all the way right, then back. | The gun stays out the whole time. Switching to orbit still puts it away; back to driver brings it out. |

@@ -116,23 +116,22 @@ local function view()
   if not cam then return nil end
   local right, up = a.cameraBasis(cam.fwd)
   cam.right, cam.up = right, up
-  cam.inside = a.cameraInside(cam.pos)
+  cam.inside = a.firstPersonView(cam.pos)
   return cam
 end
 
 --- Is the camera in a third-person view of the car the player drives?
 -- Greyson, first run 2026-12-09: "whenever you go to third person a.k.a. orbit view around the car just force
 -- us to put the gun away" (the crosshair there annoyed him; a separate third-person shooting system comes
--- later). The game's camera name decides when it says "orbit"; otherwise any camera outside the car counts.
+-- later). The game's camera mode decides (adapter.firstPersonView: driver and seat cameras are first person,
+-- even with the head turned out of the window); only without a mode name does the camera's position decide.
 -- Never on foot: there is no car to sit in.
-local ORBIT_CAMERA = "orbit"
 local function thirdPerson()
   if not cfg("gun.firstPersonOnly") then return false end
   local a = adapter()
   if a.isWalking() then return false end
-  if a.activeCameraName() == ORBIT_CAMERA then return true end
   local cam = a.camera()
-  return cam ~= nil and not a.cameraInside(cam.pos)
+  return cam ~= nil and not a.firstPersonView(cam.pos)
 end
 
 --- The player car's driver eye (car-frame offsets), asked from its VM once per car (and again after a reset).

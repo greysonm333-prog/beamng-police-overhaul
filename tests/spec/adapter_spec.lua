@@ -161,6 +161,24 @@ describe("world", function()
     expect(adapter.castRay({ x = 0, y = 0, z = 20 }, { x = 10, y = 0, z = 20 })).toBeNil()
   end)
 
+  it("decides first person by the camera mode when the game names one, by position otherwise", function()
+    local pos = { x = 0, y = 0, z = 1 }
+    engine.camera.inside = false
+    engine.camera.name = "driver"
+    expect(adapter.firstPersonView(pos)).toBe(true)
+    engine.camera.name = "occupant.rear_left"
+    expect(adapter.firstPersonView(pos)).toBe(true)
+    engine.camera.inside = true
+    for _, name in ipairs({ "orbit", "onboard.hood", "chase", "relative", "pog_gapcam", "external" }) do
+      engine.camera.name = name
+      expect(adapter.firstPersonView(pos)).toBe(false)
+    end
+    engine.camera.name = nil
+    expect(adapter.firstPersonView(pos)).toBe(true)
+    engine.camera.inside = false
+    expect(adapter.firstPersonView(pos)).toBe(false)
+  end)
+
   it("reads the game's 1 / 0 answer for a camera inside the car (0 is not 'inside')", function()
     local pos = { x = 0, y = 0, z = 1 }
     engine.camera.inside = true
