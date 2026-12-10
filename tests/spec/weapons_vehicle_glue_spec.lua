@@ -469,6 +469,28 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(math.abs(played[1].pitch - 1) <= 0.03).toBeTruthy() -- not the placeholder's 1.5
   end)
 
+  it("plays the outside gunshot at the car's corner nearest the muzzle", function()
+    local created = {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file, _, _, node)
+      created[#created + 1] = { file = file, node = node }
+      return 100 + #created
+    end
+    _G.obj.setVolumePitch = function() end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    local front = v3(100 + 9.5, -1, 1.6) -- just past the windshield end of the car (x 8..9)
+    local back = v3(100 - 1, -1, 0)
+    ext.shot("event:>Test", 0.7, 1, "rifle", false, true, nil, front)
+    ext.shot("event:>Test", 0.7, 1, "rifle", false, true, nil, back)
+    local pf = _G.obj:getNodePosition(created[1].node)
+    local pb = _G.obj:getNodePosition(created[2].node)
+    uninstall()
+    expect(created[1].node ~= created[2].node).toBeTruthy()
+    expect(pf.x > 7).toBeTruthy()
+    expect(pb.x < 0).toBeTruthy()
+  end)
+
   -- Sound sources the fake hands out: every createSFXSource and every play is recorded.
   local function recordSources(failing)
     local created, played = {}, {}
@@ -500,7 +522,8 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(#created).toBe(1)
     expect(created[1].file:match("^/art/sound/pog/hit_metal_ext_%d%.ogg$")).toBeTruthy()
     expect(created[1].desc).toBe("AudioDefault3D")
-    expect(created[1].node).toBe(5)
+    -- at the car's corner nearest the hit, not its reference node (Greyson 2026-12-10)
+    expect(created[1].node ~= 5).toBeTruthy()
     expect(#played).toBe(1)
     expect(played[1].vol).toBeNear(0.9, 1e-9)
     expect(math.abs(played[1].pitch - 1) <= 0.061).toBeTruthy()

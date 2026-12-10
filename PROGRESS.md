@@ -9,6 +9,9 @@
   and slot-checked against the game's jbeam. Pool 9 (3/3/3), new units come from the best tier the heat allows
   (`pog_police_configs.tiersFor`); stragglers (>350 m, not closing 15 m per 10 s, 12 s, out of view) go back to the
   pool (`pog_chase_straggler`). Self-test `police.fleet`. Design `docs/fleet.md`, run sheet `docs/fleet/RUN_SHEET.md`.
+- **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
+  shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
+  (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.
 - **Tracers + first-person camera fix (2026-12-10, unit-tested only):** `pog_lib/tracers` camera-facing
   depth-tested slivers on every round by default (afterglow on impact, 2 m muzzle cut), replacing the 1-pixel
   debug line that never showed for pistol rounds; gun first person decided by camera mode (`driver`,
