@@ -63,7 +63,7 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit", "force", "marksman", "firepos", "gunfight" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -1303,6 +1303,88 @@ describe("officers in the cars", function()
     roll(1, { cop, p, b })
     expect(lastCommand(id):find('mode="holdBeside"', 1, true)).toBeNil()
     expect(chase.pogStatus().force.gunner.id).toBeNil()
+    _G.pog_weapons_main = nil
+  end)
+end)
+
+describe("officer steps out (test button)", function()
+  local function stopped()
+    start()
+    _G.pog_weapons_main = { fire = function() return 1 end }
+    step(3)
+    local cop, p = stage(20, 0)
+    _G.pog_chase_gunfight.crew(chase._state().gunfight, unitId(), { partner = false, rifle = false,
+      figures = true })
+    chase.offense("stolen")
+    chase.force("pursuit")
+    step(1)
+    return cop, p
+  end
+  local function walkerId()
+    local foot = chase.pogStatus().force.onFoot
+    return foot and foot.out[1] and foot.out[1].walker
+  end
+
+  it("the nearest stopped unit's driver gets out; the app shows it; pressing again sends him back", function()
+    local cop = stopped()
+    local ok, what = chase.officerStepOut()
+    expect(ok).toBe(true)
+    expect(what).toBe("out")
+    local id = walkerId()
+    expect(engine.vehicle(id).model).toBe("unicycle")
+    expect(engine.seats[unitId()].FL).toBeNil()
+    step(0.5)
+    expect(chase.pushTestUi().onFoot).toBe("out")
+    expect(lastCommand(unitId())).toContain('mode="stop"') -- the car waits for him
+    -- he has walked round the car
+    engine.vehicle(id).pos = { x = cop.pos.x + 1.4, y = -1.45, z = 0 }
+    step(0.3)
+    ok, what = chase.officerStepOut()
+    expect(ok).toBe(true)
+    expect(what).toBe("back")
+    step(0.3)
+    expect(chase.pushTestUi().onFoot).toBe("back")
+    -- he reaches his door
+    engine.vehicle(id).pos = { x = cop.pos.x + 0.15, y = 1.6, z = 0 }
+    step(0.3)
+    expect(engine.vehicle(id)).toBeNil()
+    expect(engine.seats[unitId()].FL ~= nil).toBe(true)
+    expect(chase.pushTestUi().onFoot).toBeNil()
+    _G.pog_weapons_main = nil
+  end)
+
+  it("needs a stopped police car", function()
+    local cop = stopped()
+    cop.vel = { x = 12, y = 0, z = 0 }
+    local ok, why = chase.officerStepOut()
+    expect(ok).toBe(false)
+    expect(why).toBe("no stopped police car")
+    _G.pog_weapons_main = nil
+  end)
+
+  it("takes the figure away with the level, a reset of the cars and the mod's stop", function()
+    stopped()
+    chase.officerStepOut()
+    local id = walkerId()
+    chase.clearCops()
+    expect(engine.vehicle(id)).toBeNil()
+    stopped()
+    chase.officerStepOut()
+    id = walkerId()
+    chase.pogStop(ctx)
+    expect(engine.vehicle(id)).toBeNil()
+    _G.pog_weapons_main = nil
+  end)
+
+  it("shows the ladder and the switches in the app", function()
+    stopped()
+    step(1)
+    local d = chase.pushTestUi()
+    expect(d.force).toBe("drawn")
+    expect(d.settings.shoot).toBe(true)
+    expect(d.settings.alongside).toBe(true)
+    expect(d.settings.figures).toBe(true)
+    expect(d.settings.freeLevel).toBe(5)
     _G.pog_weapons_main = nil
   end)
 end)

@@ -34,7 +34,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar", "pog_chase_profile",
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing", "pog_chase_contain",
   "pog_chase_blockade", "pog_chase_pit", "pog_chase_force", "pog_chase_marksman", "pog_chase_firepos",
-  "pog_chase_gunfight" }
+  "pog_chase_gunfight", "pog_chase_dismount" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -99,7 +99,8 @@ M.SETTINGS = {
     description = "When officers are cleared to fire, a unit with a second officer pulls alongside you so the "
       .. "partner can shoot from his window, then drops back." },
   ["chase.officerFigures"] = { type = "boolean", default = true,
-    description = "Show the officers (driver and partner) as figures in the police cars' seats." },
+    description = "Show the officers (driver and partner) as figures in the seats of police cars that come "
+      .. "out from now on." },
   ["chase.armedResponse"] = { type = "enum", values = { "aggressive", "cautious" }, default = "aggressive",
     description = "After you have fired shots. aggressive: units stay on your bumper, PIT sooner and faster and "
       .. "may still box you in. cautious: they keep 30-45 m back while you drive and never come alongside." },
@@ -1947,6 +1948,45 @@ function M.solo()
   return true
 end
 
+--- Test (POG Cops app): the driver of the nearest stopped police car steps out, takes cover behind his car
+-- on the side away from the player and fires from there once officers are cleared to fire. Called again
+-- while an officer is out, it sends him back to his seat. Returns true and "out" | "back", or false and
+-- the reason.
+function M.officerStepOut()
+  if not state.ctx or not state.gunfight or not state.playerId then return false, "chase not running" end
+  local gf = state.gunfight
+  local onFoot = Gf().status(gf).onFoot
+  local out = onFoot and onFoot.out[1]
+  if out then
+    return Gf().toggleDismount(gf, { vehId = out.vehId, seat = out.seat, t = now() })
+  end
+  local pp = adapter().pose(state.playerId)
+  if not pp then return false, "no player vehicle" end
+  local tbox = adapter().objectBox(state.playerId)
+  local dm = g("pog_chase_dismount")
+  local maxSpeed = dm and dm.CAR_MOVES_SPEED or 2.5
+  local best, bestPose, bestDist
+  local function consider(u)
+    local pose = u and adapter().exists(u.vehId) and adapter().pose(u.vehId)
+    if pose and pose.speed <= maxSpeed then
+      local d = dist2d(pose.pos, pp.pos)
+      if not bestDist or d < bestDist then best, bestPose, bestDist = u, pose, d end
+    end
+  end
+  consider(state.unit)
+  for _, b in ipairs(state.backups) do
+    if not b.leaving then consider(b) end
+  end
+  if not best then
+    log().info("chase", "test: no stopped police car for an officer to step out of")
+    return false, "no stopped police car"
+  end
+  local ok, why = Gf().toggleDismount(gf, { vehId = best.vehId, pose = bestPose, seat = "driver",
+    target = tbox and tbox.center or pp.pos, t = now() })
+  log().info("chase", "test: officer steps out of the unit %.0f m away: %s", bestDist, tostring(why))
+  return ok, why
+end
+
 -- The scheduled tick: the work, timed section by section (pog_chase_profile).
 local function tick(dt)
   local prof = state.profile
@@ -1983,6 +2023,15 @@ function M.pushTestUi()
     if okPit then data.settings.pitNeedsBackup = pitBackup end
     local okArmed, armed = pcall(cfg, "chase.armedResponse")
     if okArmed then data.settings.armedResponse = armed end
+    -- police gunfire: the ladder, the switches and the officer on foot (test)
+    data.settings.shoot = cfg("chase.policeShoot")
+    data.settings.alongside = cfg("chase.alongsideShooter")
+    data.settings.figures = cfg("chase.officerFigures")
+    data.settings.freeLevel = cfg("chase.weaponsFreeLevel")
+    data.force = state.force and state.force.name or "holstered"
+    data.forceReason = state.force and state.force.reason or nil
+    local foot = state.gunfight and Gf().status(state.gunfight).onFoot
+    data.onFoot = foot and foot.out[1] and foot.out[1].phase or nil
     local function add(vehId, callsign, lights)
       local up = adapter().exists(vehId) and adapter().pose(vehId)
       local r = state.roles[vehId]

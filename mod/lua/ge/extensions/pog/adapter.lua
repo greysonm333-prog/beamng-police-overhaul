@@ -1609,6 +1609,14 @@ function M.spawnWalker(pos, dir)
   end
   local veh = M.getVehicle(id)
   pcall(function() veh.playerUsable = false end)
+  -- uniform colour, the way walk.lua paints the figure (configureUnicycle): linear ColorF on color and both
+  -- palettes. [verified in game Lua 0.40.6; unverified in game]
+  pcall(function()
+    local c = M.OFFICER_COLOR
+    local ctor = global("ColorF")
+    local linear = ctor(c.r / 255, c.g / 255, c.b / 255, 1):asLinear4F()
+    veh.color, veh.colorPalette0, veh.colorPalette1 = linear, linear, linear
+  end)
   return id
 end
 

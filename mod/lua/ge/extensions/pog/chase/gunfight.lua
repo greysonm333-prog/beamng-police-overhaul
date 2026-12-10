@@ -12,7 +12,9 @@
 --   * lets every officer track the suspect and, when the ladder is "free", fire from his seat's position
 --     (or from cover behind the car when he has stepped out) with the spread the marksman gives him,
 --   * sends one unit with a partner alongside the suspect for a firing pass (holdBeside), and tells the
---     chase which unit that is so its normal driving leaves it alone.
+--     chase which unit that is so its normal driving leaves it alone,
+--   * walks officers who have stepped out (pog_chase_dismount; a test button for now) and keeps their cars
+--     where they are meanwhile.
 --
 --   local gf = pog_chase_gunfight.new()                      -- per level
 --   pog_chase_gunfight.crew(gf, vehId, { rand, figures })    -- a car comes out of the pool
@@ -52,6 +54,13 @@ local function F() return g("pog_chase_shooting") end
 local function Mk() return g("pog_chase_marksman") end
 local function Fp() return g("pog_chase_firepos") end
 local function weapons() return g("pog_weapons_main") end
+local function Dm() return g("pog_chase_dismount") end
+
+-- Officers on foot (pog_chase_dismount keeps their state here once it is loaded).
+local function dismount(gf)
+  if not gf.dismount and Dm() then gf.dismount = Dm().new() end
+  return gf.dismount
+end
 
 local function dist2d(a, b)
   local dx, dy = a.x - b.x, a.y - b.y
@@ -61,7 +70,8 @@ end
 --- State for one level.
 function M.new()
   return { force = Fo().new(), gunner = Fp().newGunner(), crews = {}, onFoot = {}, walkers = {},
-    last = { level = 0, name = "holstered" }, shots = 0, rooms = nil, sentTo = nil, figureWarned = false }
+    last = { level = 0, name = "holstered" }, shots = 0, rooms = nil, sentTo = nil, figureWarned = false,
+    dismount = nil, held = {} }
 end
 
 --- A new pursuit: the pass alongside starts over. The ladder stays with the record.
@@ -119,6 +129,8 @@ end
 
 --- The car goes back to the pool: its figures leave the seats, its crew is forgotten.
 function M.release(gf, vehId)
+  if gf.dismount then Dm().unitGone(gf.dismount, gf, vehId) end
+  gf.held[vehId] = nil
   local crew = gf.crews[vehId]
   if crew and next(crew.figures) then adapter().clearSeatFigures(vehId) end
   gf.crews[vehId] = nil
@@ -128,6 +140,7 @@ end
 
 --- Every car's crew leaves (the level ends).
 function M.releaseAll(gf)
+  if gf.dismount then Dm().clear(gf.dismount, gf) end
   local ids = {}
   for id in pairs(gf.crews) do ids[#ids + 1] = id end
   for _, id in ipairs(ids) do M.release(gf, id) end
@@ -172,10 +185,11 @@ local function rect(id, pose, size)
       if i ~= f and math.abs(box.axes[i].z) < wBest then w, wBest = i, math.abs(box.axes[i].z) end
     end
     return { center = box.center, pos = box.center, dir = dir, length = 2 * box.half[f],
-      width = 2 * box.half[w] }
+      width = 2 * box.half[w], ground = pose.pos.z }
   end
   size = size or M.DEFAULT_SIZE
-  return { center = pose.pos, pos = pose.pos, dir = dir, length = size.length, width = size.width }
+  return { center = pose.pos, pos = pose.pos, dir = dir, length = size.length, width = size.width,
+    ground = pose.pos.z }
 end
 
 -- Every other car on the map, once per tick and only when someone needs it:
@@ -433,6 +447,55 @@ local function updateGunner(gf, env, tick, out)
   out.contained[slot.id] = "gunner"
 end
 
+-- Officers on foot ---------------------------------------------------------------------------------------
+
+-- Walk the officers who are out of their cars, and keep those cars where they are meanwhile.
+local function officersOnFoot(gf, env, tick, out)
+  local ds = gf.dismount
+  if not ds or (not next(ds.out) and not next(gf.held)) then return end
+  local cars, byId = {}, {}
+  for _, e in ipairs(tick.units) do
+    cars[e.u.vehId], byId[e.u.vehId] = { car = e.car, speed = e.pose.speed }, e
+  end
+  Dm().update(ds, gf, { t = env.t, target = tick.target,
+    targetSpeed = math.sqrt(env.pp.vel.x ^ 2 + env.pp.vel.y ^ 2), cars = cars })
+  local held = Dm().held(ds)
+  for id in pairs(held) do
+    local e = byId[id]
+    if e then
+      if not gf.held[id] and env.command then env.command(e.u, { mode = "stop" }) end
+      gf.held[id] = true
+      out.contained[id] = "dismounted"
+    end
+  end
+  for id in pairs(gf.held) do
+    if not held[id] then
+      gf.held[id] = nil
+      local e = byId[id]
+      -- the chase's normal driving re-commands the unit on its next tick
+      if e and e.u.applied and e.u.applied.mode == "stop" then e.u.applied = { mode = "dismountEnded", t = env.t } end
+    end
+  end
+end
+
+--- Test: an officer of a unit steps out to cover behind his car, or goes back to his seat when he is out.
+-- opts = { vehId, pose (the unit's), seat ("driver" default), target (the suspect's position), t }.
+-- Returns true and "out" | "back", or false and the reason.
+function M.toggleDismount(gf, opts)
+  local ds = dismount(gf)
+  if not ds then return false, "pog_chase_dismount is not loaded" end
+  local seatName = opts.seat or "driver"
+  if Dm().isOut(ds, opts.vehId, seatName) then
+    local ok, why = Dm().stepIn(ds, gf, opts.vehId, seatName)
+    return ok, ok and "back" or why
+  end
+  if not opts.pose or not opts.target then return false, "no unit or no suspect" end
+  local pool = g("pog_police_pool")
+  local car = rect(opts.vehId, opts.pose, pool and pool.dimsOf and pool.dimsOf(opts.vehId))
+  local ok, why = Dm().stepOut(ds, gf, opts.vehId, seatName, car, opts.target, opts.t or 0)
+  return ok, ok and "out" or why
+end
+
 -- Tick -----------------------------------------------------------------------------------------------------
 
 --- One chase tick.
@@ -465,6 +528,7 @@ function M.update(gf, env)
     end
   end
   for _, id in ipairs(env.others or {}) do own(id) end
+  for id in pairs(gf.walkers) do own(id) end -- police rounds pass officers on foot too
   if env.pp then
     tick.suspect = rect(env.playerId, env.pp)
     local tbox = a.objectBox(env.playerId)
@@ -474,6 +538,7 @@ function M.update(gf, env)
   tick.force = stepForce(gf, env)
   out.force = tick.force
   if env.pp then
+    officersOnFoot(gf, env, tick, out)
     out.fired = officersFire(gf, env, tick)
     updateGunner(gf, env, tick, out)
   end
@@ -503,7 +568,8 @@ function M.status(gf)
   local crews = 0
   for _ in pairs(gf.crews) do crews = crews + 1 end
   return { force = Fo().status(gf.force), gunner = Fp().gunnerStatus(gf.gunner), shots = gf.shots,
-    crews = crews, rooms = gf.rooms and { left = gf.rooms.left, right = gf.rooms.right } or nil }
+    crews = crews, rooms = gf.rooms and { left = gf.rooms.left, right = gf.rooms.right } or nil,
+    onFoot = gf.dismount and Dm().status(gf.dismount) or nil }
 end
 
 return M

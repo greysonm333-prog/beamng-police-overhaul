@@ -122,6 +122,14 @@ function M.segmentHits(a, b, rect, margin)
   return true, t0
 end
 
+--- Where an officer stands when he steps out of his door (on the ground plane of the car's centre):
+-- { pos, side (-1 left, +1 right) }, or nil for a seat that is not a front seat.
+function M.door(car, seat)
+  local side = M.SEATS[seat]
+  if not side then return nil end
+  return { pos = at(car, M.SEAT_FWD_M, side * (car.width / 2 + M.DOOR_OUT_M), 0), side = side }
+end
+
 --- Where an officer who has stepped out takes cover behind his car, for a suspect at `target`:
 -- { pos (where he stands, on the ground plane of the car's centre), muzzle, stance, side (-1 left, +1 right) }.
 -- seat: his own seat ("driver" | "passenger"), used when the suspect is straight ahead or behind.
