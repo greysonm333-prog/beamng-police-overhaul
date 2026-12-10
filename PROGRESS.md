@@ -182,6 +182,12 @@
     police cars under fire (bullet damage), swerving round a brake-checking suspect.
 
 ## Next
+- **Third-person cursor aim (2026-12-10, unit-tested only, 1776 tests):** in third person the crosshair is the
+  mouse cursor and rounds go at whatever is under it, with the first-person window rules (`drive_aim.cursorRay`,
+  `drive_aim.thirdPersonMode`, `adapter.cursor` / `cameraTurn`, `gun.cursorAim`); right mouse swings the camera
+  and hides the crosshair; `gun.firstPersonOnly` now defaults off. Root cause found for the old "janky"
+  third-person aim: every view counted as first person since run 4 (1/0 bug). Self-test row `gun.cursor`.
+  `docs/weapons.md` last section, run sheet `docs/RUN_SHEET_ALL.md` section M.
 - **Car bullet holes removed, POG Weapons app cleaned up (2026-12-10, unit-tested only):** the drawn car holes
   (debugDraw triangles on the physics mesh) cost ~40 fps after 10 shots, floated or sank, and showed window halos on
   panels; they are gone with their settings, the decal test buttons and textures. Wall/road holes stay. Real car
@@ -295,6 +301,15 @@
   pursuit speed caps rise once the drivers are validated at speed.
 - **Neural-network chase AI:** research item after M3. Plan: rules/utility AI with tunable parameters now, record
   chases (telemetry), then consider learned tuning or a learned policy from the recordings.
+
+## Ideas from Greyson's Gemini review (2026-12-10, noted, not built)
+- **Armored / armed SWAT interceptors** at the top heat levels (4-5): heavier weapons, much more aggression.
+- **Two gadget categories:** realistic and arcade (trunk spike dispenser, RPGs, slippery liquid ...); arcade is a
+  possible Patreon selling point.
+- **Free "Lite" vs paid "Full" builds** from one codebase (feature flags, two zips): parked by Greyson until the
+  mod works; the gameplay split itself is undecided.
+- Next aiming steps after cursor aim: per-zone accuracy and open-top cars for the window rules; bullet holes stay
+  on the painted-in route (Gemini's node-pinned quads = the drawn holes removed in PR 44).
 
 ## Decisions
 - Teleport pool cars only while active: M0 showed `setPosRot` on an inactive car does not stick (58-126 m off);

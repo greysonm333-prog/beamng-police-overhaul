@@ -561,3 +561,35 @@ the car's box and within 0.6 m of an inside camera's eye); turning the head out 
 Now `adapter.firstPersonView` decides by the active camera mode when the game names one: `driver` and the seat
 cameras `occupant.*` are first person, every other mode (orbit, onboard.hood, chase, relative, gap cam) is not;
 only without a mode name does the position decide. The cabin/outside sound mix of impacts uses the same answer.
+
+## Third-person cursor aim (2026-12-10, unit-tested only)
+
+Greyson asked for the separate third-person shooting system he had parked on 2026-12-09, after a review of
+Gemini's ideas (free-cursor drive-by aiming as in GTA-style games). It replaces "gun away in third person" as the
+default; `gun.firstPersonOnly` brings that rule back.
+
+- **Why the old third-person aiming felt janky.** Since the run-4 gun (commit c647f19) `adapter.cameraInside`
+  read the game's 1/0 answer as a Lua truth value, so every view counted as first person until PR 42. The
+  run-4/5 third-person cursor aim never ran in game: orbit view drew the first-person centre crosshair.
+- **How it aims.** In third person the crosshair is the mouse cursor. `adapter.cursor()` reads the cursor the
+  way the game's own car-trigger aiming does (`Canvas` `getCursorPosXY`, `getWindowClientSizeXY`,
+  `clientToScreenXY(Point2I(0,0))`, `core/vehicleTriggers.lua` 0.40.6); `drive_aim.cursorRay` turns it into a ray
+  with the camera's position, forward/right/up and vertical field of view (the inverse of that file's
+  world-to-screen math). The ray goes through the same `aimPoint` (castRayStatic + boxes of other cars, own car
+  ignored) and `drive_aim.solve` window rules as first person: arm out of the driver window, across the cabin and
+  out of the passenger window, out of the rear glass; white / yellow / red.
+- **Swinging the camera.** Holding right mouse swings the orbit camera (vanilla). While the game reports the
+  mouse locked (`onMouseLocked` hook) or the mouse turned the camera within `drive_aim.ORBIT_QUIET_S` (0.25 s,
+  `core_camera.timeSinceLastRotation` + `getLastCameraMovementType` "relative"), the crosshair hides and the
+  trigger holds (`fire()` answers "turning camera", stat `orbitHeld`).
+- **Pad / keys.** A camera turned by a pad or keys ("absolute") after the mouse last moved switches to the fixed
+  crosshair a little above the centre (`gun.crosshairRaise`), like the game's own trigger aim; moving the mouse
+  brings the cursor back. `gun.cursorAim` off = always the fixed crosshair. No cursor report at all = fixed.
+- **Hidden cursor.** When the game hides the cursor the last known position keeps aiming.
+- **HUD.** `PogGunAim` carries `cursor = { x, y }` (fractions of the view) and `hidden`; the POG Gun app puts
+  the crosshair on the page's own mousemove position when it has a fresh one (smooth), else on the reported
+  fraction. The app's view line reads "3rd person, cursor" / "turning camera".
+- **Self-test** row `gun.cursor`: the cursor and the camera-turn timer can be read.
+- Engine calls `[unverified]` in game: the Canvas cursor calls, `onMouseLocked`, the turn timer. Run sheet M.
+- Not built yet (after Greyson's first try): edge-panning near the screen sides, holding off the orbit camera's
+  auto-recentre while shooting, a "target under the cursor" crosshair state, per-zone accuracy.

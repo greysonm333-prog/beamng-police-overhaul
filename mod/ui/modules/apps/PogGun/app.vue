@@ -5,9 +5,11 @@
 // reload time, the shot status, range, view;
 // buttons for gun out / put away, reload and the driver / passenger windows (green while down). Same render
 // pattern as PogWeapons.
-// The crosshair: the "PogGunAim" event (30 per second while the gun is out) drives a fixed crosshair teleported
-// to the page body, so it sits at the screen centre (first person) or a little above it (third person) wherever
-// this app is placed. Run 8 (Greyson): four short, thick, see-through lines and no centre dot; white = clear,
+// The crosshair: the "PogGunAim" event (30 per second while the gun is out) drives a crosshair teleported to the
+// page body, so it sits at the screen centre (first person) wherever this app is placed. Third person (Greyson
+// 2026-12-10): it sits on the mouse cursor (the page's own mousemove when it gets one, else the cursor position
+// the game reports in the event) and hides while right mouse swings the camera; with cursor aim off it sits a
+// little above the centre. Run 8 (Greyson): four short, thick, see-through lines and no centre dot; white = clear,
 // yellow = a window of yours breaks first, red = no shot. The gap is the current spread (recoil bloom included)
 // and every shot kicks the lines out a little more, settling within a fraction of a second. Hit marker: a
 // small faint X, white for a hit, red for a critical hit (tire, engine, radiator, oil, fuel tank).
@@ -17,6 +19,7 @@ import { useBridge } from "@/bridge"
 const EVENT = "PogGun"
 const AIM_EVENT = "PogGunAim"
 const STALE_AFTER_MS = 2000
+const MOUSE_FRESH_MS = 100 // the page's mousemove wins over the game's cursor report when this recent
 const HIT_MS = 140
 const LOF = {
   clear: { text: "clear", colour: "#22c55e" },
@@ -104,7 +107,12 @@ export default defineComponent({
   setup() {
     const link = connect()
     const st = reactive({ data: null, at: 0, now: Date.now(), note: "", aim: null, aimAt: 0, hits: 0, hitAt: 0,
-      crits: 0, critHit: false, shots: null, kick: 0, kickAt: 0 })
+      crits: 0, critHit: false, shots: null, kick: 0, kickAt: 0, mouseX: 0, mouseY: 0, mouseAt: 0 })
+    function onMouseMove(e) {
+      st.mouseX = e.clientX
+      st.mouseY = e.clientY
+      st.mouseAt = Date.now()
+    }
 
     function action(name, arg) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
@@ -147,6 +155,7 @@ export default defineComponent({
         link.events.on(AIM_EVENT, onAim)
       }
       timer = setInterval(() => { st.now = Date.now() }, 33) // smooth kick / settle
+      window.addEventListener("mousemove", onMouseMove, { passive: true })
     })
     onBeforeUnmount(() => {
       if (link.events && typeof link.events.off === "function") {
@@ -154,6 +163,7 @@ export default defineComponent({
         link.events.off(AIM_EVENT, onAim)
       }
       if (timer) clearInterval(timer)
+      window.removeEventListener("mousemove", onMouseMove)
     })
 
     function bar(style) { return h("div", { style: "position:absolute;" + style }) }
@@ -162,7 +172,7 @@ export default defineComponent({
     // the fixed crosshair (nothing when the gun is away or the aim event went stale)
     function crosshair() {
       const a = st.aim
-      if (!a || !a.out || st.now - st.aimAt > STALE_AFTER_MS) return null
+      if (!a || !a.out || a.hidden || st.now - st.aimAt > STALE_AFTER_MS) return null
       const colour = CROSS[a.status] || CROSS.clear
       const halfH = (window.innerHeight || 1080) / 2
       const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH)) + kickNow(Date.now())
@@ -193,7 +203,14 @@ export default defineComponent({
         parts.push(h("div", { style: "position:absolute;left:" + (gap + TICK + 6) + "px;top:" + (gap + 2) + "px;" +
           "font:700 12px monospace;color:" + colour + ";text-shadow:0 0 3px #000;white-space:nowrap;" }, label))
       }
-      return h("div", { style: "position:fixed;left:50%;top:calc(50% - " + (raise * 50) + "vh);width:0;height:0;" +
+      let where = "left:50%;top:calc(50% - " + (raise * 50) + "vh);"
+      if (a.cursor && Number.isFinite(Number(a.cursor.x)) && Number.isFinite(Number(a.cursor.y))) {
+        const fresh = st.mouseAt >= st.aimAt - MOUSE_FRESH_MS
+        const x = fresh ? st.mouseX : Number(a.cursor.x) * (window.innerWidth || 1920)
+        const y = fresh ? st.mouseY : Number(a.cursor.y) * (window.innerHeight || 1080)
+        where = "left:" + x + "px;top:" + y + "px;"
+      }
+      return h("div", { style: "position:fixed;" + where + "width:0;height:0;" +
         "pointer-events:none;z-index:2147483000;" }, parts)
     }
 
@@ -215,7 +232,8 @@ export default defineComponent({
           !d ? "POG GUN: waiting for the mod" : "POG GUN: not running (is the mod on?)")])
       }
       const stale = st.now - st.at > STALE_AFTER_MS
-      const view = d.mode === "tp" ? "3rd person" : (d.mode === "fp" ? "1st person" : "")
+      const TP_VIEW = { cursor: "3rd person, cursor", orbit: "turning camera" }
+      const view = d.mode === "tp" ? (TP_VIEW[d.aimMode] || "3rd person") : (d.mode === "fp" ? "1st person" : "")
       const lof = LOF[d.lineOfFire] || LOF.clear
       const ammo = d.reloading !== undefined && d.reloading !== null
         ? h("span", { style: S.reload }, "RELOAD " + fmt(d.reloading, 1) + " s")

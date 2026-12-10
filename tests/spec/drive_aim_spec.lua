@@ -35,6 +35,46 @@ describe("drive_aim", function()
     expect(near(d3.z, 0)).toBeTruthy()
   end)
 
+  it("casts the third-person ray through the mouse cursor (inverse of the game's world-to-screen math)", function()
+    local cam = { pos = { x = 1, y = 2, z = 3 }, fwd = { x = 0, y = 1, z = 0 }, right = { x = 1, y = 0, z = 0 },
+      up = { x = 0, y = 0, z = 1 }, fovDeg = 60 }
+    local o, d = DA.cursorRay(cam, 0.5, 0.5, 16 / 9)
+    expect(o).toBe(cam.pos)
+    expect(near(d.y, 1) and near(d.x, 0) and near(d.z, 0)).toBeTruthy()
+    -- top right corner: right by halfTan * aspect, up by halfTan (vertical field of view)
+    local _, c = DA.cursorRay(cam, 1, 0, 2)
+    local t = math.tan(math.rad(30))
+    expect(near(c.x / c.y, t * 2, 1e-9) and near(c.z / c.y, t, 1e-9)).toBeTruthy()
+    -- a point projected back to the screen with the game's formula lands on the same cursor fractions
+    local _, q = DA.cursorRay(cam, 0.2, 0.7, 16 / 9)
+    local nx = (q.x / q.y) / (t * 16 / 9)
+    local ny = (q.z / q.y) / t
+    expect(near((nx + 1) / 2, 0.2, 1e-9) and near((1 - ny) / 2, 0.7, 1e-9)).toBeTruthy()
+    -- no camera basis: straight ahead
+    local _, f = DA.cursorRay({ pos = cam.pos, fwd = cam.fwd }, 0.1, 0.1, 1)
+    expect(f).toBe(cam.fwd)
+  end)
+
+  it("picks the third-person aim mode: cursor, orbit while the mouse swings the camera, centre otherwise", function()
+    local base = { enabled = true, locked = false, cursor = true, cursorMovedAt = 1, now = 10 }
+    local function mode(over)
+      local s = {}
+      for k, v in pairs(base) do s[k] = v end
+      for k, v in pairs(over or {}) do s[k] = v end
+      return DA.thirdPersonMode(s)
+    end
+    expect(mode()).toBe("cursor")
+    expect(mode({ enabled = false })).toBe("centre")
+    expect(mode({ cursor = false })).toBe("centre")         -- the game never reported a cursor
+    expect(mode({ locked = true })).toBe("orbit")           -- right mouse held: the game locks the mouse
+    expect(mode({ rotatedBy = "relative", rotatedAt = 10 - DA.ORBIT_QUIET_S / 2 })).toBe("orbit")
+    expect(mode({ rotatedBy = "relative", rotatedAt = 10 - DA.ORBIT_QUIET_S * 2 })).toBe("cursor")
+    -- pad / keys turned the camera after the mouse last moved: fixed crosshair until the mouse moves again
+    expect(mode({ rotatedBy = "absolute", rotatedAt = 5, cursorMovedAt = 4 })).toBe("centre")
+    expect(mode({ rotatedBy = "absolute", rotatedAt = 5, cursorMovedAt = 6 })).toBe("cursor")
+    expect(mode({ rotatedBy = "absolute", rotatedAt = 9.99, cursorMovedAt = 6 })).toBe("centre") -- no orbit lock
+  end)
+
   it("holds the gun at arm's reach out of the driver window, ahead of and below the eye", function()
     local fr = DA.frame({ x = 0, y = 1, z = 0 })
     expect(near(DA.halfWidth(BOX, fr.right), 1)).toBeTruthy()

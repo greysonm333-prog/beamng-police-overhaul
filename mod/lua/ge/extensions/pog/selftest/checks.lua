@@ -335,6 +335,26 @@ function M.evalImpactSounds(before, after, filesOn)
   return r
 end
 
+--- Can the gun read what third-person cursor aim needs (pog_weapons_gun, drive_aim.thirdPersonMode)?
+-- inp = { cursorAim (gun.cursorAim setting), cursor (adapter.cursor(): { x, y, w, h } or nil), turn
+-- (adapter.cameraTurn(): { agoS, by } or nil) }.
+function M.evalCursorAim(inp)
+  local r = { id = "gun.cursor", title = "Third-person aim can read the mouse cursor" }
+  if not inp or not inp.cursorAim then
+    r.status, r.detail = M.SKIP, "gun.cursorAim is off"
+  elseif not inp.turn then
+    r.status, r.detail = M.FAIL, "core_camera.timeSinceLastRotation is missing: the crosshair cannot hide while "
+      .. "right mouse swings the camera"
+  elseif not inp.cursor then
+    r.status, r.detail = M.NOTE, "no cursor in the game window right now (hidden or outside the window); "
+      .. "run again with the mouse over the game"
+  else
+    r.status, r.detail = M.PASS, string.format("cursor at %d, %d of %d x %d; camera last turned by %s",
+      inp.cursor.x, inp.cursor.y, inp.cursor.w, inp.cursor.h, tostring(inp.turn.by))
+  end
+  return r
+end
+
 --- Do the officers sit in the police cars (the game's seat system, pog_chase_gunfight)?
 -- inp = { running (the chase subsystem has a level), settingOn (chase.officerFigures),
 --   gameOption (the game's "enableSeatOccupants"; nil: unknown), cars, officers, shown } or nil.

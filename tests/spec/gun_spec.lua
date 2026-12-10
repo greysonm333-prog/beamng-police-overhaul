@@ -573,6 +573,8 @@ describe("player gun: aim (first person)", function()
 end)
 
 describe("player gun: put away in third person (Greyson, first run 2026-12-09)", function()
+  -- off by default since the third-person cursor aim (2026-12-10); the setting brings the rule back
+  before_each(function() core.config.set("gun.firstPersonOnly", true) end)
   local ORBIT_POS, ORBIT_FWD = { x = 6, y = -1, z = 2 }, { x = -1, y = 0, z = 0 }
   local function orbit()
     look(ORBIT_POS, ORBIT_FWD, false)
@@ -994,5 +996,155 @@ describe("player gun: rounds go where the crosshair is on a car (run-8 windshiel
     expect(near(specs[1].origin.x, -0.45, 1e-6)).toBeTruthy()
     local p = landsAt(specs[1], -20)
     expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy()
+  end)
+end)
+
+describe("player gun: third-person cursor aim (Greyson 2026-12-10, free-cursor drive-bys)", function()
+  local CAM_POS = { x = 0, y = -10, z = 2 }
+  local W, H = 1920, 1080
+  local function orbitBehind()
+    look(CAM_POS, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+  end
+  -- screen pixel of a world point for the fake camera above (forward +y, right +x, up +z), the game's formula
+  local function pixelOf(p)
+    local t = math.tan(math.rad(65 / 2))
+    local dx, dy, dz = p.x - CAM_POS.x, p.y - CAM_POS.y, p.z - CAM_POS.z
+    local nx, ny = (dx / dy) / (t * W / H), (dz / dy) / t
+    return { x = (nx + 1) / 2 * W, y = (1 - ny) / 2 * H }
+  end
+  -- shortest distance from point c to the round's line
+  local function missBy(spec, c)
+    local v = { x = c.x - spec.origin.x, y = c.y - spec.origin.y, z = c.z - spec.origin.z }
+    local along = v.x * spec.dir.x + v.y * spec.dir.y + v.z * spec.dir.z
+    return math.sqrt((v.x - spec.dir.x * along) ^ 2 + (v.y - spec.dir.y * along) ^ 2 + (v.z - spec.dir.z * along) ^ 2)
+  end
+
+  it("keeps the gun out in the orbit view by default", function()
+    orbitBehind()
+    expect(gun.setOut(true)).toBe(true)
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+  end)
+
+  it("puts the crosshair on the cursor and shoots the car under it from the driver window", function()
+    local cop = engine.addVehicle({ pos = { x = -12, y = 15, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    local box = rawget(_G, "pog_adapter").objectBox(cop)
+    orbitBehind()
+    engine.cursor = pixelOf(box.center)
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.raise).toBe(0)
+    expect(near(st.cursor.x, engine.cursor.x / W, 1e-9) and near(st.cursor.y, engine.cursor.y / H, 1e-9))
+      .toBeTruthy()
+    expect(st.hidden).toBe(nil)
+    expect(gun.uiState().aimMode).toBe("cursor")
+    expect(st.status).toBe("glass") -- driver side, window still up
+    gun.fire()
+    restore()
+    local spec = specs[1]
+    expect(spec.origin.x < -1).toBeTruthy()          -- out of the driver window (left)
+    expect(missBy(spec, box.center) < 1.2).toBeTruthy() -- converges inside the cop car's box
+    expect(spec.interior).toBe(false)
+  end)
+
+  it("follows the cursor to the other side: across the cabin, out of the passenger window", function()
+    local cop = engine.addVehicle({ pos = { x = 12, y = 1, z = 0 }, dir = { x = 0, y = 1, z = 0 } }) -- abeam
+    local box = rawget(_G, "pog_adapter").objectBox(cop)
+    orbitBehind()
+    engine.cursor = pixelOf(box.center)
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    aimNow()
+    gun.fire()
+    restore()
+    expect(math.abs(specs[1].origin.x) < 1).toBeTruthy()
+    expect(missBy(specs[1], box.center) < 1.2).toBeTruthy()
+  end)
+
+  it("works in a window that does not start at the screen corner", function()
+    local cop = engine.addVehicle({ pos = { x = -12, y = 15, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    local box = rawget(_G, "pog_adapter").objectBox(cop)
+    orbitBehind()
+    engine.window.ox, engine.window.oy = 200, 100
+    local p = pixelOf(box.center)
+    engine.cursor = { x = p.x + 200, y = p.y + 100 }
+    gun.setOut(true)
+    local st = aimNow()
+    expect(near(st.cursor.x, p.x / W, 1e-9)).toBeTruthy()
+    expect(st.dist ~= nil and st.dist < 30).toBeTruthy() -- on the cop car, not the open road
+  end)
+
+  it("hides the crosshair and holds fire while right mouse swings the camera", function()
+    orbitBehind()
+    engine.cursor = { x = 400, y = 500 }
+    gun.setOut(true)
+    expect(aimNow().hidden).toBe(nil)
+    gun.onMouseLocked(true)
+    local st = aimNow()
+    expect(st.hidden).toBe(true)
+    expect(gun.uiState().aimMode).toBe("orbit")
+    local shot, why = gun.fire()
+    expect(shot).toBe(nil)
+    expect(why).toBe("turning camera")
+    expect(gun.pogStatus().stats.orbitHeld).toBe(1)
+    gun.onMouseLocked(false)
+    expect(aimNow().hidden).toBe(nil)
+    -- the mouse turned the camera a moment ago (no lock reported): still swinging
+    engine.cameraTurn = { ms = 50, by = "relative" }
+    expect(aimNow().hidden).toBe(true)
+    engine.cameraTurn = { ms = 1000, by = "relative" }
+    expect(aimNow().hidden).toBe(nil)
+  end)
+
+  it("falls back to the raised crosshair after a pad turn, and back to the cursor once the mouse moves", function()
+    orbitBehind()
+    engine.cursor = { x = 400, y = 500 }
+    gun.setOut(true)
+    expect(aimNow().cursor ~= nil).toBeTruthy()
+    engine.cameraTurn = { ms = 0, by = "absolute" }
+    local st = aimNow()
+    expect(st.cursor).toBe(nil)
+    expect(st.raise).toBe(DA.TP_RAISE)
+    expect(st.hidden).toBe(nil) -- a pad turn never holds fire
+    engine.cameraTurn = { ms = 3000, by = "absolute" }
+    engine.cursor = { x = 900, y = 500 }
+    expect(aimNow().cursor ~= nil).toBeTruthy()
+  end)
+
+  it("keeps the last cursor position when the game hides the cursor", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    aimNow()
+    engine.cursor = { x = -1, y = -1 }
+    local st = aimNow()
+    expect(near(st.cursor.x, 0.25, 1e-9) and near(st.cursor.y, 0.25, 1e-9)).toBeTruthy()
+  end)
+
+  it("uses the raised crosshair with gun.cursorAim off or without any cursor report", function()
+    orbitBehind()
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.cursor).toBe(nil)
+    expect(st.raise).toBe(DA.TP_RAISE)
+    engine.cursor = { x = 400, y = 500 }
+    core.config.set("gun.cursorAim", false)
+    st = aimNow()
+    expect(st.cursor).toBe(nil)
+    expect(st.raise).toBe(DA.TP_RAISE)
+  end)
+
+  it("ignores the cursor in first person and on foot", function()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    engine.camera.name = "driver"
+    engine.cursor = { x = 100, y = 100 }
+    gun.setOut(true)
+    local st = aimNow()
+    expect(st.cursor).toBe(nil)
+    expect(st.raise).toBe(0)
+    gun.onMouseLocked(true) -- first person never hides the crosshair
+    expect(aimNow().hidden).toBe(nil)
   end)
 end)

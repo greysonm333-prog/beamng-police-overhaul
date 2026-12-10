@@ -1379,6 +1379,43 @@ function M.mouseHit()
   return { pos = xyz(hit.pos), normal = xyz(hit.normal), objectId = objectId, distance = hit.distance }
 end
 
+--- The mouse cursor in the game window: { x, y, w, h } in client pixels (x, y from the top left corner, w, h the
+-- client size), or nil when there is no usable cursor (no Canvas, hidden = the game reports -1, -1, or outside
+-- the client area). The same calls the game's own cursor aim for car triggers makes: Canvas getCursorPosXY
+-- (screen pixels), getWindowClientSizeXY and clientToScreenXY(Point2I(0, 0)) for the client origin.
+-- [verified in game Lua 0.40.6: core/vehicleTriggers.lua getCursorClientXY; unverified in game]
+local HIDDEN_CURSOR = -1
+function M.cursor()
+  local okC, canvas = callGlobal("scenetree.findObject", "Canvas")
+  if not okC or canvas == nil then return nil end
+  local okP, x, y = method(canvas, "getCursorPosXY")
+  local okS, w, h = method(canvas, "getWindowClientSizeXY")
+  x, y, w, h = tonumber(x), tonumber(y), tonumber(w), tonumber(h)
+  if not (okP and okS and x and y and w and h) or w <= 0 or h <= 0 then return nil end
+  if x == HIDDEN_CURSOR and y == HIDDEN_CURSOR then return nil end
+  -- Point2I is an engine class (a callable table or a function): call it under pcall whatever its type.
+  -- Without it the client origin is taken as the screen's corner (right in borderless / fullscreen).
+  local ox, oy = 0, 0
+  local okPt, origin = pcall(function() return global("Point2I")(0, 0) end)
+  if okPt and origin ~= nil then
+    local okO, cx, cy = method(canvas, "clientToScreenXY", origin)
+    if okO and tonumber(cx) and tonumber(cy) then ox, oy = tonumber(cx), tonumber(cy) end
+  end
+  local lx, ly = x - ox, y - oy
+  if lx < 0 or ly < 0 or lx > w or ly > h then return nil end
+  return { x = lx, y = ly, w = w, h = h }
+end
+
+--- When and how the player last turned the camera: { agoS, by } with by = "relative" (mouse) or "absolute"
+-- (pad, keys), or nil. core_camera.timeSinceLastRotation() (ms, wall clock) and getLastCameraMovementType().
+-- [verified in game Lua 0.40.6: core/cameraInput.lua, re-exported by core/camera.lua; unverified in game]
+function M.cameraTurn()
+  local okT, ms = callGlobal("core_camera.timeSinceLastRotation", 0)
+  if not okT or tonumber(ms) == nil then return nil end
+  local okB, by = callGlobal("core_camera.getLastCameraMovementType")
+  return { agoS = tonumber(ms) / 1000, by = okB and by or nil }
+end
+
 --- Repair a car the vanilla way: veh:requestReset(RESET_PHYSICS) then veh:resetBrokenFlexMesh(), the calls
 -- the flowgraph "Reset Vehicle" node makes (atlas 0.40.5, flowgraph/nodes/vehicle/beamstate/reset). The car
 -- returns to its initial state, so place it again afterwards. Returns true, or false and a reason.
@@ -1665,6 +1702,8 @@ M.CAPABILITIES = {
   "gameplay_seatOccupants.getSeats", "gameplay_seatOccupants.setDummyOccupant",
   "gameplay_seatOccupants.clearDummyOccupant", "gameplay_seatOccupants.clearDummyOccupants",
   "settings.getValue",
+  -- third-person cursor aim
+  "scenetree.findObject", "Point2I", "core_camera.timeSinceLastRotation", "core_camera.getLastCameraMovementType",
 }
 
 function M.capabilities()
