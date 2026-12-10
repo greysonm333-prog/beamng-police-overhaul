@@ -178,3 +178,5 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L6 | Shoot the windshield. | Unchanged: cracks from the first hit, cracked all over after about four pistol rounds, stays in place. |
 | L7 | First person, gun out. Switch to the orbit camera. | The crosshair disappears, a message says the gun only comes out in first person for now, and the POG Gun app shows "first person only". The gun key and the fire key do nothing here. |
 | L8 | Switch back to the driver camera. | The gun is out again by itself. If you had put it away yourself before, it stays away. |
+| L9 | Shoot a police car's lightbar, spotlights and trunk antenna, a dozen rounds each, pistol then rifle. | Holes, lights may go out, but the lightbar, the spotlights and the antenna stay on the car. |
+| L10 | Shoot a car's door and hood with the pistol. | Holes, paint chips and small dents, but no little orange spark particle on the panel. |

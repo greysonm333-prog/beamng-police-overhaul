@@ -53,6 +53,7 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 | Windshield | crack marks until `weapons.windshieldJ` (2000 J), then `beamstate.triggerDeformGroup(pane)` | whole pane switches to the vanilla cracked look and stays in place |
 | Headlight / taillight | `beamstate.triggerDeformGroup` on the light's lens group; never its mounting breakGroup | lens cracks and the light goes out; the part stays on the car |
 | Mirror | nothing mechanical (hole, sound and debris only) | stays on the car |
+| Bolt-on pieces (lightbar, spotlights, antenna) | no dent push on any of their nodes (`vehicle_hits.markBoltOns`) | stay on the car |
 | Fuel tank | `obj:breakBeam(storage.breakTriggerBeam)` | vanilla fuel leak |
 | Radiator / oil pan / oil cooler | global `onBeamDeformed(cid, 1)` on the deform-group beam | coolant/oil loss, overheating |
 | Engine block (sphere around `device.engineBlockNodes`) | `device:applyDeformGroupDamage(amount, "main")` | engine damage |
@@ -506,3 +507,15 @@ light's mounting group broke; a car whose lights have no lens group skips the st
 `sideGlassHits` rounds plus spare.
 
 Run sheet: `docs/RUN_SHEET_ALL.md` section L.
+
+## Police lightbars stay on, no spark particle (2026-12-10, unit-tested only)
+
+Greyson: police lightbars "physically drop and tumble off the roof" when shot, and "does it also make a
+little spark? remove that". The lightbar mount nodes were already spared by the first-run fix, but a dent
+kick on the lightbar's own shell nodes (tied to the mount nodes by plain beams) still tore its 12 kN mounts
+(`bastion_police.jbeam` "lightbar_break"); the trunk antenna (3200 N, "antenna_trunk") was not covered at all.
+`markBoltOns` now finds bolt-on pieces by structure: nodes joined by beams without a breakGroup, held to the car
+only by light/mirror/antenna/siren breakGroups, not the car's largest piece, at most 40 nodes. Bumpers, fenders
+and hoods carry headlight groups too but are held by their own groups, so they still dent. On the police Bastion
+this adds the antenna and two taillight nodes; the lightbar part itself lives in common.zip and was not read.
+The car VM no longer adds the game's BNGP_1 spark particle on metal hits; the drawn paint chips stay.
