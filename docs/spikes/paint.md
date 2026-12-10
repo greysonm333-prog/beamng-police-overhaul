@@ -1,6 +1,15 @@
 # Paint test: bullet holes baked into the car's paint
 
-**Status: unit-tested only. Nothing in this test has run in the game yet. That is what this run is for.**
+**Status: first in-game run 2026-12-10 (Greyson): no holes showed, the sheriff car changed colour. Fixed for run 2,
+unit-tested only.**
+
+Run 1 findings (paint.json, beamng.log): every engine call worked and every bake answered `status = { code = 0 }`
+(ok). The test compared that table with 0, so it reported 8 failures that were not. The real fault: each stamp's
+camera was put into car space with one inverse ref-node matrix read before the paint-design respawn, and used for
+both cars; every decal came back with NaN positions, so nothing was painted. The fill layers did paint, which is
+why the sheriff car changed colour: baking reaches a car you are not driving. Run 2 reads the ref-node matrix of
+the stamped car each time (copied before it is inverted, like vanilla `app.getCameraM`) and records the first
+stamp camera per car (check "stamp camera is a real position in car space").
 
 The game's livery editor can paint stickers into a car's paint texture. This test checks whether we can use
 the same engine for bullet holes: on your car, on a police car, hundreds at a time, without the editor open.

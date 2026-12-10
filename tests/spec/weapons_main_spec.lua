@@ -272,111 +272,34 @@ describe("weapons main: cars", function()
     expect(main.pogStatus().pending).toBe(1)
   end)
 
-  it("records car holes but draws no car decals by default (invisible on cars in 0.40.6, ~2 ms)", function()
+  it("puts no bullet holes on cars: the stick-on holes are gone (misplaced, cost fps)", function()
+    -- Greyson 2026-12-10: 10 shots took 90 fps to 50, holes landed off the paint, window holes on panels
+    core.config.set("weapons.carImpactFx", false)
     main.fireFromCamera()
     frames(3)
     local r = requestsTo(car)[1]
     main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
       crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
         speedOut = 0 } },
-      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 } } })
-    engine.decals = {}
+      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 },
+        { nodes = { 101, 102, 103 }, bary = { 0.2, 0.4, 0.4 }, kind = "glass", normalSign = 1 } } })
+    engine.decals, engine.draws = {}, {}
     frames(2)
-    expect(main.pogStatus().holes.carHoles).toBe(1)
+    local tris = 0
+    for _, d in ipairs(engine.draws) do if d[1] == "tri" then tris = tris + 1 end end
+    expect(tris).toBe(0)
     expect(#engine.decals).toBe(0)
+    expect(main.pogStatus().holes.carHoles).toBeNil()
+    expect(main.pogStatus().stats.vehicleHits).toBe(1)
   end)
 
-  it("draws car holes as small shapes anchored to the car's nodes, only facing the camera", function()
-    main.fireFromCamera()
-    frames(3)
-    local r = requestsTo(car)[1]
-    local function result(id, sign)
-      main.onVehicleResult({ id = id, vehId = car, ok = true, stopped = true, ms = 0.4,
-        crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "steel", result = "stop", speedIn = 350,
-          speedOut = 0 } },
-        holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = sign } } })
+  it("has no settings or test buttons left over from the car-hole experiments", function()
+    for _, key in ipairs({ "weapons.carHoleDecals", "weapons.carHoleShapes", "weapons.carHoleRing",
+      "weapons.carHoleMaxDrawn", "weapons.carHoleDrawDistance", "weapons.carHoleOffset", "weapons.maxHolesPerCar" }) do
+      expect(main.SETTINGS[key]).toBeNil()
     end
-    result(r.id, 1)
-    local function tris()
-      engine.draws = {}
-      frames(1)
-      local n = 0
-      for _, d in ipairs(engine.draws) do if d[1] == "tri" then n = n + 1 end end
-      return n
-    end
-    local facing = tris()
-    if facing > 0 then
-      core.config.set("weapons.carHoleRing", true)
-      expect(tris()).toBe(36) -- with the chipped ring: 6 hole + 12 ring triangles, both windings
-      core.config.set("weapons.carHoleRing", false)
-      core.config.set("weapons.carHoleMaxDrawn", 0)
-      expect(tris()).toBe(0) -- over the per-frame budget
-      core.config.set("weapons.carHoleMaxDrawn", 40)
-      core.config.set("weapons.carHoleDrawDistance", 5)
-      expect(tris()).toBe(0) -- the car is further than the car-hole draw distance
-      core.config.set("weapons.carHoleDrawDistance", 30)
-    end
-    main.clearHoles()
-    main.fireFromCamera()
-    frames(3)
-    result(requestsTo(car)[1].id, -1)
-    local other = tris()
-    -- one of the two sides faces the camera: 6 hole triangles, both windings (ring off by default)
-    expect(math.max(facing, other)).toBe(12)
-    expect(math.min(facing, other)).toBe(0)
-    expect(main.pogStatus().stats.holesDrawn).toBe(other > 0 and 1 or 0)
-    core.config.set("weapons.carHoleShapes", false)
-    expect(tris()).toBe(0)
-  end)
-
-  it("stops the round and anchors the hole to the car's nodes when the car reports a stop", function()
-    core.config.set("weapons.carHoleDecals", true)
-    main.fireFromCamera()
-    frames(3)
-    local r = requestsTo(car)[1]
-    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.4,
-      crossings = { { pos = { x = 0.2, y = 8, z = 0.8 },
-        kind = "steel", result = "stop", speedIn = 350, speedOut = 0 } },
-      holes = { { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "steel", normalSign = 1 } },
-      effects = { { type = "dent" } } })
-    local st = main.pogStatus()
-    expect(st.inFlight).toBe(0)
-    expect(st.stats.vehicleHits).toBe(1)
-    expect(st.holes.carHoles).toBe(1)
-    engine.decals = {}
-    frames(1)
-    expect(#engine.decals).toBe(1)
-    local d = engine.decals[1]
-    expect(d.position.x).toBeNear(0.25, 1e-9)
-    expect(d.position.z).toBeNear(0.75, 1e-9)
-    expect(d.texture).toContain("hole_metal")
-    -- the hole follows the car
-    local veh = engine.vehicle(car)
-    for _, p in pairs(veh.nodes) do p.x = p.x + 2 end
-    engine.decals = {}
-    frames(1)
-    expect(engine.decals[1].position.x).toBeNear(2.25, 1e-9)
-  end)
-
-  it("removes a pane's holes when the pane breaks, and adds none for the breaking round", function()
-    local hole = { nodes = { 101, 102, 103 }, bary = { 0.5, 0.25, 0.25 }, kind = "windshield", group = "windshield",
-      normalSign = 1 }
-    local crossing = { pos = { x = 0.2, y = 8, z = 0.8 }, kind = "windshield", result = "stop", speedIn = 300,
-      speedOut = 0 }
-    for _ = 1, 2 do
-      main.fireFromCamera()
-      frames(3)
-      local r = requestsTo(car)[1]
-      main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
-        holes = { hole }, effects = {} })
-    end
-    expect(main.pogStatus().holes.carHoles).toBe(2)
-    main.fireFromCamera()
-    frames(3)
-    local r = requestsTo(car)[1]
-    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, crossings = { crossing },
-      holes = { hole }, effects = { { type = "breakGroup", group = "windshield", kind = "windshield" } } })
-    expect(main.pogStatus().holes.carHoles).toBe(0)
+    expect(main.uiAction("decalTest")).toBe(false)
+    expect(main.uiAction("carDecalTest")).toBe(false)
   end)
 
   it("flies on from the exit point and ignores the car it just left", function()
@@ -453,17 +376,6 @@ describe("weapons main: cars", function()
     engine.lua[shooter] = {}
     main.fireFromVehicle(shooter, car)
     expect(#(engine.lua[shooter] or {})).toBe(0)
-  end)
-
-  it("drops a car's holes when the car resets", function()
-    main.fireFromCamera()
-    frames(3)
-    local r = requestsTo(car)[1]
-    main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true,
-      crossings = { { pos = { x = 0, y = 8, z = 1 }, kind = "steel", result = "stop", speedIn = 350, speedOut = 0 } },
-      holes = { { nodes = { 101, 102, 103 }, bary = { 0.4, 0.3, 0.3 }, kind = "steel" } } })
-    main.onVehicleReset(car)
-    expect(main.pogStatus().holes.carHoles).toBe(0)
   end)
 
   it("leaves a shattered window to the vanilla break (no meshes hidden)", function()
@@ -644,32 +556,6 @@ describe("weapons main: ui and lifecycle", function()
     for _, t in ipairs(core.scheduler.stats()) do names[t.name] = true end
     expect(names["weapons.draw"]).toBe(true)
     expect(names["weapons.step"]).toBe(true)
-  end)
-
-  it("draws a 1 m test decal where the camera points, then stops", function()
-    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
-    expect(main.uiAction("decalTest")).toBe(true)
-    frames(2)
-    local d = engine.decals[#engine.decals]
-    expect(d.position.y).toBeNear(20, 0.01)
-    expect(d.scale.x).toBeNear(1, 1e-6)
-    frames(60 * 16)
-    local n = #engine.decals
-    frames(5)
-    expect(#engine.decals).toBe(n)
-  end)
-
-  it("puts a car decal test on the camera side of the player's car", function()
-    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
-    engine.playerId = id
-    engine.camera = { pos = { x = 10, y = 0, z = 1.5 }, fwd = { x = -1, y = 0, z = 0 }, fov = 65 }
-    expect(main.uiAction("carDecalTest")).toBe(true)
-    frames(2)
-    local d = engine.decals[#engine.decals]
-    expect(d.position.x).toBeNear(1.0, 0.01) -- right side face of a 2 m wide car, towards the camera
-    expect(d.normal.x).toBeNear(1, 1e-6)
-    expect(d.scale.x).toBeNear(0.5, 1e-6)
-    expect(main.pogStatus().stats.carDecalTests).toBe(1)
   end)
 
   it("autosaves the report every 30 s while there are new hits", function()

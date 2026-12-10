@@ -9,8 +9,9 @@
 --     applies the damage, and replies through onVehicleResult with the crossings, the holes
 --     and where (and how fast) the round left the car. The round waits for that reply
 --     (usually the next frame), then flies on or stops.
--- Holes are drawn every frame as decals (pog_weapons_holes): on cars they follow the three
--- nodes of the triangle that was hit.
+-- Holes on walls and roads are drawn every frame as decals (pog_weapons_holes). Cars get no drawn
+-- holes (removed 2026-12-10: triangles on the physics mesh floated off the paint, landed on the wrong
+-- panel and cost frame time); the car VM still reports where rounds went in.
 --
 -- Firing (console, UI app PogWeapons, or input actions in core/input/actions/pog_weapons.json):
 --   pog_weapons_main.fire({ origin = {x,y,z}, dir = {x,y,z}, weapon = "pistol", shooterId = id })
@@ -78,29 +79,13 @@ M.SETTINGS = {
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
     description = "Rounds are dropped after this distance, m (shots into the sky stop being simulated here)." },
-  ["weapons.holes"] = { type = "boolean", default = true, description = "Draw bullet holes." },
-  ["weapons.maxHolesPerCar"] = { type = "integer", default = 48, min = 0, max = 400,
-    description = "Bullet holes kept per car (oldest first out)." },
+  ["weapons.holes"] = { type = "boolean", default = true, description = "Draw bullet holes on walls and roads." },
   ["weapons.maxWorldHoles"] = { type = "integer", default = 150, min = 0, max = 2000,
     description = "Bullet holes kept on walls and roads." },
   ["weapons.holeDrawDistance"] = { type = "number", default = 70, min = 5, max = 500,
     description = "Holes further than this from the camera are not drawn, m." },
-  ["weapons.carHoleDecals"] = { type = "boolean", default = false,
-    description = "Draw bullet-hole decals on cars (experimental: the decal manager does not show them on cars "
-      .. "in 0.40.6, and drawing them cost ~2 ms per frame in run 4). Holes are still recorded." },
-  ["weapons.carHoleShapes"] = { type = "boolean", default = true,
-    description = "Draw bullet holes on cars as small shapes (dark hole, chipped ring) that move with the car." },
-  ["weapons.carHoleRing"] = { type = "boolean", default = false,
-    description = "Draw the chipped ring around car holes (3x the triangles of the hole alone)." },
-  ["weapons.carHoleMaxDrawn"] = { type = "number", default = 40, min = 0, max = 500,
-    description = "Most car holes drawn per frame (the nearest cars first); more are kept, just not drawn." },
-  ["weapons.carHoleDrawDistance"] = { type = "number", default = 30, min = 5, max = 200,
-    description = "Car holes further than this from the camera are not drawn, m (a 1 cm hole is a speck)." },
-  ["weapons.carHoleOffset"] = { type = "number", default = 0.02, min = 0, max = 0.1,
-    description = "How far car holes sit off the car's physics surface, m: raise it if holes hide inside "
-      .. "the body, lower it if they float." },
   ["weapons.worldFx"] = { type = "boolean", default = true,
-    description = "Dust/spark puffs where rounds hit the world (experimental particle emitters)." },
+    description = "Dust puffs where rounds hit walls and roads, sparks off hard surfaces and ricochets." },
   ["weapons.carImpactFx"] = { type = "boolean", default = true,
     description = "Paint chips, sparks and glass bits fly off where a round hits a car." },
   ["weapons.tracers"] = { type = "boolean", default = false,
@@ -114,12 +99,12 @@ M.SETTINGS = {
   ["weapons.recoilBloom"] = { type = "boolean", default = true,
     description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
   ["weapons.impactSounds"] = { type = "boolean", default = true,
-    description = "Sounds for world impacts and ricochets, quieter with distance (placeholder sounds)." },
+    description = "Impact and ricochet sounds, quieter with distance." },
   ["weapons.impactSoundFiles"] = { type = "boolean", default = true,
     description = "Use the mod's own impact sounds (sheet metal from outside and from inside the car that is "
       .. "hit, ricochet whine, tyre, concrete, near-miss snap); off = the game's crash sounds as placeholders." },
   ["weapons.nearMissSounds"] = { type = "boolean", default = true,
-    description = "Supersonic crack when a round passes close to the camera (placeholder sound)." },
+    description = "Supersonic crack when a round passes close to the camera." },
   ["weapons.fxVolume"] = { type = "number", default = 1, min = 0, max = 3,
     description = "Volume of impact, ricochet and near-miss sounds." },
   ["weapons.debug"] = { type = "boolean", default = false,
@@ -159,7 +144,6 @@ local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wa
 -- show through walls (the run-8 "yellow lines in random spots" were undepth-tested debug lines).
 local FX_EMITTERS = { dust = "BNGP_4" }
 local REPORT_AUTOSAVE_S = 30      -- s; the report is rewritten this often while there are new hits
-local CAR_DECAL_TEST_SIZE = 0.5   -- m, test decal on the player's car (big enough to find at a glance)
 local SPARK_LIFE = { 0.14, 0.3 }  -- s, how long one spark lives (random in this range)
 local SPARK_COUNT = { ricochet = 7, hard = 3 } -- sparks per ricochet, per round stopped by steel/concrete
 local SPARK_SPEED = { 5, 14 }     -- m/s, launch speed
@@ -172,7 +156,6 @@ local SPARKS_MAX = 60             -- spark bursts kept at most
 local SPARK_COLOURS = { { 1, 0.96, 0.8, 1 }, { 1, 0.72, 0.3, 0.95 }, { 0.9, 0.35, 0.12, 0.8 } } -- by age
 local SURFACE_SNAP_M = 0.5        -- surface probe hit further than this from the round's hit is ignored
 local HARD_SURFACES = { concrete = true } -- rounds stopped by these throw a few sparks too
-local DECAL_TEST_SECONDS = 15
 local SPEED_OF_SOUND = 343        -- m/s; faster rounds make a crack when they pass close by
 local NEAR_MISS_RADIUS = 4        -- m from the camera
 local NEAR_MISS_MIN_TRAVEL = 12   -- m; the player's own rounds start at the camera and are not near misses
@@ -183,7 +166,6 @@ local IMPACT_REF_DISTANCE = 6     -- m; full volume inside this
 local IMPACT_MAX_DISTANCE = 150   -- m; silent beyond this
 local IMPACT_PITCH = { ricochet = 1.9, stop = 0.75 }
 local SOUND_MIN_GAP = 0.03        -- s between impact sounds (nine buckshot pellets make one sound)
-local CAR_DECAL_DEPTH = 0.3       -- m; projection depth (render mesh can sit a few cm off collision tris)
 local WORLD_DECAL_DEPTH = 0.5     -- m
 local VEHICLE_ERRORS_LOGGED = 5
 local PLAYER_HIT = { messageS = 4, repeatS = 5 } -- s a hit line stays up; s before the same line shows again
@@ -231,7 +213,6 @@ end
 -- Tasks ----------------------------------------------------------------------------------------------
 
 local ensureDrawTask
-local drawDecalTest
 
 -- A task the scheduler stopped after repeated errors is no longer scheduled: start a fresh one then.
 local function alive(handle)
@@ -848,24 +829,6 @@ function M.onVehicleResult(r)
         b.trail[#b.trail + 1] = { x = c.pos.x, y = c.pos.y, z = c.pos.z, s = c.speedOut, hit = c.result }
       end
     end
-    if cfg("weapons.holes") then
-      local vehId = r.vehId or p.vehId
-      -- glass and lights that broke with this round take their holes with them
-      local broken = {}
-      for _, e in ipairs(r.effects or {}) do
-        if e.type == "breakGroup" and e.group then broken[e.group] = true end
-        -- a shattered side window is gone; a windshield only cracks and keeps its holes
-        if e.type == "glassShatter" and e.kind == "glass" and e.group then broken[e.group] = true end
-      end
-      for group in pairs(broken) do state.holes:clearCarGroup(vehId, group) end
-      for _, h in ipairs(r.holes or {}) do
-        if not (h.group and broken[h.group]) then
-          state.holes:addCar(vehId, { nodes = h.nodes, bary = h.bary, kind = h.kind, group = h.group,
-            diameter = b.diameter, normalSign = h.normalSign, roll = rand() * 6.283 })
-        end
-      end
-      ensureDrawTask()
-    end
     local victim = r.vehId or p.vehId
     if crossings[1].normal then carDebris(p, r, victim, crossings) end
     if victim == state.playerId and b.shooterId ~= victim then playerHit(b, victim, r.effects or {}) end
@@ -883,9 +846,8 @@ function M.onVehicleResult(r)
   stopStepTaskIfIdle()
 end
 
---- A car was reset or repaired: its holes go (called by pog_ballistics.onReset).
+--- A car was reset or repaired (called by pog_ballistics.onReset).
 function M.onVehicleReset(vehId)
-  if state.holes then state.holes:clearCar(vehId) end
   local gun = rawget(_G, "pog_weapons_gun") -- windows are back up after a reset
   if gun and gun.onVehicleReset then gun.onVehicleReset(vehId) end
 end
@@ -1019,52 +981,6 @@ local function drawHoles(camPos)
   local a, H = adapter(), holesMod()
   local maxD2 = cfg("weapons.holeDrawDistance") ^ 2
   local drawn = 0
-  local decals, shapes = cfg("weapons.carHoleDecals"), cfg("weapons.carHoleShapes")
-  local offset = cfg("weapons.carHoleOffset")
-  local ring = cfg("weapons.carHoleRing")
-  local budget = cfg("weapons.carHoleMaxDrawn")
-  local carD2 = math.min(maxD2, cfg("weapons.carHoleDrawDistance") ^ 2)
-  local cars = (decals or shapes) and state.holes.cars or {}
-  -- nearest cars first, so the budget goes to the holes the player can see
-  local order = {}
-  for vehId in pairs(cars) do
-    local box = camPos and a.objectBox(vehId)
-    if box == nil and camPos then
-      state.holes:clearCar(vehId) -- the car is gone
-    else
-      local d2 = camPos and H.distance2(box.center, camPos) or 0
-      if d2 < carD2 then order[#order + 1] = { id = vehId, d2 = d2 } end
-    end
-  end
-  table.sort(order, function(x, y) return x.d2 < y.d2 end)
-  for _, entry in ipairs(order) do
-    local vehId, list = entry.id, cars[entry.id]
-    if drawn < budget then
-      local cids = state.holes:carNodes(vehId)
-      local positions = a.nodePositions(vehId, cids)
-      if positions then
-        local at = {}
-        for i, cid in ipairs(cids) do at[cid] = positions[i] end
-        for _, h in ipairs(list) do
-          local pos, n, f = H.place(h, at[h.nodes[1]], at[h.nodes[2]], at[h.nodes[3]])
-          if drawn >= budget then break end
-          if pos and shapes and (not camPos or H.facing(pos, n, camPos)) then
-            local ok = true
-            for _, t in ipairs(H.shape(pos, n, f, h.kind, h.diameter, offset, not ring)) do
-              ok = a.drawTriSolid(t[1], t[2], t[3], t[4]) and ok
-            end
-            if ok then drawn = drawn + 1 else state.stats.shapeFailures = (state.stats.shapeFailures or 0) + 1 end
-          end
-          if pos and decals then
-            local tex, size = H.look(h.kind, h.diameter)
-            local ok = a.drawDecal({ texture = tex, pos = pos, normal = n, forward = f, size = size,
-              depth = CAR_DECAL_DEPTH, rgba = { 1, 1, 1, 1 } })
-            if ok then drawn = drawn + 1 else state.stats.decalFailures = state.stats.decalFailures + 1 end
-          end
-        end
-      end
-    end
-  end
   for _, h in ipairs(state.holes.world) do
     if not camPos or H.distance2(h.pos, camPos) < maxD2 then
       local tex, size = H.look(h.kind, h.diameter)
@@ -1186,67 +1102,6 @@ local function guardDraw(what, fn, ...)
   end
 end
 
---- Decal visibility test: a 1 m bullet-hole decal for DECAL_TEST_SECONDS where the mouse (or camera)
--- points, with a debug marker next to it. Tells apart "decals do not draw" from "holes are too small".
-function M.decalTest()
-  local a = adapter()
-  local cam = a.camera()
-  if not cam then return false, "no camera" end
-  local hit = a.mouseHit()
-  local pos, normal = hit and hit.pos, hit and hit.normal
-  if not pos then
-    local surf = a.castRaySurface(cam.pos, B.add(cam.pos, B.scale(cam.fwd, 200)), true)
-    pos, normal = surf and surf.pos, surf and surf.normal
-  end
-  if not pos then return false, "nothing under the mouse or camera" end
-  normal = B.norm(normal or B.scale(cam.fwd, -1))
-  state.decalTest = { pos = pos, normal = normal, untilT = state.ctx.scheduler.time() + DECAL_TEST_SECONDS, ok = nil }
-  ensureDrawTask()
-  state.ctx.log.info(OWNER, "decal test at %.2f %.2f %.2f", pos.x, pos.y, pos.z)
-  return true
-end
-
---- Car decal test: a CAR_DECAL_TEST_SIZE bullet-hole decal on the side of the player's car that faces the
--- camera, for DECAL_TEST_SECONDS. Run 2 showed world decals draw but no car hole was visible; this tells
--- whether DynamicDecalMgr projects onto vehicle meshes at all (keep the car still while it runs).
-function M.carDecalTest()
-  local a = adapter()
-  local id = a.playerVehicleId()
-  local box = id and a.objectBox(id)
-  if not box then return false, "no player car" end
-  local cam = a.camera()
-  -- the narrowest near-horizontal box axis is the car's width
-  local best, bestHalf = nil, math.huge
-  for i = 1, 3 do
-    local ax = box.axes[i]
-    if math.abs(ax.z) < 0.5 and box.half[i] < bestHalf then best, bestHalf = i, box.half[i] end
-  end
-  if not best then return false, "car box has no horizontal axis" end
-  local n = box.axes[best]
-  if cam and B.dot(B.sub(cam.pos, box.center), n) < 0 then n = B.scale(n, -1) end
-  local pos = B.add(box.center, B.scale(n, bestHalf))
-  state.decalTest = { pos = pos, normal = n, untilT = state.ctx.scheduler.time() + DECAL_TEST_SECONDS, ok = nil,
-    size = CAR_DECAL_TEST_SIZE, depth = 2 * bestHalf, what = "car" }
-  state.stats.carDecalTests = (state.stats.carDecalTests or 0) + 1
-  ensureDrawTask()
-  state.ctx.log.info(OWNER, "car decal test on vehicle %s at %.2f %.2f %.2f", tostring(id), pos.x, pos.y, pos.z)
-  return true
-end
-
-drawDecalTest = function()
-  local t = state.decalTest
-  if state.ctx.scheduler.time() > t.untilT then
-    state.ctx.log.info(OWNER, "%s decal test ended: addDecal %s", t.what or "world", tostring(t.ok))
-    state.decalTest = nil
-    return
-  end
-  local a, H = adapter(), holesMod()
-  local ok, err = a.drawDecal({ texture = H.LOOKS.steel.texture, pos = t.pos, normal = t.normal,
-    forward = H.forward(t.normal, 0), size = t.size or 1.0, depth = t.depth or 1.0, rgba = { 1, 1, 1, 1 } })
-  if t.ok == nil then t.ok = ok and true or tostring(err) end
-  a.drawSphere(B.add(t.pos, B.scale(t.normal, 0.6)), 0.08, { 0.1, 1, 0.2, 1 })
-end
-
 function M.draw()
   if not state.ctx then return end
   local t0 = os.clock()
@@ -1267,14 +1122,11 @@ function M.draw()
   guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
   if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
   if state.debris:count() > 0 then guardDraw("debris", drawDebris, cam and cam.pos) end
-  if state.decalTest then guardDraw("decalTest", drawDecalTest) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
-  local c = state.holes:counts()
-  local carHoles = (cfg("weapons.carHoleDecals") or cfg("weapons.carHoleShapes")) and c.carHoles or 0
-  if carHoles + c.worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
-      and not state.decalTest and #state.sparks == 0 and state.debris:count() == 0 then
+  if state.holes:counts().worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
+      and #state.sparks == 0 and state.debris:count() == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
@@ -1400,8 +1252,6 @@ function M.uiAction(action, arg)
   elseif action == "clearHoles" then M.clearHoles()
   elseif action == "clearStats" then M.clearStats()
   elseif action == "saveReport" then M.dumpReport()
-  elseif action == "decalTest" then M.decalTest()
-  elseif action == "carDecalTest" then M.carDecalTest()
   elseif action == "describe" then M.describeVehicle(arg)
   elseif action == "set" and type(arg) == "table" then
     local ok, err = state.ctx.config.set(arg.key, arg.value)
@@ -1425,8 +1275,8 @@ function M.uiAction(action, arg)
 end
 
 local function onConfigChanged(change)
-  if change.key == "weapons.maxHolesPerCar" or change.key == "weapons.maxWorldHoles" then
-    state.holes:setLimits(cfg("weapons.maxHolesPerCar"), cfg("weapons.maxWorldHoles"))
+  if change.key == "weapons.maxWorldHoles" then
+    state.holes:setLimits(cfg("weapons.maxWorldHoles"))
   elseif change.key == "weapons.debug" or change.key == "weapons.tracers" then
     if change.value then ensureDrawTask() end
     if change.key == "weapons.debug" and not change.value then state.trails = {} end
@@ -1446,7 +1296,7 @@ function M.pogStart(ctx)
   state.turrets, state.fxFailed, state.realTime = {}, false, 0
   state.stats = newStats()
   state.seedBase = (ctx.seed or 1) % 100000
-  state.holes = holesMod().new({ maxPerCar = cfg("weapons.maxHolesPerCar"), maxWorld = cfg("weapons.maxWorldHoles") })
+  state.holes = holesMod().new({ maxWorld = cfg("weapons.maxWorldHoles") })
   ctx.events.on("config.changed", onConfigChanged, OWNER)
   state.vehicleTask = ctx.scheduler.every("weapons.vehicles", VEHICLE_LIST_HZ, refreshVehicles, { owner = OWNER })
   state.uiTask = ctx.scheduler.every("weapons.ui", UI_HZ, M.pushUi, { owner = OWNER })

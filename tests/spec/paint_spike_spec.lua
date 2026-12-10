@@ -50,7 +50,14 @@ local function newVehicle(model, pos, paintPart)
   function veh:getPosition() return self.pos end
   function veh.getDirectionVector(_) return v3(1, 0, 0) end
   function veh.getDirectionVectorUp(_) return v3(0, 0, 1) end
-  function veh:getRefNodeMatrix() return matrix(v3(self.pos.x, self.pos.y, self.pos.z)) end
+  -- In-game run 2026-12-10: decals read through a ref-node matrix taken before the paint-design respawn came
+  -- back with NaN positions. The stand-in hands out the car's own matrix object, and a respawn spoils it.
+  veh.ref = matrix(v3(pos.x, pos.y, pos.z))
+  function veh:getRefNodeMatrix() return self.ref end
+  function veh:respawn()
+    self.ref.t = v3(0 / 0, 0 / 0, 0 / 0)
+    self.ref = matrix(v3(self.pos.x, self.pos.y, self.pos.z))
+  end
   function veh:getDecalProjectionShape() return { shapeOf = self.id } end
   function veh:setTextureSet(tag, set)
     self.textureSets = self.textureSets + 1
@@ -107,7 +114,7 @@ local function newProjection(_, resolution)
         self.baked[#self.baked + 1] = layer
       end
     end
-    return { status = status, layers = {} }
+    return { status = { code = status }, layers = {} } -- the game answers status = { code = n }
   end
   function dp:getDecalWorldTransform(layer)
     local base = world.vehicles[self.shape.shapeOf].pos
@@ -150,6 +157,7 @@ local function install(options)
       if skin == "dynamicTextures" and options.noDynamicSkin then return end
       world.player.data.config.partsTree.children.body.children.paint_design.chosenPartName =
         skin and (world.player.JBeam .. "_skin_" .. skin) or nil
+      world.player:respawn()
     end,
   }
   _G.core_vehicles = {
@@ -161,6 +169,7 @@ local function install(options)
     replaceVehicle = function(_, data, veh)
       world.replaced = world.replaced + 1
       veh.data.config = data.config
+      veh:respawn()
     end,
   }
   _G.quatFromDir = function() return { x = 0, y = 0, z = 0, w = 1 } end
@@ -224,6 +233,17 @@ describe("paint spike (stand-in livery engine)", function()
     -- fill + marker + 4 size stamps + 7 variant stamps + cluster A + template + cluster B + fill again
     expect(car.bakes).toBe(1 + 1 + 4 + 7 + 12 + 1 + 30 + 1)
     expect(car.badBakes).toBe(0)
+    -- every stamp was read through a sound camera: real numbers, in the stamped car's own space
+    local function finite(p) return p.x == p.x and p.y == p.y and p.z == p.z end
+    for _, layer in ipairs(a.baked) do
+      if layer.type == 0 then expect(finite(layer.decalPos)).toBe(true) end
+    end
+    for _, layer in ipairs(b.baked) do
+      if layer.type == 0 and not layer.movedTo then
+        expect(finite(layer.decalPos)).toBe(true)
+        expect(layer.decalPos.x).toBeNear(100 - 109, 1.5) -- camera x 100, sheriff car at x 109
+      end
+    end
     expect(car.clusterA.count).toBe(12)
     expect(car.clusterB.built).toBe(30)
     expect(car.clusterB.singleBakeMs.count).toBe(20)

@@ -145,8 +145,6 @@ export default defineComponent({
         button("Debug view " + (setting(d, "weapons.debug") ? "on" : "off"), () => action("toggleDebug"),
           setting(d, "weapons.debug") ? S.on : ""),
         button("Inspect my car", () => action("describe")),
-        button("Decal test (1 m, 15 s)", () => action("decalTest")),
-        button("Car decal test (on my car)", () => action("carDecalTest")),
       ]))
       out.push(h("div", { style: S.small }, "Key bindings: Options > Controls > Gameplay > \"POG: fire test weapon\"."))
       list(d.cars).forEach((c) => {
@@ -226,8 +224,7 @@ export default defineComponent({
         (s.stops || 0)))
       out.push(row("expired / dropped / timeouts", (s.expired || 0) + " / " + (s.dropped || 0) + " / " +
         (s.timeouts || 0)))
-      out.push(row("holes cars / world / drawn", (holes.carHoles || 0) + " / " + (holes.worldHoles || 0) + " / " +
-        (s.holesDrawn || 0)))
+      out.push(row("wall/road holes kept / drawn", (holes.worldHoles || 0) + " / " + (s.holesDrawn || 0)))
       out.push(row("particle fx shown / created / busy / failed", (s.fxSpawned || 0) + " / " + (s.fxCreated || 0) +
         " / " + (s.fxSkipped || 0) + " / " + (s.fxFailures || 0) + (d.fxDisabled ? " (disabled)" : "")))
       if (s.decalFailures) out.push(row("decal failures", String(s.decalFailures), S.error))

@@ -143,6 +143,10 @@
 
 
 ## Next
+- **Car bullet holes removed, POG Weapons app cleaned up (2026-12-10, unit-tested only):** the drawn car holes
+  (debugDraw triangles on the physics mesh) cost ~40 fps after 10 shots, floated or sank, and showed window halos on
+  panels; they are gone with their settings, the decal test buttons and textures. Wall/road holes stay. Real car
+  holes = painted-in route (`docs/spikes/paint.md`). Details at the end of `docs/weapons.md`. Run sheet L11-L12.
 - **Police lightbars and small bolt-on parts stay on; no spark particle on metal hits (2026-12-10, unit-tested
   only):** `pog_lib/vehicle_hits.markBoltOns` marks every node of a bolt-on piece (nodes joined by beams
   without a breakGroup, held only by light/mirror/antenna/siren breakGroups, not the car's largest piece,

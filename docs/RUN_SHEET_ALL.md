@@ -180,3 +180,5 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L8 | Switch back to the driver camera. | The gun is out again by itself. If you had put it away yourself before, it stays away. |
 | L9 | Shoot a police car's lightbar, spotlights and trunk antenna, a dozen rounds each, pistol then rifle. | Holes, lights may go out, but the lightbar, the spotlights and the antenna stay on the car. |
 | L10 | Shoot a car's door and hood with the pistol. | Holes, paint chips and small dents, but no little orange spark particle on the panel. |
+| L11 | Shoot your own car and a parked car 20 times each, any gun, watching the fps (POG Debug). | No bullet holes are drawn on cars any more, and the fps stays where it was. Paint chips, dents, glass and lights still react. |
+| L12 | Open POG Weapons, Tune tab. | No carHole... settings, no maxHolesPerCar. Fire tab has no Decal test buttons. Walls and roads still get holes. |
