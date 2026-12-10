@@ -104,9 +104,21 @@ The car plans and drives its own line; the GE side only says where the road is.
   to 12 m/s2) and fed forward, a suspect braking gentler than the closing plan is matched (no closing in on
   it), and 0.15 s of own speed is taken off the room for the lag. Simulated at the lead's gap and aggression
   1, from 15-40 m/s: braked at 5-8 m/s2 the closest approach is 2.6-3.8 m (it was 0.1-1.1 m before these
-  three); braked harder than the patrol car itself can (10 m/s2 against 0.9 g of grip) it still touches. It
-  does not swerve. The safety net (3 m kept) brakes harder only when the planned share is no longer enough
+  three); braked harder than the patrol car itself can (10 m/s2 against 0.9 g of grip) it touched. The
+  safety net (3 m kept) brakes harder only when the planned share is no longer enough
   (before: any closing that needed more than 1 m/s2, which made it brake gently from far back).
+- **Swerve** (Greyson: "a bit farther so it can swerve if i brake check"): when keeping its distance would
+  take more than all of its braking, the suspect is braking, travelling along the line (within 20 degrees:
+  slowing to turn off or round a hairpin is no brake check) and the unit is above 6 m/s, it goes round the
+  suspect: 0.8 m between the cars' sides, on a side with room inside the corridor for the next 1.5 s and no
+  other car from 6 m behind the suspect to 2 s ahead (`meta.obstacles`); with both sides open the side it is
+  already on, else the roomier, else the right. Until it is past the suspect's rear corner the tyres are for
+  steering first (0.8 of the grip), then it holds the suspect's speed beside it (it stops where the suspect
+  stops) and drops back in line once the suspect drives on. Never on a clock: getting back in line beside the
+  suspect would be steering into it. No side free: it brakes as before. Braking for the suspect in a bend
+  keeps a margin (0.85 of the grip circle). Simulated, 288 straight runs (15-40 m/s, braked at 6-12 m/s2,
+  suspect in and beside its line): no contact, 0.35 m or more between the cars up to 11 m/s2, 0.18 m at
+  12 m/s2, never off the road; bends of 150 and 300 m radius: 1.35 m or more. Not run in game.
 - **Grip**: `obj:getStaticFrictionCoef()` x `aggression` share x a learned scale that drops when the car slides,
   the wheels slip under braking (`wheels.wheels[i].lastSlip`) or it runs wide, and recovers slowly.
 - **Inputs** go out with `FILTER_AI` like the game's own AI (steering only rate-limited, pedals as sent), not

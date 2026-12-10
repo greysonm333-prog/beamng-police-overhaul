@@ -179,7 +179,10 @@
   - No road route: the unit follows the suspect's tracks (`race.fallback`), and the log lines say where the
     cars were. "PIT ended (...)" log line with speeds and how far the unit was from its place.
   - Run sheet `docs/m3/RUN_SHEET_4.md` (7 runs, 12 min). Not done here: lightbars and small parts falling off
-    police cars under fire (bullet damage), swerving round a brake-checking suspect.
+    police cars under fire (bullet damage).
+  - Brake-check swerve (2026-12-10, unit-tested + simulated, not run in game): `pog_lib/race_driver` goes
+    round a suspect it cannot stop behind, on a side with room and no other car, holds beside it and drops
+    back when it drives on (`docs/driver.md`, "Swerve"; `out.swerve`; run sheet 4, run 2).
 
 ## Next
 - **Third-person cursor aim (2026-12-10, unit-tested only, 1776 tests):** in third person the crosshair is the
@@ -348,7 +351,8 @@
   beside the suspect's tracks: they keep within 3 m of the tracks, and the one leg across unknown ground (to
   tracks that begin in a field) is driven at 10 m/s after one level wall ray.
 - Race driver: ran in game once (Greyson, 2026-12-10, before the fixes above; nothing after them has run in
-  game). A brake check harder than the patrol car can brake still ends in a touch (it does not swerve). Why the
+  game). A brake check harder than the patrol car can brake ends in a swerve round the suspect where a side is free
+  (simulated only), else in a touch. Why the
   game's road graph gives `noRoute` for a unit right behind the suspect is unknown (it follows the tracks
   meanwhile). Known limits: the line at a junction does not swing fully out-in-out; the gap
   behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase

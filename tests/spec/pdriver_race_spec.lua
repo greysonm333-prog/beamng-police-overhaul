@@ -177,6 +177,41 @@ describe("race mode: driving", function()
     expect(last.mode).toBe("race")
   end)
 
+  -- "... so it can swerve if i brake check" (Greyson, 2026-12-10): the race driver goes round a suspect
+  -- it cannot stop behind. It needs the suspect's width for that, and the GE side wants to know.
+  it("goes round a wide suspect that brake-checks it, by that suspect's width, and reports the swerve", function()
+    local function run(width)
+      local track = Drive.track({ { "s", 3000 } }, 7)
+      local sT, vT = 60, 25
+      local over, swerve = 0, nil
+      Drive.run({ track = track, car = Sim.new({ speed = 25 }), driver = raceCtl({ gap = 4.5, aggression = 1 }),
+        seconds = 30, grip = 0.9, stopAtEnd = false,
+        api = {
+          setCorridor = function(ctl, flat, meta) return C.setCorridor(ctl, flat, meta) end,
+          update = function(ctl, inp, dt)
+            local frame = { police = inp, targetAge = inp.targetAge, grip = inp.grip, wheelSlip = inp.wheelSlip,
+              driveSlip = inp.driveSlip,
+              target = { rearX = inp.target.x, rearY = inp.target.y, fx = 1, fy = 0, vx = inp.target.vx,
+                vy = inp.target.vy, length = 4.6, width = width, yawRate = 0 } }
+            local out = C.update(ctl, frame, dt)
+            swerve = swerve or out.swerve
+            return { steer = out.leftCmd, throttle = out.throttle, brake = out.brake, state = out.raceState }
+          end,
+        },
+        target = function(t, dt)
+          vT = t < 14 and 25 or math.max(0, vT - 10 * dt)
+          sT = sT + vT * dt
+          return { x = sT, y = 0, vx = vT, vy = 0 }
+        end,
+        each = function(sample) over = math.max(over, math.abs(sample.o)) end })
+      return over, swerve
+    end
+    local car, side = run(1.9)
+    local lorry = run(2.6)
+    expect(side == 1 or side == -1).toBe(true)
+    above(lorry, car + 0.25, "how far it moved over for a 2.6 m wide suspect (m)")
+  end)
+
   it("stops at the end of the road and parks", function()
     local track = Drive.track({ { "s", 200 } }, 5)
     local car = Sim.new({ x = 0, y = 0, heading = 0, speed = 15 })
