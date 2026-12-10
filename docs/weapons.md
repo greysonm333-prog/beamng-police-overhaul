@@ -593,5 +593,12 @@ default; `gun.firstPersonOnly` brings that rule back.
   fraction. The app's view line reads "3rd person, cursor" / "turning camera".
 - **Self-test** row `gun.cursor`: the cursor and the camera-turn timer can be read.
 - Engine calls `[unverified]` in game: the Canvas cursor calls, `onMouseLocked`, the turn timer. Run sheet M.
-- Not built yet (after Greyson's first try): edge-panning near the screen sides, holding off the orbit camera's
-  auto-recentre while shooting, a "target under the cursor" crosshair state, per-zone accuracy.
+- **Auto-centring** (Greyson 2026-12-10: "it should stop auto centering for sure"). Read in the game's
+  `core/cameraModes/orbit.lua` (0.40.6): the orbit camera has no timer that turns the view back. A yaw set with
+  the mouse stays, relative to the car's direction of travel (`camRot` on top of the trailing direction; past
+  10 degrees of manual yaw `lockCamera` also keeps it through a change to reverse). What does move the view by
+  itself: the speed-based pitch 1 s after the last manual turn (game option `cameraOrbitMaxDrivingPitch`), and a
+  vehicle reset, which puts the camera back to its default. Nothing to switch off found, so nothing was built;
+  run sheet M10 checks it in game.
+- Not built yet (after Greyson's first try): edge-panning near the screen sides (he decides after testing), a
+  "target under the cursor" crosshair state, per-zone accuracy.

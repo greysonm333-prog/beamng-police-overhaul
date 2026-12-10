@@ -203,4 +203,4 @@ Bind "POG gun: fire" to left mouse if you have not.
 | M7 | Left click on a car while the gun is put away. | Nothing fires; the game's normal clicks behave as before. |
 | M8 | Driver camera, gun out. | First person unchanged: crosshair in the centre, the mouse turns your head. |
 | M9 | If you have a controller: turn the orbit camera with the stick. | The crosshair jumps to a fixed spot a little above the centre; moving the mouse puts it back on the pointer. |
-| M10 | Tell me: should the camera pan when the pointer reaches the screen edge, and should it stop auto-centring while you shoot? | (Both are not built yet; your call.) |
+| M10 | Swing the camera to one side with right mouse, let go, and keep driving and shooting for 20 seconds, through a turn too. | The camera keeps the angle you set, relative to the car (Greyson 2026-12-10: it must not auto-centre). The game's orbit camera has no centring timer in its code; if the view still creeps back or tilts by itself, tell me when (after how long, at what speed) and I will pin it. Also tell me if you want the camera to pan when the pointer reaches the screen edge. |
