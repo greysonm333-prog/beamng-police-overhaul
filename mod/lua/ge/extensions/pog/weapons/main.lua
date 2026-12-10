@@ -32,6 +32,7 @@ local D = require("pog_lib/ballistics_data")
 local Tune = require("pog_lib/hit_tuning")
 local FX = require("pog_lib/impact_fx")
 local IS = require("pog_lib/impact_sound")
+local Tracers = require("pog_lib/tracers")
 
 local M = {}
 
@@ -88,8 +89,9 @@ M.SETTINGS = {
     description = "Dust puffs where rounds hit walls and roads, sparks off hard surfaces and ricochets." },
   ["weapons.carImpactFx"] = { type = "boolean", default = true,
     description = "Paint chips, sparks and glass bits fly off where a round hits a car." },
-  ["weapons.tracers"] = { type = "boolean", default = false,
-    description = "Tracer streak on every round (off = realistic: only every 4th round of tracer ammo glows)." },
+  ["weapons.tracers"] = { type = "boolean", default = true,
+    description = "Glowing tracer streak on every round, yours and the police's (off = realistic: only every "
+      .. "4th round of rifle tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
     description = "Gunshot sound at the shooter's car." },
   ["weapons.gunSoundFiles"] = { type = "boolean", default = true,
@@ -130,9 +132,6 @@ local GROUND_NORMAL_Z = 0.7       -- normal.z above this counts as road/ground
 local SURFACE_PROBE = 0.25        -- m either side of a castRayStatic hit for the normal ray
 local HIT_LOG = 30
 local TRACER_EVERY = 4            -- every Nth round of tracer ammo glows (belts / mags mix ball and tracer)
-local TRACER_FADE_IN = { 15, 60 } -- m from the muzzle: invisible before the first, full after the second, so
-                                  -- the streak does not point back at the shooter (Greyson, run 4)
-local TRACER_ALPHA = 0.75
 local RATE_SLACK = 0.9            -- a shot may come this fraction of the weapon's cycle time after the last
 local FX_SECONDS = 0.35
 local FX_POOL_PER_KIND = 6       -- emitters per kind at most (busy ones are not interrupted)
@@ -322,6 +321,7 @@ function M.fire(spec)
       pos = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, vel = B.scale(d, speed),
       travelled = 0, age = 0, shooterId = spec.shooterId, ignore = {}, tag = spec.tag,
       tracer = w.tracer and (state.nextShot % TRACER_EVERY == 1 or TRACER_EVERY <= 1) or false,
+      origin = { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, -- where the tracer streak may start
       seed = state.seedBase + state.nextId * 7919 + p,
     }
     -- the player's gun fires from inside its own car: that car stays in play (own glass breaks, a door blocks)
@@ -627,7 +627,7 @@ end
 local function ownSound(name, volume, pitch)
   if not cfg("weapons.impactSoundFiles") or not state.playerId then return false end
   local a = adapter()
-  local inside = state.camPos ~= nil and a.cameraInside(state.camPos)
+  local inside = state.camPos ~= nil and a.firstPersonView(state.camPos)
   local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name, volume,
     pitch or 1, inside)
   if not ok then return false end
@@ -663,6 +663,16 @@ local function nearMiss(b, p0, p1, speed)
   end
 end
 
+-- A round that glows (tracers on, or tracer ammo) leaves its last streak glowing for a moment where it ended.
+local function tracerEnded(b, endPos)
+  if not (b.tracer or cfg("weapons.tracers")) or not b.origin then return end
+  local speed = B.len(b.vel)
+  local dir = B.norm(b.vel)
+  if not dir or speed <= 0 then return end
+  state.tracers:ended(b.origin, endPos or b.pos, dir, speed, state.ctx.scheduler.time())
+  ensureDrawTask()
+end
+
 local function hitWorld(b, hitPos, dir, speed)
   local a = adapter()
   local probeFrom = B.sub(hitPos, B.scale(dir, SURFACE_PROBE))
@@ -695,11 +705,14 @@ local function hitWorld(b, hitPos, dir, speed)
   if res.kind == "ricochet" and res.speedOut > MIN_SPEED then
     s.ricochets = s.ricochets + 1
     local nd = B.jitter(B.reflect(dir, normal), res.deflectDeg, rand)
+    tracerEnded(b, pos) -- the incoming leg glows on; the new leg's streak starts at the wall
+    b.origin = B.sub(pos, B.scale(nd, Tracers.NEAR_M))
     b.pos = B.add(pos, B.scale(nd, 0.02))
     b.vel = B.scale(nd, res.speedOut)
     return true
   end
   s.stops = s.stops + 1
+  b.pos = pos -- where removeBullet leaves the tracer's afterglow
   return false
 end
 
@@ -711,7 +724,7 @@ local function settingsForVehicle(b, vehId)
     profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
     -- the mod's own impact sounds; the cabin version when the camera sits in the car that is hit
     impactFiles = cfg("weapons.impactSoundFiles") == true,
-    listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().cameraInside(state.camPos),
+    listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().firstPersonView(state.camPos),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), sideGlassMinHits = cfg("weapons.sideGlassHits"),
@@ -738,7 +751,8 @@ local function sendToVehicle(b, box, entryPos, dir, length, speed)
   return true
 end
 
-local function removeBullet(b)
+local function removeBullet(b, endPos)
+  tracerEnded(b, endPos)
   for i, x in ipairs(state.bullets) do
     if x == b then
       table.remove(state.bullets, i)
@@ -839,7 +853,8 @@ function M.onVehicleResult(r)
       tag = b.tag })
   end
   if r.stopped or not r.exit then
-    removeBullet(b)
+    local last = crossings[#crossings]
+    removeBullet(b, last and last.pos or p.entry)
   else
     resume(b, r.exit.pos, r.exit.dir, r.exit.speed, r.vehId or p.vehId)
   end
@@ -1023,26 +1038,19 @@ local function drawDebug()
   end
 end
 
---- Tracer brightness after `travelled` metres (0 near the muzzle, 1 from TRACER_FADE_IN[2]).
-function M.tracerAlpha(travelled)
-  local a, b = TRACER_FADE_IN[1], TRACER_FADE_IN[2]
-  if travelled <= a then return 0 end
-  if travelled >= b then return 1 end
-  return (travelled - a) / (b - a)
-end
-
--- A tracer is the path the round covered since the last frame (what the eye sees of a fast light), not a
--- fixed-length dash: a 6 m dash on a round moving 15 m per frame left gaps (run 4 "orange fragments").
-local function drawTracers(all)
+-- Tracer streaks (pog_lib/tracers): a camera-facing sliver per glowing round in the air, drawn from where the
+-- round is (or, while a car traces it, where it entered that car) back by one frame of flight; afterglows of
+-- rounds that just ended are drawn by begin().
+local function drawTracers(all, camPos)
   local a = adapter()
+  local tri = a.drawTriSolid
+  state.tracers:begin(state.ctx.scheduler.time(), camPos, tri)
   for _, b in ipairs(state.bullets) do
-    if (all or b.tracer) and not b.pending then
-      local from = b.drawnPos
-      b.drawnPos = { x = b.pos.x, y = b.pos.y, z = b.pos.z }
-      local k = M.tracerAlpha(b.travelled)
-      if from and k > 0 then a.drawLine(from, b.pos, { 1, 0.62, 0.25, TRACER_ALPHA * k }) end
-    else
-      b.drawnPos = nil
+    if (all or b.tracer) and b.origin then
+      local pos = b.pending and b.pending.entry or b.pos
+      local speed = B.len(b.vel)
+      local dir = B.norm(b.vel)
+      if dir and speed > 0 then state.tracers:round(b.origin, pos, dir, speed, camPos, tri) end
     end
   end
 end
@@ -1119,14 +1127,14 @@ function M.draw()
     guardDraw("debug", drawDebug)
     s.drawDebugMs = (s.drawDebugMs or 0) * 0.9 + (os.clock() - td) * 100
   end
-  guardDraw("tracers", drawTracers, cfg("weapons.tracers"))
+  guardDraw("tracers", drawTracers, cfg("weapons.tracers"), cam and cam.pos)
   if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
   if state.debris:count() > 0 then guardDraw("debris", drawDebris, cam and cam.pos) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
   if state.holes:counts().worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
-      and #state.sparks == 0 and state.debris:count() == 0 then
+      and #state.sparks == 0 and state.debris:count() == 0 and state.tracers:count() == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
     state.drawTask = nil
   end
@@ -1290,6 +1298,7 @@ function M.pogStart(ctx)
   state.bullets, state.pending, state.trails, state.hits, state.carInfo, state.fx = {}, {}, {}, {}, {}, {}
   state.sparks = {}
   state.debris = FX.newStore(DEBRIS.max)
+  state.tracers = Tracers.new()
   state.fxPool, state.fxAll, state.fxCount, state.bloom = {}, {}, {}, {}
   state.lastShotAt = {}
   state.hitLineAt = {}
@@ -1324,6 +1333,7 @@ function M.pogLevelEnd()
   state.fx, state.fxPool, state.fxAll, state.fxCount = {}, {}, {}, {}
   M.clearHoles()
   state.debris:clear()
+  state.tracers:clear()
   state.vehicles = {}
 end
 

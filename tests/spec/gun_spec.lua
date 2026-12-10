@@ -46,6 +46,7 @@ before_each(function()
   _G.pog_weapons_gun = gun
   core.config.defineAll(main.SETTINGS)
   core.config.defineAll(gun.SETTINGS)
+  core.config.set("weapons.tracers", false) -- the muzzle flash checks count triangles; tracers are main's specs
   ctx = Fake.context(core, 5)
   car = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
   engine.playerId = car
@@ -652,6 +653,30 @@ describe("player gun: put away in third person (Greyson, first run 2026-12-09)",
     driver()
     gun.setOut(true)
     engine.camera.name = "orbit" -- zoomed in until the camera sits inside the car's box
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("keeps the gun out in the driver view when looking far to the side (Greyson 2026-12-10)", function()
+    -- head turned out of the window: the game's inside test (box + 0.6 m from the eye) says "outside"
+    driver()
+    gun.setOut(true)
+    frames(5)
+    look({ x = -0.4, y = 0.9, z = 1.25 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "driver"
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    expect(gun.uiState().thirdPerson).toBe(false)
+  end)
+
+  it("counts a passenger seat camera as first person and the hood camera as third person", function()
+    driver()
+    gun.setOut(true)
+    look({ x = 0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 }, false)
+    engine.camera.name = "occupant.passenger"
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    engine.camera.name = "onboard.hood"
     frames(10)
     expect(gun.uiState().out).toBe(false)
   end)
