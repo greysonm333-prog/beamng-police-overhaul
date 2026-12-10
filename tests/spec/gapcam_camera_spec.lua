@@ -1,18 +1,54 @@
--- Plumbing test of the gap camera mode against fakes of the engine's camera inputs.
+-- Plumbing test of the gap camera mode against fakes of the engine's camera inputs. The rotation is vanilla
+-- onboard.lua's code; these check what goes into it (signs of the look-around, the tip-down pitch), where the
+-- view sits, and that the pole is hidden only while the view is active.
 local load = require("modfile")
 
 local function fakeZoom()
   return { init = function() end, reset = function() end, update = function() end }
 end
 
+-- Minimal vec3 with the methods the mode uses (names as in vanilla cameraModes).
+local V = {}
+V.__index = V
+local function vec(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, V) end
+function V:set(x, y, z) self.x, self.y, self.z = x, y, z end
+function V:setSub2(a, b) self.x, self.y, self.z = a.x - b.x, a.y - b.y, a.z - b.z end
+function V:squaredLength() return self.x * self.x + self.y * self.y + self.z * self.z end
+function V:normalize()
+  local l = math.sqrt(self:squaredLength())
+  self.x, self.y, self.z = self.x / l, self.y / l, self.z / l
+end
+function V:setCross(a, b)
+  self.x, self.y, self.z = a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x
+end
+function V:dot(b) return self.x * b.x + self.y * b.y + self.z * b.z end
+function V:setRotate() self.x, self.y, self.z = 0, 0, 1 end -- level car: the rotated up is world up
+
+-- Quats record the Euler steps applied to them.
+local Q = {}
+Q.__index = Q
+Q.__mul = function(a, b)
+  local steps = {}
+  for _, s in ipairs(b.steps or {}) do steps[#steps + 1] = s end
+  for _, s in ipairs(a.steps or {}) do steps[#steps + 1] = s end
+  return setmetatable({ steps = steps, dir = b.dir or a.dir }, Q)
+end
+
 local saved = {}
+local input -- the fake MoveManager
 local function install()
-  for _, k in ipairs({ "vec3", "quatFromDir", "MoveManager", "extensions" }) do saved[k] = rawget(_G, k) end
+  for _, k in ipairs({ "vec3", "quat", "quatFromDir", "quatFromEuler", "MoveManager", "extensions",
+    "getObjectByID" }) do
+    saved[k] = rawget(_G, k)
+  end
   saved.zoom = package.loaded["core/cameraModes/manualzoom"]
   package.loaded["core/cameraModes/manualzoom"] = fakeZoom
-  _G.vec3 = function(x, y, z) return { x = x, y = y, z = z } end
-  _G.quatFromDir = function(d, u) return { dir = d, up = u } end
-  _G.MoveManager = { yawRelative = 0, pitchRelative = 0, yawRight = 0, yawLeft = 0, pitchDown = 0, pitchUp = 0 }
+  _G.vec3 = vec
+  _G.quat = function() return setmetatable({ steps = {} }, Q) end
+  _G.quatFromDir = function(d) return setmetatable({ steps = {}, dir = { x = d.x, y = d.y, z = d.z } }, Q) end
+  _G.quatFromEuler = function(x, y, z) return setmetatable({ steps = { { x = x, y = y, z = z } } }, Q) end
+  input = { yawRelative = 0, pitchRelative = 0, yawRight = 0, yawLeft = 0, pitchDown = 0, pitchUp = 0 }
+  _G.MoveManager = input
 end
 local function uninstall()
   for k, v in pairs(saved) do
@@ -20,51 +56,106 @@ local function uninstall()
   end
 end
 
--- Car facing +Y: ref at origin, back node 1 m behind (-Y), left node 1 m to the left (-X).
+-- Car facing +Y: ref at origin, back node 1 m behind (-Y), left node 1 m to the left (-X), tip node 7.
 local POS = { [0] = { 0, 0, 1 }, [1] = { 0, -1, 1 }, [2] = { -1, 0, 1 }, [7] = { 0, 1.8, 2.6 } }
-local function fakeVeh()
+local function fakeVeh(alphas)
   return { getId = function() return 42 end,
-    getNodePositionXYZ = function(_, cid) local p = POS[cid]; return p[1], p[2], p[3] end }
+    getNodePositionXYZ = function(_, cid) local p = POS[cid]; return p[1], p[2], p[3] end,
+    setMeshAlpha = function(_, alpha, mesh) alphas[mesh] = alpha end }
+end
+
+-- The yaw and pitch (radians) handed to rotateEuler: steps are roll (y slot), yaw (z slot), pitch (x slot).
+local function yawPitch(rot)
+  local s = rot.steps
+  return s[2].z, s[3].x
 end
 
 describe("gap camera mode", function()
+  local make, alphas, veh
   before_each(function()
     install()
     _G.extensions = { core_vehicle_manager = { getVehicleData = function()
       return { vdata = { nodes = { [7] = { cid = 7, name = "pog_gc_t" }, [0] = { cid = 0, name = "ref" } } } }
     end } }
+    alphas = {}
+    veh = fakeVeh(alphas)
+    _G.getObjectByID = function(id) return id == 42 and veh or nil end
+    make = load("lua/ge/extensions/core/cameraModes/pog_gapcam.lua")
   end)
 
+  local function frame(cam, dt)
+    local data = { veh = veh, pos = { x = 100, y = 200, z = 0 }, dt = dt or 1 / 60, res = {} }
+    local ok = cam:update(data)
+    return ok, data
+  end
+
   it("is hidden on cars without the gap camera", function()
-    local make = load("lua/ge/extensions/core/cameraModes/pog_gapcam.lua")
     expect(make({}).hidden).toBe(true)
     expect(make({ pogGapcam = true }).hidden).toBe(false)
     uninstall()
   end)
 
-  it("sits at the pole tip and looks forward, tipped down", function()
-    local make = load("lua/ge/extensions/core/cameraModes/pog_gapcam.lua")
+  it("sits at the lens above the pole tip and looks forward, tipped down", function()
     local cam = make({ pogGapcam = true, pitchDeg = 20 })
     cam:setRefNodes(0, 2, 1)
-    local data = { veh = fakeVeh(), pos = { x = 100, y = 200, z = 0 }, dt = 1 / 60, res = {} }
-    expect(cam:update(data)).toBe(true)
+    local ok, data = frame(cam)
+    expect(ok).toBe(true)
     expect(data.res.pos.x).toBeNear(100, 1e-9)
     expect(data.res.pos.y).toBeNear(201.8, 1e-9)
-    expect(data.res.pos.z > 2.6).toBe(true)
-    local d = data.res.rot.dir
-    expect(d.y > 0.9).toBe(true)
-    expect(d.z).toBeNear(-math.sin(math.rad(20)), 1e-9)
+    expect(data.res.pos.z).toBeNear(2.6 + 0.10, 1e-9)
+    expect(data.res.rot.dir.y).toBeNear(1, 1e-9)
+    local yaw, pitch = yawPitch(data.res.rot)
+    expect(yaw).toBeNear(0, 1e-9)
+    expect(pitch).toBeNear(math.rad(20), 1e-9)
     uninstall()
   end)
 
-  it("falls back to the car centre if the tip node is missing", function()
-    _G.extensions = { core_vehicle_manager = { getVehicleData = function() return { vdata = { nodes = {} } } end } }
-    local make = load("lua/ge/extensions/core/cameraModes/pog_gapcam.lua")
+  it("turns with the same signs as vanilla onboard: mouse like the keys, mouse up looks up", function()
+    local cam = make({ pogGapcam = true, pitchDeg = 14 })
+    cam:setRefNodes(0, 2, 1)
+    input.yawRelative = 1 -- mouse right
+    local _, data = frame(cam)
+    local yaw = yawPitch(data.res.rot)
+    expect(yaw).toBeNear(math.rad(10), 1e-9)
+    input.yawRelative, input.yawRight = 0, 1 -- right key: same way
+    _, data = frame(cam, 0.1)
+    yaw = yawPitch(data.res.rot)
+    expect(yaw).toBeNear(math.rad(20), 1e-9)
+    input.yawRight, input.pitchRelative = 0, 1 -- mouse pitch as in onboard.lua: less tip-down
+    _, data = frame(cam)
+    local _, pitch = yawPitch(data.res.rot)
+    expect(pitch).toBeNear(math.rad(14 - 10), 1e-9)
+    input.pitchRelative, input.pitchDown = 0, 1 -- down key: more tip-down
+    _, data = frame(cam, 0.1)
+    _, pitch = yawPitch(data.res.rot)
+    expect(pitch).toBeNear(math.rad(14), 1e-9)
+    uninstall()
+  end)
+
+  it("hides the pole and camera head while active and shows them when the view changes", function()
     local cam = make({ pogGapcam = true })
     cam:setRefNodes(0, 2, 1)
-    local data = { veh = fakeVeh(), pos = { x = 0, y = 0, z = 0 }, dt = 1 / 60, res = {} }
-    expect(cam:update(data)).toBe(true)
-    expect(data.res.pos.y).toBeNear(0, 1e-9)
+    frame(cam)
+    expect(alphas.pog_gapcam_pole).toBe(0)
+    expect(alphas.pog_gapcam_head).toBe(0)
+    expect(alphas.pog_gapcam_mount).toBeNil() -- the roof mount stays
+    cam:onCameraChanged(false)
+    expect(alphas.pog_gapcam_pole).toBe(1)
+    expect(alphas.pog_gapcam_head).toBe(1)
+    alphas.pog_gapcam_pole = nil
+    frame(cam)
+    expect(alphas.pog_gapcam_pole).toBe(0) -- active again: hidden again
+    uninstall()
+  end)
+
+  it("falls back to the car centre if the tip node is missing, and hides nothing", function()
+    _G.extensions = { core_vehicle_manager = { getVehicleData = function() return { vdata = { nodes = {} } } end } }
+    local cam = make({ pogGapcam = true })
+    cam:setRefNodes(0, 2, 1)
+    local ok, data = frame(cam)
+    expect(ok).toBe(true)
+    expect(data.res.pos.y).toBeNear(200, 1e-9)
+    expect(next(alphas)).toBeNil()
     uninstall()
   end)
 end)
