@@ -69,21 +69,26 @@ a knuckle, the pole tip and a side node by the tip (6 nodes, 15 pole beams). Eac
 3 car nodes; the tip and side node each get 3 invisible stays to car nodes picked so they pull from different
 directions (largest |det| of their directions among the 16 nearest).
 
-Why items fell and spun off in Greyson's run (2026-12-10), and what changed:
-- Unstable physics. BeamNG steps physics explicitly at 2000 Hz. The first mounts used 0.1-0.3 kg nodes on
-  300-400 kN/m springs with damping 12-15, i.e. 1.2e7-1.6e7 N/m of spring per kg of node, while vanilla's Barstow
-  mirror runs at about 8e6 (0.3 kg nodes, 301 kN/m, damping 60). In a small solver of the same kind
-  (`tests/support/spring_sim.lua`) every item blew apart; in game the 2.5 kN ties then snapped. Now: nodes
-  0.3-0.5 kg, springs 80-150 kN/m, damping 50-60, at most 4e6 N/m per kg (`MAX_SPRING_PER_KG`, checked by a spec).
-- Ties to moving parts. Ties went to the nearest car nodes of any part; his log shows the scanner tied to a door
-  node (`d14l`). Car nodes whose part name (`partOrigin`) or flexbody group names a moving or detachable part
-  (door, hood, trunk, hatch, tailgate, mirror, bumper, glass, lights, wheels, ...; `LOOSE_PART_WORDS`) are never
-  used for the spot, the ties or the stays. A car whose names match nothing keeps all its nodes.
-- Floppy pole. Held only at its foot, the pole bent with (foot/length)^2 of its springs and almost no damping, so
-  the tip swung for seconds after a bump. The third cup and the stays fix that: in the solver the tip moves under
-  2 mm at rest and under 1 cm on a hard bumpy road (2 cm at 8 Hz), at every slider setting the spec tries.
-- Strength: ties break at 8 kN, stays at 6 kN, about vanilla mirror-to-door strength, so the cam comes off when
-  that part of the car is crushed, not from its own weight.
+Why items fell and spun off in Greyson's run (2026-12-10), and what changed. Several causes together; which one
+dominated can only be seen in game:
+- Light nodes on stiff, lightly damped springs. The first mounts used 0.1-0.3 kg nodes on 300-400 kN/m springs with
+  damping 12-15. Running the first mount's own code through a small explicit 2000 Hz solver
+  (`tests/support/spring_sim.lua`, a stand-in, not BeamNG's solver) blew up the gap cam and every dash item. Spring
+  per kg alone is not a hard limit (vanilla body nodes run higher, e.g. Barstow `r3` ~1.1e7 /s^2, with far more
+  damping); ours now stay at or under 4e6 (`MAX_SPRING_PER_KG`, spec) with damping 50-60 like vanilla's mirror.
+- Ties to moving parts. His log shows the scanner tied to a door node (`d14l`). Car nodes whose part name
+  (`partOrigin`) or flexbody group names a moving, detachable or soft part (door, hood, trunk, hatch, mirror,
+  bumper, lights, wheels, roof bars, seats, interior, roll cage, ...; `LOOSE_PART_WORDS`) are never used for the
+  spot, the ties or the stays. Glass words count only when nothing on the row says roof or body, because vanilla
+  glass parts re-declare the body's window-frame nodes. A car whose names leave nothing keeps all its nodes.
+- Weak ties. 2.5 kN ties snapped easily; now 8 kN (stays 6 kN), about vanilla mirror-to-door strength, so the cam
+  comes off when that part of the car is crushed, not from its own weight.
+- Floppy pole. Held only at a 9 cm foot, the pole bent with (foot/length)^2 of its springs and almost no damping;
+  the tip swung for seconds after a bump. A third cup and invisible stays (to nodes of the same parts as the ties,
+  so a pickup's cab-mounted cam does not pull on the bed) fix that: in the solver the tip moves under 2 mm at rest
+  and under 1 cm on a hard bumpy road (2 cm at 8 Hz) at every slider setting the spec tries; on node layouts parsed
+  from the vanilla Barstow, D-Series and Roamer it stays under 1.5 cm, all ties and stays on the body part.
+- The spot search widens its centre band when the roof has no centre node (D-Series cab roof at x = +-0.34).
 
 Still unverified in game: the jbeam axis convention (-Y forward), the flexbody rotation order, and that the
 solver stand-in matches BeamNG closely enough.

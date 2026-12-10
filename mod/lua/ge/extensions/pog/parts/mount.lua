@@ -50,13 +50,18 @@ M.BEAM = {
 -- hatch or a door goes with it. Matched as lower-case words inside the node's part name (partOrigin,
 -- set on every row by vanilla jbeam/slotSystem) and its flexbody groups.
 M.LOOSE_PART_WORDS = {
-  "door", "hood", "bonnet", "trunk", "tailgate", "hatch", "liftgate", "decklid", "mirror", "spoiler",
-  "wing", "bumper", "fascia", "valance", "grille", "light", "glass", "windshield", "windshiels", "wiper",
-  "antenna", "rack", "seat", "cushion", "wheel", "tire", "tyre", "hub", "axle", "shock", "spring", "coil",
-  "sway", "tierod", "steer", "engine", "exhaust", "muffler", "intake", "radiator", "plate", "flare",
-  "spare", "shell", "ladder", "crate", "toolbox", "flasher", "beacon", "snorkel", "fuel", "brake",
+  "door", "hood", "bonnet", "trunk", "tailgate", "hatch", "liftgate", "decklid", "mirror", "spoiler", "wing",
+  "bumper", "fascia", "valance", "grille", "light", "wiper", "roofbar", "cargo", "antenna", "rack", "seat",
+  "cushion", "armchair", "couch", "bench", "interior", "cage", "wheel", "tire", "tyre", "hub", "axle", "shock",
+  "spring", "coil", "sway", "tierod", "steer", "engine", "exhaust", "muffler", "intake", "radiator", "plate",
+  "flare", "spare", "shell", "ladder", "crate", "toolbox", "flasher", "beacon", "snorkel", "fuel", "brake",
   "transmission", "driveshaft", "diff",
 }
+-- Glass breaks, but vanilla glass parts re-declare the body's own window-frame nodes (Barstow r4*, the top
+-- of the rear glass, come from barstow_glass_R; r1* carry the group barstow_windshield). So a glass word
+-- makes a node loose only when nothing on the row also says roof or body.
+M.GLASS_WORDS = { "glass", "windshield", "windshiels" }
+M.BODY_WORDS = { "roof", "body" }
 
 -- Gap camera geometry (metres, degrees) and node weights (kg).
 M.GAPCAM = {
@@ -101,12 +106,17 @@ end
 
 -- Does this node row belong to a part that moves or comes off (M.LOOSE_PART_WORDS)?
 function M.isLoose(row)
-  for _, name in ipairs(words(row.group, words(row.partOrigin, {}))) do
-    for _, w in ipairs(M.LOOSE_PART_WORDS) do
-      if name:find(w, 1, true) then return true end
+  local names = words(row.group, words(row.partOrigin, {}))
+  local function any(list)
+    for _, name in ipairs(names) do
+      for _, w in ipairs(list) do
+        if name:find(w, 1, true) then return true end
+      end
     end
+    return false
   end
-  return false
+  if any(M.LOOSE_PART_WORDS) then return true end
+  return any(M.GLASS_WORDS) and not any(M.BODY_WORDS)
 end
 
 -- Car nodes as a list { name, x, y, z, loose }, ours excluded.
@@ -115,7 +125,10 @@ function M.carNodes(nodes)
   for name, row in pairs(type(nodes) == "table" and nodes or {}) do
     if type(name) == "string" and name:sub(1, #M.PREFIX) ~= M.PREFIX and type(row) == "table" then
       local x, y, z = nodePos(row)
-      if x then out[#out + 1] = { name = name, x = x, y = y, z = z, loose = M.isLoose(row) } end
+      if x then
+        out[#out + 1] = { name = name, x = x, y = y, z = z, loose = M.isLoose(row),
+          part = type(row.partOrigin) == "string" and row.partOrigin or nil }
+      end
     end
   end
   table.sort(out, function(a, b) return a.name < b.name end) -- deterministic
@@ -146,20 +159,24 @@ end
 
 -- Top of the rear glass: the rearmost roof-level node near the centre line. Jbeam cars face -Y,
 -- so "rear" is +Y. Returns { x, y, z } or nil.
+M.CENTER_BANDS = { M.CENTER_BAND, 0.5, 1.0 } -- tried in turn: a pickup's cab roof has no centre node
+
 function M.rearGlassTop(list)
   if #list == 0 then return nil end
   local b = bounds(list)
   local halfWidth = math.max((b.maxX - b.minX) / 2, 0.1)
   local midX = (b.maxX + b.minX) / 2
-  local band = halfWidth * M.CENTER_BAND
-  local best
-  for _, n in ipairs(list) do
-    if math.abs(n.x - midX) <= band and n.z >= b.maxZ - M.ROOF_BAND then
-      if not best or n.y > best.y then best = n end
+  for _, fraction in ipairs(M.CENTER_BANDS) do
+    local band = halfWidth * fraction
+    local best
+    for _, n in ipairs(list) do
+      if math.abs(n.x - midX) <= band and n.z >= b.maxZ - M.ROOF_BAND then
+        if not best or n.y > best.y then best = n end
+      end
     end
+    if best then return { x = midX, y = best.y, z = best.z } end
   end
-  if not best then return nil end
-  return { x = midX, y = best.y, z = best.z }
+  return nil
 end
 
 -- The `count` nearest car nodes to a point within [ATTACH_MIN_DIST, ATTACH_MAX_DIST]. If fewer than
@@ -181,6 +198,24 @@ function M.nearest(list, p, count, minCount)
     if #out >= count or (f.d > M.ATTACH_MAX_DIST and #out >= minCount) then break end
     out[#out + 1] = f.name
   end
+  return out
+end
+
+-- Car nodes from the same parts as the named ones (the ties), so the stays do not reach across to a
+-- part that flexes on its own (a pickup's bed behind the cab). All of `list` if fewer than 3 match or
+-- the rows carry no part names.
+function M.sameParts(list, names)
+  local wanted, byName = {}, {}
+  for _, n in ipairs(list) do byName[n.name] = n end
+  for _, name in ipairs(names) do
+    local n = byName[name]
+    if n and n.part then wanted[n.part] = true end
+  end
+  local out = {}
+  for _, n in ipairs(list) do
+    if n.part and wanted[n.part] then out[#out + 1] = n end
+  end
+  if #out < 3 then return list end
   return out
 end
 
@@ -354,7 +389,7 @@ function M.apply(vehicle)
     if not kind then
       report.errors[#report.errors + 1] = tostring(key) .. ": unknown kind " .. tostring(spec and spec.kind)
     else
-      local spot = kind.spot(list)
+      local spot = kind.spot(list) or kind.spot(all) -- a car whose roof part names a loose word
       if not spot then
         report.errors[#report.errors + 1] = tostring(key) .. ": no mount spot on this car"
       else
@@ -369,7 +404,7 @@ function M.apply(vehicle)
             end
           end
           if n.brace then
-            for _, carNode in ipairs(M.braceNodes(list, n.pos)) do
+            for _, carNode in ipairs(M.braceNodes(M.sameParts(list, attached), n.pos)) do
               built.beams[#built.beams + 1] = { id1 = n.name, id2 = carNode, kind = "brace" }
               braced[#braced + 1] = carNode
             end

@@ -37,7 +37,11 @@ describe("parts mount: finding the spot", function()
     expect(mount.isLoose({ partOrigin = "etk800_tailgate" })).toBe(true)
     expect(mount.isLoose({ partOrigin = "covet_hatch" })).toBe(true)
     expect(mount.isLoose({ partOrigin = "body", group = { "pickup_mirror_L" } })).toBe(true)
-    expect(mount.isLoose({ partOrigin = "body", group = "barstow_windshield" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "pickup_glass_R", group = "pickup_rearglass" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "barstow_cargo_load_roofbars", group = "roofbar_R" })).toBe(true)
+    -- a glass part re-declaring the body's frame node keeps it (Barstow r1*: windshield + roof groups)
+    expect(mount.isLoose({ partOrigin = "barstow_body", group = { "barstow_windshield", "barstow_roof" } }))
+      .toBe(false)
     expect(mount.isLoose({ partOrigin = "barstow_body", group = { "barstow_body", "barstow_roof" } })).toBe(false)
     expect(mount.isLoose({})).toBe(false)
   end)
@@ -56,6 +60,30 @@ describe("parts mount: finding the spot", function()
         expect(name:sub(1, 2) ~= "gl" and name:sub(1, 2) ~= "tk" and name ~= "hatchTop").toBe(true)
       end
     end
+  end)
+
+  it("finds the rear of a cab roof that has no node on the centre line (pickup)", function()
+    local nodes = {}
+    for _, x in ipairs({ -1.0, 1.0 }) do -- car width from the body sides
+      nodes["side" .. x] = { posX = x, posY = 0, posZ = 0.8 }
+    end
+    for _, y in ipairs({ 0.2, 1.25 }) do
+      nodes["rl" .. y] = { posX = -0.337, posY = y, posZ = 1.85 }
+      nodes["rr" .. y] = { posX = 0.337, posY = y, posZ = 1.85 }
+    end
+    local spot = mount.rearGlassTop(mount.carNodes(nodes))
+    expect(spot ~= nil).toBe(true)
+    expect(spot.y).toBeNear(1.25, 1e-9)
+  end)
+
+  it("stays to nodes of the same parts as the ties, not across to a bed that flexes on its own", function()
+    local list = {
+      { name = "c1", x = 0, y = 0, z = 1, part = "cab" }, { name = "c2", x = 1, y = 0, z = 1, part = "cab" },
+      { name = "c3", x = 0, y = 1, z = 1, part = "cab" }, { name = "b1", x = 0, y = 3, z = 1, part = "bed" },
+    }
+    local same = mount.sameParts(list, { "c1" })
+    expect(#same).toBe(3)
+    expect(#mount.sameParts(list, { "b1" })).toBe(4) -- too few on the bed: everything
   end)
 
   it("keeps every node of a car whose part names it does not know", function()
@@ -291,7 +319,7 @@ describe("parts mount: holds still", function()
     end
   end)
 
-  it("would have caught the first mount: light nodes on stiff springs blow up in the solver", function()
+  it("blows up in the solver with the first mount's numbers (0.1 kg nodes, 400 kN/m, damping 15)", function()
     local v = vehicle()
     mount.apply(v)
     for name, row in pairs(v.nodes) do
