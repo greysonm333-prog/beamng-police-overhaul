@@ -373,3 +373,33 @@ describe("debug drawing", function()
     expect(#engine.draws).toBe(2)
   end)
 end)
+
+describe("light bar off from outside", function()
+  -- Runs the command the car would get, with stand-ins for the car's electrics and its link to the game.
+  local function runInCar(chunk, level)
+    local sets, reply = {}, nil
+    local f = assert(loadstring(chunk))
+    setfenv(f, {
+      electrics = { values = { lightbar = level }, set_lightbar_signal = function(n) sets[#sets + 1] = n end },
+      obj = { queueGameEngineLua = function(_, s) reply = s end },
+    })
+    f()
+    return sets, reply
+  end
+
+  it("switches a lit bar off and reports the level it found", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 } })
+    expect(adapter.lightbarOff(id, "pog_police_pool.onWokeLit")).toBe(true)
+    local sets, reply = runInCar(engine.lua[id][1], 2)
+    expect(sets).toEqual({ 0 })
+    expect(reply).toBe(string.format("pog_police_pool.onWokeLit(%d,2)", id))
+  end)
+
+  it("leaves a dark car alone and says nothing", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 } })
+    adapter.lightbarOff(id, "pog_police_pool.onWokeLit")
+    local sets, reply = runInCar(engine.lua[id][1], 0)
+    expect(#sets).toBe(0)
+    expect(reply).toBeNil()
+  end)
+end)

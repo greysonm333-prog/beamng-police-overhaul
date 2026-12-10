@@ -432,6 +432,20 @@ function M.queueLua(id, chunk)
   return true
 end
 
+--- Switch a car's light bar and siren off from outside, with no extension of ours loaded in it.
+-- `reportTo` (optional, "pog_x.fn"): called in GE as fn(id, level) if the bar was on.
+-- A deactivated car runs no Lua until it is active again: callers keep it active for a frame after this.
+-- [unverified in game: electrics.values.lightbar is read by vanilla mapmgr.lua 0.40.6,
+--  electrics.set_lightbar_signal verified M0, obj:queueGameEngineLua verified M0]
+function M.lightbarOff(id, reportTo)
+  local report = ""
+  if reportTo then
+    report = string.format(" obj:queueGameEngineLua(%q .. lb .. ')')", string.format("%s(%d,", reportTo, id))
+  end
+  return M.queueLua(id, "local lb = electrics.values.lightbar or 0 if lb ~= 0 then "
+    .. "electrics.set_lightbar_signal(0)" .. report .. " end")
+end
+
 -- Tell vanilla traffic to leave this vehicle alone. [verified]
 function M.markIgnoredByTraffic(id)
   local ok, err = method(M.getVehicle(id), "setDynDataFieldbyName", "ignoreTraffic", 0, "true")
