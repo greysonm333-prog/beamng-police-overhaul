@@ -960,6 +960,8 @@ describe("shot-up units", function()
 
   it("pulls a shot-out unit over, replaces it, and repairs the car before it goes back", function()
     start({ poolSize = 3 })
+    -- this test is about the wreck: a replacement that returns fire adds a radio call by chance
+    core.config.set("chase.policeShoot", false)
     step(3)
     local cop = stage(200, 0)
     engine.walls = { { 200, -20, 200, 20 } }

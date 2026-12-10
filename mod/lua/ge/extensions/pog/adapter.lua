@@ -1596,6 +1596,17 @@ function M.clearSeatFigures(id)
   return ok, (not ok) and err or nil
 end
 
+--- A game option (the game's own settings, not the mod's): settings.getValue(name, default), the call the
+-- game makes itself (gameplay/seatOccupants.lua reads "enableSeatOccupants" this way). Returns the value,
+-- or nil when it cannot be read. [verified in game Lua 0.40.6; unverified in game]
+function M.gameSetting(name, default)
+  local ok, value = callGlobal("settings.getValue", name, default)
+  if not ok then
+    return nil
+  end
+  return value
+end
+
 --- Spawn the game's walking figure: the vehicle "unicycle" with the character meshes, the way
 -- gameplay/walk.lua spawns the player on foot (config { model, format = 2, parts = { unicycle_meshes =
 -- "unicycle_character" } }; playerUsable = false keeps the player from switching into it). BLOCKS like
@@ -1638,6 +1649,7 @@ M.CAPABILITIES = {
   -- officers in the seats
   "gameplay_seatOccupants.getSeats", "gameplay_seatOccupants.setDummyOccupant",
   "gameplay_seatOccupants.clearDummyOccupant", "gameplay_seatOccupants.clearDummyOccupants",
+  "settings.getValue",
 }
 
 function M.capabilities()

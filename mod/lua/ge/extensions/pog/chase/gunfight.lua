@@ -563,6 +563,22 @@ function M.crewStatus(gf, vehId)
   return { driver = memberStatus(crew.driver), passenger = memberStatus(crew.passenger), figures = figures }
 end
 
+--- For the self-test: { cars, officers, shown (officers with a figure in their seat) }. An officer who is
+-- out of his car on foot counts as shown.
+function M.figureStatus(gf)
+  local cars, officers, shown = 0, 0, 0
+  for vehId, crew in pairs(gf.crews) do
+    cars = cars + 1
+    for _, name in ipairs(M.SEATS) do
+      if crew[name] then
+        officers = officers + 1
+        if crew.figures[name] or (gf.onFoot[vehId] and gf.onFoot[vehId][name]) then shown = shown + 1 end
+      end
+    end
+  end
+  return { cars = cars, officers = officers, shown = shown }
+end
+
 --- For status pages.
 function M.status(gf)
   local crews = 0

@@ -20,7 +20,7 @@ local GLOBALS = {
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
-  "core_environment", "gameplay_seatOccupants",
+  "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
   "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
 }
@@ -432,6 +432,13 @@ function M.install(opts)
       engine.seats[id] = nil
     end,
   }
+  -- The game's own options: engine.gameSettings[name] (nil: the caller's default).
+  engine.gameSettings = {}
+  _G.settings = { getValue = function(name, default)
+    local v = engine.gameSettings[name]
+    if v == nil then return default end
+    return v
+  end }
   -- engine.night: true/false for core_environment.getLightState().isNight (nil: no environment info).
   _G.core_environment = { getLightState = function() return { isNight = engine.night } end }
   _G.guihooks = { trigger = function(name, data) table.insert(engine.uiEvents, { name = name, data = data }) end }

@@ -316,3 +316,35 @@ describe("selftest checks: health and totals", function()
     expect(#C.EYES >= 3).toBeTruthy()
   end)
 end)
+
+describe("officers in the police cars", function()
+  local function eval(over)
+    local inp = { running = true, settingOn = true, gameOption = true, cars = 2, officers = 3, shown = 3 }
+    for k, value in pairs(over or {}) do inp[k] = value end
+    return C.evalOfficers(inp)
+  end
+
+  it("passes when every officer has a figure in his seat", function()
+    local r = eval()
+    expect(r.id).toBe("police.officers")
+    expect(r.status).toBe(C.PASS)
+    expect(r.detail).toContain("3 officer(s) seated in 2 car(s)")
+  end)
+
+  it("fails when an officer has none, notes a game option that hides them", function()
+    local r = eval({ shown = 1 })
+    expect(r.status).toBe(C.FAIL)
+    expect(r.detail).toContain("2 of 3 officers")
+    r = eval({ gameOption = false })
+    expect(r.status).toBe(C.NOTE)
+    expect(r.detail).toContain("enableSeatOccupants")
+    expect(eval({ gameOption = false, shown = 0 }).status).toBe(C.FAIL)
+  end)
+
+  it("skips with the setting off, no police car out, or no chase", function()
+    expect(eval({ settingOn = false }).status).toBe(C.SKIP)
+    expect(eval({ cars = 0, officers = 0, shown = 0 }).status).toBe(C.SKIP)
+    expect(eval({ running = false }).status).toBe(C.SKIP)
+    expect(C.evalOfficers(nil).status).toBe(C.SKIP)
+  end)
+end)

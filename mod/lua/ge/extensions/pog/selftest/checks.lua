@@ -335,6 +335,32 @@ function M.evalImpactSounds(before, after, filesOn)
   return r
 end
 
+--- Do the officers sit in the police cars (the game's seat system, pog_chase_gunfight)?
+-- inp = { running (the chase subsystem has a level), settingOn (chase.officerFigures),
+--   gameOption (the game's "enableSeatOccupants"; nil: unknown), cars, officers, shown } or nil.
+function M.evalOfficers(inp)
+  local r = { id = "police.officers", title = "Officers sit in the police cars" }
+  if not inp or not inp.running then
+    r.status, r.detail = M.SKIP, "the chase is not running"
+  elseif not inp.settingOn then
+    r.status, r.detail = M.SKIP, "chase.officerFigures is off"
+  elseif (inp.cars or 0) == 0 then
+    r.status, r.detail = M.SKIP, "no police car is out (POG Cops > Spawn patrol, then run this again)"
+  elseif (inp.shown or 0) < (inp.officers or 0) then
+    r.status = M.FAIL
+    r.detail = string.format("%d of %d officers have no figure: the car has no seats in the game's seat system "
+      .. "(see beamng.log)", inp.officers - inp.shown, inp.officers)
+  elseif inp.gameOption == false then
+    r.status = M.NOTE
+    r.detail = string.format("%d seated, but the game's seat occupants option (enableSeatOccupants) is off, so "
+      .. "it does not draw them", inp.shown)
+  else
+    r.status, r.detail = M.PASS, string.format("%d officer(s) seated in %d car(s); look through a windscreen "
+      .. "to confirm they are drawn", inp.shown, inp.cars)
+  end
+  return r
+end
+
 --- Checks that need no shooting.
 -- inp = { subsystems = { [name] = { loaded, failure } }, tasks = scheduler.stats(), capabilities = { name =
 -- bool } or nil, drawFailures = { [call] = error } or nil (pog_adapter.drawFailures()), hasPlayer = bool }

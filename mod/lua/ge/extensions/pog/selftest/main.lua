@@ -98,6 +98,20 @@ end
 
 local function queue(run, step) run.steps[#run.steps + 1] = step end
 
+-- What the chase can report about the officers in the police cars (checks.evalOfficers).
+local function officersInput()
+  local chase, gunfight = g("pog_chase_main"), g("pog_chase_gunfight")
+  local cstate = chase and chase._state and chase._state()
+  local gf = cstate and cstate.gunfight
+  if not gf or not gunfight then return { running = false } end
+  local out = gunfight.figureStatus(gf)
+  out.running = true
+  local okSetting, on = pcall(cfg, "chase.officerFigures") -- an unknown setting raises
+  out.settingOn = okSetting and on == true
+  out.gameOption = adapter().gameSetting("enableSeatOccupants", true)
+  return out
+end
+
 local function preflightStep()
   return { name = "Checking the mod", enter = function(run)
     local C, a = checks(), adapter()
@@ -110,6 +124,7 @@ local function preflightStep()
       subsystems = subs, tasks = sched.stats(), capabilities = a.capabilities(),
       drawFailures = a.drawFailures(), hasPlayer = run.playerId ~= nil,
     })) do push(run, r) end
+    push(run, C.evalOfficers(officersInput()))
     if not weapons() or not weapons().fire then
       push(run, result("weapons", "Bullet system is running", C.FAIL, "pog_weapons_main is not loaded"))
       run.noWeapons = true

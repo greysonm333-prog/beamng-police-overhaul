@@ -490,6 +490,12 @@ describe("modes (closed loop)", function()
     expect(ctl.cfg.lateralGap).toBe(1.0)
   end)
 
+  it("holdBeside takes a side clearance on the command (a unit that pulls alongside to fire)", function()
+    local _, log = simulate({ known = -1, plan = { { { mode = "holdBeside", along = 3.0, gap = 1.6 }, 25 } } })
+    local last = log[#log].out
+    expect(last.y).toBeNear(C.besideOffset(TARGET.width, POLICE.width, 1.6), 0.05)
+  end)
+
   it("matchSpeed matches speed and heading without position control", function()
     local police = carWithFront(POLICE, -30, 3.5, 0, 9)
     local _, log, p, target = simulate({ known = -1, police = police, plan = { { { mode = "matchSpeed" }, 15 } } })

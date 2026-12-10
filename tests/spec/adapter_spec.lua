@@ -256,6 +256,66 @@ describe("vehicle setup", function()
   end)
 end)
 
+describe("officers: seat figures and the walking figure", function()
+  it("finds the front seats and tells the driver's from the passenger's", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    local seats = adapter.frontSeats(id)
+    expect(seats.driver).toBe("FL")
+    expect(seats.passenger).toBe("FR")
+    engine.noSeats[id] = true
+    local none, why = adapter.frontSeats(id)
+    expect(none).toBeNil()
+    expect(why).toBe("no seats in the seat system")
+  end)
+
+  it("seats a figure in uniform colour, leaves the game's random alone, and takes it out again", function()
+    local id = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    local real = math.random
+    expect(adapter.setSeatFigure(id, "FR", true)).toBe(true)
+    expect(math.random).toBe(real)
+    local c = engine.seats[id].FR.color
+    expect(c.r).toBe(adapter.OFFICER_COLOR.r)
+    expect(c.g).toBe(adapter.OFFICER_COLOR.g)
+    expect(c.b).toBe(adapter.OFFICER_COLOR.b)
+    local ok, why = adapter.setSeatFigure(id, "XX", true)
+    expect(ok).toBe(false)
+    expect(why).toBe("invalidSeat")
+    expect(math.random).toBe(real)
+    expect(adapter.setSeatFigure(id, "FR", false)).toBe(true)
+    expect(engine.seats[id].FR).toBeNil()
+    expect(adapter.setSeatFigure(id, "FR", false)).toBe(true) -- already empty is fine
+    adapter.setSeatFigure(id, "FL", true)
+    adapter.clearSeatFigures(id)
+    expect(engine.seats[id]).toBeNil()
+  end)
+
+  it("spawns the walking figure the way the game does for the player on foot", function()
+    local id = adapter.spawnWalker({ x = 5, y = 6, z = 1 }, { x = 0, y = 1, z = 0 })
+    local w = engine.vehicle(id)
+    expect(w.model).toBe("unicycle")
+    expect(w.config.format).toBe(2)
+    expect(w.config.parts.unicycle_meshes).toBe("unicycle_character")
+    expect(w.pos.x).toBe(5)
+    engine.failSpawn = true
+    expect(adapter.spawnWalker({ x = 5, y = 6, z = 1 }, { x = 0, y = 1, z = 0 })).toBeNil()
+  end)
+
+  it("reads a game option with the caller's default", function()
+    expect(adapter.gameSetting("enableSeatOccupants", true)).toBe(true)
+    engine.gameSettings.enableSeatOccupants = false
+    expect(adapter.gameSetting("enableSeatOccupants", true)).toBe(false)
+    _G.settings = nil
+    expect(adapter.gameSetting("enableSeatOccupants", true)).toBeNil()
+  end)
+
+  it("answers without the game's seat system", function()
+    _G.gameplay_seatOccupants = nil
+    expect(adapter.frontSeats(1)).toBeNil()
+    expect(adapter.setSeatFigure(1, "FL", true)).toBe(false)
+    expect(adapter.clearSeatFigures(1)).toBe(false)
+  end)
+end)
+
 describe("debug drawing", function()
   it("draws text even when the colour arguments are not tables (a boolean crashed a draw task in game)", function()
     expect(adapter.drawText({ x = 0, y = 0, z = 0 }, "hi", { 1, 1, 1, 1 }, true)).toBeTruthy()

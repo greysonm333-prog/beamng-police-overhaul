@@ -141,6 +141,19 @@
   line ~3 m behind the player's bumper, same heading, at the player's speed; 10/13/17/22 m if a car is in the
   way; nearest road node within 40 m if a wall is behind. Log: "solo: unit placed X m behind the player".
 
+- **Smarter police shooting (2026-12-10, Greyson's picks 1, 2, 4 + officers in the cars; unit-tested only,
+  1698 tests):** use-of-force ladder (`chase/force.lua`: holstered for traffic, drawn at heat 3, fire after
+  shots, a hard ram or two rams, or heat 5; rams on units are now detected and booked; backup arrives with two
+  officers and a rifle), aim that starts loose and settles on a held line and is thrown off by swerving
+  (`chase/marksman.lua`), fire positions per seat with a safe-line rule that scales with the spread and a
+  partner who pulls alongside to fire (`chase/firepos.lua`), all run by `chase/gunfight.lua` (the old police
+  fire code left `chase/main.lua`). Driver and partner sit in the police cars as figures (the game's seat
+  system). Test button POG Cops > **Officer steps out (test)**: one officer leaves a stopped unit as the game's
+  walking figure and fires from cover behind it (`chase/dismount.lua`, vehicle extension `pog_walker`).
+  Settings `chase.weaponsFreeLevel`, `forceOnRam`, `alongsideShooter`, `officerFigures`. Self-test check
+  `police.officers`. Docs `docs/chase.md` "Smarter police shooting", run sheet `docs/m3/RUN_SHEET_SHOOTING.md`.
+  Not built: roadblocks (none exist yet), officers stepping out by themselves, a gun model, tire/engine
+  targeting and crack-past sounds (not picked).
 
 ## Next
 - **Fixes from Greyson's first run of the 2026-12-09 build (2026-12-10, unit-tested only, 1611 tests):**
@@ -257,6 +270,11 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Police shooting rework (2026-12-10): nothing has run in game. The seat figures use
+  `gameplay_seatOccupants` and the officer on foot uses the vehicle `unicycle` with its `playerController`;
+  both were read in the installed game's Lua (0.40.6) and never called by us in game. The aim and ladder numbers
+  are first guesses to tune from a run. While an officer is on foot his walking figure is a vehicle to the rest
+  of the mod (the self-test may pick it as its target car; the player's rounds hit it without effect).
 - Off-road chase: simulated on flat ground only. The cops know nothing about ditches, slopes, water or rocks
   beside the suspect's tracks: they keep within 3 m of the tracks, and the one leg across unknown ground (to
   tracks that begin in a field) is driven at 10 m/s after one level wall ray.
