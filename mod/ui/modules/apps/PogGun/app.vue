@@ -164,15 +164,23 @@ export default defineComponent({
       }
       if (timer) clearInterval(timer)
       window.removeEventListener("mousemove", onMouseMove)
+      pointerHidden(false)
     })
 
+    // while the crosshair is the cursor, hide the page's own arrow under it (put back as soon as it is not)
+    let hidPointer = false
+    function pointerHidden(on) {
+      if (on === hidPointer || !document.body) return
+      hidPointer = on
+      document.body.style.cursor = on ? "none" : ""
+    }
     function bar(style) { return h("div", { style: "position:absolute;" + style }) }
     function kickNow(n) { return st.kick * Math.exp(-(n - st.kickAt) / KICK_TAU_MS) }
 
     // the fixed crosshair (nothing when the gun is away or the aim event went stale)
     function crosshair() {
       const a = st.aim
-      if (!a || !a.out || a.hidden || st.now - st.aimAt > STALE_AFTER_MS) return null
+      if (!a || !a.out || a.hidden || st.now - st.aimAt > STALE_AFTER_MS) { pointerHidden(false); return null }
       const colour = CROSS[a.status] || CROSS.clear
       const halfH = (window.innerHeight || 1080) / 2
       const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH)) + kickNow(Date.now())
@@ -204,6 +212,7 @@ export default defineComponent({
           "font:700 12px monospace;color:" + colour + ";text-shadow:0 0 3px #000;white-space:nowrap;" }, label))
       }
       let where = "left:50%;top:calc(50% - " + (raise * 50) + "vh);"
+      pointerHidden(!!a.cursor)
       if (a.cursor && Number.isFinite(Number(a.cursor.x)) && Number.isFinite(Number(a.cursor.y))) {
         const fresh = st.mouseAt >= st.aimAt - MOUSE_FRESH_MS
         const x = fresh ? st.mouseX : Number(a.cursor.x) * (window.innerWidth || 1920)

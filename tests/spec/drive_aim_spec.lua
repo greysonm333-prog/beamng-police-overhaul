@@ -69,6 +69,10 @@ describe("drive_aim", function()
     expect(mode({ locked = true })).toBe("orbit")           -- right mouse held: the game locks the mouse
     expect(mode({ rotatedBy = "relative", rotatedAt = 10 - DA.ORBIT_QUIET_S / 2 })).toBe("orbit")
     expect(mode({ rotatedBy = "relative", rotatedAt = 10 - DA.ORBIT_QUIET_S * 2 })).toBe("cursor")
+    -- the cursor moved after the last turn: the mouse is pointing again, not swinging (also covers a game
+    -- that would report plain mouse moves as camera turns)
+    expect(mode({ rotatedBy = "relative", rotatedAt = 9.95, cursorMovedAt = 9.99 })).toBe("cursor")
+    expect(mode({ locked = true, cursorMovedAt = 9.99, rotatedAt = 9.95 })).toBe("orbit") -- the lock always wins
     -- pad / keys turned the camera after the mouse last moved: fixed crosshair until the mouse moves again
     expect(mode({ rotatedBy = "absolute", rotatedAt = 5, cursorMovedAt = 4 })).toBe("centre")
     expect(mode({ rotatedBy = "absolute", rotatedAt = 5, cursorMovedAt = 6 })).toBe("cursor")

@@ -846,7 +846,7 @@ end
 -- (main.lua onMouseLocked -> extensions.hook, verified in game Lua 0.40.6). Third person holds fire meanwhile.
 function M.onMouseLocked(locked)
   if not state.ctx then return end
-  state.mouseLocked = locked == true
+  state.mouseLocked = locked == true or locked == 1
 end
 
 function M.onExtensionLoaded()

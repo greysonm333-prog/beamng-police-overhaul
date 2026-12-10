@@ -581,7 +581,9 @@ default; `gun.firstPersonOnly` brings that rule back.
 - **Swinging the camera.** Holding right mouse swings the orbit camera (vanilla). While the game reports the
   mouse locked (`onMouseLocked` hook) or the mouse turned the camera within `drive_aim.ORBIT_QUIET_S` (0.25 s,
   `core_camera.timeSinceLastRotation` + `getLastCameraMovementType` "relative"), the crosshair hides and the
-  trigger holds (`fire()` answers "turning camera", stat `orbitHeld`).
+  trigger holds (`fire()` answers "turning camera", stat `orbitHeld`). A cursor that moved after the last turn
+  always counts as pointing (a locked mouse cannot move the cursor), so the crosshair cannot blink off by mistake.
+  The POG Gun app hides the page's arrow pointer under the crosshair.
 - **Pad / keys.** A camera turned by a pad or keys ("absolute") after the mouse last moved switches to the fixed
   crosshair a little above the centre (`gun.crosshairRaise`), like the game's own trigger aim; moving the mouse
   brings the cursor back. `gun.cursorAim` off = always the fixed crosshair. No cursor report at all = fixed.
