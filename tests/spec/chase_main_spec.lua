@@ -55,7 +55,7 @@ end
 local function start(opts)
   opts = opts or {}
   Fake.uninstall()
-  engine = Fake.install({ roadNodes = road() })
+  engine = Fake.install({ roadNodes = opts.roadNodes or road() })
   core = Fake.loadCore()
   _G.pog_police_configs = load("lua/ge/extensions/pog/police/configs.lua")
   pool = load("lua/ge/extensions/pog/police/pool.lua")
@@ -75,7 +75,6 @@ local function start(opts)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
   core.config.set("chase.raceDriver", false) -- the game's AI drives, as before; the race tests turn it on
   core.config.set("chase.containEnabled", false) -- a stopped car is pulled in behind, as before; see "boxing in"
-  core.config.set("chase.pitNeedsBackup", false) -- single-unit tests; "waits with the PIT" turns it on
   for k, v in pairs(opts.config or {}) do core.config.set(k, v) end
   player = engine.addVehicle({ pos = { x = 0, y = 0, z = 0 }, dir = { x = 0, y = 1, z = 0 }, model = "covet" })
   engine.playerId = player
@@ -441,14 +440,29 @@ describe("pro pursuit tactics", function()
     expect(cmd).toContain('side=')
     step(2)
     expect(messages("attempting a PIT")).toBe(1)
-    drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun" })
+    drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun",
+      gapError = 0.4, lateralError = -0.2 })
     step(0.3)
     s = chase.pogStatus()
     expect(s.tactics.mode).toBe("follow")
     expect(s.tactics.pitLastResult).toBe("spun")
     expect(lastCommand(unitId())).toContain('mode="aiChase"')
+    -- for reading the run afterwards: how it ended, the speeds, where the unit was
+    local told = 0
+    for _, e in ipairs(core.log.recent()) do
+      if e.message:find("PIT ended (spun): unit 34 mph, suspect 34 mph, 0.4 m short of its place along, "
+          .. "0.2 m left of it", 1, true) then
+        told = told + 1
+      end
+    end
+    expect(told).toBe(1)
     step(3)
     expect(messages("PIT successful")).toBe(1)
+  end)
+
+  it("a lone unit PITs without waiting for backup by default", function()
+    start()
+    expect(core.config.get("chase.pitNeedsBackup")).toBe(false)
   end)
 
   it("waits with the PIT until a second unit is close enough to pin the car", function()
@@ -1366,7 +1380,7 @@ describe("race driver in a pursuit", function()
     step(0.6)
     local cmd = lastCommand(unitId())
     expect(cmd).toContain('mode="race"')
-    expect(cmd).toContain("gap=7")
+    expect(cmd).toContain("gap=4.5")
     expect(anyLua(unitId(), "pog_driver.setTarget(")).toBe(true) -- the suspect's pose, for the gap
     expect(cmd).toContain("aggression=0.75")
     expect(chase.pogStatus().race.kind).toBe("road")
@@ -1390,7 +1404,7 @@ describe("race driver in a pursuit", function()
     chaseFrom(20, 15)
     chase._state().heat.violent = true
     step(0.6)
-    expect(lastCommand(unitId())).toContain("gap=7")
+    expect(lastCommand(unitId())).toContain("gap=4.5")
   end)
 
   it("keeps well back from a suspect who has been shooting under the cautious armed response", function()
@@ -1478,6 +1492,72 @@ describe("race driver in a pursuit", function()
     local last = corridors(unitId())
     last = last[#last]
     expect(last).toContain(",3,3,") -- the narrow room of tracks
+  end)
+
+  -- Seen in game 2026-12-10: "no race corridor (noRoute)" again and again, also right behind the suspect,
+  -- and the game's AI drove for 3 s each time.
+  local function noWayByRoad()
+    local nodes = road()
+    -- a piece of road right beside the cop that the graph does not connect: the cop's closest road
+    nodes.x1 = { pos = { x = 0, y = 2, z = 0 }, radius = 4, links = { x2 = { drivability = 1 } } }
+    nodes.x2 = { pos = { x = 115, y = 2, z = 0 }, radius = 4, links = { x1 = { drivability = 1 } } }
+    start({ config = { ["chase.raceDriver"] = true }, roadNodes = nodes })
+    step(3)
+    local cop, p = stage(20, 10)
+    cop.pos = { x = 100, y = 1.5, z = 0 }
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel = { x = 15, y = 0, z = 0 }
+    return cop, p
+  end
+  local function logged(text)
+    local n = 0
+    for _, e in ipairs(core.log.recent()) do
+      if e.message:find(text, 1, true) then n = n + 1 end
+    end
+    return n
+  end
+
+  it("follows the suspect's tracks when the road graph has no way to it, and says so once", function()
+    noWayByRoad()
+    step(2)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+    local race = chase.pogStatus().race
+    expect(race.kind).toBe("trail")
+    expect(race.fallback).toBe("noRoute")
+    expect(logged("no way by road (noRoute); following the suspect's tracks")).toBe(1)
+  end)
+
+  it("tells the log where the cars were when no corridor could be built", function()
+    local cop = noWayByRoad()
+    cop.pos = { x = 30, y = 1.5, z = 0 } -- too far from the tracks, which begin where the pursuit began
+    step(2)
+    expect(chase.pogStatus().race.reason).toBe("noRoute")
+    expect(logged("no race corridor (noRoute; suspect 90 m away, unit on x1-x2, suspect on n2-n3, "
+      .. "tracks 90 m away)")).toBe(1)
+  end)
+
+  -- The lead is some 10 m behind. Told half a second late (the next regular corridor) it is past the place
+  -- where the suspect turned off, and up to another half second went by before the suspect's road was looked
+  -- up again.
+  it("feeds the tracks at once when the suspect darts off the road, not with the next regular corridor", function()
+    local _, p = chaseFrom(20, 15)
+    step(0.6)
+    local fed = chase.pogStatus().race.corridors
+    for _ = 1, 10 do -- to just after a regular corridor: the next one is half a second away
+      step(0.1)
+      if chase.pogStatus().race.corridors > fed then break end
+    end
+    fed = chase.pogStatus().race.corridors
+    expect(chase.pogStatus().race.kind).toBe("road")
+    p.pos = { x = 127, y = 6, z = 0 } -- 2 m beyond the road's edge, heading out at 8 m/s
+    p.vel, p.dir = { x = 12, y = 8, z = 0 }, { x = 0.83, y = 0.55, z = 0 }
+    step(0.2)
+    expect(chase.pogStatus().race.kind).toBe("trail")
+    expect(chase.pogStatus().race.corridors).toBe(fed + 1)
+    step(0.2) -- and no corridor every tick from then on
+    expect(chase.pogStatus().race.corridors).toBe(fed + 1)
   end)
 
   -- A pursuit that begins with the player already out in the field south of the road: its tracks start there.

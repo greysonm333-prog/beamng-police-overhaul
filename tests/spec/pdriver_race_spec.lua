@@ -171,8 +171,8 @@ describe("race mode: driving", function()
         return { x = tx, y = 0, vx = 25, vy = 0 }
       end })
     local tail = log.samples[#log.samples]
-    -- 10 m ordered + 0.35 s headway at 25 m/s
-    expect(tail.gap).toBeNear(10 + 0.35 * 25, 2.5)
+    -- 10 m ordered + the headway at the default aggression 0.75 (0.35 s calm .. 0.12 s hot: 0.18 s) at 25 m/s
+    expect(tail.gap).toBeNear(10 + 0.18 * 25, 1.5)
     expect(last.gap).toBeNear(tail.gap, 1.0)
     expect(last.mode).toBe("race")
   end)

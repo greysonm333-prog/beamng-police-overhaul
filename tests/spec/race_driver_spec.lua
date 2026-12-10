@@ -290,11 +290,55 @@ describe("race_driver", function()
       local late = {}
       for i = n - 600, n do late[#late + 1] = log.samples[i] end
       local lo, hi = Drive.range(late, "gapDist")
-      -- 8 m plus 0.35 s of headway at 20 m/s = 15 m.
-      above(lo, 13.0, "settled gap")
-      below(hi, 17.0, "settled gap")
+      -- 8 m plus 0.12 s of headway (aggression 1) at 20 m/s = 10.4 m.
+      above(lo, 8.5, "settled gap")
+      below(hi, 12.5, "settled gap")
       below(log.outside, 0, "outside the road")
     end)
+
+    it("a calm driver keeps more distance (aggression 0: 0.35 s of headway)", function()
+      local track = Drive.track({ { "s", 1500 } }, 5)
+      local target = pointTarget(track, 80, function() return 20 end)
+      local log = Drive.run({ track = track, car = Sim.new({ speed = 20 }),
+        driver = driver({ aggression = 0, gap = 8 }), seconds = 40, grip = 0.9, target = target, stopAtEnd = false })
+      local n = #log.samples
+      local late = {}
+      for i = n - 600, n do late[#late + 1] = log.samples[i] end
+      local lo, hi = Drive.range(late, "gapDist")
+      above(lo, 13.0, "settled gap")
+      below(hi, 17.0, "settled gap")
+    end)
+
+    it("keeps its speed towards a suspect that has slowed down, until it is close", function()
+      local track = Drive.track({ { "s", 2000 } }, 5)
+      local target = pointTarget(track, 200, function() return 10 end)
+      local log = Drive.run({ track = track, car = Sim.new({ speed = 35 }),
+        driver = driver({ aggression = 1, gap = 5 }), seconds = 20, grip = 0.9, target = target, stopAtEnd = false })
+      local at40
+      for _, smp in ipairs(log.samples) do
+        if smp.gapDist and smp.gapDist <= 40 then at40 = smp.v; break end
+      end
+      above(at40, 27.0, "speed 40 m behind a suspect doing 10 m/s")
+      above(log.minGap, 1.5, "closest approach (m)")
+    end)
+
+    -- Greyson, 2026-12-10: "like 10 feet behind me. well maybe a bit farther so it can swerve if i brake
+    -- check". It does not swerve; it keeps room. The lead's ordered gap is 4.5 m (pog_chase_racing).
+    for _, case in ipairs({ { 15, 5 }, { 25, 8 }, { 35, 5 }, { 35, 8 }, { 40, 8 } }) do
+      local v0, decel = case[1], case[2]
+      it(string.format("keeps room when the suspect brake-checks it from %d m/s at %d m/s2, at full aggression",
+          v0, decel), function()
+        local track = Drive.track({ { "s", 3000 } }, 5)
+        local target = pointTarget(track, 60, function(t)
+          return t < 14 and v0 or math.max(0, v0 - decel * (t - 14))
+        end)
+        local log = Drive.run({ track = track, car = Sim.new({ speed = v0 }),
+          driver = driver({ aggression = 1, gap = 4.5 }), seconds = 32, grip = 0.9, target = target,
+          stopAtEnd = false })
+        above(log.minGap, 2.5, "closest approach (m)")
+        below(log.samples[#log.samples].v, 0.5, "final speed behind a stopped suspect")
+      end)
+    end
 
     it("does not run into a suspect who brakes as hard as the car can", function()
       local track = Drive.track({ { "s", 2000 } }, 5)

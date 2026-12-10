@@ -440,6 +440,117 @@ describe("trail corridor (off-road)", function()
     expect(meta.kind).toBe("road")
   end)
 
+  -- (A unit close behind is told late otherwise: it is past the place where the tracks turn off and swings
+  -- wide over ground nobody has driven.)
+  it("takes the tracks right at the road's edge when the suspect darts off the road at a steep angle", function()
+    local idx = town()
+    local t = leaving()
+    t[#t], t[#t - 1] = nil, nil -- the tracks end at (40.8, -5.2)
+    local s = suspect(40.8, -5.2, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 0.7
+    local _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 17, "o", "e1"), suspect = s, trail = t,
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("trail")
+  end)
+
+  it("stays with the road for a car that runs wide over the edge at a shallow angle or slowly", function()
+    local idx = town()
+    local t = leaving()
+    t[#t], t[#t - 1] = nil, nil
+    local s = suspect(40.8, -5.2, 30, -4.5, "o", "e1", idx) -- 8.5 degrees off the road's direction
+    s.roadDist = 0.7
+    local _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 17, "o", "e1"), suspect = s, trail = t,
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+    s = suspect(40.8, -5.2, 8, -3, "o", "e1", idx) -- steep, but creeping out
+    s.roadDist = 0.7
+    _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 17, "o", "e1"), suspect = s, trail = t,
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+  end)
+
+  it("does not double back to a crumb it has passed when it is close behind a suspect that turned off", function()
+    -- Seen in the simulated chase with a unit 11 m behind: it was past the place where the tracks leave
+    -- the road, too fast to turn there, and the tracks' last crumb lay behind the end of its run-out. The
+    -- corridor turned back to that crumb (a hairpin); the unit braked hard and swung wide.
+    local idx = town()
+    local t = leaving()
+    t[#t], t[#t - 1] = nil, nil -- the tracks end at (40.8, -5.2); the suspect is 6 m further on
+    local s = suspect(46.2, -7.8, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 3.8
+    local flat, meta = C.build(idx, { unit = unit(38.6, -0.4, 1, 0, 13.5, "o", "e1"), suspect = s, trail = t,
+      horizon = 300, back = 8 })
+    expect(meta.kind).toBe("trail")
+    local p = points(flat)
+    for i = 2, #p do
+      if p[i].x <= p[i - 1].x then
+        error(string.format("the corridor turns back at point %d: %s", i, xy(flat)))
+      end
+    end
+  end)
+
+  -- A unit close behind is told of the turn-off when it is past it and too fast to turn on the spot. The
+  -- careful way (straight on until it has slowed to walking pace, then the turn) loses a suspect it was
+  -- right behind. It sweeps across instead, to where the suspect is going.
+  local function wrongFooted(clear, sx, sy)
+    local idx = town()
+    local t = leaving()
+    t[#t], t[#t - 1] = nil, nil -- the tracks end at (40.8, -5.2)
+    local s = suspect(sx or 46.2, sy or -7.8, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 3.8
+    return C.build(idx, { unit = unit(38.6, -0.4, 1, 0, 13.5, "o", "e1"), suspect = s, trail = t,
+      horizon = 300, back = 8, clear = clear })
+  end
+
+  it("sweeps across to where the suspect is going when it is close behind and past the turn-off", function()
+    local asked
+    local flat, meta = wrongFooted(function(from, to)
+      asked = { from = from, to = to }
+      return true
+    end)
+    expect(meta.kind).toBe("trail")
+    expect(meta.sweep).toBe(true)
+    expect(asked.from.x).toBeNear(38.6, 0.01) -- the way across is checked for walls, short of the suspect's car
+    expect(asked.to.x < 46.2 and asked.to.x > 40).toBe(true)
+    local p = points(flat)
+    for i = 2, #p do
+      expect(p[i].x > p[i - 1].x).toBe(true) -- never back
+      -- from where it is straight to the suspect's line, no nearer than 1.5 s of its speed ahead: no
+      -- crumb beside it, not the suspect 10 m away
+      local away = math.sqrt((p[i].x - 38.6) ^ 2 + (p[i].y + 0.4) ^ 2)
+      expect(away >= 13.5 * C.TRAIL_SWEEP_AHEAD_S - 0.01).toBe(true)
+    end
+    expect(p[1].x).toBeNear(38.6 - 8, 0.01)
+    expect(p[#p].y < -20).toBe(true) -- out along the suspect's heading
+    expect(meta.toSuspect).toBeNear(10.6, 0.5)
+  end)
+
+  it("takes the careful way when a wall stands between it and the suspect", function()
+    local _, meta = wrongFooted(function() return false end)
+    expect(meta.kind).toBe("trail")
+    expect(meta.sweep).toBeNil()
+  end)
+
+  it("takes the careful way when the suspect is a long way ahead", function()
+    local _, meta = wrongFooted(function() return true end, 46.2 + 54, -7.8 - 26)
+    expect(meta.sweep).toBeNil()
+  end)
+
+  it("tells the glue whether the suspect has left the road (so that it need not wait to say so)", function()
+    local idx = town()
+    local s = suspect(40.8, -5.2, 13.5, -6.5, "o", "e1", idx)
+    s.roadDist = 0.7
+    expect(C.leftRoad(idx, s)).toBe(true) -- darting off
+    s.roadDist = 0.2
+    expect(C.leftRoad(idx, s)).toBe(false)
+    s = suspect(40.8, -13, 15, 0, "o", "e1", idx)
+    s.roadDist = 9
+    expect(C.leftRoad(idx, s)).toBe(true) -- far outside, whatever its heading
+    s.roadDist = 6
+    expect(C.leftRoad(idx, s)).toBe(false) -- on the verge, along the road
+    expect(C.leftRoad(idx, nil)).toBe(false)
+  end)
+
   it("merges onto the tracks at a shallow angle when the unit is beside them", function()
     local idx = town()
     local s = suspect(126, 82, 11.4, 3.8, "m1", "n1", idx)
@@ -610,6 +721,59 @@ describe("trail corridor (off-road)", function()
       horizon = 300, back = 8 })
     expect(flat).toBeNil()
     expect(why).toBe("noTrail")
+  end)
+end)
+
+-- Seen in game 2026-12-10: "no race corridor (noRoute)" 35 times in two sessions, also for a unit 8 m
+-- behind the suspect in line; each time the game's AI drove for 3 s. The game's road graph has gaps, and
+-- two cars in line can have different closest roads. The suspect's tracks are a way too.
+describe("no way over the road graph", function()
+  -- Two roads side by side that the graph does not connect: the unit's closest road is the other one.
+  local function split()
+    return index({
+      a1 = { -200, 0, links = { "a2" } }, a2 = { 0, 0, links = { "a1", "a3" } }, a3 = { 200, 0, links = { "a2" } },
+      b1 = { -200, 6, links = { "b2" } }, b2 = { 0, 6, links = { "b1", "b3" } }, b3 = { 200, 6, links = { "b2" } },
+    })
+  end
+  local function tracks(y)
+    local t = {}
+    for x = -60, 36, 6 do t[#t + 1] = { x = x, y = y, z = 0, v = 20 } end
+    return t
+  end
+
+  it("follows the suspect's tracks when it is near them", function()
+    local idx = split()
+    local s = suspect(40, 0, 20, 0, "a2", "a3", idx)
+    local flat, meta = C.build(idx, { unit = unit(28, 2.5, 1, 0, 20, "b2", "b3"), suspect = s, trail = tracks(0),
+      horizon = 200, back = 8 })
+    expect(meta.kind).toBe("trail")
+    expect(meta.fallback).toBe("noRoute")
+    local p = points(flat)
+    expect(p[#p].x > 60).toBe(true)
+  end)
+
+  it("says so when the tracks are out of reach, or there are none", function()
+    local idx = split()
+    local s = suspect(40, 0, 20, 0, "a2", "a3", idx)
+    local flat, why = C.build(idx, { unit = unit(28, 2.5, 1, 0, 20, "b2", "b3"), suspect = s, horizon = 200,
+      back = 8 })
+    expect(flat).toBeNil()
+    expect(why).toBe("noRoute")
+    flat, why = C.build(idx, { unit = unit(-150, 6, 1, 0, 20, "b1", "b2"), suspect = s, trail = tracks(0),
+      horizon = 200, back = 8 })
+    expect(flat).toBeNil()
+    expect(why).toBe("noRoute")
+  end)
+
+  it("does not use the tracks to turn round in the road", function()
+    local idx = town()
+    local t = {}
+    for x = 60, 6, -6 do t[#t + 1] = { x = x, y = 0, z = 0, v = 20 } end -- the suspect came past, westbound
+    local s = suspect(0, 0, -20, 0, "o", "e1", idx)
+    local flat, why = C.build(idx, { unit = unit(40, 0, 1, 0, 20, "o", "e1"), suspect = s, trail = t,
+      horizon = 200, back = 8 })
+    expect(flat).toBeNil()
+    expect(why).toBe("uTurn")
   end)
 end)
 

@@ -24,8 +24,8 @@ hand-off (`aiTraffic`); it does no close manoeuvres. Status: unit-tested. Nothin
 | `matchSpeed` | yes | Matches the target's speed and holds its heading relative to the target (no vanilla lane keeping while our inputs drive) |
 | `aiTraffic` | no | Hands the car to vanilla AI traffic mode (drives around on its own; used by the perf test) |
 | `aiGoto` / `aiFollow` / `aiChase` | no / id / id | Vanilla AI drives to a road node / follows a vehicle / vanilla `chase` mode on a vehicle (presses it, aims ahead); `hot` = no speed limit and whole road, `aggression` 0.3-1 (`ai.setAggression`) |
-| `race` | optional | Drives a corridor from the GE side (`setCorridor`) on its own racing line, as fast as the grip allows; with a target it holds `gap` m plus 0.35 s behind its rear bumper. `aggression` 0.3-1 = share of the grip used, `pass` = may overtake obstacles. See "Race mode" |
-| `pit` | yes | PIT from `side`: align with the front bumper 1.2 m past the target's rear bumper, steer firmly into it for 1.2 s (1 m/s faster), break off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
+| `race` | optional | Drives a corridor from the GE side (`setCorridor`) on its own racing line, as fast as the grip allows; with a target it holds `gap` m plus a headway by `aggression` (0.35 s calm .. 0.12 s at 1) behind its rear bumper. `aggression` 0.3-1 = share of the grip used, `pass` = may overtake obstacles. See "Race mode" |
+| `pit` | yes | PIT from `side`, at up to `drivers.raceMaxSpeed` (a `fast` mode; before 2026-12-10 it was capped at `drivers.maxSpeed` 25 m/s, so the car braked when a PIT began at speed and could not line up above 56 mph): closes at up to 8 m/s, aligns with the front bumper 1.2 m past the target's rear bumper (within 1 m along, 0.5 m across, 0.2 rad, held 0.25 s; gives up after 10 s), then steers firmly into it for 2.5 s, 2.5 m/s faster than it arrived and never on the brake (committed), breaks off 10 m back. Telemetry `pitPhase` (align/contact/clear) and `pitResult` (spun/pushed/alignTimeout). No contact abort |
 | `boxLead` | yes | Rolling box lead: in front of the target, centred, `gap` m (3) between bumpers, passing it on the routed path; with `squeeze` it drives 1.5 m/s slower than the target. No contact abort . Target slower than 3 m/s: waits up to 9 m back to pull out, gives 0.5 m more room, cuts in once its rear bumper is 0.6 m past the nose and stops 3 m further on, still turned in (across the lane); `side` picks the pass side |
 
 Command flags: `offset` (follow: lateral m from the target's path, + left; used to pull in behind a stopped car
@@ -96,6 +96,17 @@ The car plans and drives its own line; the GE side only says where the road is.
   the point caps and `vEnd`. Obstacles: pass on the side with room, else follow at their speed, else stop.
 - **Driving**: steering = curvature feed-forward + lookahead feedback + a per-corner trim + yaw damping; brakes as
   late as the envelope allows; the next 0.4 s of the line are kept when a new corridor arrives (no twitch).
+- **Gap to the suspect** (2026-12-10, after Greyson's run: "when i slowed down, the cop slowed down as well way
+  too quick"): wanted gap = `gap` + headway x own speed (0.35 s at aggression 0 .. 0.12 s at 1; the lead's 4.5 m
+  + 0.18 s at the default 0.75 = about 8 m at 45 mph, 11 m at 80 mph). Closing speed = what it can still brake
+  off before that gap with a share of its braking (0.4 calm .. 0.9 at 1), so it keeps its speed towards a
+  suspect that has slowed and brakes late. Brake check: the suspect's braking is estimated (low-passed, up
+  to 12 m/s2) and fed forward, a suspect braking gentler than the closing plan is matched (no closing in on
+  it), and 0.15 s of own speed is taken off the room for the lag. Simulated at the lead's gap and aggression
+  1, from 15-40 m/s: braked at 5-8 m/s2 the closest approach is 2.6-3.8 m (it was 0.1-1.1 m before these
+  three); braked harder than the patrol car itself can (10 m/s2 against 0.9 g of grip) it still touches. It
+  does not swerve. The safety net (3 m kept) brakes harder only when the planned share is no longer enough
+  (before: any closing that needed more than 1 m/s2, which made it brake gently from far back).
 - **Grip**: `obj:getStaticFrictionCoef()` x `aggression` share x a learned scale that drops when the car slides,
   the wheels slip under braking (`wheels.wheels[i].lastSlip`) or it runs wide, and recovers slowly.
 - **Inputs** go out with `FILTER_AI` like the game's own AI (steering only rate-limited, pedals as sent), not
