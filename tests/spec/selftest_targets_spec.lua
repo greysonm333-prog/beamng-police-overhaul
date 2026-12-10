@@ -62,9 +62,10 @@ local function toyCar(opts)
   for _, t in ipairs({ { c1, c2, wc }, { c2, c3, wc }, { c3, c4, wc }, { c4, c1, wc } }) do tri(t[1], t[2], t[3]) end
   -- front right tyre sidewall
   side(-0.92, 1.2, 1.8, 0.05, 0.6, { pressureGroup = "wheel_FR" })
-  -- headlight (breakGroup of its own), radiator, engine block, fuel tank
+  -- headlight (mounting breakGroup and, unless opts.noLens, a lens deformGroup), radiator, engine, fuel tank
   if not opts.noLight then
-    beam(node(v(2.15, -0.6, 0.6)), node(v(2.15, -0.5, 0.65)), { breakGroup = "headlight_R" })
+    beam(node(v(2.15, -0.6, 0.6)), node(v(2.15, -0.5, 0.65)), { breakGroup = "headlight_R",
+      deformGroup = (not opts.noLens) and "headlightglass_R_break" or nil })
   end
   if opts.mirrorInFront then
     -- a plastic panel right in front of the right door, closer than the standoff: every ray at that
@@ -142,6 +143,7 @@ describe("selftest targets", function()
     expect(t.windshield.pane).toBe("windshield_break")
     expect(t.tire.wheelId).toBe(0)
     expect(t.light.group).toBe("headlight_R")
+    expect(t.light.deformGroup).toBe("headlightglass_R_break")
     expect(t.engine.device).toBe("mainEngine")
   end)
 
@@ -151,6 +153,13 @@ describe("selftest targets", function()
     expect(t.light.found).toBe(false)
     expect(t.light.reason).toContain("no light")
     expect(t.door.found).toBe(true)
+  end)
+
+  it("skips a light that has no lens to crack (rounds no longer break lights off)", function()
+    local model, posOf = toyCar({ noLens = true })
+    local t = byId(T.pick(model, posOf, AXES))
+    expect(t.light.found).toBe(false)
+    expect(t.light.reason).toContain("lens")
   end)
 
   it("moves to the other side when something stands in front of a panel", function()
@@ -165,9 +174,10 @@ describe("selftest targets", function()
     local model, posOf = toyCar()
     T.pick(model, posOf, AXES)
     local t = byId(T.pick(model, posOf, AXES))
-    -- a first real pistol round still only cracks the window (no damage carried over from dry traces)
+    -- a first real pistol round still only marks the window (no damage carried over from dry traces)
     local res = fire(model, posOf, t.sideGlass)
-    expect(res.effects[1].type).toBe("glassCrack")
+    expect(res.crossings[1].glassDamage).toBeNear(1 / H.SIDE_GLASS_MIN_HITS, 1e-9)
+    expect(#res.effects).toBe(0)
   end)
 
   it("answers for a car without collision triangles", function()

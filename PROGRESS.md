@@ -130,6 +130,14 @@
 
 
 ## Next
+- **Fixes from Greyson's first run of the 2026-12-09 build (2026-12-10, unit-tested only, 1611 tests):**
+  rounds no longer break lights and mirrors off (lens deformGroup only, `model.lens`; dent kicks skip fragile
+  nodes); side windows stand `weapons.sideGlassHits` (6) rounds, holes first, spiderweb from the third;
+  new muzzle flash (`pog_lib/muzzle_flash`, 32 ms star burst, `gun.muzzleFlashSize`); the gun is put away
+  outside first person (`gun.firstPersonOnly`) and comes back in first person; `pog_adapter.cameraInside`
+  now reads the game's 1 / 0 answer (it was always "inside"). Details in `docs/weapons.md` (last section),
+  run sheet `docs/RUN_SHEET_ALL.md` section L. **Planned later (Greyson): a separate third-person shooting
+  system.**
 - **Bullet damage overhaul, picks 5 and 6 (2026-12-09, unit-tested only, 1576 tests):** impact feel = debris
   off car hits (`pog_lib/impact_fx`: paint flakes in the car's colour, sparks, glass bits; `weapons.carImpactFx`)
   and the mod's own synthesized impact sounds (`pog_lib/impact_sound`, `tools/make_impact_sounds.py`, 21 files;

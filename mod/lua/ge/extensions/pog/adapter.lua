@@ -824,10 +824,13 @@ function M.cameraBasis(fwd)
 end
 
 --- True if the camera position is inside the player's car (first person): core_camera.isCameraInside
--- (0.40.5 docs: inside the oriented box and near the driver). [unverified in game]
+-- (inside the oriented box and within 0.6 m of an inside camera's viewpoint).
+-- The game answers 1 or 0, not a boolean [verified in game Lua 0.40.6: core/camera.lua isCameraInside,
+-- "return isInsideBasedOnCameras(...) and 1 or 0"; unverified in game]. Reading that 0 as a Lua truth value
+-- made this true in every view until 2026-12-10: the mod never knew the camera had left the car.
 function M.cameraInside(pos)
   local ok, inside = callGlobal("core_camera.isCameraInside", 0, vec3(pos))
-  return ok and inside and true or false
+  return ok and (inside == 1 or inside == true) or false
 end
 
 --- Fade one mesh of a car: obj:setMeshAlpha(alpha, meshName) ('' = whole car), the call vanilla

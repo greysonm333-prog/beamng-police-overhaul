@@ -571,7 +571,124 @@ describe("player gun: aim (first person)", function()
   end)
 end)
 
+describe("player gun: put away in third person (Greyson, first run 2026-12-09)", function()
+  local ORBIT_POS, ORBIT_FWD = { x = 6, y = -1, z = 2 }, { x = -1, y = 0, z = 0 }
+  local function orbit()
+    look(ORBIT_POS, ORBIT_FWD, false)
+    engine.camera.name = "orbit"
+  end
+  local function driver()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    engine.camera.name = "driver"
+  end
+  local function lastAim()
+    local out
+    for _, e in ipairs(engine.uiEvents) do
+      if e.name == gun.AIM_EVENT then out = e.data end
+    end
+    return out
+  end
+  local function said(text)
+    for _, m in ipairs(engine.messages) do
+      if tostring(m):find(text, 1, true) then return true end
+    end
+    return false
+  end
+
+  it("puts the gun away when the camera goes to the orbit view, and says why", function()
+    driver()
+    gun.setOut(true)
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    orbit()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+    expect(lastAim().out).toBe(false) -- the crosshair is told to hide
+    expect(said("first person")).toBe(true)
+    expect(gun.uiState().thirdPerson).toBe(true)
+  end)
+
+  it("brings the gun back out when the camera returns to first person", function()
+    driver()
+    gun.setOut(true)
+    orbit()
+    frames(10)
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    expect(gun.uiState().thirdPerson).toBe(false)
+  end)
+
+  it("leaves a gun away that the player put away by hand", function()
+    driver()
+    gun.setOut(true)
+    gun.setOut(false)
+    orbit()
+    frames(10)
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("does not take the gun out or fire in the orbit view", function()
+    orbit()
+    frames(10)
+    local specs, restore = recordFire()
+    expect(gun.setOut(true)).toBe(false)
+    expect(gun.toggleOut()).toBe(false)
+    gun.triggerDown({ draw = true })
+    gun.triggerUp()
+    restore()
+    expect(#specs).toBe(0)
+    expect(gun.uiState().out).toBe(false)
+    expect(said("first person")).toBe(true)
+    -- asking for it there is not a standing wish: it stays away in first person until the key is pressed again
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("goes by the camera's name when the game gives one: orbit is third person even close in", function()
+    driver()
+    gun.setOut(true)
+    engine.camera.name = "orbit" -- zoomed in until the camera sits inside the car's box
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("treats any camera outside the car as third person when the game gives no camera name", function()
+    driver()
+    engine.camera.name = nil
+    gun.setOut(true)
+    look(ORBIT_POS, ORBIT_FWD, false)
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("keeps the gun out on foot, where there is no car to sit in", function()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    orbit()
+    gun.setOut(true)
+    frames(10)
+    local out = gun.uiState().out
+    _G.gameplay_walk = nil
+    expect(out).toBe(true)
+  end)
+
+  it("can be switched off with gun.firstPersonOnly for testing", function()
+    core.config.set("gun.firstPersonOnly", false)
+    orbit()
+    expect(gun.setOut(true)).toBe(true)
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+  end)
+end)
+
 describe("player gun: aim (third person)", function()
+  -- third-person shooting stays in the code for the separate system planned later; the rule that puts the
+  -- gun away outside first person is switched off for these
+  before_each(function() core.config.set("gun.firstPersonOnly", false) end)
+
   it("aims through the raised crosshair and fires out of the window on that side", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     wallAt(26)
@@ -622,6 +739,93 @@ describe("player gun: aim (third person)", function()
     gun.setOut(true)
     expect(aimNow().status).toBe("blocked")
     expect(select(2, gun.fire())).toBe("blocked")
+  end)
+
+  it("shows the flash for two frames only (first run 2026-12-09: 60 ms was too much)", function()
+    gun.setOut(true)
+    gun.fire()
+    frames(2)
+    engine.draws = {}
+    frames(1) -- 0.05 s after the shot
+    expect(triCount()).toBe(0)
+  end)
+
+  it("keeps the first-person flash small on screen and facing the eye", function()
+    local MF = require("pog_lib/muzzle_flash")
+    local B = require("pog_lib/ballistics")
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    engine.draws = {}
+    gun.fire()
+    restore()
+    frames(1)
+    local muzzle, cam = specs[1].origin, engine.camera.pos
+    local dist = B.len(B.sub(muzzle, cam))
+    local view = B.scale(B.sub(muzzle, cam), 1 / dist)
+    expect(triCount() >= 12).toBeTruthy() -- a star burst, not one triangle
+    for _, d in ipairs(engine.draws) do
+      if d[1] == "tri" then
+        for i = 2, 4 do
+          local rel = B.sub(d[i], muzzle)
+          local off = B.len(B.sub(rel, B.scale(view, B.dot(rel, view))))
+          expect(off <= MF.MAX_TAN * dist + 1e-6).toBeTruthy()
+        end
+      end
+    end
+  end)
+
+  it("carries the flash along with a moving car instead of leaving it behind", function()
+    local B = require("pog_lib/ballistics")
+    look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
+    engine.vehicles[car].vel = { x = 0, y = 40, z = 0 } -- about 90 mph
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    engine.draws = {}
+    gun.fire()
+    restore()
+    frames(1)
+    local n, sum = 0, { x = 0, y = 0, z = 0 }
+    for _, d in ipairs(engine.draws) do
+      if d[1] == "tri" then
+        for i = 2, 4 do
+          n = n + 1
+          sum = B.add(sum, d[i])
+        end
+      end
+    end
+    local centre = B.scale(sum, 1 / n)
+    local moved = centre.y - specs[1].origin.y
+    expect(moved > 40 * DT * 0.6 and moved < 40 * DT * 1.4).toBeTruthy()
+  end)
+
+  it("scales the flash with gun.muzzleFlashSize", function()
+    local B = require("pog_lib/ballistics")
+    local function reach(size)
+      core.config.set("gun.muzzleFlashSize", size)
+      look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
+      gun.setOut(true)
+      frames(30)
+      local specs, restore = recordFire()
+      engine.draws = {}
+      gun.fire()
+      restore()
+      frames(1)
+      local far = 0
+      for _, d in ipairs(engine.draws) do
+        if d[1] == "tri" then
+          for i = 2, 4 do far = math.max(far, B.len(B.sub(d[i], specs[1].origin))) end
+        end
+      end
+      return far
+    end
+    local big, small = 0, 0
+    for _ = 1, 6 do -- the flash differs from shot to shot: compare the largest of a few
+      big = math.max(big, reach(2))
+      small = math.max(small, reach(0.5))
+    end
+    expect(small > 0).toBeTruthy()
+    expect(big > small * 2).toBeTruthy()
   end)
 
   it("shows the muzzle flash in third person too (run 8)", function()

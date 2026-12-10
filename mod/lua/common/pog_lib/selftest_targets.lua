@@ -130,7 +130,8 @@ end
 local function componentRays(id, model, posOf, ax, box)
   local out = {}
   for index, comp in ipairs(model.components) do
-    if comp.kind == id then
+    -- a light is only a target when it has a lens to crack: rounds never break a light's mounts
+    if comp.kind == id and (id ~= "light" or comp.deformGroup) then
       local c = H.centreAndRadius(comp.nodes, posOf, H.COMPONENT_MIN_RADIUS, H.COMPONENT_MAX_RADIUS)
       if c then
         local rel = B.sub(c, box.centre)
@@ -197,7 +198,14 @@ function M.pick(model, posOf, ax)
     local rays = triangleRays(spec.id, facts, ax, model)
     if #rays == 0 then rays = componentRays(spec.id, model, posOf, ax, box) end
     local entry = { id = spec.id, weapon = spec.weapon, found = false, tries = 0 }
-    if #rays == 0 then entry.reason = "this car has no " .. spec.id .. " in its hit model" end
+    if #rays == 0 then
+      entry.reason = "this car has no " .. spec.id .. " in its hit model"
+      for _, comp in ipairs(model.components) do
+        if spec.id == "light" and comp.kind == "light" then
+          entry.reason = "this car's lights have no lens group to crack in its hit model"
+        end
+      end
+    end
     for _, ray in ipairs(rays) do
       if entry.tries >= M.MAX_TRIES then break end
       entry.tries = entry.tries + 1

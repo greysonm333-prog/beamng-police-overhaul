@@ -161,6 +161,19 @@ describe("world", function()
     expect(adapter.castRay({ x = 0, y = 0, z = 20 }, { x = 10, y = 0, z = 20 })).toBeNil()
   end)
 
+  it("reads the game's 1 / 0 answer for a camera inside the car (0 is not 'inside')", function()
+    local pos = { x = 0, y = 0, z = 1 }
+    engine.camera.inside = true
+    expect(adapter.cameraInside(pos)).toBe(true)
+    engine.camera.inside = false
+    expect(adapter.cameraInside(pos)).toBe(false)
+    -- a build that answers with booleans is read the same way
+    _G.core_camera.isCameraInside = function() return true end
+    expect(adapter.cameraInside(pos)).toBe(true)
+    _G.core_camera.isCameraInside = function() return false end
+    expect(adapter.cameraInside(pos)).toBe(false)
+  end)
+
   it("reads the camera", function()
     expect(adapter.camera().fovDeg).toBe(65)
   end)

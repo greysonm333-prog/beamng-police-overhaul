@@ -195,3 +195,17 @@ own sounds, and rounds that are not yours damage the car you drive by softer rul
 | K8 | Console: `pog_core_main.setSetting("weapons.policeDamage", "full")`, Ctrl+R, two volleys. Then `"light"`, Ctrl+R, two volleys. | full: the old behaviour, the car can be dead in a few hits. light: even more forgiving than normal. Set it back to `"normal"` afterwards. |
 | K9 | In a real chase: fire a few shots near the police, then stop the car. | When officers fire at you, the hits feel and sound like K5 and K6, with their gunshots. |
 
+## L. Fixes from your first run: parts stay on, tougher windows, new flash, gun away in third person (about 10 min)
+
+New on 2026-12-10, unit-tested only. These replace what you saw on the evening of 2026-12-09.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| L1 | POG Control > Self-test. | "Light lens cracks" and "Game shows the light as broken" pass, and the second one says the light is still on the car. |
+| L2 | First person, gun out. Fire a few single shots at a parked car. | A small, sharp star-shaped flash at the gun for a split second. No big yellow triangle. Tell me if it is now too small, still too big, or the wrong colour. |
+| L3 | Shoot a headlight, a taillight and a mirror of a parked car, several rounds each. | The lens cracks and the light goes out. The headlight, the taillight and the mirror stay on the car, however many rounds you put into them. |
+| L4 | Shoot a side window of a parked car with the pistol, one round at a time, and count. | Rounds 1 and 2 leave holes. From round 3 the glass shows the spiderweb. It breaks on round 6. Same count with a rifle. Tell me if 6 is too many or too few. |
+| L5 | Shoot the upper part of a door, just below the window, five times. | Holes and small dents in the door. The window above stays whole. |
+| L6 | Shoot the windshield. | Unchanged: cracks from the first hit, cracked all over after about four pistol rounds, stays in place. |
+| L7 | First person, gun out. Switch to the orbit camera. | The crosshair disappears, a message says the gun only comes out in first person for now, and the POG Gun app shows "first person only". The gun key and the fire key do nothing here. |
+| L8 | Switch back to the driver camera. | The gun is out again by itself. If you had put it away yourself before, it stays away. |

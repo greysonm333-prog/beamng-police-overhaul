@@ -20,6 +20,7 @@
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local DA = require("pog_lib/drive_aim")
+local MF = require("pog_lib/muzzle_flash")
 local S = require("pog_lib/gun_steadiness")
 
 local M = {}
@@ -43,7 +44,13 @@ M.SETTINGS = {
   ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
     description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
-    description = "Short muzzle flash at the gun, in first and third person." },
+    description = "Short muzzle flash at the gun (a small star burst for two frames)." },
+  ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
+    description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
+      .. "screen, whatever this says." },
+  ["gun.firstPersonOnly"] = { type = "boolean", default = true,
+    description = "The gun is put away while the camera is outside the car (orbit and other third-person "
+      .. "views) and comes back out in first person. Off = the old third-person aiming, for testing." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -56,7 +63,6 @@ local OWNER = "weapons.gun"
 local FRAME_HZ = 240              -- scheduler runs at most once per frame: every frame
 local AIM_HZ = 30                 -- aim point, status and crosshair updates per second
 local UI_HZ = 8
-local FLASH_S = 0.06
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
 local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
@@ -112,6 +118,21 @@ local function view()
   cam.right, cam.up = right, up
   cam.inside = a.cameraInside(cam.pos)
   return cam
+end
+
+--- Is the camera in a third-person view of the car the player drives?
+-- Greyson, first run 2026-12-09: "whenever you go to third person a.k.a. orbit view around the car just force
+-- us to put the gun away" (the crosshair there annoyed him; a separate third-person shooting system comes
+-- later). The game's camera name decides when it says "orbit"; otherwise any camera outside the car counts.
+-- Never on foot: there is no car to sit in.
+local ORBIT_CAMERA = "orbit"
+local function thirdPerson()
+  if not cfg("gun.firstPersonOnly") then return false end
+  local a = adapter()
+  if a.isWalking() then return false end
+  if a.activeCameraName() == ORBIT_CAMERA then return true end
+  local cam = a.camera()
+  return cam ~= nil and not a.cameraInside(cam.pos)
 end
 
 --- The player car's driver eye (car-frame offsets), asked from its VM once per car (and again after a reset).
@@ -246,34 +267,23 @@ function M.steadiness()
   return S.factor(state.steady, cfg("gun.movingAccuracy"))
 end
 
--- Muzzle flash: a bright core cone along the shot and FLASH_PETALS short side petals, as depth-tested solid
--- triangles (seen through glass, hidden behind the body). Petal lengths change every shot.
-local FLASH_CORE = { 1, 0.95, 0.75, 0.95 }
-local FLASH_OUTER = { 1, 0.62, 0.18, 0.7 }
-local FLASH_PETALS = 5
-local FLASH_LEN_M = 0.22           -- core cone length
-local FLASH_PETAL_M = 0.09         -- petal length
-local FLASH_WIDTH_M = 0.035        -- half-width of the core at the muzzle
-local function drawFlash(f)
+-- Muzzle flash: the small star burst of pog_lib/muzzle_flash, as depth-tested solid triangles (seen through
+-- glass, hidden behind the body). It faces the camera, lasts MF.LIFE_S and rides along with the car
+-- (state.flashAt.vel): at speed the old fixed-in-the-world flash was left metres behind the gun.
+local flashTris = {}
+local function drawFlash(f, age)
   local a = adapter()
-  local at, dir = f.pos, f.dir
-  local right = B.norm({ x = dir.y, y = -dir.x, z = 0 }) or { x = 1, y = 0, z = 0 }
-  local up = { x = right.y * dir.z - right.z * dir.y, y = right.z * dir.x - right.x * dir.z,
-    z = right.x * dir.y - right.y * dir.x }
-  local tip = B.add(at, B.scale(dir, FLASH_LEN_M * f.scale))
-  local function rim(th)
-    return B.add(at, B.add(B.scale(right, math.cos(th) * FLASH_WIDTH_M), B.scale(up, math.sin(th) * FLASH_WIDTH_M)))
+  local cam = a.camera()
+  local shown = f
+  if f.vel then
+    shown = f.moved or { dir = f.dir, scale = f.scale, spikes = f.spikes }
+    f.moved = shown
+    shown.pos = B.add(f.pos, B.scale(f.vel, age))
   end
-  for i = 0, 3 do -- core: four triangles around the shot line
-    a.drawTriSolid(rim(i / 4 * 2 * math.pi), rim((i + 1) / 4 * 2 * math.pi), tip, FLASH_CORE)
-  end
-  for i = 1, FLASH_PETALS do
-    local th = f.roll + i / FLASH_PETALS * 2 * math.pi
-    local spoke = B.add(B.scale(right, math.cos(th)), B.scale(up, math.sin(th)))
-    local side = B.add(B.scale(right, -math.sin(th)), B.scale(up, math.cos(th)))
-    local base = B.add(at, B.scale(dir, 0.02))
-    local petalTip = B.add(base, B.add(B.scale(spoke, FLASH_PETAL_M * f.petals[i]), B.scale(dir, 0.04)))
-    a.drawTriSolid(B.add(base, B.scale(side, 0.012)), B.sub(base, B.scale(side, 0.012)), petalTip, FLASH_OUTER)
+  local n = MF.build(shown, age, cam and cam.pos, flashTris)
+  for i = 1, n do
+    local t = flashTris[i]
+    a.drawTriSolid(t.a, t.b, t.c, t.colour)
   end
 end
 
@@ -301,11 +311,15 @@ local function aimFrame()
   local t = now()
   if t - state.lastAimT >= 1 / AIM_HZ then
     state.lastAimT = t
+    if thirdPerson() then
+      M.checkView() -- puts the gun away
+      return
+    end
     sampleMotion()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
-  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt) end
+  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt, t - (state.flashUntil - MF.LIFE_S)) end
 end
 
 local function onHit(entry)
@@ -398,11 +412,10 @@ function M.fire()
   state.stats.shots = state.stats.shots + 1
   local t = now()
   if cfg("gun.muzzleFlash") then
-    local petals = {}
-    for i = 1, FLASH_PETALS do petals[i] = 0.5 + rand() end
-    state.flashUntil = t + FLASH_S
-    state.flashAt = { pos = aim.muzzle, dir = dir, roll = rand() * 2 * math.pi, petals = petals,
-      scale = (w.flashScale or 1) * (0.8 + rand() * 0.4) }
+    state.flashUntil = t + MF.LIFE_S
+    state.flashAt = MF.new({ pos = aim.muzzle, dir = dir, rand = rand,
+      scale = (w.flashScale or 1) * cfg("gun.muzzleFlashSize") })
+    state.flashAt.vel = id and adapter().velocity(id) or nil
   end
   if cfg("gun.brass") then
     local delay = BRASS_DELAY[1] + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
@@ -436,8 +449,17 @@ function M.triggerUp()
 end
 
 --- Gun out (crosshair, fire key live) or put away.
+local FIRST_PERSON_MSG = "Gun put away: it only comes out in first person for now"
+
 function M.setOut(on)
   if not state.ctx then return false end
+  state.parked = false -- an own choice replaces "put away by the camera"
+  if on and thirdPerson() then
+    state.thirdPerson = true
+    adapter().uiMessage(FIRST_PERSON_MSG, 3, "pogGun")
+    M.pushUi()
+    return false
+  end
   state.out = on and true or false
   if state.out then
     state.lastAimT = -1
@@ -456,6 +478,22 @@ function M.setOut(on)
 end
 
 function M.toggleOut() return M.setOut(not state.out) end
+
+--- Third-person rule (see thirdPerson above): a gun that is out is put away when the camera leaves the
+-- car, and that same gun comes back out when the camera returns to first person. A gun the player put away
+-- stays away. Runs with the HUD refresh and with every aim update.
+function M.checkView()
+  if not state.ctx then return end
+  local tp = thirdPerson()
+  state.thirdPerson = tp
+  if tp and state.out then
+    M.setOut(false)
+    state.parked = true
+    adapter().uiMessage(FIRST_PERSON_MSG, 3, "pogGun")
+  elseif not tp and state.parked then
+    M.setOut(true)
+  end
+end
 
 local function inPool(id)
   for _, p in ipairs(D.POOLS.player) do
@@ -684,6 +722,8 @@ function M.uiState()
     lineOfFire = aim.status or "clear", range = aim.dist, driverOpen = open.driver ~= nil,
     passengerOpen = open.passenger ~= nil, stats = state.stats, weapons = state.weaponList,
     perCar = cfg("gun.perCar"), wanted = wanted(),
+    -- the camera is outside the car and the gun stays away there; parked = it comes back in first person
+    thirdPerson = state.thirdPerson == true, parked = state.parked == true,
   }
 end
 
@@ -722,8 +762,10 @@ function M.pogStart(ctx)
   for _, id in ipairs(D.POOLS.player) do
     state.weaponList[#state.weaponList + 1] = { id = id, label = D.weapon(id).label }
   end
+  state.parked, state.thirdPerson = false, false
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
     M.checkCar()
+    M.checkView()
     M.pushUi()
   end, { owner = OWNER })
 end

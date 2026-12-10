@@ -214,34 +214,61 @@ describe("vehicle hits: trace", function()
     expect(#res.holes).toBe(0)
   end)
 
-  it("splinters a side window with the first pistol round and shatters it with the second", function()
+  it("only marks a side window with the first two rounds, spiderwebs it with the third", function()
     local dmg = {}
-    local r1 = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
-    expect(r1.crossings[1].kind).toBe("glass")
-    expect(#effectsOf(r1, "glassCrack")).toBe(1)
-    expect(#effectsOf(r1, "glassShatter")).toBe(0)
-    expect(#r1.holes).toBe(1) -- the splinter mark
-    local r2 = trace(model, posOf, v(0.1, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
-    local sh = effectsOf(r2, "glassShatter")
-    expect(#sh).toBe(1)
-    expect(sh[1].group).toBe("door_FL_glass")
-    expect(sh[1].kind).toBe("glass")
-    expect(#r2.holes).toBe(0)
-    -- the window is gone: the next round flies through the opening
-    local r3 = trace(model, posOf, v(0.2, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
-    expect(#r3.crossings).toBe(0)
+    for i = 1, 2 do
+      local r = trace(model, posOf, v(i * 0.1 - 0.3, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+      expect(r.crossings[1].kind).toBe("glass")
+      expect(#effectsOf(r, "glassCrack")).toBe(0)
+      expect(#effectsOf(r, "glassShatter")).toBe(0)
+      expect(#r.holes).toBe(1) -- the bullet hole in the glass
+    end
+    local r3 = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    expect(#effectsOf(r3, "glassCrack")).toBe(1)
+    expect(#effectsOf(r3, "glassShatter")).toBe(0)
   end)
 
-  it("shatters a side window at once with a rifle round", function()
+  it("breaks a side window with the sixth round, pistol or rifle, and leaves an open frame", function()
+    for _, id in ipairs({ "pistol", "rifle" }) do
+      local w = D.weapon(id)
+      local dmg = {}
+      local broke = nil
+      for i = 1, 6 do
+        local r = H.trace(model, posOf, { origin = v(i * 0.1 - 0.4, -2, 1.3), dir = v(0, 1, 0), length = 1.5 },
+          w, w.speed, { rand = rand0, glassDamage = dmg })
+        local sh = effectsOf(r, "glassShatter")
+        if #sh > 0 and not broke then
+          broke = i
+          expect(sh[1].group).toBe("door_FL_glass")
+          expect(sh[1].kind).toBe("glass")
+          expect(#r.holes).toBe(0)
+        end
+      end
+      expect(broke).toBe(6)
+      -- the window is gone: the next round flies through the opening
+      local after = trace(model, posOf, v(0.2, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+      expect(#after.crossings).toBe(0)
+    end
+  end)
+
+  it("takes the number of rounds a side window stands from sideGlassMinHits", function()
     local rifle = D.weapon("rifle")
-    local r = H.trace(model, posOf, { origin = v(0, -2, 1.3), dir = v(0, 1, 0), length = 1.5 }, rifle, rifle.speed,
-      { rand = rand0, glassDamage = {} })
-    expect(#effectsOf(r, "glassShatter")).toBe(1)
+    local function shotsToBreak(minHits)
+      local dmg = {}
+      for i = 1, 40 do
+        local r = H.trace(model, posOf, { origin = v(0, -2, 1.3), dir = v(0, 1, 0), length = 1.5 }, rifle,
+          rifle.speed, { rand = rand0, glassDamage = dmg, sideGlassMinHits = minHits, sideGlassShatterJ = 900 })
+        if #effectsOf(r, "glassShatter") > 0 then return i end
+      end
+      return nil
+    end
+    expect(shotsToBreak(1)).toBe(1) -- the old rule: a rifle round shatters tempered glass at once
+    expect(shotsToBreak(3)).toBe(3)
+    expect(shotsToBreak(12)).toBe(12)
   end)
 
   it("finds vanilla door glass from its beams although the triangles are plain door metal", function()
-    local dmg = {}
-    trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    local dmg = { doorglass_RR_break = 0.9 }
     local r = trace(model, posOf, v(8.6, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
     expect(r.crossings[1].kind).toBe("glass")
     local sh = effectsOf(r, "glassShatter")[1]
@@ -257,7 +284,7 @@ describe("vehicle hits: trace", function()
 
   it("takes the windshield's cracked material as the side glass spiderweb", function()
     expect(model.spiderMat).toBe("toy_windshield_dmg")
-    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = {} })
+    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = { doorglass_RR_break = 0.4 } })
     local cr = effectsOf(r, "glassCrack")[1]
     expect(cr.spiderMat).toBe("toy_windshield_dmg")
     expect(cr.mscs[1]).toBe(21)
@@ -286,8 +313,8 @@ describe("vehicle hits: trace", function()
     expect(sh.breakGroup).toBe(nil)
   end)
 
-  it("splinters side glass on the first pistol round instead of shattering it", function()
-    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = {} })
+  it("spiderwebs vanilla side glass once it is about half way to breaking", function()
+    local r = trace(model, posOf, v(8.5, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = { doorglass_RR_break = 0.4 } })
     local cr = effectsOf(r, "glassCrack")[1]
     expect(cr.pane).toBe("doorglass_RR_break")
     expect(#effectsOf(r, "glassShatter")).toBe(0)
@@ -376,13 +403,14 @@ describe("vehicle hits: trace", function()
     expect(res.exit.speed).toBe(round9.speed)
   end)
 
-  it("breaks the fuel tank trigger beam, the headlight and hits the radiator", function()
+  it("breaks the fuel tank trigger beam, hits the radiator and leaves a light's mounts alone", function()
     local fuel = trace(model, posOf, v(-1.5, -2, 0.4), v(0, 1, 0), 3)
     local fb = effectsOf(fuel, "breakBeam")
     expect(#fb).toBe(1)
     expect(fb[1].storage).toBe("mainTank")
     local light = trace(model, posOf, v(6, -2, 0.7), v(0, 1, 0), 3)
-    expect(effectsOf(light, "breakGroup")[1].group).toBe("headlight_L")
+    expect(light.crossings[1].kind).toBe("light")
+    expect(#effectsOf(light, "breakGroup")).toBe(0)
     local rad = trace(model, posOf, v(5, -2, 0.5), v(0, 1, 0), 3)
     expect(effectsOf(rad, "deformBeam")[1].kind).toBe("radiator")
   end)
@@ -454,10 +482,11 @@ describe("vehicle hits: glass beams that skip frame nodes (Bastion rear door)", 
 
   it("cracks and then breaks the rear quarter part of the window the vanilla way", function()
     local model, posOf = bastionRearDoor()
-    local dmg = {}
+    local dmg = { doorglass_RR_break = 0.4 }
     local first = trace(model, posOf, v(-2, 1.15, 1.17), v(1, 0, 0), 2, { glassDamage = dmg })
     expect(first.crossings[1].kind).toBe("glass")
     expect(#effectsOf(first, "glassCrack")).toBe(1)
+    dmg.doorglass_RR_break = 0.9
     local second = trace(model, posOf, v(-2, 1.12, 1.18), v(1, 0, 0), 2, { glassDamage = dmg })
     local sh = effectsOf(second, "glassShatter")[1]
     expect(sh and sh.breakGroup).toBe("doorglass_RR")
@@ -467,5 +496,139 @@ describe("vehicle hits: glass beams that skip frame nodes (Bastion rear door)", 
     local model, posOf = bastionRearDoor()
     local r = trace(model, posOf, v(-2, 0.7, 0.5), v(1, 0, 0), 2)
     expect(r.crossings[1].kind).toBe("steel")
+  end)
+end)
+
+-- Parts that must stay on the car (Greyson's first run, 2026-12-09: one bullet dropped mirrors, headlights
+-- and taillights). Layout as in the game's roamer_headlights.jbeam / roamer_mirrors.jbeam / roamer_glass.jbeam
+-- (0.40.6): a headlight's mounting beams carry breakGroup "headlight_L", its lens beams deformGroup
+-- "headlightglass_L_break"; mirror beams breakGroup "mirror_L"; brittle door glass beams run from the door's
+-- belt-line nodes to the window frame nodes.
+local function partsCar()
+  local nodes, beams, tris, pos = {}, {}, {}, {}
+  local function node(p)
+    local key = #nodes + 1
+    nodes[key] = { cid = key + 200, nodeMaterial = 2 }
+    pos[key + 200] = p
+    return key
+  end
+  local function beam(k1, k2, extra)
+    local b = { cid = 6000 + #beams, id1 = k1, id2 = k2 }
+    for k, val in pairs(extra or {}) do b[k] = val end
+    beams[#beams + 1] = b
+  end
+  local function tri(a, b, c, extra)
+    local t = { cid = 9500 + #tris, id1 = a, id2 = b, id3 = c }
+    for k, val in pairs(extra or {}) do t[k] = val end
+    tris[#tris + 1] = t
+  end
+  local cid = function(key) return nodes[key].cid end
+  -- headlight: two lamp nodes on a body node, a fender triangle over all three
+  local h1, h2, body = node(v(6, -0.6, 0.7)), node(v(6, -0.5, 0.7)), node(v(6, -0.55, 0.5))
+  beam(h1, h2, { deformGroup = "headlightglass_L_break" })
+  beam(h1, body, { breakGroup = "headlight_L", deformGroup = "headlightglass_L_break" })
+  beam(h2, body, { breakGroup = "headlight_L" })
+  tri(h1, h2, body)
+  -- taillight support: mounting beams only, no lens group
+  local s1, s2 = node(v(-6, -0.6, 0.7)), node(v(-6, -0.5, 0.7))
+  beam(s1, s2, { breakGroup = "taillight_R_supportBeams" })
+  -- mirror: a small plate on the door, its beams and triangles in breakGroup "mirror_L"
+  local m1, m2 = node(v(9, -1.0, 1.0)), node(v(9.2, -1.0, 1.0))
+  local m3, m4 = node(v(9.2, -1.0, 1.2)), node(v(9, -1.0, 1.2))
+  beam(m1, m3, { breakGroup = "mirror_L" })
+  beam(m2, m4, { breakGroup = "mirror_L" })
+  tri(m1, m2, m3, { breakGroup = "mirror_L" })
+  tri(m1, m3, m4, { breakGroup = "mirror_L" })
+  -- door: skin a-b-c-d (c, d on the belt line), window frame g1, g2 above, brittle glass beams between them
+  local a, b = node(v(12, -0.9, 0)), node(v(13, -0.9, 0))
+  local c, d = node(v(13, -0.9, 1)), node(v(12, -0.9, 1))
+  local g1, g2 = node(v(12, -0.9, 1.5)), node(v(13, -0.9, 1.5))
+  tri(a, b, c)
+  tri(a, c, d)
+  tri(d, c, g2)
+  tri(d, g2, g1)
+  for _, pr in ipairs({ { d, g1 }, { c, g2 }, { d, g2 }, { g1, g2 } }) do
+    beam(pr[1], pr[2], { breakGroup = "doorglass_FL", deformGroup = "doorglass_FL_break" })
+  end
+  local model = H.build({ nodes = nodes, beams = beams, triangles = tris })
+  return model, function(id) return pos[id] end, { beltLine = { [cid(c)] = true, [cid(d)] = true } }
+end
+
+describe("vehicle hits: parts stay on the car", function()
+  local model, posOf, ids = partsCar()
+
+  local function mechanical(res)
+    local n = 0
+    for _, e in ipairs(res.effects) do
+      if e.type ~= "dent" then n = n + 1 end
+    end
+    return n
+  end
+
+  it("cracks a headlight's lens and leaves its mounting beams alone", function()
+    local r = trace(model, posOf, v(6, -2, 0.65), v(0, 1, 0), 3)
+    expect(r.crossings[1].kind).toBe("light")
+    expect(#effectsOf(r, "breakGroup")).toBe(0)
+    local lens = effectsOf(r, "deformGroup")
+    expect(#lens).toBe(1)
+    expect(lens[1].group).toBe("headlightglass_L_break")
+    expect(lens[1].kind).toBe("light")
+  end)
+
+  it("tells the self-test which lens belongs to a light's mounting group", function()
+    local comp
+    for _, c in ipairs(model.components) do
+      if c.group == "headlight_L" then comp = c end
+    end
+    expect(comp.deformGroup).toBe("headlightglass_L_break")
+    expect(model.lens.headlight_L).toBe("headlightglass_L_break")
+    expect(model.lens.taillight_R_supportBeams).toBe(nil)
+  end)
+
+  it("does nothing mechanical to a light part that has no lens group", function()
+    local r = trace(model, posOf, v(-6, -2, 0.7), v(0, 1, 0), 3)
+    expect(r.crossings[1].kind).toBe("light")
+    expect(mechanical(r)).toBe(0)
+  end)
+
+  it("puts a hole in a mirror without breaking it off", function()
+    local r = trace(model, posOf, v(9.1, -2, 1.08), v(0, 1, 0), 3)
+    expect(r.crossings[1].kind).toBe("mirror")
+    expect(mechanical(r)).toBe(0)
+    expect(r.holes[1].kind).toBe("mirror")
+  end)
+
+  it("never asks for a break group of a light or a mirror, whatever is hit", function()
+    for _, x in ipairs({ 6, -6, 9.05, 9.1, 9.15, 12.5 }) do
+      for _, z in ipairs({ 0.5, 0.65, 0.7, 1.05, 1.1, 1.15 }) do
+        local r = trace(model, posOf, v(x, -2, z), v(0, 1, 0), 3)
+        for _, e in ipairs(effectsOf(r, "breakGroup")) do
+          expect(e.kind == "light" or e.kind == "mirror").toBe(false)
+        end
+      end
+    end
+  end)
+
+  it("keeps the dent push off nodes that hold brittle window glass", function()
+    local r = trace(model, posOf, v(12.6, -2, 0.5), v(0, 1, 0), 1.5, { smallDents = true })
+    expect(r.crossings[1].kind).toBe("steel")
+    local dent = effectsOf(r, "dent")[1]
+    local pushed = 0
+    for i, cid in ipairs(dent.nodes) do
+      if ids.beltLine[cid] then
+        expect(dent.weights[i]).toBe(0)
+      elseif dent.weights[i] > 0 then
+        pushed = pushed + 1
+      end
+    end
+    expect(pushed > 0).toBeTruthy()
+  end)
+
+  it("makes no dent where every node holds a light", function()
+    local r = trace(model, posOf, v(4, -0.55, 0.63), v(1, 0, 0), 3, { smallDents = true })
+    local steel = false
+    for _, c in ipairs(r.crossings) do steel = steel or c.kind == "steel" end
+    expect(steel).toBe(true)
+    expect(#effectsOf(r, "dent")).toBe(0)
   end)
 end)

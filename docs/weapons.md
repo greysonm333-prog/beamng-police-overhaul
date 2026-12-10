@@ -49,9 +49,10 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 | Hit | What we call | What the game then does |
 |---|---|---|
 | Tyre (rubber triangle) | slow leak: `obj:setGroupPressure` decays (tau 25 s per 9 mm hole); `instant`: `beamstate.deflateTire` | tyre goes flat |
-| Side/rear glass | splinter (crack mark) until the pane's energy budget `weapons.sideGlassJ` (900 J) is used up, then `obj:breakBeam` on every glass beam of the pane (+ `beamstate.triggerDeformGroup`) | vanilla broken-glass look, glass particles; rounds then fly through the opening |
+| Side/rear glass | stands `weapons.sideGlassHits` rounds (6) of any gun: holes only at first, the spiderweb material from about half way, then `beamstate.breakBreakGroup` on the pane's glass-only group (+ `beamstate.triggerDeformGroup`). See "First run of the 2026-12-09 build" below | vanilla broken-glass look, glass particles; rounds then fly through the opening |
 | Windshield | crack marks until `weapons.windshieldJ` (2000 J), then `beamstate.triggerDeformGroup(pane)` | whole pane switches to the vanilla cracked look and stays in place |
-| Headlight / taillight | `breakBreakGroup` | light breaks and goes out |
+| Headlight / taillight | `beamstate.triggerDeformGroup` on the light's lens group; never its mounting breakGroup | lens cracks and the light goes out; the part stays on the car |
+| Mirror | nothing mechanical (hole, sound and debris only) | stays on the car |
 | Fuel tank | `obj:breakBeam(storage.breakTriggerBeam)` | vanilla fuel leak |
 | Radiator / oil pan / oil cooler | global `onBeamDeformed(cid, 1)` on the deform-group beam | coolant/oil loss, overheating |
 | Engine block (sphere around `device.engineBlockNodes`) | `device:applyDeformGroupDamage(amount, "main")` | engine damage |
@@ -102,7 +103,7 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 ## Settings (`pog_core_config`, all in the app's Tune tab)
 
 `weapons.weapon`, `applyDamage`, `smallDents` (on), `dentScale` (1), `penetrationScale` (1, higher = thicker
-panels), `tireLeak` (slow/instant), `tireLeakScale`, `sideGlassJ` (900), `windshieldJ` (2000), `maxBullets` (64), `maxRange` (1500 m), `holes`,
+panels), `tireLeak` (slow/instant), `tireLeakScale`, `sideGlassHits` (6), `sideGlassJ` (3000), `windshieldJ` (2000), `maxBullets` (64), `maxRange` (1500 m), `holes`,
 `maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
 `shotSound`, `shotVolume`, `impactSounds`, `nearMissSounds`, `fxVolume`, `recoilBloom`, `debug`, `debugTrails`,
 `vehicleMargin` (0.25 m).
@@ -450,3 +451,58 @@ Engine calls added: `veh.color` read in GE (verified in game Lua: `core/vehicle/
 value is linear), `storage.currentLeakRate` written in the VM (verified in game Lua: `energyStorage/fuelTank.lua`
 drains it every frame). Neither has run in game yet. Run sheet: `docs/RUN_SHEET_ALL.md` section K.
 
+## First run of the 2026-12-09 build: parts stay on, tougher side windows, new flash, gun away in third person (2026-12-10, unit-tested only)
+
+Greyson's notes after about ten minutes with the build (2026-12-09 evening), and what changed.
+
+**"Mirrors, taillights and headlights fall off after one bullet" (the lens shattering is good).** Cause: a hit
+on a light or a mirror asked for `beamstate.breakBreakGroup` on the part's breakGroup, and in vanilla jbeam that
+group is the part's mounting beams (`roamer_headlights.jbeam`: mounts `breakGroup "headlight_R"`, lens beams
+`deformGroup "headlightglass_R_break"` on the same nodes). Now `pog_lib/vehicle_hits`:
+- finds each light's lens group (`model.lens[breakGroup]` = the light deformGroup that shares the most nodes
+  with the mounting group) and a hit triggers only that (`deformGroup` effect, as trunk lights already did);
+- a light part without a lens group (`taillight_R_supportBeams`, light guards) and every mirror get no
+  mechanical effect: the round leaves its hole, sound and debris;
+- dent kicks skip "fragile" nodes (`model.fragile`): the nodes of light and mirror mounting groups, so a hit on
+  the fender next to a headlight cannot snap its mounts.
+
+**"One bullet breaks a window; make it a lot harder, even if it's not realistic. The windshield is fine."**
+Two causes. The rule itself: a rifle round carried more than the pane's 900 J budget. And the dents: brittle
+side-glass beams are weak (`roamer_glass.jbeam`: `beamStrength` 9100 N, `deformationTriggerRatio` 0.02) and run
+from the window frame to the door's belt-line nodes, so the 14 m/s dent kick of a hit on the upper door could
+break the whole pane. Now:
+- a hit adds at most `1 / weapons.sideGlassHits` (default 6) to a side pane's damage, whatever the gun, and
+  the default energy budget `weapons.sideGlassJ` is 3000 J;
+- the first rounds only leave their holes, the spiderweb material shows from 45 % damage (the third round),
+  the pane breaks the vanilla way at 100 % (the sixth);
+- the nodes that hold brittle side glass are fragile too (no dent kick);
+- the windshield rule is unchanged. The player's own closed window still breaks when they fire through it.
+`weapons.sideGlassHits = 1` with `weapons.sideGlassJ = 900` is the old behaviour.
+
+**"The first-person muzzle flash is too much and looks like a yellow triangle."** The old flash was a 22 cm cone
+of four opaque triangles plus five petals, fixed in the world for 60 ms, an arm's length from the eye.
+`pog_lib/muzzle_flash` builds a small star burst that always faces the camera: a faint glow disc, seven thin
+slivers of different lengths (orange with a pale inner sliver), a white-hot core, and in side views a thin
+tongue along the shot. It shows for 32 ms (two frames at 60 fps), shrinks and cools while it does, is never
+wider on screen than `MAX_TAN` (about 30 px of a 1080p view from the centre to the longest sliver), and rides
+along with the car instead of staying behind at speed. Setting `gun.muzzleFlashSize` (1).
+Before / after picture (rendered from the module's triangles, not a game screenshot):
+`/mnt/project-files/builds/first-run-fixes/muzzle_flash_before_after.png`.
+
+**"In third person the reticle shows and it's annoying; force the gun away in the orbit view."** Setting
+`gun.firstPersonOnly` (default on): while the camera is outside the car (camera name `orbit`, or any camera
+`core_camera.isCameraInside` puts outside) a gun that is out is put away with a short message and comes back
+out when the camera returns to first person; it cannot be taken out or fired there. A gun the player put away
+stays away. On foot nothing changes. **Future work (Greyson): a separate third-person shooting system.** The
+old third-person aiming code (raised crosshair, window choice by side) is still there behind the setting.
+
+**Found on the way: the mod never knew the camera had left the car.** `core_camera.isCameraInside` returns 1 or
+0 (game Lua 0.40.6), and `pog_adapter.cameraInside` read the 0 as a Lua truth value, so every view counted as
+first person: the third-person crosshair was never raised, gunshots and impacts always used their cabin
+versions. Fixed in the adapter; `tests/support/fake_engine.lua` now answers 1 / 0 like the game.
+
+Self-test: the `light` step expects the lens group to trigger and `light.game` also fails when beams of the
+light's mounting group broke; a car whose lights have no lens group skips the step. The side window step gets
+`sideGlassHits` rounds plus spare.
+
+Run sheet: `docs/RUN_SHEET_ALL.md` section L.

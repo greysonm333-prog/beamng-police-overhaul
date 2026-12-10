@@ -33,13 +33,13 @@ M.PERF = {
 -- effect = { type = {set of effect types}, kind = crossing kind or nil }.
 local SPECS = {
   door = { title = "Door panel stops or passes a pistol round", crossing = "steel" },
-  sideGlass = { title = "Side window cracks, then breaks", effect = { types = { glassShatter = true }, kind = "glass" },
-    glass = "sideGlassJ" },
+  sideGlass = { title = "Side window takes its hits, then breaks",
+    effect = { types = { glassShatter = true }, kind = "glass" }, glass = "sideGlassJ", hits = "sideGlassHits" },
   windshield = { title = "Windshield takes hits, then cracks all over",
     effect = { types = { glassShatter = true }, kind = "windshield" }, glass = "windshieldJ" },
   tire = { title = "Tyre is punctured and loses air", effect = { types = { puncture = true } } },
-  light = { title = "Light breaks",
-    effect = { types = { breakGroup = true, deformGroup = true }, kind = "light" } },
+  -- only the lens: a round that breaks the light's mounting group drops the whole part (first run 2026-12-09)
+  light = { title = "Light lens cracks", effect = { types = { deformGroup = true }, kind = "light" } },
   radiator = { title = "Radiator is holed", effect = { types = { deformBeam = true }, kind = "radiator" },
     shots = M.COMPONENT_SHOTS },
   fuelTank = { title = "Fuel tank is holed",
@@ -51,7 +51,8 @@ M.SPECS = SPECS
 
 --- Things the self-test cannot judge. Shown with every report so the eyes-only list stays short.
 M.EYES = {
-  "Side window: spiderweb after the first hit, vanilla shards and an open frame after it breaks",
+  "Side window: holes first, spiderweb from the third hit, vanilla shards and an open frame after the sixth",
+  "Headlights, taillights and mirrors stay on the car when shot; only the lens cracks",
   "Windshield: the vanilla cracked look, still in place",
   "Gunshots: a real recorded shot per gun, fuller from inside the car",
   "Crosshair: red through the windshield, yellow at a closed side window, white when clear",
@@ -72,7 +73,7 @@ function M.shotsToBreak(weaponId, thresholdJ)
 end
 
 --- Turn the car's ray plan (pog_lib/selftest_targets.pick) into firing steps.
--- settings = { sideGlassJ, windshieldJ }. Returns a list of
+-- settings = { sideGlassJ, sideGlassHits, windshieldJ }. Returns a list of
 -- { id, title, weapon, from, to, maxShots, found, reason, target } in firing order. The step "through"
 -- (a rifle round through the cabin) is added after the side window when that has a ray.
 function M.shotPlan(targets, settings)
@@ -83,7 +84,9 @@ function M.shotPlan(targets, settings)
     if spec then
       local maxShots = spec.shots or 1
       if spec.glass then
-        maxShots = M.shotsToBreak(t.weapon, settings[spec.glass]) + M.EXTRA_SHOTS
+        local shots = M.shotsToBreak(t.weapon, settings[spec.glass])
+        if spec.hits then shots = math.max(shots, settings[spec.hits] or 1) end
+        maxShots = shots + M.EXTRA_SHOTS
       end
       steps[#steps + 1] = { id = t.id, title = spec.title, weapon = t.weapon, from = t.from, to = t.to,
         maxShots = maxShots, found = t.found == true, reason = t.reason, target = t }
@@ -214,7 +217,9 @@ end
 function M.groupsToWatch(targets)
   local out, seen = {}, {}
   for _, t in ipairs(targets or {}) do
-    for _, g in ipairs({ t.breakGroup or false, (t.id == "light" and not t.deformGroup) and t.group or false }) do
+    -- a light's mounting group (t.group, unless that is only its lens deformGroup) is counted to see it hold
+    for _, g in ipairs({ t.breakGroup or false,
+      (t.id == "light" and t.group ~= t.deformGroup) and t.group or false }) do
       if g and not seen[g] then
         seen[g] = true
         out[#out + 1] = g
@@ -265,10 +270,21 @@ function M.evalReadback(step, shot, before, after, applyDamage)
   end
   local group = step.id == "sideGlass" and t.breakGroup or (not t.deformGroup and t.group or nil)
   if step.id == "light" and t.deformGroup then
-    if contains(after.triggered, t.deformGroup) then
-      return done(M.PASS, "deform group " .. t.deformGroup .. " triggered")
+    if not contains(after.triggered, t.deformGroup) then
+      return done(M.FAIL, "deform group " .. t.deformGroup .. " was not triggered")
     end
-    return done(M.FAIL, "deform group " .. t.deformGroup .. " was not triggered")
+    local text = "deform group " .. t.deformGroup .. " triggered"
+    -- the part itself must stay: no new broken beams in its mounting group
+    local mount = t.group ~= t.deformGroup and t.group or nil
+    local b, a = mount and groupOf(before, mount), mount and groupOf(after, mount)
+    if b and a and a.beams > 0 then
+      if a.broken > b.broken then
+        return done(M.FAIL, string.format("%s, but the light came off: %d of %d beams in %s broken (%d before)",
+          text, a.broken, a.beams, mount, b.broken))
+      end
+      text = text .. ", the light is still on the car"
+    end
+    return done(M.PASS, text)
   end
   if not group then return done(M.SKIP, "this part has no break group of its own to read back") end
   local b, a = groupOf(before, group), groupOf(after, group)

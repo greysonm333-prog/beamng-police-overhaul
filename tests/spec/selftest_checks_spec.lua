@@ -40,6 +40,14 @@ describe("selftest checks: shot plan", function()
     expect(by.radiator.maxShots).toBe(C.COMPONENT_SHOTS)
   end)
 
+  it("gives the side window at least the rounds weapons.sideGlassHits says it stands", function()
+    local steps = C.shotPlan({ target("sideGlass") }, { sideGlassJ = 900, sideGlassHits = 6 })
+    expect(steps[1].maxShots).toBe(6 + C.EXTRA_SHOTS)
+    -- a small gun against a high energy budget still gets the larger number
+    steps = C.shotPlan({ target("sideGlass") }, { sideGlassJ = 6000, sideGlassHits = 6 })
+    expect(steps[1].maxShots).toBe(C.shotsToBreak("pistol", 6000) + C.EXTRA_SHOTS)
+  end)
+
   it("adds a rifle round through the cabin on the side window's line, 4 m further", function()
     local steps = C.shotPlan({ target("sideGlass") }, {})
     expect(#steps).toBe(2)
@@ -59,13 +67,16 @@ describe("selftest checks: shot plan", function()
     expect(r.detail).toContain("no light")
   end)
 
-  it("lists the break groups the car should count: brittle glass and lights with their own group", function()
+  it("lists the break groups the car should count: brittle glass and the mounts of lights", function()
     local groups = C.groupsToWatch({
       target("sideGlass", { breakGroup = "doorglass_FR" }),
       target("light", { group = "headlight_R" }),
       target("tire", { wheelId = 0 }),
     })
     expect(groups).toEqual({ "doorglass_FR", "headlight_R" })
+    -- a headlight with a lens: its mounting group is still counted (it must not break)
+    expect(C.groupsToWatch({ target("light", { group = "headlight_R",
+      deformGroup = "headlightglass_R_break" }) })).toEqual({ "headlight_R" })
     -- a trunk light only has a deformGroup: nothing to count
     expect(C.groupsToWatch({ target("light", { group = "tailgatelight_L_break",
       deformGroup = "tailgatelight_L_break" }) })).toEqual({})
@@ -120,7 +131,7 @@ describe("selftest checks: shots", function()
   it("passes tyre, light, radiator, tank and engine on their own effect", function()
     local cases = {
       tire = { type = "puncture", wheelId = 0 },
-      light = { type = "breakGroup", kind = "light", group = "headlight_R" },
+      light = { type = "deformGroup", kind = "light", group = "headlightglass_R_break" },
       radiator = { type = "deformBeam", kind = "radiator" },
       fuelTank = { type = "breakBeam", kind = "fuelTank" },
       engine = { type = "engineDamage", device = "mainEngine" },
@@ -130,9 +141,9 @@ describe("selftest checks: shots", function()
       local r = C.evalShots(step, { hit({ { kind = "steel", result = "penetrate" } }, { effect }) }, 1)
       expect(r.status).toBe(C.PASS)
     end
-    -- a trunk light answers with a deformGroup
-    local r = C.evalShots(stepFor("light"), { hit({}, { { type = "deformGroup", kind = "light" } }) }, 1)
-    expect(r.status).toBe(C.PASS)
+    -- a light whose mounts were broken has fallen off: that is no pass (Greyson's first run)
+    local r = C.evalShots(stepFor("light"), { hit({}, { { type = "breakGroup", kind = "light" } }) }, 1)
+    expect(r.status).toBe(C.FAIL)
   end)
 
   it("wants the through round to leave the far side", function()
@@ -189,6 +200,21 @@ describe("selftest checks: readback", function()
     local light = stepFor("light", { group = "tailgatelight_L_break", deformGroup = "tailgatelight_L_break" })
     expect(C.evalReadback(light, pass, { triggered = {} }, { triggered = { "tailgatelight_L_break" } }).status)
       .toBe(C.PASS)
+  end)
+
+  it("passes a light whose lens cracked and fails one whose mounting beams broke", function()
+    local light = stepFor("light", { group = "headlight_R", deformGroup = "headlightglass_R_break" })
+    local before = { triggered = {}, groups = { { name = "headlight_R", beams = 4, broken = 0 } } }
+    local held = { triggered = { "headlightglass_R_break" },
+      groups = { { name = "headlight_R", beams = 4, broken = 0 } } }
+    local r = C.evalReadback(light, pass, before, held)
+    expect(r.status).toBe(C.PASS)
+    expect(r.detail).toContain("still on the car")
+    local fell = { triggered = { "headlightglass_R_break" },
+      groups = { { name = "headlight_R", beams = 4, broken = 3 } } }
+    r = C.evalReadback(light, pass, before, fell)
+    expect(r.status).toBe(C.FAIL)
+    expect(r.detail).toContain("3 of 4")
   end)
 
   it("has no readback for parts the game gives no number for", function()
