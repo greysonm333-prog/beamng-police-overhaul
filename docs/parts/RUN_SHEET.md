@@ -19,7 +19,9 @@ Install the new zip only while BeamNG is closed. Use Borderless display mode.
 | G3 | Fit it on a sedan (Sunburst), a pickup (D-Series) and an SUV (Roamer). Screenshot each from behind. | A sensible spot on each; tell me which needed the offsets. |
 | G4 | Drive to 100 mph on the highway, over some bumps, and brake hard. | The pole stays on and holds still: at most a small quiver at the tip, no swinging, no flying apart. |
 | G5 | Back into a wall at about 30 mph. | The pole bends or snaps off; the car itself is unharmed by it. |
-| G6 | Cycle cameras (C) with the gap cam fitted, then on a car without it. | A "pog_gapcam" view from the pole tip looking forward over the car, wide angle; mouse looks around. Not offered on cars without the gap cam. |
+| G6 | Cycle cameras (C) with the gap cam fitted, then on a car without it. | A "pog_gapcam" view from the camera on the pole looking forward over the car, wide angle. The pole and the camera itself are not in the picture (no wedge, no sharp cut-off edge); the suction mount on the roof is. Not offered on cars without the gap cam. |
+| G7 | In the gap cam view, move the mouse right, left, up and down; then the look keys. Compare with the driver view. | Turns the same way as the driver view (mouse right looks right, mouse up looks up). |
+| G8 | Switch from the gap cam view to orbit (C), then back. Also press Ctrl+R while in the gap cam view. | Orbit: the pole and camera are back on the car. Back in the gap cam view (and after Ctrl+R, within a second) they are hidden again. |
 
 ## Plates
 

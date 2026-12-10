@@ -49,7 +49,7 @@ Fit everything at once so the car only respawns once. Go to **Parts > POG**:
 | --- | --- | --- |
 | B1 [gap G1] | Look at the rear of the car. | A suction mount at the top of the rear glass, a black pole leaning back, and the camera on top. Note if it floats, sinks into the car, or points the wrong way. |
 | B4 [L2] | Look at the plates. Then press Ctrl+R. | Both plates read QUIET, and still do after the reload. |
-| B5 [gap G6] | Press C to cycle cameras. | A "pog_gapcam" view from the pole tip: wide, looking forward over the car. The mouse looks around. |
+| B5 [gap G6-G8] | Press C to cycle cameras. | A "pog_gapcam" view from the camera on the pole: wide, looking forward over the car, no pole or wedge in the picture. The mouse turns it the same way as the driver view. In orbit the pole is back. |
 | B10 [gap G2] | Open **Tuning** and move the sliders under "POG gap camera". Apply after each. | The mount, pole and camera move with the sliders. The gap camera view follows the pole tip. |
 | B11 [gap G4] | Drive to 100 mph over some bumps and brake hard. | The pole holds still (a small quiver at the tip at most); nothing shakes loose or flies off. |
 | B12 [gap G5] | Back into a wall at about 30 mph. | The pole bends or snaps off, and the car itself isn't hurt by it. |
