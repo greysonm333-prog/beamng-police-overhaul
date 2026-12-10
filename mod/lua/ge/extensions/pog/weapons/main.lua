@@ -33,6 +33,7 @@ local Tune = require("pog_lib/hit_tuning")
 local FX = require("pog_lib/impact_fx")
 local IS = require("pog_lib/impact_sound")
 local Tracers = require("pog_lib/tracers")
+local Squad = require("pog_lib/firing_squad")
 
 local M = {}
 
@@ -76,6 +77,22 @@ M.SETTINGS = {
   ["weapons.playerHitMessages"] = { type = "boolean", default = true,
     description = "Short on-screen line when a round damages something that matters on your car "
       .. "(tyre, fuel tank, radiator, oil pan, engine)." },
+  -- "Firing squad" test (POG Weapons app, Fire tab; M.firingSquad)
+  ["weapons.squadSide"] = { type = "enum", values = Squad.SIDES, default = "left",
+    description = "Firing squad: which side of your car the shooters stand on (around = all around it)." },
+  ["weapons.squadWeapon"] = { type = "enum", values = D.WEAPON_ORDER, default = "rifle",
+    description = "Firing squad: the gun every shooter uses." },
+  ["weapons.squadRounds"] = { type = "integer", default = 40, min = 1, max = 500,
+    description = "Firing squad: rounds fired in all." },
+  ["weapons.squadRate"] = { type = "integer", default = 0, min = 0, max = Squad.MAX_RPM,
+    description = "Firing squad: rounds per minute for the whole squad (0 = the gun's own rate)." },
+  ["weapons.squadSpreadDeg"] = { type = "number", default = 2, min = 0, max = 30,
+    description = "Firing squad: extra spread in degrees on top of random aim points over the car "
+      .. "(0 = every round goes where it is aimed)." },
+  ["weapons.squadDistanceM"] = { type = "number", default = 15, min = 2, max = 200,
+    description = "Firing squad: metres from your car's body to the shooters." },
+  ["weapons.squadShooters"] = { type = "integer", default = 5, min = 1, max = 12,
+    description = "Firing squad: shooters standing in a line (2.5 m apart), taking turns." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
@@ -440,6 +457,51 @@ function M.policeTest(opts)
     state.ctx.scheduler.after(i * gap, one, { owner = OWNER })
   end
   return rounds
+end
+
+--- "Firing squad" test (Greyson 2026-12-10): many rounds at the car the player drives from a line of shooters on
+-- one side (front / back / left / right) or all around it, see pog_lib/firing_squad. Options default to the
+-- weapons.squad* settings (POG Weapons app, Fire tab): { side, weapon, rounds, rpm (0 = the gun's rate),
+-- spreadDeg, distanceM, shooters }. Like the police volley: no gunshot sound (no shooter car) and the softer
+-- damage rules for rounds that are not the player's own. Returns the rounds queued, or nil and a reason.
+function M.firingSquad(opts)
+  if not state.ctx then return nil, "weapons not running" end
+  opts = opts or {}
+  local a = adapter()
+  local player = a.playerVehicleId()
+  if not player then return nil, "no player car" end
+  local o = {
+    side = opts.side or cfg("weapons.squadSide"), weapon = opts.weapon or cfg("weapons.squadWeapon"),
+    rounds = math.max(1, math.floor(opts.rounds or cfg("weapons.squadRounds"))),
+    rpm = opts.rpm or cfg("weapons.squadRate"), spreadDeg = opts.spreadDeg or cfg("weapons.squadSpreadDeg"),
+    distanceM = opts.distanceM or cfg("weapons.squadDistanceM"),
+    shooters = opts.shooters or cfg("weapons.squadShooters"),
+  }
+  local w = D.weapon(o.weapon)
+  if not w then return nil, "unknown weapon " .. tostring(o.weapon) end
+  M.stopSquad()
+  local gap = Squad.gap(o.rpm, w.rpm)
+  local volley = Squad.volley(o, rand)
+  local tasks = {}
+  state.squadTasks = tasks
+  for i = 1, o.rounds do
+    tasks[i] = state.ctx.scheduler.after((i - 1) * gap, function()
+      local box, fwd = a.objectBox(player), a.direction(player)
+      if not (state.ctx and box and fwd) then return end
+      local sh = Squad.shot(i, o, volley, { center = box.center, axes = box.axes, half = box.half, fwd = fwd }, rand)
+      M.fire({ origin = sh.origin, dir = B.sub(sh.aim, sh.origin), weapon = o.weapon, spreadDeg = o.spreadDeg,
+        tag = "firingSquad" })
+    end, { owner = OWNER })
+  end
+  return o.rounds
+end
+
+--- Stop a firing squad: rounds not fired yet are called off (rounds in the air fly on).
+function M.stopSquad()
+  if not state.ctx then return false end
+  for _, t in ipairs(state.squadTasks or {}) do state.ctx.scheduler.cancel(t) end
+  state.squadTasks = nil
+  return true
 end
 
 --- Hold-to-fire: fires at once, then repeats at the weapon's rate while it is automatic.
@@ -1255,6 +1317,9 @@ function M.uiAction(action, arg)
     else M.startTurret(nearest, player, arg or 2) end
   elseif action == "policeTest" then
     if not M.policeTest({ rounds = arg }) then return false end
+  elseif action == "firingSquad" then
+    if not M.firingSquad() then return false end
+  elseif action == "stopSquad" then M.stopSquad()
   elseif action == "stopTurrets" then
     for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
   elseif action == "clearHoles" then M.clearHoles()

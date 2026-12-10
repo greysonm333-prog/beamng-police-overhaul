@@ -114,6 +114,43 @@ export default defineComponent({
       return h("button", { style: S.btn + (extra || ""), onClick }, label)
     }
 
+    function isSquad(s) { return String(s.key).indexOf("weapons.squad") === 0 }
+
+    // One setting with its control: on/off button, enum button that cycles, or a number box.
+    function settingRow(s, label) {
+      let control
+      if (s.type === "boolean") {
+        control = button(s.value ? "on" : "off", () => set(s.key, !s.value), s.value ? S.on : "")
+      } else if (s.type === "enum") {
+        const vals = list(s.values)
+        const next = vals[(vals.indexOf(s.value) + 1) % vals.length]
+        control = button(String(s.value), () => set(s.key, next))
+      } else {
+        control = h("input", { type: "number", style: S.input, value: s.value, min: s.min, max: s.max,
+          step: s.type === "integer" ? 1 : "any",
+          onChange: (e) => set(s.key, Number(e.target.value)) })
+      }
+      return h("div", { style: S.row, title: s.description || "" }, [h("span", label), control])
+    }
+
+    // Firing squad: side, gun, rounds, rate, spread, distance, shooters (weapons.squad* settings) + fire / stop.
+    const SQUAD_LABELS = {
+      "weapons.squadSide": "side", "weapons.squadWeapon": "gun", "weapons.squadRounds": "rounds",
+      "weapons.squadRate": "rate (rounds/min, 0 = gun's)", "weapons.squadSpreadDeg": "spread (deg)",
+      "weapons.squadDistanceM": "distance (m)", "weapons.squadShooters": "shooters",
+    }
+    function squadSection(d) {
+      const out = [h("div", { style: S.head }, "firing squad (at my car)")]
+      const byKey = {}
+      list(d.settings).filter(isSquad).forEach((s) => { byKey[s.key] = s })
+      Object.keys(SQUAD_LABELS).forEach((k) => { if (byKey[k]) out.push(settingRow(byKey[k], SQUAD_LABELS[k])) })
+      out.push(h("div", [
+        button("Fire squad", () => action("firingSquad"), S.hot),
+        button("Stop squad", () => action("stopSquad")),
+      ]))
+      return out
+    }
+
     function fireTab(d) {
       const out = []
       out.push(h("div", { style: S.head }, "weapon"))
@@ -140,6 +177,7 @@ export default defineComponent({
       out.push(h("div", [
         button("Police volley at my car (10 rifle rounds)", () => action("policeTest", "10"), S.hot),
       ]))
+      squadSection(d).forEach((x) => out.push(x))
       out.push(h("div", [
         button("Clear holes", () => action("clearHoles")),
         button("Debug view " + (setting(d, "weapons.debug") ? "on" : "off"), () => action("toggleDebug"),
@@ -167,22 +205,9 @@ export default defineComponent({
 
     function tuneTab(d) {
       const out = []
-      list(d.settings).forEach((s) => {
-        let control
-        if (s.type === "boolean") {
-          control = button(s.value ? "on" : "off", () => set(s.key, !s.value), s.value ? S.on : "")
-        } else if (s.type === "enum") {
-          const vals = list(s.values)
-          const next = vals[(vals.indexOf(s.value) + 1) % vals.length]
-          control = button(String(s.value), () => set(s.key, next))
-        } else {
-          control = h("input", { type: "number", style: S.input, value: s.value, min: s.min, max: s.max,
-            step: s.type === "integer" ? 1 : "any",
-            onChange: (e) => set(s.key, Number(e.target.value)) })
-        }
-        out.push(h("div", { style: S.row, title: s.description || "" }, [
-          h("span", s.key.replace("weapons.", "")), control,
-        ]))
+      // the firing squad settings live on the Fire tab, next to its button
+      list(d.settings).filter((s) => !isSquad(s)).forEach((s) => {
+        out.push(settingRow(s, s.key.replace("weapons.", "")))
         if (s.description) out.push(h("div", { style: S.small }, s.description))
       })
       return out

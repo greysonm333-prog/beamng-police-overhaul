@@ -186,6 +186,9 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L14 | Same with the rifle, firing fast, while watching the fps (POG Debug). | A streak on every round; the fps stays where it was. |
 | L15 | Let the police shoot at you (or POG Weapons > Police volley at my car), watch from first person. | You can see their rounds coming as streaks too. Say if you would rather only see your own. |
 | L16 | Driver camera, gun out. Look all the way left out of the window, then all the way right, then back. | The gun stays out the whole time. Switching to orbit still puts it away; back to driver brings it out. |
+| L17 | Sit in your car, orbit camera. POG Weapons > Fire tab > firing squad: side front, gun rifle, rounds 60, rate 0, spread 2, distance 15, shooters 5. Press **Fire squad**. | Rounds come at the nose from five points in a line 15 m ahead, landing all over the front: grille, headlights, windshield, hood. Tracers show where they come from. |
+| L18 | Change side to back, then left, right and around, gun to pistol or shotgun, rate 1200, distance 40, spread 8. Fire each. | The rounds come from the side you picked (around = from every direction); higher spread and distance make more of them miss. Rate 1200 is a fast hail. **Stop squad** ends it early. |
+| L19 | Fire squad while driving slowly. | The shooters keep up with your car. |
 
 ## M. Third-person cursor aim (about 10 min)
 

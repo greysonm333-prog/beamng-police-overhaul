@@ -602,3 +602,16 @@ default; `gun.firstPersonOnly` brings that rule back.
   run sheet M10 checks it in game.
 - Not built yet (after Greyson's first try): edge-panning near the screen sides (he decides after testing), a
   "target under the cursor" crosshair state, per-zone accuracy.
+
+## Firing squad test (2026-12-10, unit-tested only)
+
+Greyson asked for a bigger test than the police volley (10 rounds from one point off the left side, one row):
+`pog_weapons_main.firingSquad(opts)` / POG Weapons > Fire tab > **firing squad**. A line of shooters (2.5 m
+apart, taking turns) stands on one side of the car he drives, or all around it, and fires at random points over the
+face of the car each one sees (85 % of its width and height), plus extra spread. Positions are worked out at each
+shot, so a moving car is followed. Settings (also the console options): `squadSide` left/right/front/back/around
+(`side`), `squadWeapon` any gun (`weapon`), `squadRounds` 40 (`rounds`), `squadRate` rounds per minute for the
+whole squad, 0 = the gun's own rate (`rpm`), `squadSpreadDeg` 2 (`spreadDeg`), `squadDistanceM` 15 from the car's
+body (`distanceM`), `squadShooters` 5 (`shooters`). **Stop squad** / `stopSquad()` calls off rounds not fired yet.
+No gunshot sound (no shooter car); the rounds get the softer damage rules for rounds that are not his own
+(`weapons.policeDamage`), like the volley. Geometry in `pog_lib/firing_squad`.

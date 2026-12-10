@@ -729,6 +729,58 @@ describe("weapons main: police rounds on the player's car", function()
     expect(main.uiAction("policeTest", 3)).toBe(true)
   end)
 
+  it("fires a firing squad at the player's car with the chosen side, gun, rounds, rate and distance", function()
+    core.config.set("weapons.squadSide", "front")
+    core.config.set("weapons.squadWeapon", "pistol")
+    core.config.set("weapons.squadRounds", 12)
+    core.config.set("weapons.squadRate", 600)
+    core.config.set("weapons.squadDistanceM", 20)
+    core.config.set("weapons.squadSpreadDeg", 0)
+    local fired = {}
+    local real = main.fire
+    main.fire = function(spec) fired[#fired + 1] = spec; return real(spec) end
+    local n = main.firingSquad()
+    expect(n).toBe(12)
+    frames(3) -- 600 rounds a minute: one every 0.1 s
+    expect(#fired).toBe(1)
+    frames(200)
+    main.fire = real
+    expect(#fired).toBe(12)
+    local pos = engine.vehicle(mine).pos
+    for _, f in ipairs(fired) do
+      expect(f.weapon).toBe("pistol")
+      expect(f.spreadDeg).toBe(0)
+      expect(f.tag).toBe("firingSquad")
+      expect(f.origin.y - pos.y > 20).toBeTruthy() -- in front of the car (it faces +y), past its nose
+      expect(f.origin.y - pos.y < 30).toBeTruthy()
+    end
+    expect(#requestsTo(mine) >= 8).toBeTruthy() -- most land on the car
+  end)
+
+  it("takes options from the console over the saved settings, and stops when asked", function()
+    local fired = 0
+    local real = main.fire
+    main.fire = function(spec) fired = fired + 1; return real(spec) end
+    expect(main.firingSquad({ rounds = 50, rpm = 60, side = "back", weapon = "rifle" })).toBe(50)
+    frames(70) -- a bit over one second at one round a second
+    expect(main.stopSquad()).toBe(true)
+    frames(300)
+    main.fire = real
+    expect(fired).toBe(2)
+    expect(main.uiAction("firingSquad")).toBe(true)
+    expect(main.uiAction("stopSquad")).toBe(true)
+  end)
+
+  it("refuses a firing squad without a car, or with a gun it does not know", function()
+    local n, err = main.firingSquad({ weapon = "banana" })
+    expect(n).toBeNil()
+    expect(err).toBe("unknown weapon banana")
+    engine.playerId = nil
+    n, err = main.firingSquad()
+    expect(n).toBeNil()
+    expect(err).toBe("no player car")
+  end)
+
   it("refuses the police test without a car to shoot at", function()
     engine.playerId = nil
     local n, err = main.policeTest({})

@@ -1,6 +1,9 @@
 # PROGRESS
 
 ## Done
+- **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
+  shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
+  (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.
 - **Tracers + first-person camera fix (2026-12-10, unit-tested only):** `pog_lib/tracers` camera-facing
   depth-tested slivers on every round by default (afterglow on impact, 2 m muzzle cut), replacing the 1-pixel
   debug line that never showed for pistol rounds; gun first person decided by camera mode (`driver`,
