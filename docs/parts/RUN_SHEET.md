@@ -41,8 +41,10 @@ Fit in **Parts > POG**: Blackout switch, Strobes "all round". In **Options > Con
 | # | Do | Expect |
 | --- | --- | --- |
 | R6 | With no POG items fitted, get a radar stop. | The police radio messages show on screen (no scanner needed any more). |
-| S1 | At night, press the blackout key. | Headlights, tail lights, brake lights and reverse lights all off, also when braking or reversing. Press again: back to normal. |
-| S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
+| S1 | At night, press the blackout key. Brake hard, then reverse. | Headlights, tail lights, brake lights and reverse lights all off, also while braking or reversing; no light glows anywhere on the car. The engine keeps running. Press again: back to normal. |
+| S1b | In daylight, on a car with daytime running lights (e.g. ETK 800, Vivace, or the UTV), press the blackout key. | The daytime running lights go off too. The dashboard backlight may go dark as well (expected). Engine, gauges and sounds are unaffected. |
+| S2 | Press the strobes key (fit "Rear strobes" first, then "all round"). | Each taillight alternates red and white: red flashes 3 times on the left while white flashes on the right, then they swap, over and over. The white flashers are invisible while the strobes are off. "All round" also flashes the headlights. With the blackout on everything stays dark. |
+| S2b | With strobes on, look at `beamng.log` for "strobes: N white flashers in the taillights". | N is 2 or more on a normal car (one per brake bulb). |
 | S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
 | S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
 
