@@ -1,9 +1,10 @@
 -- pog_parts_lights: the blackout switch and strobes POG items (GE side).
 --
 -- Keys (Options > Controls > Gameplay, "POG lights: ..."): pog_lights_blackout toggles every outside
--- light off, brake lights included; pog_lights_strobes toggles the strobes (rear: brake and reverse
--- lights flash left/right; all: the headlights too). Each works only while its item is fitted in
--- Ctrl+W > POG. The vehicle extension pog_lights writes the light values every frame.
+-- light off, brake lights and daytime running lights included; pog_lights_strobes toggles the strobes
+-- (rear: brake lights flash left/right with hidden white flashers in the taillights; all: the
+-- headlights too). Each works only while its item is fitted in Ctrl+W > POG. The vehicle extension
+-- pog_lights shows the light overrides to the car's lights every frame (pog_lib/car_lights).
 --
 -- For the police side: effects() says what is on, dazzle(pose) gives the mild strobe effect on a
 -- police driver at that pose (0..0.35; pog_lib/car_lights). The chase decides what to do with it.
@@ -64,7 +65,7 @@ function M.toggleBlackout()
   state.blackout = not state.blackout
   state.toggles = state.toggles + 1
   send()
-  say(state.blackout and "Blackout ON: all outside lights off" or "Blackout off")
+  say(state.blackout and "Blackout ON: all outside lights off, DRLs and brake lights too" or "Blackout off")
   return state.blackout
 end
 

@@ -58,12 +58,14 @@
     "slotType": "pog_strobes"
   },
   "pog_strobes_rear": {
-    "information": {"authors": "POG", "name": "Rear strobes: brake and reverse lights (key: POG lights: strobes)"},
-    "slotType": "pog_strobes"
+    "information": {"authors": "POG", "name": "Rear strobes: brake lights + hidden white flashers (key: POG lights: strobes)"},
+    "slotType": "pog_strobes",
+    "pogStrobeLights": {"color": "white"}
   },
   "pog_strobes_all": {
     "information": {"authors": "POG", "name": "Strobes all round: rear plus headlights (key: POG lights: strobes)"},
-    "slotType": "pog_strobes"
+    "slotType": "pog_strobes",
+    "pogStrobeLights": {"color": "white"}
   },
   "pog_plate_stock": {
     "information": {"authors": "POG", "name": "Stock plates"},

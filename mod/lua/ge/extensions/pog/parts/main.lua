@@ -14,6 +14,7 @@
 -- (pog_lib/plate_design; setting parts.plateText).
 
 local plateDesign = require("pog_lib/plate_design")
+local strobeProps = require("pog_lib/strobe_props")
 
 local M = {}
 
@@ -94,6 +95,12 @@ local function tableHook(vehicle)
   if flip then
     state.flipMeshes = flip
     logInfo("flip plate: %d plate meshes", #flip)
+  end
+  local strobes = strobeProps.apply(vehicle)
+  if strobes then
+    state.strobeLights = strobes
+    logInfo("strobes: %d white flashers in the taillights (L %d, R %d, centre %d)", strobes.added,
+      strobes.sides.L, strobes.sides.R, strobes.sides.C)
   end
   local report = rawget(_G, "pog_parts_mount").apply(vehicle)
   if not report then return end
@@ -276,7 +283,7 @@ function M.pogStatus()
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
     slotsAdded = state.slotsAdded, mountsApplied = state.mountsApplied or 0, lastMount = state.lastMount,
-    platesHidden = state.platesHidden, plateDesign = state.plateDesign,
+    platesHidden = state.platesHidden, plateDesign = state.plateDesign, strobeLights = state.strobeLights,
     vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
     lastError = state.lastError,
   }
