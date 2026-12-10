@@ -148,4 +148,16 @@ describe("paint spike plan", function()
       expect(P.bakeStatusText(nil)).toBe("nil")
     end)
   end)
+
+  it("reads the bake status the way the game answers it: a table with a code", function()
+    -- in-game run 2026-12-10: bakeLayers returned status = { code = 0 } (vanilla's layerBakingStatusCode
+    -- values sit in .code); comparing the table with 0 marked every good bake as failed
+    expect(P.bakeCode({ code = 0 })).toBe(0)
+    expect(P.bakeCode({ code = 17 })).toBe(17)
+    expect(P.bakeCode(16)).toBe(16)
+    expect(P.bakeCode(nil)).toBeNil()
+    expect(P.bakeCode({})).toBeNil()
+    expect(P.bakeStatusText({ code = 0 })).toBe("ok")
+    expect(P.bakeStatusText({ code = 17 })).toBe("warning, texture file missing")
+  end)
 end)
