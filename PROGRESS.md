@@ -302,6 +302,16 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- 2026-12-10, in game (main + PR 46): a cop placed 8 m behind the player on the West Coast highway swerved
+  right into the wall at every speed (8 spawns in his beamng.log, each ended turned round 6-7 m off his
+  tracks). Cause, reproduced in `tests/spec/race_chase_spec.lua`: his lane lay outside the road as the map
+  knows it (logged "suspect off-road"), the unit got a corridor along the map's road and the race driver
+  went for it at full lock, across to its far side. Fix (unit-tested + simulated, NOT run in game): a unit in
+  line right behind a suspect that drives beside the map's road or along its edge gets the suspect's own
+  line as its corridor (`pog_chase_corridor` "in its wheel tracks", log line "in the suspect's wheel
+  tracks"). Still open: the race driver's line planner swings a car that starts outside its corridor's
+  driving width across to the far side (4 m from 0.5 m outside, more from further out); why the map's road
+  does not cover that highway lane (edge positions `inPos`/`outPos` in map.lua are not read by our index).
 - Police shooting rework (2026-12-10): nothing has run in game. The seat figures use
   `gameplay_seatOccupants` and the officer on foot uses the vehicle `unicycle` with its `playerController`;
   both were read in the installed game's Lua (0.40.6) and never called by us in game. The aim and ladder numbers
