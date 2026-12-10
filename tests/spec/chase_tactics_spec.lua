@@ -105,15 +105,15 @@ describe("pog_chase_tactics", function()
     it("is blocked when it would not be realistic", function()
       local blocked = {
         { pitEnabled = false }, { seen = false }, { heatLevel = 1, pursuitAge = 10 },
-        { suspectSpeed = 5 }, { suspectSpeed = 30 }, { along = -40 }, { along = 6 }, { lateral = 6 },
+        { suspectSpeed = 5 }, { suspectSpeed = 45 }, { along = -40 }, { along = 6 }, { lateral = 6 },
         { relHeading = 0.6 }, { straightAhead = false },
       }
       for _, over in ipairs(blocked) do
         local d = run(T.new(), 0, 5, over)
         expect(d.mode).toBe("follow")
       end
-      -- an old pursuit is serious enough even at low heat
-      expect(run(T.new(), 0, 5, { heatLevel = 1, pursuitAge = 70 }).mode).toBe("pit")
+      -- a pursuit that has run for 20 s is serious enough even at low heat
+      expect(run(T.new(), 0, 5, { heatLevel = 1, pursuitAge = 25 }).mode).toBe("pit")
     end)
 
     it("ends on the driver's result, then cools down and caps attempts", function()
@@ -126,24 +126,30 @@ describe("pog_chase_tactics", function()
       expect(d.mode).toBe("follow")
       expect(d.pitEnded).toBe("spun")
       expect(T.status(tac).pitLastResult).toBe("spun")
-      -- cooldown: no new attempt for 20 s
-      d = run(tac, 5.1, 24.5, {})
+      -- cooldown: no new attempt for 8 s
+      d = run(tac, 5.1, 12.5, {})
       expect(d.mode).toBe("follow")
-      d = run(tac, 24.6, 26, {})
+      d = run(tac, 12.6, 14, {})
       expect(d.mode).toBe("pit")
       expect(tac.pit.attempts).toBe(2)
-      T.decide(tac, inp({ t = 27, pitPhase = "clear", pitResult = "pushed" }))
-      run(tac, 27.1, 50, {})
-      T.decide(tac, inp({ t = 50.1, pitPhase = "clear", pitResult = "alignTimeout" }))
-      expect(tac.pit.attempts).toBe(3)
-      d = run(tac, 50.2, 120, {})
+      -- a unit keeps trying: eight attempts per pursuit, not three
+      local t = 14
+      for n = 3, 8 do
+        T.decide(tac, inp({ t = t + 1, pitPhase = "clear", pitResult = "pushed" }))
+        d = run(tac, t + 1.1, t + 12, {})
+        t = t + 12
+        expect(d.mode).toBe("pit")
+        expect(tac.pit.attempts).toBe(n)
+      end
+      T.decide(tac, inp({ t = t + 1, pitPhase = "clear", pitResult = "alignTimeout" }))
+      d = run(tac, t + 1.1, t + 60, {})
       expect(d.mode).toBe("follow")
-      expect(T.status(tac).pitAttempts).toBe(3)
+      expect(T.status(tac).pitAttempts).toBe(8)
     end)
 
     it("is called off when it turns unsafe", function()
       local cases = {
-        { over = { suspectSpeed = 30 }, why = "too fast" },
+        { over = { suspectSpeed = 45 }, why = "too fast" },
         { over = { seen = false }, why = "lost sight" },
         { over = { pitEnabled = false }, why = "disabled" },
         { over = { suspectRoadDist = 20 }, why = "off-road", mode = "trail" },

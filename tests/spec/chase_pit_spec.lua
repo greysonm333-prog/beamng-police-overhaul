@@ -21,7 +21,7 @@ describe("pog_chase_pit", function()
       local a = P.assess(P.new(), inp())
       expect(a.allowed).toBe(true)
       expect(a.level).toBe("standard")
-      expect(a.maxSpeed).toBeNear(20, 1e-9)
+      expect(a.maxSpeed).toBeNear(40.3, 1e-9) -- 90 mph (Greyson, 2026-12-09: "allow pitting up to 90 mph")
       expect(a.why).toBeNil()
     end)
 
@@ -32,17 +32,17 @@ describe("pog_chase_pit", function()
     end)
 
     it("refuses above the speed its justification allows, and at a crawl", function()
-      expect(P.assess(P.new(), inp({ suspectSpeed = 21 })).why).toBe("too fast")
+      expect(P.assess(P.new(), inp({ suspectSpeed = 41 })).why).toBe("too fast")
       expect(P.assess(P.new(), inp({ suspectSpeed = 6 })).why).toBe("too slow")
-      expect(P.assess(P.new(), inp({ suspectSpeed = 19 })).allowed).toBe(true)
+      expect(P.assess(P.new(), inp({ suspectSpeed = 38 })).allowed).toBe(true) -- 85 mph
     end)
 
     it("goes faster against a suspect who has been shooting (deadly force is justified)", function()
-      local a = P.assess(P.new(), inp({ violent = true, suspectSpeed = 28 }))
+      local a = P.assess(P.new(), inp({ violent = true, suspectSpeed = 43 }))
       expect(a.allowed).toBe(true)
       expect(a.level).toBe("forced")
-      expect(a.maxSpeed).toBeNear(31, 1e-9)
-      expect(P.assess(P.new(), inp({ violent = true, suspectSpeed = 33 })).why).toBe("too fast")
+      expect(a.maxSpeed).toBeNear(45, 1e-9)
+      expect(P.assess(P.new(), inp({ violent = true, suspectSpeed = 46 })).why).toBe("too fast")
     end)
 
     it("refuses with bystanders close, shooting suspect or not", function()
@@ -149,6 +149,19 @@ describe("pog_chase_pit", function()
         { x = -8, y = -3 },    -- just behind, next lane: in the way
       })
       expect(n).toBe(2)
+    end)
+  end)
+
+  describe("report", function()
+    it("says for the log how a PIT ended: speeds, and how far the unit was from its place", function()
+      expect(P.report("alignTimeout", 31.3, 33.5, { gapError = 2.44, lateralError = -1.26 })).toBe(
+        "PIT ended (alignTimeout): unit 70 mph, suspect 75 mph, 2.4 m short of its place along, 1.3 m left of it")
+      expect(P.report("spun", 20, 18, { gapError = -0.31, lateralError = 0.2 })).toBe(
+        "PIT ended (spun): unit 45 mph, suspect 40 mph, 0.3 m past its place along, 0.2 m right of it")
+    end)
+
+    it("does without the driver's numbers when there are none", function()
+      expect(P.report("too fast", 44.7, 46, nil)).toBe("PIT ended (too fast): unit 100 mph, suspect 103 mph")
     end)
   end)
 
