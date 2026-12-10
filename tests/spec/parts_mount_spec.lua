@@ -32,6 +32,37 @@ local function vehicle(spec)
 end
 
 describe("parts mount: finding the spot", function()
+  it("never bolts to parts that move or come off: doors, hatch, trunk, mirrors, glass", function()
+    expect(mount.isLoose({ partOrigin = "barstow_door_FL" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "etk800_tailgate" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "covet_hatch" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "body", group = { "pickup_mirror_L" } })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "body", group = "barstow_windshield" })).toBe(true)
+    expect(mount.isLoose({ partOrigin = "barstow_body", group = { "barstow_body", "barstow_roof" } })).toBe(false)
+    expect(mount.isLoose({})).toBe(false)
+  end)
+
+  it("finds the spot and the ties on the body when a hatch sits where they would be", function()
+    local v = vehicle()
+    for name, row in pairs(v.nodes) do
+      if name:sub(1, 2) == "gl" or name:sub(1, 2) == "tk" then row.partOrigin = "sedan_hatch" end
+    end
+    v.nodes.hatchTop = { posX = 0, posY = 0.45, posZ = 1.42, partOrigin = "sedan_hatch" } -- would win the spot
+    local report = mount.apply(v)
+    expect(report.mounts.gapcam.spot.y).toBeNear(0.30, 1e-9) -- the roof's rear edge, not the hatch
+    expect(report.skippedLoose).toBe(7)
+    for _, list in ipairs({ report.mounts.gapcam.attached, report.mounts.gapcam.braced }) do
+      for _, name in ipairs(list) do
+        expect(name:sub(1, 2) ~= "gl" and name:sub(1, 2) ~= "tk" and name ~= "hatchTop").toBe(true)
+      end
+    end
+  end)
+
+  it("keeps every node of a car whose part names it does not know", function()
+    local list = { { name = "a", x = 0, y = 0, z = 0, loose = true } }
+    expect(#mount.bodyNodes(list)).toBe(1)
+  end)
+
   it("picks the rear edge of the roof on the centre line", function()
     local spot = mount.rearGlassTop(mount.carNodes(sedanNodes()))
     expect(spot.x).toBeNear(0, 1e-9)
@@ -53,33 +84,53 @@ describe("parts mount: finding the spot", function()
     expect(mount.nearest(list, { x = -0.11, y = 0.3, z = 1.4 }, 3)).toEqual({ "rrc", "glc", "rrl" })
     expect(mount.nearest(list, { x = 0, y = 0, z = 9 }, 3)).toEqual({ "rrc" })
   end)
+
+  it("stays a point from three directions that are not in one plane", function()
+    local list = mount.carNodes(sedanNodes())
+    local p = { x = 0, y = 1.6, z = 2.4 }
+    local picked = mount.braceNodes(list, p)
+    expect(#picked).toBe(3)
+    local u = {}
+    for i, name in ipairs(picked) do
+      local r = sedanNodes()[name]
+      local dx, dy, dz = r.posX - p.x, r.posY - p.y, r.posZ - p.z
+      local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+      u[i] = { dx / d, dy / d, dz / d }
+    end
+    local det = u[1][1] * (u[2][2] * u[3][3] - u[2][3] * u[3][2]) - u[1][2] * (u[2][1] * u[3][3] - u[2][3] * u[3][1])
+      + u[1][3] * (u[2][1] * u[3][2] - u[2][2] * u[3][1])
+    expect(math.abs(det) > 0.05).toBe(true)
+    expect(#mount.braceNodes({ list[1], list[2] }, p)).toBe(2)
+  end)
 end)
 
 describe("parts mount: gap camera", function()
-  it("adds the camera nodes, pole beams and breakable ties to the car", function()
+  it("adds the camera nodes, pole beams, breakable ties and stays to the car", function()
     local v = vehicle()
     local report = mount.apply(v)
     expect(#report.errors).toBe(0)
-    for _, name in ipairs({ "pog_gc_c1", "pog_gc_c2", "pog_gc_k", "pog_gc_m", "pog_gc_t" }) do
+    for _, name in ipairs({ "pog_gc_c1", "pog_gc_c2", "pog_gc_c3", "pog_gc_k", "pog_gc_t", "pog_gc_s" }) do
       expect(v.nodes[name] ~= nil).toBe(true)
       expect(v.nodes[name].collision).toBe(false)
       expect(v.nodes[name].frictionCoef).toBe(0.7) -- copied from the vehicle options
     end
-    local poles, ties = 0, 0
+    local count = { pole = 0, attach = 0, brace = 0 }
     for i, b in pairs(v.beams) do
       if i > 2 then
-        if b.beamStrength == mount.BEAM.attach.beamStrength then
-          ties = ties + 1
-          expect(b["id2:"]:sub(1, 4) ~= "pog_").toBe(true)
-          expect(b.id1).toBeNil() -- link keys only, resolved to cids by jbeam/links
-        else
-          poles = poles + 1
+        expect(b.id1).toBeNil() -- link keys only, resolved to cids by jbeam/links
+        for kind, nums in pairs(mount.BEAM) do
+          if b.beamSpring == nums.beamSpring and b.beamStrength == nums.beamStrength then
+            count[kind] = count[kind] + 1
+            if kind ~= "pole" then expect(b["id2:"]:sub(1, 4) ~= "pog_").toBe(true) end
+          end
         end
       end
     end
-    expect(poles).toBe(14)
-    expect(ties).toBe(8) -- cups to 3 car nodes each, the knuckle to the 2 within reach
-    expect(#report.mounts.gapcam.attached).toBe(8)
+    expect(count.pole).toBe(15)
+    expect(count.attach).toBe(12) -- 3 cups and the knuckle, 3 car nodes each
+    expect(count.brace).toBe(6)   -- tip and side node, 3 stays each
+    expect(#report.mounts.gapcam.attached).toBe(12)
+    expect(#report.mounts.gapcam.braced).toBe(6)
   end)
 
   it("puts the tip at the pole length along the tilted direction and places the meshes", function()
@@ -128,108 +179,6 @@ describe("parts mount: gap camera", function()
   end)
 end)
 
-describe("parts mount: dash cams", function()
-  local function dashVehicle(mounts)
-    local v = vehicle()
-    v.pogMounts = mounts
-    v.flexbodies = { { mesh = "body" }, { mesh = "pog_dashcam_front" }, { mesh = "pog_dashcam_rear" } }
-    return v
-  end
-
-  it("finds the top of the windshield at the front edge of the roof", function()
-    local spot = mount.windshieldTop(mount.carNodes(sedanNodes()))
-    expect(spot.y).toBeNear(-0.5, 1e-9)
-    expect(spot.z).toBeNear(1.40, 1e-9)
-    expect(mount.windshieldTop({})).toBeNil()
-  end)
-
-  it("hangs the front cam inside the windshield and the rear cam inside the rear glass", function()
-    local v = dashVehicle({ dashcamFront = { kind = "dashcamFront", dy = 0, dz = 0 },
-      dashcamRear = { kind = "dashcamRear", dy = 0, dz = 0 } })
-    local report = mount.apply(v)
-    expect(#report.errors).toBe(0)
-    local f, r = v.nodes.pog_dcf, v.nodes.pog_dcr
-    expect(f.posY).toBeNear(-0.5 + mount.DASHCAM.front.insetY, 1e-9)
-    expect(f.posZ).toBeNear(1.40 + mount.DASHCAM.front.insetZ, 1e-9)
-    expect(r.posY).toBeNear(0.30 + mount.DASHCAM.rear.insetY, 1e-9)
-    expect(f.collision).toBe(false)
-    expect(#report.mounts.dashcamFront.attached >= mount.ATTACH_COUNT + 3).toBe(true) -- cam + 3 helpers
-    local ties = 0
-    for _, b in pairs(v.beams) do
-      if (b["id1:"] == "pog_dcf" or b["id1:"] == "pog_dcr") and b["id2:"]:sub(1, 4) ~= "pog_" then
-        ties = ties + 1
-        expect(b.beamStrength).toBe(mount.BEAM.attach.beamStrength)
-      end
-    end
-    expect(ties).toBe(2 * mount.ATTACH_COUNT)
-    expect(v.flexbodies[2].pos.y).toBeNear(f.posY, 1e-9)
-    expect(v.flexbodies[3].rot.z).toBe(180)
-  end)
-
-  it("moves the cams with the sliders, within limits", function()
-    local v = dashVehicle({ dashcamFront = { kind = "dashcamFront", dy = 0.1, dz = -9 } })
-    mount.apply(v)
-    expect(v.nodes.pog_dcf.posY).toBeNear(-0.5 + mount.DASHCAM.front.insetY + 0.1, 1e-9)
-    expect(v.nodes.pog_dcf.posZ).toBeNear(1.40 + mount.DASHCAM.front.insetZ - mount.DASHCAM.maxOffset, 1e-9)
-  end)
-end)
-
-describe("parts mount: drag pack", function()
-  it("finds the top of the rear bumper", function()
-    local spot = mount.rearBumperTop(mount.carNodes(sedanNodes()))
-    expect(spot.y).toBeNear(2.10, 1e-9)
-    expect(spot.z).toBeNear(0.30, 1e-9)
-    expect(mount.rearBumperTop({})).toBeNil()
-  end)
-
-  it("builds a rigid frame with the bag behind the bumper, tied on with breakable beams", function()
-    local v = vehicle()
-    v.pogMounts = { dragpack = { kind = "dragpack", dy = 0, dz = 0.05 } }
-    v.flexbodies = { { mesh = "pog_dragpack_frame" }, { mesh = "pog_dragpack_bag" } }
-    local report = mount.apply(v)
-    expect(#report.errors).toBe(0)
-    local bag = v.nodes.pog_dp_bag
-    expect(bag.posY).toBeNear(2.10 + mount.DRAGPACK.reach, 1e-9)
-    expect(bag.posZ).toBeNear(0.35 + mount.DRAGPACK.rise, 1e-9)
-    local frame, ties = 0, 0
-    for _, b in pairs(v.beams) do
-      local a, c = b["id1:"] or b.id1, b["id2:"] or b.id2
-      if a:sub(1, 7) == "pog_dp_" and c:sub(1, 7) == "pog_dp_" then frame = frame + 1
-      elseif a:sub(1, 7) == "pog_dp_" then ties = ties + 1 end
-    end
-    expect(frame).toBe(6)            -- tetrahedron
-    expect(ties >= 3 * mount.ATTACH_COUNT).toBe(true)
-    expect(v.flexbodies[2].pos.y).toBeNear(bag.posY, 1e-9)
-  end)
-end)
-
-describe("parts mount: small items", function()
-  it("finds the top of the front bumper for the laser jammer", function()
-    local spot = mount.rearBumperTop(mount.carNodes(sedanNodes()), true)
-    expect(spot.y).toBeNear(-2.2, 1e-9)
-    expect(spot.z).toBeNear(0.30, 1e-9)
-  end)
-
-  it("puts the detector, scanner and Dragy box inside the windshield and the jammer on the bumper", function()
-    local v = vehicle()
-    v.pogMounts = { detector = { kind = "detector" }, scanner = { kind = "scanner", dz = 0.05 },
-      dragybox = { kind = "dragybox" }, jammer = { kind = "jammer" } }
-    v.flexbodies = { { mesh = "pog_detector" }, { mesh = "pog_scanner" }, { mesh = "pog_dragybox" },
-      { mesh = "pog_jammer" } }
-    local report = mount.apply(v)
-    expect(#report.errors).toBe(0)
-    local rd, sc, db, lj = v.nodes.pog_rd, v.nodes.pog_sc, v.nodes.pog_db, v.nodes.pog_lj
-    expect(rd ~= nil and sc ~= nil and db ~= nil and lj ~= nil).toBe(true)
-    -- inside the cabin: behind the windshield top (y=-0.5) and below the roof (z=1.4)
-    expect(rd.posY > -0.5).toBe(true)
-    expect(rd.posZ < 1.4).toBe(true)
-    expect(sc.posZ < rd.posZ).toBe(true)          -- scanner sits lower, on the dash
-    expect(db.posX ~= sc.posX).toBe(true)         -- Dragy box beside it, not on top of it
-    expect(lj.posY < -2.0).toBe(true)             -- front bumper
-    for i, fb in ipairs(v.flexbodies) do expect(fb.pos ~= nil).toBe(true, "mesh " .. i .. " placed") end
-  end)
-end)
-
 -- What the game checks later: every beam end names a node, and every POG mesh has at least three
 -- nodes of its group that are not in a line (flexbody binding, "VX node not found" in game).
 describe("parts mount: loads in the game's terms", function()
@@ -248,16 +197,8 @@ describe("parts mount: loads in the game's terms", function()
     return false
   end
 
-  local mounts = {
-    gapcam = { kind = "gapcam", length = 1.6, tilt = 35, yaw = 20 },
-    dashcamFront = { kind = "dashcamFront" }, dashcamRear = { kind = "dashcamRear" },
-    dragpack = { kind = "dragpack" },
-    detector = { kind = "detector" }, scanner = { kind = "scanner" }, dragybox = { kind = "dragybox" },
-    jammer = { kind = "jammer" },
-  }
-  local meshes = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head", "pog_dashcam_front",
-    "pog_dashcam_rear", "pog_dragpack_frame", "pog_dragpack_bag", "pog_detector", "pog_scanner",
-    "pog_dragybox", "pog_jammer" }
+  local mounts = { gapcam = { kind = "gapcam", length = 1.6, tilt = 35, yaw = 20 } }
+  local meshes = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head" }
 
   it("links every new beam to existing nodes with id1: / id2:", function()
     local v = vehicle()
@@ -291,3 +232,75 @@ describe("parts mount: loads in the game's terms", function()
   end)
 end)
 
+
+-- Why items fell and spun off in game (2026-12-10): node weights too light for their springs, so the
+-- explicit 2000 Hz solver blew them apart. These keep every POG node within the stiffness budget and
+-- run the mount through a small solver of the same kind (tests/support/spring_sim.lua).
+describe("parts mount: holds still", function()
+  local sim = require("spring_sim")
+
+  local function simSpec(v)
+    local nodes, beams = {}, {}
+    for name, r in pairs(v.nodes) do
+      nodes[name] = { x = r.posX, y = r.posY, z = r.posZ, mass = r.nodeWeight, fixed = name:sub(1, 4) ~= "pog_" }
+    end
+    for _, b in pairs(v.beams) do
+      if b["id1:"] then beams[#beams + 1] = { b["id1:"], b["id2:"], b.beamSpring, b.beamDamp } end
+    end
+    return nodes, beams
+  end
+
+  local SETTINGS = {
+    { kind = "gapcam" },
+    { kind = "gapcam", length = 2.6, tilt = 10 },
+    { kind = "gapcam", length = 0.6, tilt = 85 },
+    { kind = "gapcam", length = 2.0, tilt = 35, yaw = 60 },
+    { kind = "gapcam", length = 1.6, tilt = 0, yaw = -90 },
+  }
+
+  it("keeps every POG node's springs within the budget for its weight", function()
+    for _, spec in ipairs(SETTINGS) do
+      local v = vehicle(spec)
+      mount.apply(v)
+      for name, row in pairs(v.nodes) do
+        if name:sub(1, 4) == "pog_" then
+          local k, c = 0, 0
+          for _, b in pairs(v.beams) do
+            if b["id1:"] == name or b["id2:"] == name then k, c = k + b.beamSpring, c + b.beamDamp end
+          end
+          expect(k / row.nodeWeight <= mount.MAX_SPRING_PER_KG).toBe(true)
+          -- damping per step: vanilla's Barstow mirror runs at ~0.9 (0.3 kg, 9 beams at 60); stay at or under it
+          expect(c / row.nodeWeight * sim.DT <= 0.9).toBe(true)
+        end
+      end
+    end
+  end)
+
+  it("sits still, and moves less than a centimetre on a hard bumpy road, at any slider setting", function()
+    for _, spec in ipairs(SETTINGS) do
+      local v = vehicle(spec)
+      mount.apply(v)
+      local nodes, beams = simSpec(v)
+      local still = sim.run({ nodes = nodes, beams = beams, seconds = 1.5, settleSeconds = 0.5 })
+      local road = sim.run({ nodes = nodes, beams = beams, seconds = 2, carMotion = sim.bumpyRoad(0.01, 3) })
+      local hard = sim.run({ nodes = nodes, beams = beams, seconds = 2, carMotion = sim.bumpyRoad(0.02, 8) })
+      expect(still.exploded or road.exploded or hard.exploded).toBe(false)
+      expect(still.maxDrift < 0.002).toBe(true)
+      expect(road.maxDrift < 0.005).toBe(true)
+      expect(hard.maxDrift < 0.01).toBe(true)
+    end
+  end)
+
+  it("would have caught the first mount: light nodes on stiff springs blow up in the solver", function()
+    local v = vehicle()
+    mount.apply(v)
+    for name, row in pairs(v.nodes) do
+      if name:sub(1, 4) == "pog_" then row.nodeWeight = 0.1 end
+    end
+    for _, b in pairs(v.beams) do
+      if b["id1:"] then b.beamSpring, b.beamDamp = 400000, 15 end
+    end
+    local nodes, beams = simSpec(v)
+    expect(sim.run({ nodes = nodes, beams = beams, seconds = 1 }).exploded).toBe(true)
+  end)
+end)

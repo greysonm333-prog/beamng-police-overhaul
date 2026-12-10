@@ -12,10 +12,9 @@ with more detail: `docs/m3/RUN_SHEET_3.md` (cops, "R3-n"), `docs/RUN_SHEET_ALL.m
 ## 0. Setup (2 min)
 
 1. Freeroam > West Coast USA, a fast car, Borderless, traffic **off**.
-2. Add the apps **POG Cops**, **POG Gun**, **POG Radar Detector**, **POG Police Scanner**. POG Control: Debug overlay on.
+2. Add the apps **POG Cops** and **POG Gun**. POG Control: Debug overlay on.
    Bind **POG lights: blackout switch**, **POG lights: strobes**, **POG plates: flip** (Options > Controls > Gameplay).
-3. Radio messages now only show with the POG police scanner fitted. Either fit it (Parts > POG > Police scanner)
-   or turn on **POG Control > Radio without scanner (test)**.
+3. Police radio messages always show on screen (the scanner item is gone, 2026-12-10).
 4. POG Control > Self-test > Run once. Note any FAIL line.
 
 ## 1. Cops one-on-one (10 min) — POG Cops > "1 cop behind me"
@@ -55,15 +54,13 @@ with more detail: `docs/m3/RUN_SHEET_3.md` (cops, "R3-n"), `docs/RUN_SHEET_ALL.m
 | 16 | Shoot through a parked car's windshield on foot; then another car's side glass from your car | Rounds land on the crosshair |
 | 17 | Shoot into the sky; put 40+ holes in a car | No fps drop, no lag |
 
-## 5. New parts (7 min) [RUN_SHEET_ALL G, H]
+## 5. New parts (5 min) [RUN_SHEET_ALL G]
 
 | # | Do | Expect |
 |---|---|---|
-| 18 | Fit Radar detector, drive toward a patrol car facing you [R1-R3] | Bars, front arrow and beeps from about 500 m; arrow flips to rear as you pass |
 | 19 | Fit Blackout switch and Strobes; at night press the blackout key, then strobes [S1-S2] | All lights off (also braking); strobes flash left/right |
 | 20 | License plates > Flip plates, press the flip key, pass a patrol at legal speed [L4-L5] | Plates fade out and back; flipped, it pulls you over for no plates |
 | 21 | Tyres > Run-flat tyres, shoot one of your own tyres [T1-T2] | "Run-flat holding" message, drivable at half pressure |
-| 22 | Window tint Dark / Light / Limo on a D-Series [W1-W2] | Side and rear glass dark at three levels, windshield clear. No tint at all: see W4 |
 
 ## 6. Impact feel and police rounds (8 min) [RUN_SHEET_ALL K]
 
@@ -74,11 +71,11 @@ with more detail: `docs/m3/RUN_SHEET_3.md` (cops, "R3-n"), `docs/RUN_SHEET_ALL.m
 | 25 | Third person in your car: POG Weapons > Police volley at my car; again in first person [K5-K6] | Chips, holes, broken glass; heavy thumps inside, snaps for near misses |
 | 26 | After two volleys, drive [K7] | Still drives: tyres go soft over about a minute, slow fuel leak, engine runs |
 
-## 7. More parts (6 min) [RUN_SHEET_ALL I, J]
+## 7. More parts (6 min) [RUN_SHEET_ALL J, docs/parts/RUN_SHEET.md G]
 
 | # | Do | Expect |
 |---|---|---|
-| 27 | Gavril Barstow, Rear Wheels > POG Beadlock Dragger 15x10, then 12 and 14; a few launches [B1-B3] | Polished beadlock ring on drag tyres, drives like the vanilla Dragger |
+| 27 | Gap camera on a Sunburst; drive over bumps at speed, brake hard, then back into a wall [G1, G4-G5] | The pole holds still (small quiver at most), the cam view works; it snaps off only in the crash |
 | 28 | License plates > Lone Star (white on black, blackout, yellow) [Q1-Q2] | Texas-style street plate with a big star, three colours |
 | 29 | Stock plates + Plate cover > Smoked, then Dark smoked [Q4] | Plate behind dark glass, readable with Smoked, barely with Dark |
 

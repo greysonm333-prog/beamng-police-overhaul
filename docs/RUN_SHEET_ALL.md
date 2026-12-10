@@ -4,7 +4,7 @@ Covers everything on main that has not had an in-game run yet:
 - M3 pursuit AI
 - gun run 6 (new aiming, real sounds, gun pool)
 - the weapons and polish picks
-- the POG parts menu (gap cam, dash cams, plates, drag pack)
+- the POG parts menu (gap cam, plates)
 
 Everything here is **unit-tested only**. About 2 to 2.5 hours in total. You can stop after any section and pick up
 later. For each step, a short note is enough: "as written", or what looked wrong, where it happened and what the
@@ -36,31 +36,23 @@ If one of these fails badly, stop there and tell me. It saves the rest of the ru
 | # | Do | Expect |
 | --- | --- | --- |
 | A1 [P1] | **POG Control > Self-test > Run**, standing still on a road with space beside you. | A finished report with PASS/FAIL lines, ideally no FAIL. Note any FAIL line. |
-| A2 [parts P1] | Open **Vehicle Config > Parts**. | A **POG** slot at the top level with **POG items** inside: Gap camera, Dash cams, Drag pack, License plates. |
+| A2 [parts P1] | Open **Vehicle Config > Parts**. | A **POG** slot at the top level with **POG items** inside: Gap camera, Tyres, Blackout switch, Strobes, License plates, Plate cover. |
 | A3 [gun G1, G2] | Driver camera, take the gun out, then look straight ahead. | Crosshair in the middle of the screen. It turns red with an X through the windshield, and left click does nothing. |
 
 ## B. Parts menu (traffic off, about 30 min)
 
 Fit everything at once so the car only respawns once. Go to **Parts > POG**:
 - Gap camera: "Gap camera (360 cam on a suction pole)"
-- Dash cams: "Front and rear dash cams"
-- Drag pack: "Drag chute pack"
 - License plates: "QUIET plates"
 
 | # | Do | Expect |
 | --- | --- | --- |
 | B1 [gap G1] | Look at the rear of the car. | A suction mount at the top of the rear glass, a black pole leaning back, and the camera on top. Note if it floats, sinks into the car, or points the wrong way. |
-| B2 [D1] | Look at the windshield and rear glass from outside. | Small black cams at the top middle of each glass, inside the car. |
-| B3 [K1] | Look at the rear bumper. | A tube frame off the middle of the bumper holding a black chute bag, with a strap hanging down. |
 | B4 [L2] | Look at the plates. Then press Ctrl+R. | Both plates read QUIET, and still do after the reload. |
 | B5 [gap G6] | Press C to cycle cameras. | A "pog_gapcam" view from the pole tip: wide, looking forward over the car. The mouse looks around. |
-| B6 [D2, D3] | Keep cycling to "pog_dashcam". | Top half: the road ahead with the hood just above the middle. Bottom half: the rear view, its top edge fading softly into the front view. **Take a screenshot.** |
-| B7 [D4] | Compare FPS (Ctrl+Shift+F) in the dash cam view and in the orbit camera. | Tell me both numbers. |
-| B8 [D5] | Settings: toggle `parts.rearcamMirror`, then turn `parts.dashcamSplit` off and back on. | Mirror flips the rear picture left/right. With split off you get the front view only. |
-| B9 [D7] | Switch to the orbit camera. | The rear picture is gone. |
-| B10 [gap G2, D6, K2] | Open **Tuning** and move the sliders under "POG gap camera", "POG dash cams" and "POG drag pack". Apply after each. | Each part moves with its sliders. The gap camera view follows the pole tip. |
-| B11 [gap G4] | Drive to 100 mph and brake hard. | Nothing shakes loose or flies off. |
-| B12 [gap G5, K3] | Back into a wall at about 30 mph. | The pole and the drag pack bend or snap off, and the car itself isn't hurt by them. |
+| B10 [gap G2] | Open **Tuning** and move the sliders under "POG gap camera". Apply after each. | The mount, pole and camera move with the sliders. The gap camera view follows the pole tip. |
+| B11 [gap G4] | Drive to 100 mph over some bumps and brake hard. | The pole holds still (a small quiver at the tip at most); nothing shakes loose or flies off. |
+| B12 [gap G5] | Back into a wall at about 30 mph. | The pole bends or snaps off, and the car itself isn't hurt by it. |
 | B13 [L1, L3] | Set License plates to "No plates", then to "Stock plates". | No plates: both plates and their holders are gone. Stock: the normal plate text comes back. |
 | B14 [gap G3, parts P2] | Fit the gap cam on a Sunburst, a D-Series and a Roamer, plus a mod car if you have one. Take a screenshot of each from behind. | A sensible spot on each car. Tell me which ones needed the sliders. |
 | B15 [parts P3] | Save the config, then spawn it again from the vehicle selector. | It loads without errors. |
@@ -125,20 +117,14 @@ pog_chase_main.reset()            -- forget the chase; backup goes home
 | F3 [parts P4] | In POG Control, turn the mod off and press Ctrl+R. Then turn it on and press Ctrl+R again. | Off: the POG slot is gone and the car loads normally. On: the slot is back. |
 | F4 [M3 10] | In the console, run `pog_core_main.dumpStatus()`, then in POG Weapons press **Save report**. | Writes the result files. |
 
-## G. New POG items: radar detector, scanner, blackout, strobes, flip plates, run-flats (about 25 min)
+## G. POG lights, flip plates, run-flats, police radio (about 15 min)
 
-Fit in **Parts > POG**: Radar detector, Police scanner, Laser jammer, Dragy box, Blackout switch, Strobes "all round", Tyres "Run-flat tyres".
-Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > Controls > Gameplay** bind
+Fit in **Parts > POG**: Blackout switch, Strobes "all round", Tyres "Run-flat tyres". In **Options > Controls > Gameplay** bind
 **POG lights: blackout switch**, **POG lights: strobes** and **POG plates: flip**.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| R1 | Look at the windshield from inside and outside, and at the front bumper. | Detector at the top middle of the windshield, scanner and Dragy box low on the dash side by side, two small jammer heads on the front bumper. Note anything floating or inside the dash. |
-| R2 | Drive toward a patrol car that faces you (chase on). | From about 500 m the detector app shows bars, a front arrow and "Ka 3x.xxx GHz" and beeps; the beeps speed up as you close in and the bars turn red. Tell me if you hear no beeps (sound from the UI app is unverified). |
-| R3 | Pass it and drive away. | Arrow flips to rear, bars fade over a second or two, then "SCANNING". |
-| R4 | Settings: `parts.detectorMute` on, then `parts.detectorCity` on. | Mute: screen still alerts, no beeps. City: weak 1-2 bar alerts are ignored. |
-| R5 | Get a radar stop or a chase going. | The scanner app lists the radio calls, newest on top, urgent ones in red, "RX" while a call is fresh. |
-| R6 | Take the scanner off and get a radar stop. Then turn on **Radio without scanner (test)** in POG Control and get another. | No radio messages on screen without the scanner; with the test switch on they show again. |
+| R6 | With no POG items fitted, get a radar stop. | The police radio messages show on screen (no scanner needed any more). |
 | S1 | At night, press the blackout key. | Headlights, tail lights, brake lights and reverse lights all off, also when braking or reversing. Press again: back to normal. |
 | S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
 | S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
@@ -149,24 +135,7 @@ Add the apps **POG Radar Detector** and **POG Police Scanner**. In **Options > C
 | T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
 | T3 | Ctrl+R. | All tyres full again; T1 works again. |
 
-## H. Window tint (about 10 min)
-
-| # | Do | Expect |
-| --- | --- | --- |
-| W1 | Parts > POG > Window tint: "Dark tint" on a pickup (D-Series). Look from outside, then from the driver's seat. | Side and rear windows dark, windshield clear. From inside you can still see out. Screenshot both. |
-| W2 | Try Light and Limo, and two more cars (a Sunburst and a Roamer). | Three clearly different darkness levels on every car. Note any window that stays clear or any light (headlight, taillight) that went dark. |
-| W3 | Break a tinted side window (shoot it or hit something). | It shatters like vanilla glass. |
-| W4 | Only if W1 shows no tint: in the console (~) run `pog_core_main.setSetting("parts.tintMethod", "both")`, press Ctrl+R; if still nothing, the same with `"base"`. | Tell me which one worked. |
-| W5 | Console: `pog_core_main.setSetting("parts.tintWindshield", true)`, then Ctrl+R. | The windshield is tinted too. |
-
-## I. Beadlock drag wheels (about 10 min)
-
-| # | Do | Expect |
-| --- | --- | --- |
-| B1 | Spawn a Gavril Barstow. Parts > Rear Wheels (under the rear suspension): pick "POG Beadlock Dragger Rear Wheels 15x10". | The car keeps rolling normally with Dragger rears on 28x10 drag tyres, and a polished ring with 24 small bolts on the outer edge of each rear wheel. Screenshot one rear wheel up close. Note any ring that floats off the rim, sits inside the tyre or spins differently from the wheel. |
-| B2 | Try 15x12 and 15x14. | Same ring on each, wider wheels and tyres. Note a size where the ring looks too big or too small. |
-| B3 | Do a few launches and a burnout. | Drives like the vanilla Dragger (the beadlocks add about 2 kg per wheel). No shaking, no wheel falling off. |
-| B4 | Crash a rear wheel hard into a wall. | The ring bends with the wheel. Note if it stays floating in place while the wheel deforms. |
+## H, I. (removed 2026-12-10: window tint and beadlock wheels are no longer in the mod)
 
 ## J. Street plates and plate cover (about 10 min)
 

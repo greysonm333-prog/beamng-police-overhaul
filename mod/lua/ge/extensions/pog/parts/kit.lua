@@ -1,7 +1,7 @@
 -- pog_parts_kit: the POG slot in the vanilla parts editor. Pure logic, no engine calls.
 --
 -- Every car gets one extra top-level slot, "POG", whose default part (pog_kit) holds one
--- sub-slot per POG item (gap camera, dash cams, radar detector, plates, tint, ...; docs/parts.md).
+-- sub-slot per POG item (gap camera, plates, strobes, ...; docs/parts.md).
 -- The gun is NOT here: swapping a part respawns the car (Greyson, 2026-12-08), so guns are
 -- picked in the HUD. The parts themselves live in vehicles/common/pog/pog_kit.jbeam, which
 -- tools/make_pog_parts.lua generates from this catalogue; a spec checks the file is current.
@@ -64,108 +64,13 @@ local GAPCAM_JBEAM = {
   },
 }
 
-local DASHCAM_CATEGORY = "POG dash cams"
-
-local DASHCAM_FRONT_VARIABLES = {
-  { "$pog_dcf_dy", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Front cam front/back",
-    "Moves the front dash cam back (+) into the cabin or forward (-) onto the glass" },
-  { "$pog_dcf_dz", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Front cam height",
-    "Moves the front dash cam up or down" },
-}
-local DASHCAM_REAR_VARIABLES = {
-  { "$pog_dcr_dy", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Rear cam front/back",
-    "Moves the rear dash cam back (+) onto the glass or forward (-) into the cabin" },
-  { "$pog_dcr_dz", "range", "m", DASHCAM_CATEGORY, 0, -0.4, 0.4, "Rear cam height",
-    "Moves the rear dash cam up or down" },
-}
-
-local VARIABLES_HEADER = GAPCAM_VARIABLES[1]
-
-local function dashcamJbeam(rear)
-  local vars = { VARIABLES_HEADER }
-  for _, v in ipairs(DASHCAM_FRONT_VARIABLES) do vars[#vars + 1] = v end
-  local mounts = { dashcamFront = { kind = "dashcamFront", dy = "$pog_dcf_dy", dz = "$pog_dcf_dz" } }
-  local flex = { { "mesh", "[group]:", "nonFlexMaterials" }, { "pog_dashcam_front", { "pog_dashcam_front" } } }
-  if rear then
-    for _, v in ipairs(DASHCAM_REAR_VARIABLES) do vars[#vars + 1] = v end
-    mounts.dashcamRear = { kind = "dashcamRear", dy = "$pog_dcr_dy", dz = "$pog_dcr_dz" }
-    flex[#flex + 1] = { "pog_dashcam_rear", { "pog_dashcam_rear" } }
-  end
-  -- The dash cam view (core/cameraModes/pog_dashcam.lua) is offered only where this entry exists;
-  -- `rear` turns on the split screen (pog_parts_dashcam).
-  return {
-    cameras = { pog_dashcam = { pogDashcam = true, rear = rear, fov = 75, pitchDeg = 9, order = 16 } },
-    variables = vars,
-    pogMounts = mounts,
-    flexbodies = flex,
-  }
-end
-
-local DRAGPACK_CATEGORY = "POG drag pack"
-
-local DRAGPACK_JBEAM = {
-  variables = { VARIABLES_HEADER,
-    { "$pog_dp_dy", "range", "m", DRAGPACK_CATEGORY, 0, -0.4, 0.4, "Pack front/back",
-      "Moves the drag pack frame back (+) or forward (-) to sit on the bumper" },
-    { "$pog_dp_dz", "range", "m", DRAGPACK_CATEGORY, 0, -0.4, 0.4, "Pack height", "Moves the drag pack up or down" },
-  },
-  pogMounts = { dragpack = { kind = "dragpack", dy = "$pog_dp_dy", dz = "$pog_dp_dz" } },
-  flexbodies = {
-    { "mesh", "[group]:", "nonFlexMaterials" },
-    { "pog_dragpack_frame", { "pog_dragpack_frame" } },
-    { "pog_dragpack_bag", { "pog_dragpack_bag" } },
-  },
-}
-
--- A small box item placed by pog_parts_mount (kind = mount kind = mesh group), with two sliders.
-local function smallItemJbeam(kind, mesh, category, var, what)
-  return {
-    variables = { VARIABLES_HEADER,
-      { "$" .. var .. "_dy", "range", "m", category, 0, -0.4, 0.4, what .. " front/back",
-        "Moves it back (+) or forward (-)" },
-      { "$" .. var .. "_dz", "range", "m", category, 0, -0.4, 0.4, what .. " height", "Moves it up or down" },
-    },
-    pogMounts = { [kind] = { kind = kind, dy = "$" .. var .. "_dy", dz = "$" .. var .. "_dz" } },
-    flexbodies = { { "mesh", "[group]:", "nonFlexMaterials" }, { mesh, { mesh } } },
-  }
-end
-
 M.ITEMS = {
   { key = "gapcam", slot = "pog_gapcam", label = "Gap camera", default = "none",
     choices = { { id = "none", label = "No gap camera" },
       { id = "pole", label = "Gap camera (360 cam on a suction pole)", jbeam = GAPCAM_JBEAM } } },
-  { key = "dashcam", slot = "pog_dashcam", label = "Dash cams", default = "none",
-    choices = { { id = "none", label = "No dash cam" },
-      { id = "front", label = "Front dash cam", jbeam = dashcamJbeam(false) },
-      { id = "both", label = "Front and rear dash cams (split screen view)", jbeam = dashcamJbeam(true) } } },
-  { key = "dragpack", slot = "pog_dragpack", label = "Drag pack", default = "none",
-    choices = { { id = "none", label = "No drag pack" },
-      { id = "chute", label = "Drag chute pack (looks only)", jbeam = DRAGPACK_JBEAM } } },
-  { key = "detector", slot = "pog_detector", label = "Radar detector", default = "none",
-    choices = { { id = "none", label = "No radar detector" },
-      { id = "radar", label = "Radar detector (alerts in the POG Radar Detector app)",
-        jbeam = smallItemJbeam("detector", "pog_detector", "POG radar detector", "pog_rd", "Detector") } } },
-  { key = "jammer", slot = "pog_jammer", label = "Laser jammer", default = "none",
-    choices = { { id = "none", label = "No laser jammer" },
-      { id = "laser", label = "Laser jammer heads (front bumper; looks only until police get laser guns)",
-        jbeam = smallItemJbeam("jammer", "pog_jammer", "POG laser jammer", "pog_lj", "Jammer") } } },
-  { key = "scanner", slot = "pog_scanner", label = "Police scanner", default = "none",
-    choices = { { id = "none", label = "No police scanner" },
-      { id = "scanner", label = "Police scanner (hear the police radio)",
-        jbeam = smallItemJbeam("scanner", "pog_scanner", "POG police scanner", "pog_sc", "Scanner") } } },
-  { key = "dragy", slot = "pog_dragy", label = "Dragy box", default = "none",
-    choices = { { id = "none", label = "No Dragy box" },
-      { id = "box", label = "Dragy box on the dash",
-        jbeam = smallItemJbeam("dragybox", "pog_dragybox", "POG Dragy box", "pog_db", "Dragy box") } } },
   { key = "tires", slot = "pog_tires", label = "Tyres", default = "stock",
     choices = { { id = "stock", label = "Stock tyres" },
       { id = "runflat", label = "Run-flat tyres (drive on about 10 miles after a puncture)" } } },
-  -- Tint: pog_parts_tint points every window's outer glass at our tinted material while loading.
-  { key = "tint", slot = "pog_tint", label = "Window tint", default = "none",
-    choices = { { id = "none", label = "No tint" },
-      { id = "light", label = "Light tint (35%)", jbeam = { pogTint = { level = "light" } } },
-      { id = "dark", label = "Dark tint (20%)", jbeam = { pogTint = { level = "dark" } } },
-      { id = "limo", label = "Limo tint (5%)", jbeam = { pogTint = { level = "limo" } } } } },
   -- Switches with no model: pog_parts_lights does the work (keys in Options > Controls > Gameplay).
   { key = "blackout", slot = "pog_blackout", label = "Blackout switch", default = "none",
     choices = { { id = "none", label = "No blackout switch" },

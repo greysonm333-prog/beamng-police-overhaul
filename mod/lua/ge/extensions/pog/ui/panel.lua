@@ -45,13 +45,6 @@ local function summary(base, pool)
 end
 
 -- The payload of the PogPanel event (also returned by request()).
--- Testing switch from the chase (absent while the chase is not loaded).
-local function radioWithoutScanner(config)
-  if not config then return false end
-  local ok, v = pcall(config.get, "chase.radioWithoutScanner")
-  return ok and v == true
-end
-
 function M.build()
   local main = g("pog_core_main")
   local config = g("pog_core_config")
@@ -67,7 +60,6 @@ function M.build()
     version = base.version, enabled = base.enabled, running = base.running, level = base.level,
     debugOverlay = base.debugOverlay, failures = base.failures,
     dragyUnit = config and config.get("dragy.primaryUnit") or "mph",
-    radioWithoutScanner = radioWithoutScanner(config),
     dragyEnabled = config and config.get("dragy.enabled"),
     poolCounts = pool and pool.counts or nil,
   }

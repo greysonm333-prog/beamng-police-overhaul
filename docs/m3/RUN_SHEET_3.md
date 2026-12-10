@@ -13,7 +13,7 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 
 1. The mod zip is swapped for you only while BeamNG is closed.
 2. **Freeroam > West Coast USA**, a fast car, **Borderless**, traffic off for runs 1-4, POG Control: **Debug overlay** on.
-3. Radio messages only show with the POG scanner fitted, or turn on POG Control > **Radio without scanner (test)**.
+3. Police radio messages always show on screen (the scanner item is gone, 2026-12-10).
 4. UI app **POG Cops**: **1 cop behind me** gives a one-on-one with a fast sedan and no backup.
 
 ## Runs
