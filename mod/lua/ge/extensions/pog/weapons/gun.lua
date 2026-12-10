@@ -48,6 +48,9 @@ M.SETTINGS = {
   ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
     description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
       .. "screen, whatever this says." },
+  ["gun.firstPersonOnly"] = { type = "boolean", default = true,
+    description = "The gun is put away while the camera is outside the car (orbit and other third-person "
+      .. "views) and comes back out in first person. Off = the old third-person aiming, for testing." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -115,6 +118,21 @@ local function view()
   cam.right, cam.up = right, up
   cam.inside = a.cameraInside(cam.pos)
   return cam
+end
+
+--- Is the camera in a third-person view of the car the player drives?
+-- Greyson, first run 2026-12-09: "whenever you go to third person a.k.a. orbit view around the car just force
+-- us to put the gun away" (the crosshair there annoyed him; a separate third-person shooting system comes
+-- later). The game's camera name decides when it says "orbit"; otherwise any camera outside the car counts.
+-- Never on foot: there is no car to sit in.
+local ORBIT_CAMERA = "orbit"
+local function thirdPerson()
+  if not cfg("gun.firstPersonOnly") then return false end
+  local a = adapter()
+  if a.isWalking() then return false end
+  if a.activeCameraName() == ORBIT_CAMERA then return true end
+  local cam = a.camera()
+  return cam ~= nil and not a.cameraInside(cam.pos)
 end
 
 --- The player car's driver eye (car-frame offsets), asked from its VM once per car (and again after a reset).
@@ -293,6 +311,10 @@ local function aimFrame()
   local t = now()
   if t - state.lastAimT >= 1 / AIM_HZ then
     state.lastAimT = t
+    if thirdPerson() then
+      M.checkView() -- puts the gun away
+      return
+    end
     sampleMotion()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
@@ -427,8 +449,17 @@ function M.triggerUp()
 end
 
 --- Gun out (crosshair, fire key live) or put away.
+local FIRST_PERSON_MSG = "Gun put away: it only comes out in first person for now"
+
 function M.setOut(on)
   if not state.ctx then return false end
+  state.parked = false -- an own choice replaces "put away by the camera"
+  if on and thirdPerson() then
+    state.thirdPerson = true
+    adapter().uiMessage(FIRST_PERSON_MSG, 3, "pogGun")
+    M.pushUi()
+    return false
+  end
   state.out = on and true or false
   if state.out then
     state.lastAimT = -1
@@ -447,6 +478,22 @@ function M.setOut(on)
 end
 
 function M.toggleOut() return M.setOut(not state.out) end
+
+--- Third-person rule (see thirdPerson above): a gun that is out is put away when the camera leaves the
+-- car, and that same gun comes back out when the camera returns to first person. A gun the player put away
+-- stays away. Runs with the HUD refresh and with every aim update.
+function M.checkView()
+  if not state.ctx then return end
+  local tp = thirdPerson()
+  state.thirdPerson = tp
+  if tp and state.out then
+    M.setOut(false)
+    state.parked = true
+    adapter().uiMessage(FIRST_PERSON_MSG, 3, "pogGun")
+  elseif not tp and state.parked then
+    M.setOut(true)
+  end
+end
 
 local function inPool(id)
   for _, p in ipairs(D.POOLS.player) do
@@ -675,6 +722,8 @@ function M.uiState()
     lineOfFire = aim.status or "clear", range = aim.dist, driverOpen = open.driver ~= nil,
     passengerOpen = open.passenger ~= nil, stats = state.stats, weapons = state.weaponList,
     perCar = cfg("gun.perCar"), wanted = wanted(),
+    -- the camera is outside the car and the gun stays away there; parked = it comes back in first person
+    thirdPerson = state.thirdPerson == true, parked = state.parked == true,
   }
 end
 
@@ -713,8 +762,10 @@ function M.pogStart(ctx)
   for _, id in ipairs(D.POOLS.player) do
     state.weaponList[#state.weaponList + 1] = { id = id, label = D.weapon(id).label }
   end
+  state.parked, state.thirdPerson = false, false
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
     M.checkCar()
+    M.checkView()
     M.pushUi()
   end, { owner = OWNER })
 end

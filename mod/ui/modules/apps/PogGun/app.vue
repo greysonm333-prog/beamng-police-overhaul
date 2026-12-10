@@ -252,7 +252,8 @@ export default defineComponent({
           ammo,
         ]),
         h("div", { style: S.row }, [
-          h("span", { style: S.small }, d.out ? (view || "line of fire") : (stale ? "stale" : "gun put away")),
+          h("span", { style: S.small }, d.out ? (view || "line of fire")
+            : (stale ? "stale" : (d.thirdPerson ? "first person only" : "gun put away"))),
           d.out ? h("span", { style: "font-weight:700;color:" + lof.colour + ";" },
             lof.text + (d.range ? "  " + fmt(d.range, 0) + " m" : "")) : h("span", ""),
         ]),

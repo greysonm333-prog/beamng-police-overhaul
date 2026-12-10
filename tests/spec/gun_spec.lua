@@ -571,7 +571,124 @@ describe("player gun: aim (first person)", function()
   end)
 end)
 
+describe("player gun: put away in third person (Greyson, first run 2026-12-09)", function()
+  local ORBIT_POS, ORBIT_FWD = { x = 6, y = -1, z = 2 }, { x = -1, y = 0, z = 0 }
+  local function orbit()
+    look(ORBIT_POS, ORBIT_FWD, false)
+    engine.camera.name = "orbit"
+  end
+  local function driver()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    engine.camera.name = "driver"
+  end
+  local function lastAim()
+    local out
+    for _, e in ipairs(engine.uiEvents) do
+      if e.name == gun.AIM_EVENT then out = e.data end
+    end
+    return out
+  end
+  local function said(text)
+    for _, m in ipairs(engine.messages) do
+      if tostring(m):find(text, 1, true) then return true end
+    end
+    return false
+  end
+
+  it("puts the gun away when the camera goes to the orbit view, and says why", function()
+    driver()
+    gun.setOut(true)
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    orbit()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+    expect(lastAim().out).toBe(false) -- the crosshair is told to hide
+    expect(said("first person")).toBe(true)
+    expect(gun.uiState().thirdPerson).toBe(true)
+  end)
+
+  it("brings the gun back out when the camera returns to first person", function()
+    driver()
+    gun.setOut(true)
+    orbit()
+    frames(10)
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+    expect(gun.uiState().thirdPerson).toBe(false)
+  end)
+
+  it("leaves a gun away that the player put away by hand", function()
+    driver()
+    gun.setOut(true)
+    gun.setOut(false)
+    orbit()
+    frames(10)
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("does not take the gun out or fire in the orbit view", function()
+    orbit()
+    frames(10)
+    local specs, restore = recordFire()
+    expect(gun.setOut(true)).toBe(false)
+    expect(gun.toggleOut()).toBe(false)
+    gun.triggerDown({ draw = true })
+    gun.triggerUp()
+    restore()
+    expect(#specs).toBe(0)
+    expect(gun.uiState().out).toBe(false)
+    expect(said("first person")).toBe(true)
+    -- asking for it there is not a standing wish: it stays away in first person until the key is pressed again
+    driver()
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("goes by the camera's name when the game gives one: orbit is third person even close in", function()
+    driver()
+    gun.setOut(true)
+    engine.camera.name = "orbit" -- zoomed in until the camera sits inside the car's box
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("treats any camera outside the car as third person when the game gives no camera name", function()
+    driver()
+    engine.camera.name = nil
+    gun.setOut(true)
+    look(ORBIT_POS, ORBIT_FWD, false)
+    frames(10)
+    expect(gun.uiState().out).toBe(false)
+  end)
+
+  it("keeps the gun out on foot, where there is no car to sit in", function()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    orbit()
+    gun.setOut(true)
+    frames(10)
+    local out = gun.uiState().out
+    _G.gameplay_walk = nil
+    expect(out).toBe(true)
+  end)
+
+  it("can be switched off with gun.firstPersonOnly for testing", function()
+    core.config.set("gun.firstPersonOnly", false)
+    orbit()
+    expect(gun.setOut(true)).toBe(true)
+    frames(10)
+    expect(gun.uiState().out).toBe(true)
+  end)
+end)
+
 describe("player gun: aim (third person)", function()
+  -- third-person shooting stays in the code for the separate system planned later; the rule that puts the
+  -- gun away outside first person is switched off for these
+  before_each(function() core.config.set("gun.firstPersonOnly", false) end)
+
   it("aims through the raised crosshair and fires out of the window on that side", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     wallAt(26)

@@ -340,7 +340,9 @@ function M.install(opts)
     getPosition = function() return engine.camera.pos end,
     getForward = function() return engine.camera.fwd end,
     getFovDeg = function() return engine.camera.fov end,
-    isCameraInside = function() return engine.camera.inside == true end,
+    -- 1 / 0 like the game (core/camera.lua 0.40.6 isCameraInside: "return ... and 1 or 0"), never a boolean:
+    -- a 0 that is read as "true" hid third person from the whole mod until the first run of 2026-12-09
+    isCameraInside = function() return engine.camera.inside == true and 1 or 0 end,
     getActiveCamName = function() return engine.camera.name end,
   }
   -- Second render views and the imgui overlay (dash cam split screen). Records what was set/drawn.
