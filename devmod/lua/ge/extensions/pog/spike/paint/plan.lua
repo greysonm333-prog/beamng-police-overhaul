@@ -169,9 +169,18 @@ function M.uid(prefix, n)
   return string.format("pog%s%05d", prefix or "", n or 0)
 end
 
---- Names and bit values of a bake status number, for the report.
+--- The bake status as a number. The game answers status = { code = n } (in-game run 2026-12-10); a plain
+-- number is taken as is. nil when there is no code.
+function M.bakeCode(status)
+  if type(status) == "table" then status = status.code end
+  return type(status) == "number" and status or nil
+end
+
+--- Names and bit values of a bake status (number or { code }), for the report.
 function M.bakeStatusText(status)
-  if type(status) ~= "number" then return tostring(status) end
+  local code = M.bakeCode(status)
+  if code == nil then return tostring(status) end
+  status = code
   if status == 0 then return "ok" end
   local names = { [1] = "warning", [2] = "error", [4] = "layer stack type", [8] = "layer type",
     [16] = "texture file missing", [32] = "font file missing" }

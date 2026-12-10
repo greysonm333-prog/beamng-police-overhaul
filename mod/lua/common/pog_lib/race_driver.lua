@@ -117,10 +117,19 @@ M.DEFAULTS = {
 
   -- gap to the suspect
   defaultGap = 8.0,             -- m at standstill between front bumper and the suspect's rear bumper
-  gapHeadway = 0.35,            -- s of own speed added to the gap
-  gapCloseShare = 0.4,          -- share of the planned braking used to close a gap
+  -- How boldly it closes on the suspect goes with the commanded aggression (in-game run 2026-12-09: "when I
+  -- slowed down the cop slowed down as well, way too quick; it should keep its speed until it gets to me").
+  gapHeadway = 0.35,            -- s of own speed added to the gap at aggression 0 ...
+  gapHeadwayHot = 0.12,         -- ... and at aggression 1
+  gapCloseShare = 0.4,          -- share of the planned braking used to close a gap at aggression 0 ...
+  gapCloseShareHot = 0.9,       -- ... and at aggression 1 (it brakes late, right behind the suspect)
   gapBackoff = 0.8,             -- (m/s) per m inside the gap
-  gapStopMargin = 1.5,          -- m kept in the emergency braking calculation
+  gapDecelTau = 0.15,           -- s: low-pass on the suspect's measured braking
+  gapDecelMin = 1.0,            -- m/s2: braking harder than this, the suspect is slowing down on purpose
+  gapDecelMax = 12.0,           -- m/s2: no car brakes harder (a jump in the measured position is not braking)
+  gapStopMargin = 3.0,          -- m kept in the emergency braking calculation
+  gapReactS = 0.15,             -- s of own speed taken off the room when the suspect brakes (the estimate and
+                                -- the brakes lag by about this much)
   gapSideLimit = 6.0,           -- m: a suspect further than this from the line is not being followed
   targetTimeout = 0.5,          -- s: an older target position is not used
   targetHold = 1.0,             -- s without a target (when a gap is commanded) before the car stops
@@ -500,28 +509,53 @@ function M.update(d, inp, dt)
       gap = prT.s - (pr.s + cfg.frontOverhang)
       if gap > -2 then
         local vT = max(0, target.vx * prT.tx + target.vy * prT.ty)
-        local gapDes = (d.cmd.gap or cfg.defaultGap) + cfg.gapHeadway * speed
+        -- How hard the suspect is braking right now (a brake check), m/s2 >= 0.
+        if d.vTPrev then
+          local raw = clamp((d.vTPrev - vT) / dt, 0, cfg.gapDecelMax)
+          d.aT = (d.aT or 0) + (raw - (d.aT or 0)) * min(1, dt / cfg.gapDecelTau)
+        end
+        d.vTPrev = vT
+        local aT = d.aT or 0
+        local hot = d.cmd.aggression or cfg.defaultAggression
+        local gapDes = (d.cmd.gap or cfg.defaultGap)
+          + (cfg.gapHeadway + (cfg.gapHeadwayHot - cfg.gapHeadway) * hot) * speed
+        local closeShare = cfg.gapCloseShare + (cfg.gapCloseShareHot - cfg.gapCloseShare) * hot
+        local aClose = closeShare * aBrake
         local vGap
         if gap >= gapDes then
           -- Close at the speed that can still be braked off, relative to the suspect, by the time the gap is right.
-          vGap = vT + sqrt(2 * cfg.gapCloseShare * aBrake * (gap - gapDes))
+          vGap = vT + sqrt(2 * aClose * (gap - gapDes))
+          if aT > cfg.gapDecelMin then
+            -- It is braking: where it will come to rest is what counts, not the speed it still has. Braking
+            -- gentler than the closing plan, it is matched (no closing in on a car that slows down beyond
+            -- the room there is); braking harder, the unit must be slower than it already.
+            local room = max(0, gap - gapDes - cfg.gapReactS * speed)
+            vGap = min(vGap, sqrt(2 * aClose * room + vT * vT * min(1, aClose / aT)))
+          end
         else
           vGap = max(0, vT - cfg.gapBackoff * (gapDes - gap))
         end
         if vGap < vCmd then
-          vCmd, aFF = vGap, 0
+          -- (Following a braking car on the speed error alone lags behind it by its braking / speedGain,
+          -- for as long as it brakes: metres of gap. Its braking is fed forward.)
+          vCmd, aFF = vGap, aT > cfg.gapDecelMin and -aT or 0
         end
+        -- The safety net under the late braking above: the braking it takes to match the suspect's speed
+        -- before the gap is gone, or to stop behind it when it is braking itself. It takes over only when
+        -- that is more than the closing plan uses (it used to at 1 m/s2, which made the car slow down with
+        -- the suspect from far behind).
         local closing = speed - vT
-        if closing > 0 then
-          -- The braking it takes to match the suspect's speed before the gap is gone.
-          local need = closing * closing / (2 * max(0.3, gap - cfg.gapStopMargin))
-          if need > 1 then emergency = need end
+        local roomE = max(0.3, gap - cfg.gapStopMargin)
+        local need = closing > 0 and closing * closing / (2 * roomE) or 0
+        if aT > cfg.gapDecelMin then
+          need = max(need, speed * speed / (2 * max(0.3, roomE - cfg.gapReactS * speed + vT * vT / (2 * aT))))
         end
+        if need > aClose then emergency = need end
       else
-        gap = nil
+        gap, d.vTPrev, d.aT = nil, nil, nil
       end
     else
-      gap = nil
+      gap, d.vTPrev, d.aT = nil, nil, nil
     end
   elseif wantGap and d.cmd.gap then
     -- A gap was ordered but nobody says where the suspect is: do not drive blind into them.

@@ -53,6 +53,7 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 | Windshield | crack marks until `weapons.windshieldJ` (2000 J), then `beamstate.triggerDeformGroup(pane)` | whole pane switches to the vanilla cracked look and stays in place |
 | Headlight / taillight | `beamstate.triggerDeformGroup` on the light's lens group; never its mounting breakGroup | lens cracks and the light goes out; the part stays on the car |
 | Mirror | nothing mechanical (hole, sound and debris only) | stays on the car |
+| Bolt-on pieces (lightbar, spotlights, antenna) | no dent push on any of their nodes (`vehicle_hits.markBoltOns`) | stay on the car |
 | Fuel tank | `obj:breakBeam(storage.breakTriggerBeam)` | vanilla fuel leak |
 | Radiator / oil pan / oil cooler | global `onBeamDeformed(cid, 1)` on the deform-group beam | coolant/oil loss, overheating |
 | Engine block (sphere around `device.engineBlockNodes`) | `device:applyDeformGroupDamage(amount, "main")` | engine damage |
@@ -75,7 +76,7 @@ at a few hundred rounds, and small, fast nodes tunnel through thin panels. We us
 | `mod/lua/common/pog_lib/vehicle_hits.lua` | both | pure car hit model: build from jbeam data, trace a ray, decide effects |
 | `mod/lua/vehicle/extensions/pog/ballistics.lua` | vehicle | glue: reads nodes, applies effects, tyre leaks, replies to GE |
 | `mod/lua/ge/extensions/pog/weapons/main.lua` | GE | subsystem `pog_weapons_main`: firing, flight, world hits, car hand-off, drawing, UI, report |
-| `mod/lua/ge/extensions/pog/weapons/holes.lua` | GE | bullet-hole store (caps per car / world) and placement maths |
+| `mod/lua/ge/extensions/pog/weapons/holes.lua` | GE | wall/road bullet-hole store (capped) and decal looks |
 | `mod/ui/modules/apps/PogWeapons/` | UI | POG Weapons app: Fire / Tune / Hits / Perf tabs |
 | `mod/lua/ge/extensions/core/input/actions/pog_weapons.json` | GE | bindable actions (Options > Controls > Gameplay, "POG:") |
 
@@ -104,7 +105,7 @@ Weapons: `pistol` (9 mm), `pistol40`, `rifle` (5.56, auto), `shotgun` (00 buck, 
 
 `weapons.weapon`, `applyDamage`, `smallDents` (on), `dentScale` (1), `penetrationScale` (1, higher = thicker
 panels), `tireLeak` (slow/instant), `tireLeakScale`, `sideGlassHits` (6), `sideGlassJ` (3000), `windshieldJ` (2000), `maxBullets` (64), `maxRange` (1500 m), `holes`,
-`maxHolesPerCar` (48), `maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
+`maxWorldHoles` (150), `holeDrawDistance` (70 m), `worldFx`, `tracers` (on: every round),
 `shotSound`, `shotVolume`, `impactSounds`, `nearMissSounds`, `fxVolume`, `recoilBloom`, `debug`, `debugTrails`,
 `vehicleMargin` (0.25 m).
 
@@ -506,3 +507,34 @@ light's mounting group broke; a car whose lights have no lens group skips the st
 `sideGlassHits` rounds plus spare.
 
 Run sheet: `docs/RUN_SHEET_ALL.md` section L.
+
+## Police lightbars stay on, no spark particle (2026-12-10, unit-tested only)
+
+Greyson: police lightbars "physically drop and tumble off the roof" when shot, and "does it also make a
+little spark? remove that". The lightbar mount nodes were already spared by the first-run fix, but a dent
+kick on the lightbar's own shell nodes (tied to the mount nodes by plain beams) still tore its 12 kN mounts
+(`bastion_police.jbeam` "lightbar_break"); the trunk antenna (3200 N, "antenna_trunk") was not covered at all.
+`markBoltOns` now finds bolt-on pieces by structure: nodes joined by beams without a breakGroup, held to the car
+only by light/mirror/antenna/siren breakGroups, not the car's largest piece, at most 40 nodes. Bumpers, fenders
+and hoods carry headlight groups too but are held by their own groups, so they still dent. On the police Bastion
+this adds the antenna and two taillight nodes; the lightbar part itself lives in common.zip and was not read.
+The car VM no longer adds the game's BNGP_1 spark particle on metal hits; the drawn paint chips stay.
+
+## Car bullet holes removed; POG Weapons app cleaned up (2026-12-10, unit-tested only)
+
+Greyson's run: with `carHoleShapes` + `carHoleRing` + `holes` on, 10 shots into his own car took the game from
+90 to 50 fps and **Clear holes** fixed it at once (weapons.draw avg 1.5 ms / max 17 ms in Lua; the rest is the
+render cost of `utils/debugDraw` triangles, which are not batched like real meshes). With shooting debug off,
+many holes were missing, misplaced, or a white window-style hole sat on a metal panel about 30 cm from the hit;
+holes did not sit flush. Causes found in the code: holes are flat triangles placed on the **physics** triangle
+(nodes 10-30 cm apart, a flat chord of the curved visible body), so a hole sinks into the paint or floats off it
+by up to a few cm; every crossing of a round adds a hole, including its exit and inner crossings, and triangles the
+hit model files under a window pane (side glass box rule) draw the glass look (white halo, 7x the round) on what
+is really a door or quarter panel. No code path differs with the debug view on; why holes looked better there is
+not known (not reproducible outside the game).
+Verdict: holes drawn this way cannot be made flush, correctly placed and cheap at once, so car holes are gone:
+no recording, no drawing, no settings (`carHoleDecals`, `carHoleShapes`, `carHoleRing`, `carHoleMaxDrawn`,
+`carHoleDrawDistance`, `carHoleOffset`, `maxHolesPerCar`), no window holes, and the Decal test / Car decal test
+buttons and the car hole textures are removed. Wall and road holes (real decals) stay. The way to real car holes is
+the painted-in route (livery engine, `docs/spikes/paint.md`), which bakes holes into the car's own paint texture:
+no per-frame cost, on the visible surface. Its test build is installed; it needs Greyson's run first.

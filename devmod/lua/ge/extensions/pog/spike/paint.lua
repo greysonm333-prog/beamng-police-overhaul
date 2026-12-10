@@ -296,8 +296,7 @@ function M.runSpike(ctx)
     cam.vehPos, cam.vehDir, cam.vehUp = vehPos, vehDir, vehUp
     cam.W = try("getCameraTransform", g("getCameraTransform"))
     cam.proj = try("getCameraProjMatrix", g("getCameraProjMatrix"))
-    cam.rinv = try("refNodeMatrix inverse", function() return veh0:getRefNodeMatrix():fullInverse() end)
-    if not ctx.check("camera matrices readable", cam.W ~= nil and cam.proj ~= nil and cam.rinv ~= nil) then
+    if not ctx.check("camera matrices readable", cam.W ~= nil and cam.proj ~= nil) then
       return false
     end
     -- Which matrix axes are right / up / forward? (No assumption about the matrix convention.)
@@ -323,15 +322,29 @@ function M.runSpike(ctx)
     return true
   end
 
-  -- The camera matrix in car space for a stamp shifted (x, z) metres along the camera's right / up.
-  local function camAt(x, z)
-    return try("shifted camera", function()
+  -- The camera matrix in the stamped car's space for a stamp shifted (x, z) metres along the camera's
+  -- right / up. The car's ref-node matrix is read fresh each time, copied before it is inverted, as vanilla
+  -- app.getCameraM does: in-game run 2026-12-10 used one inverse taken before the paint-design respawn, for
+  -- both cars, and every decal came back with NaN positions (nothing was painted).
+  local function camAt(car, x, z)
+    local veh = car and car.getVeh()
+    if not veh then return nil end
+    local m = try("shifted camera", function()
       local shift = MatrixF(true)
       shift:setPosition(vec3(cam.right.x * x + cam.up.x * z, cam.right.y * x + cam.up.y * z,
         cam.right.z * x + cam.up.z * z))
-      local world = shift:mul(cam.W)            -- vanilla: offsetM:mul(oldTransform) = moved transform
-      return cam.rinv:copy():mul(world)         -- vanilla: refNodeMatrix:fullInverse():mul(cameraTransform)
+      local world = shift:mul(cam.W:copy())     -- vanilla: offsetM:mul(oldTransform) = moved transform
+      return veh:getRefNodeMatrix():copy():fullInverse():mul(world)
     end)
+    if m and not car.report.firstCamera then
+      local pos = xyz(m:mulP3F(Point3F(0, 0, 0)))
+      car.report.firstCamera = { matrix = matrixTable(m), pos = pos }
+      local finite = pos ~= nil and pos.x == pos.x and pos.y == pos.y and pos.z == pos.z
+        and math.abs(pos.x) < 1e4 and math.abs(pos.y) < 1e4 and math.abs(pos.z) < 1e4
+      ctx.check(car.tag .. ": stamp camera is a real position in car space", finite,
+        pos and string.format("%.2f %.2f %.2f", pos.x, pos.y, pos.z) or "unreadable")
+    end
+    return m
   end
 
   ---------------------------------------------------------------------------------------------
@@ -363,7 +376,7 @@ function M.runSpike(ctx)
     local ms, res = timed(function()
       return try(car.tag .. " bakeLayers", function() return car.dp:bakeLayers(layers, car.model) end)
     end)
-    local status = type(res) == "table" and res.status or nil
+    local status = P.bakeCode(type(res) == "table" and res.status or nil)
     car.bakes = car.bakes + #layers
     if status ~= P.BAKE_OK then
       car.badBakes = car.badBakes + 1
@@ -466,7 +479,7 @@ function M.runSpike(ctx)
 
   -- Stamp one hole now (prepare, read the decal, bake). Returns the layer, or nil.
   local function stampNow(car, spec, bucket)
-    local camM = camAt(spec.x, spec.z)
+    local camM = camAt(car, spec.x, spec.z)
     if not camM then return nil end
     prepare(car, spec)
     local layer = decalFor(car, camM, spec)
@@ -485,7 +498,7 @@ function M.runSpike(ctx)
         try(car.tag .. " flushDynamicTextures", function() car.dp:flushDynamicTextures() end)
         return done()
       end
-      local camM = camAt(spec.x, spec.z)
+      local camM = camAt(car, spec.x, spec.z)
       if not camM then return nextSlow() end
       prepare(car, spec)
       try(car.tag .. " projectDynamicDecals", function() car.dp:projectDynamicDecals(camM, cam.proj) end)
@@ -626,7 +639,7 @@ function M.runSpike(ctx)
 
   step("timing probe: when can a stamp be read?", function(done)
     local spec = { x = 0, z = 0, scale = 0.10, texture = "marker.png", label = "marker" }
-    local camM = camAt(spec.x, spec.z)
+    local camM = camAt(A, spec.x, spec.z)
     local probe = {}
     local function read(tag)
       prepare(A, spec)
@@ -758,7 +771,14 @@ function M.runSpike(ctx)
     report.space = inWorld and "world" or "car"
     local right, up = cam.right, cam.up
     if not inWorld then
-      local rinv = cam.rinv
+      -- the car's own space: turn the camera's right / up with this car's inverse ref-node matrix, read now
+      local rinv = try(car.tag .. " refNodeMatrix inverse", function()
+        return veh:getRefNodeMatrix():copy():fullInverse()
+      end)
+      if not rinv then
+        report.error = "ref-node matrix not readable"
+        return
+      end
       local o = xyz(rinv:mulP3F(Point3F(0, 0, 0)))
       right = sub(xyz(rinv:mulP3F(Point3F(cam.right.x, cam.right.y, cam.right.z))), o)
       up = sub(xyz(rinv:mulP3F(Point3F(cam.up.x, cam.up.y, cam.up.z))), o)

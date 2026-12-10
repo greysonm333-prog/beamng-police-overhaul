@@ -42,8 +42,10 @@ M.dependencies = { "pog_adapter" }
 
 M.DEFAULTS = {
   minSpeed = 8.0,            -- m/s (~18 mph): slower, the car is boxed in instead
-  standardMaxSpeed = 20.0,   -- m/s (~45 mph): the usual policy limit
-  forcedMaxSpeed = 31.0,     -- m/s (~70 mph): against a suspect who has been shooting
+  -- Greyson, in-game run 2026-12-09: "allow pitting up to 90 mph" (the policy limit of 45 mph never let a
+  -- cop try one in a real chase). Some US agencies do PIT at such speeds.
+  standardMaxSpeed = 40.3,   -- m/s (90 mph)
+  forcedMaxSpeed = 45.0,     -- m/s (~100 mph): against a suspect who has been shooting
   maxLength = 6.5,           -- m: longer vehicles (trucks, buses) are not spun with a patrol car
   maxWidth = 2.4,            -- m
   swerveYawRate = 0.25,      -- rad/s: the suspect is weaving or turning harder than this
@@ -229,6 +231,23 @@ function M.status(ps)
   return { allowed = a.allowed, why = a.why, side = a.side, level = a.level, maxSpeed = a.maxSpeed,
     roomLeft = seen and seen.roomLeft, roomRight = seen and seen.roomRight,
     bystanders = seen and seen.bystanders }
+end
+
+local MPS_TO_MPH = 2.23694
+
+--- One line for the log about how a PIT ended, for reading a run afterwards.
+--   result = pog_chase_tactics' pitEnded ("spun", "pushed", "alignTimeout", or why it was called off)
+--   tel    = the unit's driver telemetry (gapError: + = it must move forward to its place beside the rear
+--            quarter; lateralError: + = it must move left), optional
+function M.report(result, unitSpeed, suspectSpeed, tel)
+  local line = string.format("PIT ended (%s): unit %.0f mph, suspect %.0f mph", tostring(result),
+    (unitSpeed or 0) * MPS_TO_MPH, (suspectSpeed or 0) * MPS_TO_MPH)
+  if tel and tel.gapError and tel.lateralError then
+    line = line .. string.format(", %.1f m %s its place along, %.1f m %s of it", math.abs(tel.gapError),
+      tel.gapError >= 0 and "short of" or "past", math.abs(tel.lateralError),
+      tel.lateralError >= 0 and "right" or "left")
+  end
+  return line
 end
 
 return M

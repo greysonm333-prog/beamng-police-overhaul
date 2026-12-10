@@ -49,7 +49,7 @@ Fit everything at once so the car only respawns once. Go to **Parts > POG**:
 | --- | --- | --- |
 | B1 [gap G1] | Look at the rear of the car. | A suction mount at the top of the rear glass, a black pole leaning back, and the camera on top. Note if it floats, sinks into the car, or points the wrong way. |
 | B4 [L2] | Look at the plates. Then press Ctrl+R. | Both plates read QUIET, and still do after the reload. |
-| B5 [gap G6] | Press C to cycle cameras. | A "pog_gapcam" view from the pole tip: wide, looking forward over the car. The mouse looks around. |
+| B5 [gap G6-G8] | Press C to cycle cameras. | A "pog_gapcam" view from the camera on the pole: wide, looking forward over the car, no pole or wedge in the picture. The mouse turns it the same way as the driver view. In orbit the pole is back. |
 | B10 [gap G2] | Open **Tuning** and move the sliders under "POG gap camera". Apply after each. | The mount, pole and camera move with the sliders. The gap camera view follows the pole tip. |
 | B11 [gap G4] | Drive to 100 mph over some bumps and brake hard. | The pole holds still (a small quiver at the tip at most); nothing shakes loose or flies off. |
 | B12 [gap G5] | Back into a wall at about 30 mph. | The pole bends or snaps off, and the car itself isn't hurt by it. |
@@ -178,3 +178,7 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L6 | Shoot the windshield. | Unchanged: cracks from the first hit, cracked all over after about four pistol rounds, stays in place. |
 | L7 | First person, gun out. Switch to the orbit camera. | The crosshair disappears, a message says the gun only comes out in first person for now, and the POG Gun app shows "first person only". The gun key and the fire key do nothing here. |
 | L8 | Switch back to the driver camera. | The gun is out again by itself. If you had put it away yourself before, it stays away. |
+| L9 | Shoot a police car's lightbar, spotlights and trunk antenna, a dozen rounds each, pistol then rifle. | Holes, lights may go out, but the lightbar, the spotlights and the antenna stay on the car. |
+| L10 | Shoot a car's door and hood with the pistol. | Holes, paint chips and small dents, but no little orange spark particle on the panel. |
+| L11 | Shoot your own car and a parked car 20 times each, any gun, watching the fps (POG Debug). | No bullet holes are drawn on cars any more, and the fps stays where it was. Paint chips, dents, glass and lights still react. |
+| L12 | Open POG Weapons, Tune tab. | No carHole... settings, no maxHolesPerCar. Fire tab has no Decal test buttons. Walls and roads still get holes. |

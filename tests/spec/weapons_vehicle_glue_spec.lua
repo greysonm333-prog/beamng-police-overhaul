@@ -14,7 +14,7 @@ local function install()
   for _, n in ipairs(NAMES) do saved[n] = rawget(_G, n) end
   vm = { toGE = {}, broken = {}, forces = {}, pressures = { [7] = 101325 + 30 * 6894.757 }, groups = {},
     deformed = {}, deflated = {}, deformGroups = {}, materials = {}, beamBroken = {},
-    damage = 0, sounds = 0, particles = 0, engineDamage = {} }
+    damage = 0, sounds = 0, particles = 0, particleEffects = {}, engineDamage = {} }
   local nodes, tris, rel = {}, {}, {}
   local function node(p)
     local key = #nodes + 1
@@ -78,7 +78,10 @@ local function install()
     getGroupPressure = function(_, pg) return vm.pressures[pg] end,
     beamIsBroken = function(_, cid) return vm.beamBroken[cid] == true end,
     setGroupPressure = function(_, pg, p) vm.pressures[pg] = p end,
-    addParticleByNodesRelative = function() vm.particles = vm.particles + 1 end,
+    addParticleByNodesRelative = function(_, _, _, _, effect)
+      vm.particles = vm.particles + 1
+      vm.particleEffects[#vm.particleEffects + 1] = effect
+    end,
     switchMaterial = function(_, msc, mat) vm.materials[msc] = mat end,
     resetMaterials = function(_, msc) vm.materials[msc] = nil end,
   }
@@ -151,6 +154,21 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(vm.forces[1].f.y > 0).toBeTruthy()
     expect(vm.damage > 0).toBeTruthy()
     expect(vm.sounds).toBe(1)
+  end)
+
+  it("makes no spark particle where a round hits metal, and still throws glass bits off a window", function()
+    -- Greyson 2026-12-10: "does it also make a little spark? remove that" (the game's BNGP_1 particle)
+    ext.hit(req(v3(100.1, -2, 0.3)))
+    local door = lastReply()
+    local afterDoor = vm.particles
+    ext.hit(req(v3(100.1, -2, 1.2)))
+    local window = lastReply()
+    uninstall()
+    expect(door.crossings[1].kind).toBe("steel")
+    expect(afterDoor).toBe(0)
+    expect(window.crossings[1].kind).toBe("glass")
+    expect(vm.particles).toBe(1)
+    expect(vm.particleEffects[1]).toBe(68)
   end)
 
   it("shifts the ray by how far the car moved since GE tested it", function()

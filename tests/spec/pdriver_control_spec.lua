@@ -995,6 +995,44 @@ describe("pit mode (closed loop)", function()
     expect(table.concat(phases(log), ",")).toBe("align,contact,clear")
   end)
 
+  it("lines up and pushes at 80 mph too (PITs are allowed up to 90 mph)", function()
+    local v = 35.8
+    local ctl = simulate({ known = -1, target = carWithFront(TARGET, 0, 0, 0, v),
+      police = carWithFront(POLICE, -TARGET.length - 20, 0.4, 0.02, v),
+      targetScript = function() return v, 0 end, plan = { { { mode = "pit", side = 1 }, 14 } } })
+    expect(ctl.pit.result).toBe("pushed")
+    expect(ctl.aborted).toBe(false)
+  end)
+
+  it("taking over at speed from the race driver, it does not brake back to the slow modes' cap", function()
+    local v = 31.3 -- 70 mph, the unit arriving 3 m/s faster
+    local _, log = simulate({ known = -1, target = carWithFront(TARGET, 0, 0, 0, v),
+      police = carWithFront(POLICE, -TARGET.length - 15, 0.4, 0.02, v + 3),
+      targetScript = function() return v, 0 end, plan = { { { mode = "pit", side = 1 }, 3 } } })
+    local slowest = math.huge
+    for _, r in ipairs(log) do slowest = math.min(slowest, r.police.v) end
+    expect(slowest > v - 1).toBe(true)
+  end)
+
+  it("commits to the push: no brake and no lifting when the car it pushes slows down", function()
+    local slows = function(_, ctl) -- the pushed car loses 4 m/s as soon as the contact begins
+      if ctl.pit and ctl.pit.phase == "contact" then return MPH30 - 4, 0 end
+      return MPH30, 0
+    end
+    local _, log = simulate({ known = -1, targetScript = slows, plan = { { { mode = "pit", side = 1 }, 20 } } })
+    local entry, slowest, brake, n = nil, math.huge, 0, 0
+    for _, r in ipairs(log) do
+      if r.out.pitPhase == "contact" then
+        entry = entry or r.police.v
+        slowest, brake, n = math.min(slowest, r.police.v), math.max(brake, r.out.brake), n + 1
+      end
+    end
+    expect(n > 0).toBe(true)
+    expect(brake).toBe(0)
+    expect(slowest > entry - 0.3).toBe(true)
+    expect(n * SIM_DT > 2.0).toBe(true) -- and it stays in for longer than a tap
+  end)
+
   it("gives up when it cannot line up in time", function()
     local fast = function() return MPH30 * 2, 0 end -- the target runs away
     local ctl, log = simulate({ known = -1, targetScript = fast, plan = { { { mode = "pit", side = 1 }, 14 } } })

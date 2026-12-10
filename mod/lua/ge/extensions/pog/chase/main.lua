@@ -54,8 +54,9 @@ M.SETTINGS = {
     description = "The race driver's road is checked for walls and barriers inside the road's width." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
     description = "Units may PIT you in realistic situations (serious chase, moderate speed, straight road)." },
-  ["chase.pitNeedsBackup"] = { type = "boolean", default = true,
-    description = "A PIT waits for a second unit close enough to pin you (not in a long chase or after shots)." },
+  ["chase.pitNeedsBackup"] = { type = "boolean", default = false,
+    description = "On: a PIT waits for a second unit close enough to pin you (not in a long chase or after "
+      .. "shots). Off (default): a lone unit PITs too." },
   ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
     description = "Backup units dispatch sends into a serious pursuit (on top of the first unit)." },
   ["chase.containEnabled"] = { type = "boolean", default = true,
@@ -701,6 +702,10 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     tacticRadio(callsign, dec)
   end
   u.lastTactic = dec
+  if dec.pitEnded then -- for reading a run afterwards: how it ended, the speeds, where the unit was
+    log().info("chase", "%s %s", callsign, g("pog_chase_pit").report(dec.pitEnded, up.speed,
+      math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), (drivers().telemetry(u.vehId))))
+  end
   if dec.pitEnded == "spun" then -- the others box it in while it is still sliding (pog_chase_blockade)
     state.spunUntil = now() + g("pog_chase_pit").SPUN_PIN_S
   end
@@ -1525,7 +1530,9 @@ end
 
 local function speedLimitAt(pos)
   local t = now()
-  if t - state.limitAt >= LIMIT_LOOKUP_S or not state.limit then
+  -- (In a pursuit the racing units need to know at once when the player leaves the road: every tick.)
+  local chasing = state.brain and (state.brain.state == "pursuit" or state.brain.state == "lost")
+  if t - state.limitAt >= (chasing and Rc().ROAD_LOOKUP_S or LIMIT_LOOKUP_S) - 1e-6 or not state.limit then
     state.limitAt = t
     local n1, n2 = adapter().closestRoad(pos)
     state.limit = n1 and Roads().speedLimit(state.index, n1, n2) or Roads().DEFAULT_LIMIT

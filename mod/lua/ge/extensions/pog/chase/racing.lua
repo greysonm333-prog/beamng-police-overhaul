@@ -21,11 +21,14 @@ local M = {}
 M.dependencies = { "pog_adapter", "pog_core_log", "pog_chase_corridor", "pog_chase_roads", "pog_police_drivers" }
 
 M.FEED_S = 0.5              -- s between corridors for a racing unit
+M.ROAD_LOOKUP_S = 0.1       -- s between lookups of the suspect's road in a pursuit (pog_chase_main; 0.5 s before:
+                            -- that long a suspect that had turned off still counted as on the road)
 M.RETRY_S = 3.0             -- s with the game's AI after no corridor could be built
 M.SKIP_S = 1.0              -- s before the next try when the intercept logic keeps the unit for now
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
 M.BACK_M = 8.0              -- m of corridor behind the unit
-M.LEAD_GAP_M = 7.0          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed)
+M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
+                            -- about 15 ft, close enough to PIT from, with room to react to a brake check
 M.SUPPORT_GAP_M = 25.0      -- m for every other unit
 -- Only under the "cautious" armed response (chase.armedResponse; the default keeps the gaps above):
 M.ARMED_LEAD_GAP_M = 30.0   -- m the lead keeps from a suspect who has been shooting (officers do not shoot from
@@ -120,14 +123,27 @@ local function carsAround(rs, pp, env)
   return list
 end
 
-local function off(u, t, seconds, reason)
+-- `detail` (optional) = function() -> text for the log line: where the cars were (built only when logged).
+local function off(u, t, seconds, reason, detail)
   local r = u.race
-  r.offUntil, r.reason, r.kind = t + seconds, reason, nil
+  r.offUntil, r.reason, r.kind, r.fallback = t + seconds, reason, nil, nil
   if r.logged ~= reason then
     r.logged = reason
-    log().info("chase", "unit %d: no race corridor (%s); the game's AI drives", u.vehId, tostring(reason))
+    log().info("chase", "unit %d: no race corridor (%s%s); the game's AI drives", u.vehId, tostring(reason),
+      detail and ("; " .. detail()) or "")
   end
   return false, reason
+end
+
+-- For the log: how far the suspect and its tracks are from a unit, and the road stretches both are on.
+local function whereabouts(rs, up, pp, n1, n2, road)
+  local nearest = math.huge
+  for i = #rs.trail, 1, -1 do
+    nearest = math.min(nearest, dist2d(rs.trail[i], up.pos))
+  end
+  return string.format("suspect %.0f m away, unit on %s-%s, suspect on %s-%s, tracks %s", dist2d(up.pos, pp.pos),
+    tostring(n1), tostring(n2), tostring(road and road.n1), tostring(road and road.n2),
+    nearest < math.huge and string.format("%.0f m away", nearest) or "none")
 end
 
 --- Keep unit u racing after the suspect.
@@ -148,19 +164,24 @@ function M.drive(rs, u, up, pp, env)
     return false, r.reason
   end
   local racing = u.applied.mode == "race"
+  local road = env.playerRoad
+  local suspect = { pos = pp.pos, dir = pp.dir, vel = pp.vel, speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
+    n1 = road and road.n1, n2 = road and road.n2, roadDist = road and road.dist, ahead = env.path }
   if racing and t - (r.fedAt or -math.huge) < M.FEED_S then
-    return true
+    -- The suspect has just left the road and this unit still has the road as its corridor: a new one now.
+    -- (Half a second later a unit right behind it is past the place where it turned off.)
+    if not (r.kind == "road" and #rs.trail > 0 and Cor().leftRoad(env.index, suspect)) then
+      return true
+    end
   end
   local n1, n2 = adapter().closestRoad(up.pos)
-  local road = env.playerRoad
   local speed = up.speed or 0
   local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
     speed * speed / (2 * M.HORIZON_DECEL) * M.HORIZON_MARGIN + M.HORIZON_EXTRA_M))
   local flat, meta = Cor().build(env.index, {
     unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
       roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil },
-    suspect = { pos = pp.pos, dir = pp.dir, vel = pp.vel, speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
-      n1 = road and road.n1, n2 = road and road.n2, roadDist = road and road.dist, ahead = env.path },
+    suspect = suspect,
     trail = rs.trail, horizon = horizon, back = M.BACK_M,
     closestRoad = function(pos) return adapter().closestRoad(pos) end,
     clear = function(from, to) -- no wall between two points, at bumper height
@@ -170,7 +191,11 @@ function M.drive(rs, u, up, pp, env)
     room = env.wallCheck and function(node, tx, ty) return wallRoom(rs, node, tx, ty) end or nil,
   })
   if not flat then
-    return off(u, t, M.RETRY_S, meta)
+    return off(u, t, M.RETRY_S, meta, function() return whereabouts(rs, up, pp, n1, n2, road) end)
+  end
+  if meta.fallback and r.fallback ~= meta.fallback then
+    log().info("chase", "unit %d: no way by road (%s); following the suspect's tracks (%s)", u.vehId,
+      tostring(meta.fallback), whereabouts(rs, up, pp, n1, n2, road))
   end
   if env.intercept and (meta.headOn or (meta.toSuspect or 0) > M.MAX_CHASE_M) then
     return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
@@ -192,6 +217,7 @@ function M.drive(rs, u, up, pp, env)
     return off(u, t, M.RETRY_S, why)
   end
   r.fedAt, r.kind, r.reason, r.logged, r.length = t, meta.kind, nil, nil, meta.length
+  r.fallback = meta.fallback
   r.corridors = (r.corridors or 0) + 1
   return true
 end
@@ -202,10 +228,12 @@ function M.gaveUp(u, t)
   u.race.offUntil, u.race.reason, u.race.kind = t + M.BACKOFF_S, "driver", nil
 end
 
---- For status pages: { kind, reason, corridors, length, wallsProbed, trail } of a unit (may be nil).
+--- For status pages: { kind, reason, fallback (why the tracks stand in for a road route), corridors, length,
+-- wallsProbed, trail } of a unit (may be nil).
 function M.status(rs, u)
   local r = u and u.race
-  return { kind = r and r.kind, reason = r and r.reason, corridors = r and r.corridors or 0,
+  return { kind = r and r.kind, reason = r and r.reason, fallback = r and r.fallback,
+    corridors = r and r.corridors or 0,
     length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail }
 end
 
