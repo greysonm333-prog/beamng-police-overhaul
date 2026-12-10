@@ -136,6 +136,10 @@
   fixed (on foot = fire from the camera; aim converges 1 m inside the target car); solid muzzle flash both views;
   depth-tested sparks; range 600 m; lighter car holes (no ring, 40 nearest, 30 m). docs/weapons.md "Run 8",
   run sheet G-D.
+- **"1 cop behind me" placement (2026-12-10, unit-tested only):** the test cop came out 140-230 m away on another
+  road (in game: the 120 m out-of-view spot never passed, so the 120-240 m fallback ring was used). Now placed in
+  line ~3 m behind the player's bumper, same heading, at the player's speed; 10/13/17/22 m if a car is in the
+  way; nearest road node within 40 m if a wall is behind. Log: "solo: unit placed X m behind the player".
 
 
 ## Next
