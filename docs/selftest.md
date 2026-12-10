@@ -26,7 +26,8 @@ the things eyes and ears must judge are left.
 | `target`, `plan` | the target car loads `pog_ballistics` and answers `selfTestPlan` | the car built its hit model and found rays |
 | `door`, `sideGlass`, `windshield`, `tire`, `light`, `radiator`, `fuelTank`, `engine` | a real round along the planned ray | the car reported the expected crossing / effect |
 | `through` | a rifle round on the side window's line | it crossed the cabin and left the far side |
-| `sideGlass.game`, `light.game` | `obj:beamIsBroken` over the part's breakGroup, before and after | the game broke the beams |
+| `sideGlass.game` | `obj:beamIsBroken` over the pane's glass breakGroup, before and after | the game broke the beams |
+| `light.game` | the lens deformGroup in the car's triggered list, and `obj:beamIsBroken` over the light's mounting breakGroup | the lens cracked and no mounting beam broke (the light is still on the car) |
 | `windshield.game` | triggered deform groups | the pane switched to its cracked look |
 | `car.impactSounds` | the car's count of impact files played and files that failed to load, before and after | the mod's own impact sounds loaded and played (a failure means the game's sounds played instead) |
 | `tire.game` | `obj:getGroupPressure`, before and 5 s after | the pressure fell by at least 3 % |
