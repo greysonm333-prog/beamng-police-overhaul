@@ -538,3 +538,26 @@ no recording, no drawing, no settings (`carHoleDecals`, `carHoleShapes`, `carHol
 buttons and the car hole textures are removed. Wall and road holes (real decals) stay. The way to real car holes is
 the painted-in route (livery engine, `docs/spikes/paint.md`), which bakes holes into the car's own paint texture:
 no per-frame cost, on the visible surface. Its test build is installed; it needs Greyson's run first.
+
+## Tracers that show; gun stays out when you look out of the window (2026-12-10, unit-tested only)
+
+Greyson: "MAKE tracers work for guns". Why nothing showed: `weapons.tracers` was off by default and only rifle
+tracer ammo (every 4th round) glowed; with it on, a streak was hidden for the first 15 m, the first frame of a
+round drew nothing (no "last position" yet), a round waiting for a car's trace drew nothing, and a round that hit
+ended without its last segment. A pistol round that hits within 20 m lives one or two frames, so it never drew.
+The streak was also a 1-pixel debug line that is not depth tested (seen through walls, run 8).
+
+Now (`pog_lib/tracers`): `weapons.tracers` is **on by default** and glows on every round, the player's and the
+police's (off = the old realistic rule). Each round in the air draws a camera-facing sliver (two solid, depth-tested
+triangles, pointed at the tail, about two pixels wide at any distance) from where it is back by one frame of
+flight, starting 2 m past the muzzle and full brightness from 6 m. While a car traces the round, the streak waits
+at the car's box. When a round ends (wall, stopped in a car, spent) its last streak glows on for 60 ms, fading, so
+a round that hits 8 m away in the first frame still shows. A ricochet leaves the incoming leg glowing and starts
+a new streak at the wall. Cost: 2 triangles per round in the air, 60 streaks a frame at most (the car holes that
+cost fps were hundreds of triangles kept on screen for good).
+
+Gun put away when looking far left: the gun decided "first person" with the game's `isCameraInside` (camera in
+the car's box and within 0.6 m of an inside camera's eye); turning the head out of the window fails that test.
+Now `adapter.firstPersonView` decides by the active camera mode when the game names one: `driver` and the seat
+cameras `occupant.*` are first person, every other mode (orbit, onboard.hood, chase, relative, gap cam) is not;
+only without a mode name does the position decide. The cabin/outside sound mix of impacts uses the same answer.

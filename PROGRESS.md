@@ -1,6 +1,10 @@
 # PROGRESS
 
 ## Done
+- **Tracers + first-person camera fix (2026-12-10, unit-tested only):** `pog_lib/tracers` camera-facing
+  depth-tested slivers on every round by default (afterglow on impact, 2 m muzzle cut), replacing the 1-pixel
+  debug line that never showed for pistol rounds; gun first person decided by camera mode (`driver`,
+  `occupant.*`) via `adapter.firstPersonView`, so looking out of the window keeps the gun. Run sheet L13-L16.
 - **M0 (merged, PR 1 + 2):** in-game probe spikes. Key findings in `docs/spikes/RESULTS.md`: cold spawn freezes
   0.4-0.9 s (so police come from a hidden pre-spawned pool), own steering controller is precise (vanilla AI only
   navigates), Vue HUD apps work, remote spike strips work, raycasts are cheap, routing is expensive.

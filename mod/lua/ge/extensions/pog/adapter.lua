@@ -833,6 +833,21 @@ function M.cameraInside(pos)
   return ok and (inside == 1 or inside == true) or false
 end
 
+--- True if the main view looks out of a seat of the player's car (first person). Decided by the active camera
+-- mode when the game names one: "driver" and the seat cameras "occupant.*" are first person, every other mode
+-- (orbit, onboard.hood, chase, relative, pog_gapcam ...) is not. Only without a name does the position decide
+-- (cameraInside). Greyson 2026-12-10: with the head turned out of the window in the driver view, the game's
+-- inside test (car box + 0.6 m from an inside camera's eye) said "outside" and the gun was put away.
+-- [verified in game Lua 0.40.6 core/camera.lua: getActiveCamName returns the mode name, "driver" for
+-- onboard.driver, "occupant.<x>" for seats; unverified in game]
+local FIRST_PERSON_CAMERA = "driver"
+local SEAT_CAMERA_PATTERN = "^occupant%."
+function M.firstPersonView(pos)
+  local name = M.activeCameraName()
+  if name then return name == FIRST_PERSON_CAMERA or name:find(SEAT_CAMERA_PATTERN) ~= nil end
+  return M.cameraInside(pos)
+end
+
 --- Fade one mesh of a car: obj:setMeshAlpha(alpha, meshName) ('' = whole car), the call vanilla
 -- gameplay/traffic.lua and core/vehicleActivePooling.lua make. [verified in game Lua 0.40.6; per-mesh
 -- names unverified in game]
