@@ -197,6 +197,11 @@ function M.drive(rs, u, up, pp, env)
     log().info("chase", "unit %d: no way by road (%s); following the suspect's tracks (%s)", u.vehId,
       tostring(meta.fallback), whereabouts(rs, up, pp, n1, n2, road))
   end
+  if meta.inLine and not r.inLine then
+    log().info("chase", "unit %d: in the suspect's wheel tracks; it drives beside the map's road (%s)", u.vehId,
+      whereabouts(rs, up, pp, n1, n2, road))
+  end
+  r.inLine = meta.inLine
   if env.intercept and (meta.headOn or (meta.toSuspect or 0) > M.MAX_CHASE_M) then
     return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
   end

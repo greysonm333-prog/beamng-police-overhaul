@@ -454,17 +454,18 @@ describe("trail corridor (off-road)", function()
   end)
 
   it("stays with the road for a car that runs wide over the edge at a shallow angle or slowly", function()
+    -- (For a unit that is not right behind it: that one stays in its wheel tracks, see below.)
     local idx = town()
     local t = leaving()
     t[#t], t[#t - 1] = nil, nil
     local s = suspect(40.8, -5.2, 30, -4.5, "o", "e1", idx) -- 8.5 degrees off the road's direction
     s.roadDist = 0.7
-    local _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 17, "o", "e1"), suspect = s, trail = t,
+    local _, meta = C.build(idx, { unit = unit(-10, 0, 1, 0, 17, "w1", "o"), suspect = s, trail = t,
       horizon = 300, back = 8 })
     expect(meta.kind).toBe("road")
     s = suspect(40.8, -5.2, 8, -3, "o", "e1", idx) -- steep, but creeping out
     s.roadDist = 0.7
-    _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 17, "o", "e1"), suspect = s, trail = t,
+    _, meta = C.build(idx, { unit = unit(-10, 0, 1, 0, 17, "w1", "o"), suspect = s, trail = t,
       horizon = 300, back = 8 })
     expect(meta.kind).toBe("road")
   end)
@@ -727,6 +728,54 @@ end)
 -- Seen in game 2026-12-10: "no race corridor (noRoute)" 35 times in two sessions, also for a unit 8 m
 -- behind the suspect in line; each time the game's AI drove for 3 s. The game's road graph has gaps, and
 -- two cars in line can have different closest roads. The suspect's tracks are a way too.
+-- Greyson, 2026-12-10, in game: a cop placed right behind him on the highway "always swerve[s] right into
+-- the wall". His lane was outside the road as the map knows it; the cop was sent to the map's road.
+describe("in its wheel tracks", function()
+  local function crumbs(y)
+    return { { x = 30, y = y, z = 0, v = 13 }, { x = 36, y = y, z = 0, v = 13 } }
+  end
+
+  it("follows the tracks of a suspect right ahead that drives beside the map's road", function()
+    local idx = town()
+    local s = suspect(40, 7, 13, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local u = unit(32, 7, 1, 0, 13, "o", "e1")
+    u.roadDist = 3
+    local flat, meta = C.build(idx, { unit = u, suspect = s, trail = crumbs(7), horizon = 200, back = 8 })
+    expect(meta.kind).toBe("trail")
+    for _, p in ipairs(points(flat)) do expect(p.y).toBeNear(7, 1e-6) end
+  end)
+
+  it("does so before there are any tracks (the chase has just begun)", function()
+    local idx = town()
+    local s = suspect(40, 7, 13, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local flat, meta = C.build(idx, { unit = unit(32, 7, 1, 0, 13, "o", "e1"), suspect = s, trail = {},
+      horizon = 200, back = 8 })
+    expect(meta.kind).toBe("trail")
+    for _, p in ipairs(points(flat)) do expect(p.y).toBeNear(7, 1e-6) end
+  end)
+
+  it("stays with the road when the suspect is on it, or far ahead, or not in line", function()
+    local idx = town()
+    local s = suspect(40, 2, 13, 0, "o", "e1", idx)
+    s.roadDist = 0
+    local _, meta = C.build(idx, { unit = unit(32, 2, 1, 0, 13, "o", "e1"), suspect = s, trail = crumbs(2),
+      horizon = 200, back = 8 })
+    expect(meta.kind).toBe("road")
+    s = suspect(95, 7, 13, 0, "o", "e1", idx)
+    s.roadDist = 3
+    _, meta = C.build(idx, { unit = unit(20, 7, 1, 0, 13, "o", "e1"), suspect = s, trail = crumbs(7),
+      horizon = 200, back = 8 })
+    expect(meta.kind).toBe("road")
+    s = suspect(40, 7, 13, 0, "o", "e1", idx)
+    s.roadDist = 3
+    _, meta = C.build(idx, { unit = unit(20, 0, 1, 0, 13, "o", "e1"), suspect = s, trail = crumbs(7),
+      horizon = 200, back = 8 })
+    expect(meta.kind).toBe("road")
+  end)
+end)
+
 describe("no way over the road graph", function()
   -- Two roads side by side that the graph does not connect: the unit's closest road is the other one.
   local function split()

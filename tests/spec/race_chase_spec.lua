@@ -236,6 +236,24 @@ describe("race driver on corridors built from the road graph", function()
   end)
 end)
 
+-- Greyson, 2026-12-10, in game: "cops spawned using 1 cop behind me ... on highway while moving tested from
+-- 10-60 mph they always swerve right into the wall". His lane lay outside the road as the map knows it.
+describe("a cop placed right behind a suspect that drives beside the map's road", function()
+  for _, case in ipairs({ { 9, 6 }, { 9, 13 }, { 9, 27 }, { 14, 13 }, { 6.5, 13 }, { 5.3, 13 }, { 4.4, 13 },
+      { 3.6, 27 }, { 3.6, 6 } }) do
+    local y, v = case[1], case[2]
+    it(string.format("stays in its wheel tracks (%.1f m from the road's middle, %d m/s)", y, v), function()
+      local side = 0
+      local log = run({ seconds = 6, path = { { 0, y }, { 120, y }, { 238, y } }, suspectStart = 40, vFast = v,
+        vCorner = v, copX = 32, copY = y, copSpeed = v, gap = 4.5, aggression = 1,
+        each = function(_, car) side = math.max(side, math.abs(car.y - y)) end })
+      expect(#log.faults).toBe(0)
+      below(side, 1.0, "furthest from the suspect's line (m)")
+      above(log.minGap, 1.5, "closest to the suspect")
+    end)
+  end
+end)
+
 describe("race driver off the road", function()
   -- The suspect leaves the road at x = 120 and cuts the first corner across a field, back onto the road north
   -- of the junction; then it follows the road.
