@@ -322,23 +322,149 @@ describe("race_driver", function()
       above(log.minGap, 1.5, "closest approach (m)")
     end)
 
+    local LENGTH, WIDTH = 4.6, 1.9
+
+    -- The lead unit (gap 4.5 m, full aggression) settled behind a suspect that drives `lane` m left of
+    -- the middle at v0 and then brakes at `decel`. Returns the smallest distance between the two cars'
+    -- outlines (m; 0 = they touched), how far left and right of the middle the unit's nose went, the log.
+    local function brakeCheck(o)
+      local track = Drive.track(o.parts or { { "s", 3000 } }, o.half or 5)
+      local sT, vT = 60, o.v0
+      local target
+      local clear, left, right = math.huge, 0, 0
+      local log = Drive.run({ track = track, car = Sim.new({ speed = o.v0 }),
+        driver = driver({ aggression = o.aggression or 1, gap = 4.5 }), seconds = o.seconds or 30, grip = 0.9,
+        stopAtEnd = false,
+        obstacles = o.obstacles and function() return o.obstacles(sT, vT) end or nil,
+        target = function(t, dt)
+          vT = t < (o.from or 14) and o.v0 or math.max(o.vMin or 0, vT - o.decel * dt)
+          sT = sT + vT * dt
+          local x, y, tx, ty = Drive.pointAt(track, sT)
+          local lane = o.lane or 0
+          target = { x = x - ty * lane, y = y + tx * lane, vx = tx * vT, vy = ty * vT, width = WIDTH,
+            length = LENGTH }
+          return target
+        end,
+        each = function(_, car)
+          local nose = Sim.pose(car)
+          local sN, oN = RL.locate(track, nose.x, nose.y)
+          local along = math.max(sT - sN, (sN - LENGTH) - (sT + LENGTH))
+          local beside = math.abs(oN - (o.lane or 0)) - WIDTH
+          clear = math.min(clear, math.max(along, beside, 0))
+          left, right = math.max(left, oN), math.max(right, -oN)
+        end })
+      return clear, left, right, log
+    end
+
     -- Greyson, 2026-12-10: "like 10 feet behind me. well maybe a bit farther so it can swerve if i brake
-    -- check". It does not swerve; it keeps room. The lead's ordered gap is 4.5 m (pog_chase_racing).
-    for _, case in ipairs({ { 15, 5 }, { 25, 8 }, { 35, 5 }, { 35, 8 }, { 40, 8 } }) do
-      local v0, decel = case[1], case[2]
-      it(string.format("keeps room when the suspect brake-checks it from %d m/s at %d m/s2, at full aggression",
-          v0, decel), function()
-        local track = Drive.track({ { "s", 3000 } }, 5)
-        local target = pointTarget(track, 60, function(t)
-          return t < 14 and v0 or math.max(0, v0 - decel * (t - 14))
-        end)
-        local log = Drive.run({ track = track, car = Sim.new({ speed = v0 }),
-          driver = driver({ aggression = 1, gap = 4.5 }), seconds = 32, grip = 0.9, target = target,
-          stopAtEnd = false })
-        above(log.minGap, 2.5, "closest approach (m)")
+    -- check". The lead's ordered gap is 4.5 m (pog_chase_racing). A brake check the brakes can answer is
+    -- answered in line, with room left.
+    for _, case in ipairs({ { 15, 5, 1 }, { 35, 5, 1 }, { 25, 8, 0.75 }, { 35, 8, 0.75 },
+        { 40, 8, 0.75 } }) do
+      local v0, decel, aggression = case[1], case[2], case[3]
+      it(string.format("keeps room in line when the suspect brake-checks it from %d m/s at %d m/s2 (aggression %g)",
+          v0, decel, aggression), function()
+        local clear, left, right, log = brakeCheck({ v0 = v0, decel = decel, aggression = aggression })
+        above(clear, 2.5, "closest the two cars came (m)")
+        below(math.max(left, right), 0.5, "how far it moved over")
         below(log.samples[#log.samples].v, 0.5, "final speed behind a stopped suspect")
       end)
     end
+
+    -- "... so it can swerve if i brake check" (Greyson, 2026-12-10). When braking alone cannot keep its
+    -- distance, and there is room beside the suspect, it goes round it.
+    describe("brake check it cannot answer with the brakes", function()
+      it("goes round a suspect that brakes harder than the patrol car can, without touching it", function()
+        for _, v0 in ipairs({ 15, 25, 35, 40 }) do
+          local clear, left, right, log = brakeCheck({ v0 = v0, decel = 10 })
+          above(clear, 0.3, "closest the two cars came, from " .. v0 .. " m/s")
+          above(math.max(left, right), 2.2, "how far it moved over")
+          below(log.outside, 0, "outside the road")
+          below(log.maxSlip, 0.5, "slide")
+          below(log.samples[#log.samples].v, 0.5, "final speed")
+          expect(log.last.fault).toBeNil()
+        end
+      end)
+
+      it("at full aggression (closest following) goes round a hard brake check a calmer unit answers in line",
+          function()
+        for _, v0 in ipairs({ 25, 40 }) do
+          local clear, left, right, log = brakeCheck({ v0 = v0, decel = 8 })
+          above(clear, 0.3, "closest the two cars came, from " .. v0 .. " m/s")
+          above(math.max(left, right), 2.2, "how far it moved over")
+          below(log.outside, 0, "outside the road")
+        end
+      end)
+
+      it("does not touch a suspect that stops as hard as any car can (12 m/s2)", function()
+        for _, v0 in ipairs({ 15, 25, 35, 40 }) do
+          local clear, _, _, log = brakeCheck({ v0 = v0, decel = 12 })
+          above(clear, 0.1, "closest the two cars came, from " .. v0 .. " m/s")
+          below(log.outside, 0, "outside the road")
+        end
+      end)
+
+      it("brakes in line when braking is enough (no swerving about behind a car that slows down)", function()
+        local clear, left, right = brakeCheck({ v0 = 35, decel = 6 })
+        above(clear, 2.5, "closest the two cars came")
+        below(math.max(left, right), 0.5, "how far it moved over")
+      end)
+
+      it("gets back in line behind a suspect that drives on after the brake check", function()
+        for _, v0 in ipairs({ 25, 35, 40 }) do
+          local clear, left, right, log = brakeCheck({ v0 = v0, decel = 10, vMin = 12, seconds = 45 })
+          local tail = log.samples[#log.samples]
+          above(clear, 0.3, "closest the two cars came, from " .. v0 .. " m/s")
+          above(math.max(left, right), 2.2, "how far it moved over")
+          below(math.abs(tail.o), 0.5, "distance from the suspect's line in the end (m)")
+          above(tail.gapDist, 3.0, "gap behind the suspect in the end (m)")
+          below(tail.gapDist, 12.0, "gap behind the suspect in the end (m)")
+          below(log.outside, 0, "outside the road")
+        end
+      end)
+
+      -- In a bend the tyres are busy turning: braking takes what is left over, with a margin (braking on
+      -- the whole of what is left over had the tail come round, and the car off the road on the inside).
+      it("stays on the road and off the suspect when it is brake-checked in the middle of a bend", function()
+        for _, case in ipairs({ { 150, 28, 8 }, { -150, 28, 8 }, { 150, 28, 10 }, { 300, 33, 8 }, { -300, 33, 10 } }) do
+          local radius, v0, decel = case[1], case[2], case[3]
+          local what = string.format(" (radius %d m, %d m/s, %d m/s2)", radius, v0, decel)
+          local clear, _, _, log = brakeCheck({ v0 = v0, decel = decel, from = 340 / v0 + 6,
+            parts = { { "s", 400 }, { "a", math.abs(radius), radius > 0 and 180 or -180 }, { "s", 400 } } })
+          above(clear, 0.2, "closest the two cars came" .. what)
+          below(log.outside, 0, "outside the road" .. what)
+          below(log.maxSlip, 0.35, "slide" .. what)
+          expect(log.last.fault).toBeNil()
+        end
+      end)
+
+      it("takes the side that has the room", function()
+        local clear, _, right = brakeCheck({ v0 = 25, decel = 10, lane = 1.6 }) -- suspect left of the middle
+        above(clear, 0.3, "closest the two cars came")
+        above(right, 0.8, "moved over to the right")
+        local left
+        clear, left = brakeCheck({ v0 = 25, decel = 10, lane = -1.6 })
+        above(clear, 0.3, "closest the two cars came")
+        above(left, 0.8, "moved over to the left")
+      end)
+
+      it("stays in line on a road too narrow to go round", function()
+        local _, left, right, log = brakeCheck({ v0 = 25, decel = 10, half = 3.2 })
+        below(math.max(left, right), 0.5, "how far it moved over")
+        below(log.outside, 0, "outside the road")
+      end)
+
+      it("does not swerve into a car that is beside the suspect", function()
+        -- a car alongside the suspect on its right, at its speed: the left is the way round
+        local clear, left, right = brakeCheck({ v0 = 25, decel = 10, lane = 0, half = 6,
+          obstacles = function(sT, vT)
+            return { { x = sT + 2, y = -3.0, vx = vT, vy = 0, length = LENGTH, width = WIDTH } }
+          end })
+        above(clear, 0.3, "closest the two cars came")
+        above(left, 2.2, "moved over to the left")
+        below(right, 0.5, "moved over to the right")
+      end)
+    end)
 
     it("does not run into a suspect who brakes as hard as the car can", function()
       local track = Drive.track({ { "s", 2000 } }, 5)

@@ -1231,7 +1231,7 @@ local function raceStep(ctl, out, inp, speed, heading, dt)
   local r = RD.update(ctl.race, {
     x = p.x, y = p.y, fx = p.fx, fy = p.fy, vx = p.vx, vy = p.vy, speed = speed, yawRate = p.yawRate or 0,
     grip = inp.grip, wheelSlip = inp.wheelSlip, driveSlip = inp.driveSlip, airborne = inp.airborne,
-    target = t and { x = t.rearX, y = t.rearY, vx = t.vx, vy = t.vy } or nil,
+    target = t and { x = t.rearX, y = t.rearY, vx = t.vx, vy = t.vy, width = t.width } or nil,
     targetAge = inp.targetAge,
   }, dt)
   if r.fault then
@@ -1248,6 +1248,7 @@ local function raceStep(ctl, out, inp, speed, heading, dt)
   out.stale = r.stale == true
   out.raceState = r.state
   out.lateralError, out.speedCmd, out.gap = r.lateralError, r.speedCmd, r.gap
+  out.swerve = r.swerve -- 1 = going round the suspect on its left, -1 = on its right, nil = not swerving
   out.grip, out.gripScale, out.remaining = r.grip, r.gripScale, r.remaining
   return out
 end

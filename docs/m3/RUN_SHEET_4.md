@@ -31,7 +31,7 @@ What your log showed, and what changed:
 | # | What | How | Look for | Time |
 |---|---|---|---|---|
 | 1 | Slow down | Highway, 80-100 mph, then lift off to about 40 mph (no brakes) | The cop keeps coming at speed and brakes late, close to you. It settles 20-30 ft behind. Bad: it slows down with you from far back | 2 min |
-| 2 | Brake check | Cop settled behind you at 60-80 mph: brake hard | It brakes with you and keeps about 8-12 ft. A touch only if you out-brake a patrol car. It does not swerve round you (say so if you want that) | 2 min |
+| 2 | Brake check | Cop settled behind you at 60-80 mph: brake hard | It brakes with you and keeps about 8-12 ft. Brake harder than a patrol car can (full ABS stop from 80): it swerves round you on a free side, stays beside you while you are stopped, and gets back behind you when you drive on. Beside a wall or a car it takes the other side; no side free, it brakes and may touch | 2 min |
 | 3 | PIT, 40-50 mph | 20 s into the chase, cruise straight on an open road | Radio "attempting a PIT" within a few seconds. The cop comes up beside your rear wheel **without braking first**, steers in and keeps pushing for 2-3 s | 2 min |
 | 4 | PIT, 70-90 mph | Same on the highway | A PIT is tried up to about 90 mph. Above that: none. Note how hard the hit is and whether you spin | 2 min |
 | 5 | Again | Drive on straight after a miss | The next attempt comes about 8 s later, not once and never again | 2 min |

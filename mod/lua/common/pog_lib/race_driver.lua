@@ -111,6 +111,8 @@ M.DEFAULTS = {
   slideBrakeMin = 0.4,          -- brake pedal still allowed in a full slide
   brakeCornerShare = 0.85,      -- share of the grip kept for turning when the line turns (rest: brakes)
   brakeFloor = 0.5,             -- share of the grip the brakes may always use
+  brakeCircleShare = 0.85,      -- share of the grip that braking for the suspect and turning may use together
+  brakeCircleFrom = 0.2,        -- ... from this share of the grip being needed for turning
   offLineCoast = 1.5,           -- m off the line beyond which the car does not accelerate
   holdBrake = 0.5,              -- brake while waiting or holding at the end of the line
   standstill = 0.4,             -- m/s
@@ -131,6 +133,27 @@ M.DEFAULTS = {
   gapReactS = 0.15,             -- s of own speed taken off the room when the suspect brakes (the estimate and
                                 -- the brakes lag by about this much)
   gapSideLimit = 6.0,           -- m: a suspect further than this from the line is not being followed
+  -- Swerve: a brake check that braking alone cannot answer ("a bit farther so it can swerve if i brake
+  -- check", Greyson 2026-12-10). With room beside the suspect it goes round it instead of into it.
+  swerveNeedShare = 1.0,        -- share of the full braking: needing more than this to keep its distance, it swerves
+  swerveMinSpeed = 6.0,         -- m/s: slower than this it only brakes
+  swerveClearance = 0.8,        -- m between the two cars' sides as it goes round
+  swerveWideMax = 2.5,          -- m further over than that it may stay when it is there already
+  swerveClear = 0.2,            -- m between the sides from which it counts as past the suspect's corner
+  swerveRate = 8.0,             -- m/s: how fast the place it steers for moves over, at most, ...
+  swerveSideShare = 0.75,       -- ... with this share of the grip as its sideways acceleration
+  swerveReturnRate = 2.0,       -- m/s: ... and back into line afterwards
+  swerveLatShare = 0.8,         -- share of the grip kept for steering until it is clear (the brakes get the rest)
+  swerveHold = 1.0,             -- s after the suspect has stopped braking before it gets back in line
+  swerveDirSpeed = 2.0,         -- m/s: above this the suspect's direction of travel is read from its velocity
+  swerveAlign = 0.94,           -- cos of 20 degrees: the suspect must be travelling along the line this closely.
+                                -- (Slowing to turn off or round a hairpin is no brake check, and "beside it"
+                                -- means nothing across a direction the unit is not driving in.)
+  swerveDropBack = 2.0,         -- m/s slower than a suspect that drives on, until it is behind it again
+  swerveLookS = { 0, 0.75, 1.5 }, -- s of its speed ahead of the suspect where the room is measured
+  swerveBehindM = 6.0,          -- m behind the suspect's rear bumper ...
+  swerveAheadS = 2.0,           -- ... to this many s of its speed ahead of it: a car there blocks that side
+  targetWidth = 1.9,            -- m, when the target does not say
   targetTimeout = 0.5,          -- s: an older target position is not used
   targetHold = 1.0,             -- s without a target (when a gap is commanded) before the car stops
 
@@ -192,6 +215,8 @@ function M.reset(d)
   d.envALat = nil
   d.accel, d.lastSpeed = 0, nil
   d.stuckTime, d.offTime, d.noTargetTime = 0, 0, 0
+  d.swerve, d.swerveO, d.swerveV, d.corridor = nil, nil, 0, nil
+  d.tDirX, d.tDirY = nil, nil
   d.fault = nil
   d.plans = 0
 end
@@ -303,7 +328,7 @@ end
 local function plan(d, ax, ay, cx, cy, speed)
   local cfg = d.cfg
   local C = d.pending
-  d.pending = nil
+  d.pending, d.corridor = nil, C
   local shrink = cfg.halfWidth + cfg.edgeMargin
   local ds = cfg.stationSpacing
   local s0, off, seg = RL.locate(C, ax, ay)
@@ -381,6 +406,41 @@ local function wrap(a)
   return a
 end
 
+-- Which side a swerve round the suspect can take: 1 = left, -1 = right, nil = neither.
+--   tx, ty = the suspect's rear bumper, dx, dy = the line's direction there, keep = m between the two
+--   cars' centre lines as it goes round, own = the unit's offset from the suspect's centre line (+ left)
+-- A side needs room inside the corridor at the suspect and for the next 1.5 s of driving, and no other car
+-- in that lane from a little behind the suspect to 2 s ahead of it. With both sides open: the side the unit
+-- is already on, else the one with more room, else the right (the roadside, in right-hand traffic).
+local function swerveSide(d, tx, ty, dx, dy, speed, keep, own)
+  local cfg, C = d.cfg, d.corridor
+  if not C then return nil end
+  local room = { [1] = math.huge, [-1] = math.huge }
+  for _, look in ipairs(cfg.swerveLookS) do
+    local _, off, seg = RL.locate(C, tx + dx * speed * look, ty + dy * speed * look)
+    local edge = cfg.halfWidth + cfg.edgeMargin
+    room[1] = min(room[1], C.wl[seg] - edge - (off + keep))
+    room[-1] = min(room[-1], C.wr[seg] - edge - (keep - off))
+  end
+  for _, ob in ipairs(d.meta and d.meta.obstacles or {}) do
+    local rx, ry = ob.x - tx, ob.y - ty
+    local along, side = rx * dx + ry * dy, ry * dx - rx * dy
+    if along > -cfg.swerveBehindM - ob.length and along < speed * cfg.swerveAheadS + ob.length then
+      for _, sgn in ipairs({ 1, -1 }) do
+        if abs(side - sgn * keep) < cfg.halfWidth + ob.width / 2 + cfg.swerveClearance then
+          room[sgn] = -1
+        end
+      end
+    end
+  end
+  local left, right = room[1] >= 0, room[-1] >= 0
+  if left and right then
+    if abs(own) > 0.3 then return own > 0 and 1 or -1 end
+    return room[1] > room[-1] + 0.5 and 1 or -1
+  end
+  return left and 1 or (right and -1 or nil)
+end
+
 --- One control step (see the header for inp and out). Extra fields in out for telemetry: s (m along the
 -- line), lateralError (m, + left of the line), speedCmd, envelope (m/s), gap (m, when following), stale.
 function M.update(d, inp, dt)
@@ -452,7 +512,36 @@ function M.update(d, inp, dt)
     d.offTime = 0
   end
 
+  -- The suspect on the line (for the gap, and for a swerve round it).
+  local wantGap = not d.cmd.pass
+  local target = inp.target
+  local fresh = target and finite(inp.targetAge) and inp.targetAge <= cfg.targetTimeout
+  local prT = wantGap and fresh and RL.project(line, target.x, target.y, i, line.n) or nil
+
   ---------------------------------------------------------------- steering
+  -- In a swerve the car steers for a place beside the suspect, not for the line: d.swerveO = that place, m
+  -- left of the suspect's centre line. (Measured from the suspect, so that a new line, which begins at the
+  -- car when the car is well off the old one, does not move the place.)
+  -- "Beside the suspect" is measured across its own direction of travel, not across the line: a line that
+  -- was planned again from where the car is runs back to the middle of the road at an angle, and steering
+  -- parallel to that is not parallel to the suspect.
+  local eLine, own = e, nil
+  if prT then
+    local tvx, tvy = target.vx or 0, target.vy or 0
+    local tv = sqrt(tvx * tvx + tvy * tvy)
+    if tv > cfg.swerveDirSpeed then
+      d.tDirX, d.tDirY = tvx / tv, tvy / tv
+    elseif not d.tDirX then
+      d.tDirX, d.tDirY = prT.tx, prT.ty
+    end
+    own = (ay - target.y) * d.tDirX - (ax - target.x) * d.tDirY -- m left of the suspect's centre line
+    if d.swerveO then
+      e = own - d.swerveO
+      headingErr = wrap(math.atan2(fy, fx) - math.atan2(d.tDirY, d.tDirX))
+    end
+  else
+    d.tDirX, d.tDirY = nil, nil
+  end
   local vs = max(speed, cfg.minSteerSpeed)
   local L = cfg.wheelbase
   local gain = min(cfg.maxSteerGain, L * (cfg.steerFrequency / vs) ^ 2)
@@ -498,16 +587,15 @@ function M.update(d, inp, dt)
   local vCmd, aFF = env, max(planned, -aFull) * clamp(1 - (env - speed) / cfg.brakeBand, 0, 1)
 
   -- Gap to the suspect, measured along the line.
+  local vLine, aLine = vCmd, aFF
   local gap, emergency
-  local wantGap = not d.cmd.pass
-  local target = inp.target
-  local fresh = target and finite(inp.targetAge) and inp.targetAge <= cfg.targetTimeout
+  local forSuspect = false -- the suspect, not the road, is what it is slowing down for
+  local swerving = false
   if wantGap and fresh then
     d.noTargetTime = 0
-    local prT = RL.project(line, target.x, target.y, i, line.n)
     if prT and abs(prT.y) <= cfg.gapSideLimit then
       gap = prT.s - (pr.s + cfg.frontOverhang)
-      if gap > -2 then
+      if gap > -2 or d.swerve then -- (beside the suspect in a swerve it still goes by the suspect's speed)
         local vT = max(0, target.vx * prT.tx + target.vy * prT.ty)
         -- How hard the suspect is braking right now (a brake check), m/s2 >= 0.
         if d.vTPrev then
@@ -539,6 +627,7 @@ function M.update(d, inp, dt)
           -- (Following a braking car on the speed error alone lags behind it by its braking / speedGain,
           -- for as long as it brakes: metres of gap. Its braking is fed forward.)
           vCmd, aFF = vGap, aT > cfg.gapDecelMin and -aT or 0
+          forSuspect = true
         end
         -- The safety net under the late braking above: the braking it takes to match the suspect's speed
         -- before the gap is gone, or to stop behind it when it is braking itself. It takes over only when
@@ -550,7 +639,48 @@ function M.update(d, inp, dt)
         if aT > cfg.gapDecelMin then
           need = max(need, speed * speed / (2 * max(0.3, roomE - cfg.gapReactS * speed + vT * vT / (2 * aT))))
         end
-        if need > aClose then emergency = need end
+        if need > aClose then emergency, forSuspect = need, true end
+
+        -- Swerve: braking will not do, and there is room beside the suspect.
+        local keep = (finite(target.width) and target.width or cfg.targetWidth) / 2 + cfg.halfWidth
+          + cfg.swerveClearance
+        local sw = d.swerve
+        local along = d.tDirX * prT.tx + d.tDirY * prT.ty >= cfg.swerveAlign
+        if not sw and along and aT > cfg.gapDecelMin and speed > cfg.swerveMinSpeed and gap > 0
+            and need > cfg.swerveNeedShare * aFull then
+          local way = swerveSide(d, target.x, target.y, prT.tx, prT.ty, speed, keep, own)
+          if way then
+            -- (Already further over than it has to be, on its own line through a bend: it stays there.
+            -- Steering towards the suspect to pass it closer would be no way to avoid it.)
+            sw = { side = way, calm = 0, wide = clamp(way * own - keep, 0, cfg.swerveWideMax) }
+            d.swerve = sw
+            if not d.swerveO then d.swerveO, d.swerveV = own, 0 end -- from where it is
+          end
+        end
+        if sw then
+          sw.calm = aT > cfg.gapDecelMin and 0 or sw.calm + dt
+          sw.goal = sw.side * (keep + sw.wide)
+          if sw.side * own >= keep - cfg.swerveClearance + cfg.swerveClear then
+            -- Past its corner: beside it, at its speed (it stops where the suspect stops), whatever the gap
+            -- says: braking hard to get back behind it would be braking and steering at once, next to it.
+            -- Once the suspect drives on, it drops back behind it.
+            emergency = nil
+            local onward = sw.calm > cfg.swerveHold and vT > cfg.swerveMinSpeed
+            local vBeside = max(0, vT - (onward and cfg.swerveDropBack or 0))
+            if vBeside < vLine then
+              vCmd, aFF = vBeside, -min(aT, aBrake)
+            else
+              vCmd, aFF, forSuspect = vLine, aLine, false
+            end
+          else
+            swerving = true -- the tyres are for steering first
+          end
+          -- Over once the suspect drives on and the car is behind it again. (Never on a clock: getting
+          -- back in line while it is still beside the suspect would be steering into it.)
+          if sw.calm > cfg.swerveHold and gap > cfg.gapStopMargin and vT > cfg.swerveMinSpeed then
+            d.swerve = nil
+          end
+        end
       else
         gap, d.vTPrev, d.aT = nil, nil, nil
       end
@@ -562,6 +692,25 @@ function M.update(d, inp, dt)
     d.noTargetTime = d.noTargetTime + dt
     if d.noTargetTime > cfg.targetHold then
       vCmd, aFF, stale = 0, 0, true
+    end
+  end
+
+  -- The place a swerve steers for moves over quickly, and back to the line slowly when the swerve is over.
+  -- (It moves like a car changing lanes: sideways speed builds up and is taken off again before it arrives.
+  -- A place that jumped over would have the steering overshoot it, at speed by metres.)
+  if d.swerveO then
+    if not prT then
+      d.swerve, d.swerveO, d.swerveV = nil, nil, 0 -- no suspect to go round any more
+    else
+      local goal = d.swerve and d.swerve.goal or own - eLine -- (own - eLine = where the line is)
+      local togo = goal - d.swerveO
+      local aSide = cfg.swerveSideShare * aFull
+      local rate = min(d.swerve and cfg.swerveRate or cfg.swerveReturnRate, sqrt(2 * aSide * abs(togo)))
+      d.swerveV = slew(d.swerveV, togo >= 0 and rate or -rate, aSide, dt)
+      d.swerveO = d.swerveO + d.swerveV * dt
+      if not d.swerve and abs(goal - d.swerveO) < 0.05 then
+        d.swerveO, d.swerveV = nil, 0 -- back on the line
+      end
     end
   end
 
@@ -616,7 +765,14 @@ function M.update(d, inp, dt)
   -- Friction circle for the brakes too: a car that is too fast for the corner it is in still has to
   -- turn, so the brakes get what the cornering it needs leaves over (never less than brakeFloor).
   local ayNeed = min(abs(ayFF), cfg.brakeCornerShare * aFull)
-  local brakeRoom = max(cfg.brakeFloor * aFull, sqrt(aFull * aFull - ayNeed * ayNeed))
+  if swerving then ayNeed = max(ayNeed, cfg.swerveLatShare * aFull) end
+  -- (With a margin when it brakes for the suspect in a bend: braking on the whole of what is left over, a
+  -- brake check in the middle of a bend had the tail come round and the car off the road on the inside.
+  -- Not for the road's own corners: a car that is too fast for one needs all the braking there is. Not in
+  -- a swerve either, which has its own share above.)
+  local margin = forSuspect and not swerving and ayNeed > cfg.brakeCircleFrom * aFull
+  local circle = aFull * (margin and cfg.brakeCircleShare or 1)
+  local brakeRoom = max(cfg.brakeFloor * aFull, sqrt(max(0, circle * circle - ayNeed * ayNeed)))
   brakeMax = min(brakeMax, brakeRoom / cfg.brakeFullDecel)
   pedalGoal = clamp(pedalGoal, -brakeMax, throttleMax)
 
@@ -669,7 +825,8 @@ function M.update(d, inp, dt)
 
   local out = output(d, state, d.steer, max(0, d.pedal), max(0, -d.pedal))
   out.stale = stale
-  out.s, out.lateralError, out.speedCmd, out.envelope, out.gap = pr.s, e, vCmd, env, gap
+  out.s, out.lateralError, out.speedCmd, out.envelope, out.gap = pr.s, eLine, vCmd, env, gap
+  out.swerve = d.swerve and d.swerve.side or nil
   out.remaining = line.s[line.n] - pr.s
   return out
 end
