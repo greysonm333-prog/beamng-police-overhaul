@@ -459,11 +459,37 @@ function M.policeTest(opts)
   return rounds
 end
 
+-- A squad shooter's gunshot at the shooter (no car to play it from): a recorded outside variant of the gun, scaled
+-- by distance to the camera like the impact sounds (the GE channel may not place it in 3D, see adapter).
+local SQUAD_SOUND = { refM = 25, maxM = 1500 }
+local function squadShotSound(weapon, pos)
+  if not cfg("weapons.shotSound") then return end
+  local cam = adapter().camera()
+  local d = cam and cam.pos and B.len(B.sub(pos, cam.pos)) or SQUAD_SOUND.refM
+  local vol = cfg("weapons.shotVolume") * B.falloff(d, SQUAD_SOUND.refM, SQUAD_SOUND.maxM)
+  if vol < 0.02 then return end
+  local GS = require("pog_lib/gun_sound")
+  local n = GS.variants(weapon, false)
+  local file = n > 0 and GS.file(weapon, false, GS.pickVariant(n, rand())) or nil
+  local ok, err
+  if file then
+    ok, err = adapter().playSoundAt(file, pos, vol, GS.pitch(rand()))
+  else
+    ok, err = adapter().playSoundAt(D.SOUNDS.shot, pos, vol, D.SHOT_PITCH[weapon] or 1)
+  end
+  local s = state.stats
+  if ok then s.sounds = s.sounds + 1 else
+    s.soundFailures = s.soundFailures + 1
+    s.lastSoundError = err
+  end
+end
+
 --- "Firing squad" test (Greyson 2026-12-10): many rounds at the car the player drives from a line of shooters on
 -- one side (front / back / left / right) or all around it, see pog_lib/firing_squad. Options default to the
 -- weapons.squad* settings (POG Weapons app, Fire tab): { side, weapon, rounds, rpm (0 = the gun's rate),
--- spreadDeg, distanceM, shooters }. Like the police volley: no gunshot sound (no shooter car) and the softer
--- damage rules for rounds that are not the player's own. Returns the rounds queued, or nil and a reason.
+-- spreadDeg, distanceM, shooters }. Each shot plays the gun's recorded outside gunshot at its shooter
+-- (squadShotSound); rounds get the softer damage rules for rounds that are not the player's own.
+-- Returns the rounds queued, or nil and a reason.
 function M.firingSquad(opts)
   if not state.ctx then return nil, "weapons not running" end
   opts = opts or {}
@@ -491,6 +517,7 @@ function M.firingSquad(opts)
       local sh = Squad.shot(i, o, volley, { center = box.center, axes = box.axes, half = box.half, fwd = fwd }, rand)
       M.fire({ origin = sh.origin, dir = B.sub(sh.aim, sh.origin), weapon = o.weapon, spreadDeg = o.spreadDeg,
         tag = "firingSquad" })
+      squadShotSound(o.weapon, sh.origin)
     end, { owner = OWNER })
   end
   return o.rounds

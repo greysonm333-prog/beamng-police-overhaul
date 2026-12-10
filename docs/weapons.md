@@ -613,5 +613,9 @@ shot, so a moving car is followed. Settings (also the console options): `squadSi
 (`side`), `squadWeapon` any gun (`weapon`), `squadRounds` 40 (`rounds`), `squadRate` rounds per minute for the
 whole squad, 0 = the gun's own rate (`rpm`), `squadSpreadDeg` 2 (`spreadDeg`), `squadDistanceM` 15 from the car's
 body (`distanceM`), `squadShooters` 5 (`shooters`). **Stop squad** / `stopSquad()` calls off rounds not fired yet.
-No gunshot sound (no shooter car); the rounds get the softer damage rules for rounds that are not his own
-(`weapons.policeDamage`), like the volley. Geometry in `pog_lib/firing_squad`.
+Each shot plays the gun's recorded outside gunshot (a random variant, +-3 % pitch) at its shooter through
+`adapter.playSoundAt` (`Engine.Audio.playOnce('AudioGui', file, {position})`, the call the vanilla SFX previewer
+makes; whether that channel is placed in 3D is unverified, so the volume also falls off with distance from the
+camera: full to 25 m, then 25/d). Off with `weapons.shotSound`, louder/quieter with `weapons.shotVolume`. Useful
+for gun audio tuning: pick a gun and distance and listen. The rounds get the softer damage rules for rounds that
+are not his own (`weapons.policeDamage`), like the volley. Geometry in `pog_lib/firing_squad`.

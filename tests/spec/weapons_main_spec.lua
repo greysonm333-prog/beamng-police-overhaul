@@ -771,6 +771,29 @@ describe("weapons main: police rounds on the player's car", function()
     expect(main.uiAction("stopSquad")).toBe(true)
   end)
 
+  it("plays each squad shooter's gunshot at that shooter, quieter further off (gun audio tests)", function()
+    local GS = require("pog_lib/gun_sound")
+    engine.sounds = {}
+    main.firingSquad({ rounds = 2, rpm = 60, side = "front", weapon = "rifle", distanceM = 10, shooters = 1 })
+    frames(2)
+    expect(#engine.sounds).toBe(1)
+    local snd = engine.sounds[1]
+    expect(snd.position).toBeTruthy()
+    expect(snd.position.y > 10 + 10).toBeTruthy() -- out in front of the car at y = 10, where the shooter stands
+    expect(snd.event:find(GS.soundOf("rifle"), 1, true) ~= nil).toBeTruthy() -- the rifle's recorded outside file
+    expect(snd.event:find("_ext_", 1, true) ~= nil).toBeTruthy()
+    local near = snd.volume
+    engine.sounds = {}
+    main.firingSquad({ rounds = 1, side = "front", weapon = "rifle", distanceM = 150, shooters = 1 })
+    frames(2)
+    expect(engine.sounds[1].volume < near * 0.5).toBeTruthy()
+    core.config.set("weapons.shotSound", false)
+    engine.sounds = {}
+    main.firingSquad({ rounds = 1, side = "front", weapon = "rifle" })
+    frames(2)
+    expect(#engine.sounds).toBe(0)
+  end)
+
   it("refuses a firing squad without a car, or with a gun it does not know", function()
     local n, err = main.firingSquad({ weapon = "banana" })
     expect(n).toBeNil()
