@@ -13,7 +13,8 @@
 --   frame 1  verify the car is where we put it (within PLACE_TOLERANCE_M); retry the
 --            teleport up to PLACE_RETRIES times, else park it again and report failure
 --            unhide, set velocity along the heading, emit "pool.materialized"
--- Dematerialize: stop, hide, teleport to the parking spot (while active), deactivate.
+-- Dematerialize: stop, hide, teleport to the parking spot (while active), tell the car to switch its
+-- light bar off, deactivate a few frames later (a deactivated car runs no Lua).
 --
 -- Placement errors are recorded so the M1 run sheet can confirm the fix in game.
 
@@ -34,6 +35,7 @@ M.SETTINGS = {
     description = "Most distinct vehicle models in the pool (each one adds load time and memory)." },
 }
 
+local QUIET_FRAMES = 3            -- frames a parked car stays active so its queued "lights off" runs
 local PARK_SPACING_M = 8          -- distance between parked cars
 local PARK_MIN_DISTANCE_M = 300   -- parking node at least this far from the player when possible
 local SPAWN_LIFT_M = 0.3          -- teleport height above the ground hit
@@ -101,14 +103,37 @@ local function chooseParking()
   return { pos = best, dir = { x = 1, y = 0, z = 0 } }
 end
 
+-- Hide a car at its parking spot. It is deactivated only QUIET_FRAMES later: a deactivated car runs no Lua,
+-- so a siren left on would sound again for a moment the next time the car is taken out (Greyson heard it
+-- on silent approaches, 2026-12-10). While still awake it is told to go dark; the drivers' release, sent
+-- on "pool.dematerialized", gets the same frames.
 local function park(slot)
   local a = adapter()
   a.setVelocity(slot.vehId, 0, 0, 0)
   a.setHidden(slot.vehId, true)
   a.teleport(slot.vehId, slot.parkPos, state.park.dir) -- while still active, so it sticks
-  a.setActive(slot.vehId, false)
+  a.lightbarOff(slot.vehId)
   slot.state = "parked"
   slot.pos = nil
+  slot.parkSeq = (slot.parkSeq or 0) + 1
+  local seq, left = slot.parkSeq, QUIET_FRAMES
+  local sched = state.ctx and state.ctx.scheduler
+  local function sleep()
+    if slot.state ~= "parked" or slot.parkSeq ~= seq or not adapter().exists(slot.vehId) then
+      return -- taken out again, or gone
+    end
+    left = left - 1
+    if left > 0 then
+      sched.nextFrame(sleep, { owner = "pool", name = "pool.sleep" })
+      return
+    end
+    adapter().setActive(slot.vehId, false)
+  end
+  if sched then
+    sched.nextFrame(sleep, { owner = "pool", name = "pool.sleep" })
+  else
+    a.setActive(slot.vehId, false)
+  end
 end
 
 local function spawnNext()
@@ -246,6 +271,7 @@ function M.materialize(pos, dir, speed, role)
   local a = adapter()
   slot.state = "materializing"
   a.setActive(slot.vehId, true)
+  a.lightbarOff(slot.vehId, "pog_police_pool.onWokeLit") -- dark and quiet before it is shown
   local method, err = a.teleport(slot.vehId, placed, dir)
   if not method then
     park(slot)
@@ -288,6 +314,14 @@ function M.dematerialize(slotOrVeh)
   park(slot)
   events().emit("pool.dematerialized", { slot = slot.slot, vehId = slot.vehId })
   return true
+end
+
+--- A car's reply to the wake-up check in materialize: its light bar was still at `level` (1 lights,
+-- 2 siren) when it came out of the pool. It was switched off before the car was shown.
+function M.onWokeLit(id, level)
+  state.wokeLit = (state.wokeLit or 0) + 1
+  log().warn("pool", "car %s came out of the pool with its light bar still at %s; switched off before it showed",
+    tostring(id), tostring(level))
 end
 
 --- Size of a pool car, measured right after it spawned: { length, width, height, front, rear }
@@ -379,7 +413,8 @@ function M.pogStatus()
     worst = math.max(worst, e)
   end
   return { wanted = state.wanted, building = state.building, failedSpawns = state.failedSpawns,
-    counts = M.counts(), slots = slots, placementErrors = state.placementErrors, worstPlacementErrorM = worst,
+    counts = M.counts(), slots = slots, wokeLit = state.wokeLit or 0,
+    placementErrors = state.placementErrors, worstPlacementErrorM = worst,
     park = state.park and state.park.pos or nil }
 end
 

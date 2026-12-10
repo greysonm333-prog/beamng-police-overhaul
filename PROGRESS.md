@@ -321,6 +321,14 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- 2026-12-10, in game: Greyson heard a siren for a split second when units came to his shots on a silent
+  approach. His log shows no light bar switching on for the lead unit in those moments, so it was not the
+  silent-approach logic. Cause found in the code (NOT confirmed in game): a car going back to the hidden pool
+  was deactivated in the same frame it was told "lights off", and a deactivated car runs no Lua
+  [unverified engine behaviour], so a siren left on sounded again when the car was next taken out, until the
+  command ran. Fix (unit-tested): `pog_police_pool` keeps a parked car active for 3 frames after
+  `adapter.lightbarOff`, and checks again when a car comes out, before it is shown. If a car still comes out
+  lit, beamng.log says "came out of the pool with its light bar still at N" (`pogStatus().wokeLit`).
 - 2026-12-10, in game (main + PR 46): a cop placed 8 m behind the player on the West Coast highway swerved
   right into the wall at every speed (8 spawns in his beamng.log, each ended turned round 6-7 m off his
   tracks). Cause, reproduced in `tests/spec/race_chase_spec.lua`: his lane lay outside the road as the map

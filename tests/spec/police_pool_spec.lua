@@ -116,7 +116,7 @@ describe("materialize", function()
     veh.obj.setPosRot = function() end -- teleports never take effect
     local slot = pool.materialize({ x = 40, y = 40, z = 0 }, dir, 0)
     expect(slot).toBe(1)
-    frames(5)
+    frames(9) -- the retries, then the frames a parked car stays awake
     expect(pool.pogStatus().slots[slot].state).toBe("parked")
     expect(veh.active).toBe(false)
   end)
@@ -136,10 +136,63 @@ describe("materialize", function()
     expect(pool.isPoolVehicle(id)).toBe(true)
     expect(pool.dematerialize(id)).toBe(true)
     local veh = engine.vehicle(id)
-    expect(veh.hidden and not veh.active).toBe(true)
+    expect(veh.hidden).toBe(true)
+    expect(veh.pos.x).toBe(100)
+    frames(3)
+    expect(veh.active).toBe(false)
     expect(veh.pos.x).toBe(100)
     expect(emitted[#emitted][1]).toBe("pool.dematerialized")
     expect(pool.dematerialize(id)).toBe(false)
+  end)
+
+  local function toldToGoDark(id)
+    for _, chunk in ipairs(engine.lua[id] or {}) do
+      if chunk:find("set_lightbar_signal(0)", 1, true) then return true end
+    end
+    return false
+  end
+
+  it("keeps a returning car awake until it has switched its light bar and siren off", function()
+    pool.materialize({ x = 40, y = 40, z = 0 }, dir, 10)
+    frames(1)
+    local id = pool.pogStatus().slots[1].vehId
+    engine.lua[id] = {}
+    pool.dematerialize(id)
+    local veh = engine.vehicle(id)
+    -- a sleeping car runs no Lua: told while awake, asleep only frames later
+    expect(toldToGoDark(id)).toBe(true)
+    expect(veh.hidden).toBe(true)
+    expect(veh.active).toBe(true)
+    expect(pool.pogStatus().slots[1].state).toBe("parked")
+    frames(1)
+    expect(veh.active).toBe(true)
+    frames(2)
+    expect(veh.active).toBe(false)
+  end)
+
+  it("does not put a car to sleep that was taken out again right away", function()
+    setup(1)
+    frames(3)
+    pool.materialize({ x = 40, y = 40, z = 0 }, dir, 10)
+    frames(1)
+    local id = pool.pogStatus().slots[1].vehId
+    pool.dematerialize(id)
+    expect(pool.materialize({ x = 60, y = 60, z = 0 }, dir, 10)).toBe(1)
+    frames(4)
+    local veh = engine.vehicle(id)
+    expect(veh.active).toBe(true)
+    expect(veh.hidden).toBe(false)
+    expect(veh.pos.x).toBe(60)
+  end)
+
+  it("tells a car coming out of the pool to go dark before it is shown, and counts one that was lit", function()
+    local slot = pool.materialize({ x = 40, y = 40, z = 0 }, dir, 10)
+    local id = pool.pogStatus().slots[slot].vehId
+    expect(engine.vehicle(id).hidden).toBe(true)
+    expect(toldToGoDark(id)).toBe(true)
+    expect(pool.pogStatus().wokeLit).toBe(0)
+    pool.onWokeLit(id, 2) -- the car's reply: its siren was still on
+    expect(pool.pogStatus().wokeLit).toBe(1)
   end)
 end)
 
