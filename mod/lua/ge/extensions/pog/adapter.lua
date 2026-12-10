@@ -1473,6 +1473,20 @@ function M.playSound2D(event, volume, pitch)
   return true
 end
 
+--- One-shot sound at a world position: Engine.Audio.playOnce('AudioGui', fileOrEvent, {position, volume, pitch}),
+-- the call vanilla editor/audioEventsList.lua makes to preview a sound at the player car ({position = vec3});
+-- files work like events (ui/ambientSound.lua plays .ogg paths through playOnce). For sounds with no car to come
+-- from (firing squad shooters). [verified in game Lua 0.40.6: call and position field; unverified in game:
+-- whether the AudioGui channel places the sound in 3D, so callers also scale the volume by distance]
+function M.playSoundAt(fileOrEvent, pos, volume, pitch)
+  local ok, err = callAny("Engine.Audio.playOnce", "AudioGui", fileOrEvent,
+    { position = vec3(pos), volume = volume or 1, pitch = pitch or 1 })
+  if not ok then
+    return false, err
+  end
+  return true
+end
+
 -- Capability report ------------------------------------------------------------------------------
 
 -- Name of the active camera of the main view, e.g. "orbit", "pog_gapcam".

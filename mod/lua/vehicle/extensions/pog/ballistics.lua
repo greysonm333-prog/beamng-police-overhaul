@@ -304,6 +304,7 @@ local function apply(e, settings)
 end
 
 local playImpact      -- defined with the sound file code below
+local anchorNear      -- likewise: the node a sound plays at (nearest corner of the car to a point)
 local impactSoundLib  -- pog_lib/impact_sound, or nil
 
 local function feedback(res, settings)
@@ -321,7 +322,9 @@ local function feedback(res, settings)
   -- and so does any hit whose file cannot be played
   local IS = settings.impactFiles and impactSoundLib() or nil
   local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true)
-  local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own)) or false
+  -- at the corner of the car nearest the hit (the cabin version at the driver's head when he sits in it)
+  local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own), nil, anchorNear(c.pos))
+    or false
   if not nodes and c.kind == "glass" and shattered then
     -- a shattering side window leaves no hole record; use the triangle's nodes for sound + particles
     nodes = res.shatterNodes
@@ -393,6 +396,31 @@ local function eyeNode()
   return refNode()
 end
 
+-- Sound anchors (pog_lib/sound_anchor): the reference node and the car's 8 corner nodes, picked on first use.
+-- Greyson 2026-12-10: gunshots come from the point of firing, impacts from the point of impact.
+local SAmod = nil
+local anchors = nil
+
+--- The node a sound plays at: the anchor nearest `pos` (world), the reference node without a point.
+anchorNear = function(pos)
+  if type(pos) ~= "table" or not pos.x then return refNode() end
+  if SAmod == nil then
+    local ok, m = pcall(require, "pog_lib/sound_anchor")
+    SAmod = ok and type(m) == "table" and m.nearest and m or false
+  end
+  if not SAmod then return refNode() end
+  if not anchors then
+    local list = {}
+    for _, n in pairs((v and v.data and v.data.nodes) or {}) do
+      local p = type(n) == "table" and n.cid and obj:getNodePosition(n.cid)
+      if p then list[#list + 1] = { cid = n.cid, x = p.x, y = p.y, z = p.z } end
+    end
+    anchors = SAmod.pick(list, refNode())
+  end
+  refreshBase()
+  return SAmod.nearest(anchors, posOf, pos)
+end
+
 local MIN_MIX_VOLUME = 0.03 -- a cross-fade half quieter than this is not played
 local lastVariant = {} -- "ext:<weapon>" -> variant played last (the next shot picks another)
 local failedSound = {} -- "ext:<weapon>" -> true once a file of it could not be loaded
@@ -403,7 +431,7 @@ local failedSound = {} -- "ext:<weapon>" -> true once a file of it could not be 
 -- this file failed so the caller falls back.
 -- Playback: setVolumePitch + cutSFX + playSFX, the pattern of vanilla playSoundSkipAI/radiator fan.
 -- [verified in game Lua 0.40.6: calls and nil check; run 5 log: shots heard, no source failure]
-local function playGunFile(weapon, interior, volume)
+local function playGunFile(weapon, interior, volume, atNode)
   local GS = requireGunSound()
   if not GS then return false end
   local variants = GS.variants(weapon, interior)
@@ -414,6 +442,8 @@ local function playGunFile(weapon, interior, volume)
   lastVariant[lastKey] = n
   local file, length, key = GS.file(weapon, interior, n)
   if not file then return false end
+  local node = interior and eyeNode() or atNode or refNode()
+  key = key .. "@" .. tostring(node) -- sources are fixed to their node: one pool per node
   local entry = gunBank[key]
   if not entry then
     entry = { voices = {}, failed = false }
@@ -423,8 +453,7 @@ local function playGunFile(weapon, interior, volume)
   local t = wallClock()
   local i = GS.pickVoice(entry, t)
   if i == "new" then
-    local profile = string.format("pogGun_%s_%d_%d", key, #entry.voices + 1, obj:getID())
-    local node = interior and eyeNode() or refNode()
+    local profile = string.format("pogGun_%s_%d_%d", key:gsub("@", "_n"), #entry.voices + 1, obj:getID())
     local snd = guard("createSFXSource", function()
       return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
     end)
@@ -472,7 +501,7 @@ end
 -- at this car: at the driver's head when the listener sits inside (`inside`), else at the reference node.
 -- The same engine calls as playGunFile above. Returns false when nothing was played (unknown sound, file
 -- unusable), so the caller can fall back to a game event.
-playImpact = function(name, inside, volume, pitchScale)
+playImpact = function(name, inside, volume, pitchScale, atNode)
   local IS, GS = impactSoundLib(), requireGunSound()
   if not IS or not GS then return false end
   local variants = IS.variants(name)
@@ -480,7 +509,8 @@ playImpact = function(name, inside, volume, pitchScale)
   local n = GS.pickVariant(variants, math.random(), lastImpact[name])
   lastImpact[name] = n
   local file, length, key = IS.file(name, n)
-  local bankKey = key .. (inside and ":in" or ":out")
+  local node = inside and eyeNode() or atNode or refNode()
+  local bankKey = key .. (inside and ":in" or ":out") .. "@" .. tostring(node)
   local entry = impactBank[bankKey]
   if not entry then
     entry = { voices = {}, failed = false }
@@ -490,9 +520,8 @@ playImpact = function(name, inside, volume, pitchScale)
   local t = wallClock()
   local i = GS.pickVoice(entry, t)
   if i == "new" then
-    local profile = string.format("pogHit_%s_%s_%d_%d", key, inside and "in" or "out", #entry.voices + 1,
-      obj:getID())
-    local node = inside and eyeNode() or refNode()
+    local profile = string.format("pogHit_%s_%s_n%s_%d_%d", key, inside and "in" or "out", tostring(node),
+      #entry.voices + 1, obj:getID())
     local snd = guard("createSFXSource", function()
       return obj:createSFXSource(file, GS.DESCRIPTION, profile, node)
     end)
@@ -533,19 +562,22 @@ end
 -- backfire crack pitched per weapon (vanilla has no gun sounds), at the reference node.
 -- outsideMix (0..1, optional): how far the listener is out of the car (head out of the window). The inside
 -- and outside versions play together, equal-power cross-faded, so leaning out changes the sound gradually.
-function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix)
+-- muzzle (world {x, y, z}, optional): where the round left; the outside version plays at the car's corner node
+-- nearest it (pog_lib/sound_anchor), the inside version at the driver's head.
+function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix, muzzle)
   volume = volume or 1
+  local at = anchorNear(muzzle) -- the outside sound comes from the corner of the car nearest the muzzle
   if useFiles and weapon then
     local mix = tonumber(outsideMix) or (interior and 0 or 1)
     mix = math.max(0, math.min(1, mix))
     local vIn, vOut = volume * math.cos(mix * math.pi / 2), volume * math.sin(mix * math.pi / 2)
     local played = false
     if vIn >= MIN_MIX_VOLUME then played = playGunFile(weapon, true, vIn) or played end
-    if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut) or played end
+    if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut, at) or played end
     if played then return end
   end
   if not (sounds and sounds.playSoundOnceAtNode) then return end
-  guard("shotSound", sounds.playSoundOnceAtNode, event, refNode(), volume, pitch or 1)
+  guard("shotSound", sounds.playSoundOnceAtNode, event, at, volume, pitch or 1)
 end
 
 hitImpl = function(req)

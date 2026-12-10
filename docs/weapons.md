@@ -602,3 +602,37 @@ default; `gun.firstPersonOnly` brings that rule back.
   run sheet M10 checks it in game.
 - Not built yet (after Greyson's first try): edge-panning near the screen sides (he decides after testing), a
   "target under the cursor" crosshair state, per-zone accuracy.
+
+## Firing squad test (2026-12-10, unit-tested only)
+
+Greyson asked for a bigger test than the police volley (10 rounds from one point off the left side, one row):
+`pog_weapons_main.firingSquad(opts)` / POG Weapons > Fire tab > **firing squad**. A line of shooters (2.5 m
+apart, taking turns) stands on one side of the car he drives, or all around it, and fires at random points over the
+face of the car each one sees (85 % of its width and height), plus extra spread. Positions are worked out at each
+shot, so a moving car is followed. Settings (also the console options): `squadSide` left/right/front/back/around
+(`side`), `squadWeapon` any gun (`weapon`), `squadRounds` 40 (`rounds`), `squadRate` rounds per minute for the
+whole squad, 0 = the gun's own rate (`rpm`), `squadSpreadDeg` 2 (`spreadDeg`), `squadDistanceM` 15 from the car's
+body (`distanceM`), `squadShooters` 5 (`shooters`). **Stop squad** / `stopSquad()` calls off rounds not fired yet.
+Each shot plays the gun's recorded outside gunshot (a random variant, +-3 % pitch) at its shooter through
+`adapter.playSoundAt` (`Engine.Audio.playOnce('AudioGui', file, {position})`, the call the vanilla SFX previewer
+makes; whether that channel is placed in 3D is unverified, so the volume also falls off with distance from the
+camera: full to 25 m, then 25/d). Off with `weapons.shotSound`, louder/quieter with `weapons.shotVolume`. Useful
+for gun audio tuning: pick a gun and distance and listen. The rounds get the softer damage rules for rounds that
+are not his own (`weapons.policeDamage`), like the volley. Geometry in `pog_lib/firing_squad`.
+
+## Sounds from where they happen (2026-12-10, unit-tested only)
+
+Greyson: "all volume for all guns every time they are fired should originate from point of firing. impact noises
+should originate from point of impact." Before: a car's gunshot (player, police, test turrets) played at its
+reference node; a hit on a car at the hit car's reference node; a round hitting a wall or the road played at the
+player's car (volume by distance). Now:
+- Gunshots from a car: the outside version plays at the car's corner node nearest the muzzle (`pog_lib/sound_anchor`:
+  reference node + the node furthest toward each of the car's 8 corners; sources are pooled per node, because a
+  car's sound source is fixed to its node). The inside version (camera in the shooter's car) stays at the
+  driver's head, which is where the gun is fired from.
+- Firing squad shots and wall/road hits: GE `adapter.playSoundAt` at the exact point (Engine.Audio.playOnce with
+  `position`, the vanilla SFX previewer's call; whether that channel is placed in 3D is unverified, the volume also
+  falls off with distance).
+- Hits on a car: at the corner node nearest the hit (cabin version at the driver's head when he sits in that car).
+  Glass breaking keeps the game's events at the broken pane's nodes.
+- The near-miss snap still plays at the listener: it is the round passing him.

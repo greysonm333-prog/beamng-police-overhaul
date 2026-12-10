@@ -33,6 +33,7 @@ local Tune = require("pog_lib/hit_tuning")
 local FX = require("pog_lib/impact_fx")
 local IS = require("pog_lib/impact_sound")
 local Tracers = require("pog_lib/tracers")
+local Squad = require("pog_lib/firing_squad")
 
 local M = {}
 
@@ -76,6 +77,22 @@ M.SETTINGS = {
   ["weapons.playerHitMessages"] = { type = "boolean", default = true,
     description = "Short on-screen line when a round damages something that matters on your car "
       .. "(tyre, fuel tank, radiator, oil pan, engine)." },
+  -- "Firing squad" test (POG Weapons app, Fire tab; M.firingSquad)
+  ["weapons.squadSide"] = { type = "enum", values = Squad.SIDES, default = "left",
+    description = "Firing squad: which side of your car the shooters stand on (around = all around it)." },
+  ["weapons.squadWeapon"] = { type = "enum", values = D.WEAPON_ORDER, default = "rifle",
+    description = "Firing squad: the gun every shooter uses." },
+  ["weapons.squadRounds"] = { type = "integer", default = 40, min = 1, max = 500,
+    description = "Firing squad: rounds fired in all." },
+  ["weapons.squadRate"] = { type = "integer", default = 0, min = 0, max = Squad.MAX_RPM,
+    description = "Firing squad: rounds per minute for the whole squad (0 = the gun's own rate)." },
+  ["weapons.squadSpreadDeg"] = { type = "number", default = 2, min = 0, max = 30,
+    description = "Firing squad: extra spread in degrees on top of random aim points over the car "
+      .. "(0 = every round goes where it is aimed)." },
+  ["weapons.squadDistanceM"] = { type = "number", default = 15, min = 2, max = 200,
+    description = "Firing squad: metres from your car's body to the shooters." },
+  ["weapons.squadShooters"] = { type = "integer", default = 5, min = 1, max = 12,
+    description = "Firing squad: shooters standing in a line (2.5 m apart), taking turns." },
   ["weapons.maxBullets"] = { type = "integer", default = 64, min = 1, max = 512,
     description = "Rounds in flight at once; the oldest is dropped beyond this." },
   ["weapons.maxRange"] = { type = "number", default = 600, min = 50, max = 5000,
@@ -343,7 +360,8 @@ function M.fire(spec)
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
       adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
-        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true, spec.outsideMix)
+        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true, spec.outsideMix,
+        { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }) -- muzzle: the sound plays at the nearest corner
     end
   end
   ensureStepTask()
@@ -440,6 +458,78 @@ function M.policeTest(opts)
     state.ctx.scheduler.after(i * gap, one, { owner = OWNER })
   end
   return rounds
+end
+
+-- A squad shooter's gunshot at the shooter (no car to play it from): a recorded outside variant of the gun, scaled
+-- by distance to the camera like the impact sounds (the GE channel may not place it in 3D, see adapter).
+local SQUAD_SOUND = { refM = 25, maxM = 1500 }
+local function squadShotSound(weapon, pos)
+  if not cfg("weapons.shotSound") then return end
+  local cam = adapter().camera()
+  local d = cam and cam.pos and B.len(B.sub(pos, cam.pos)) or SQUAD_SOUND.refM
+  local vol = cfg("weapons.shotVolume") * B.falloff(d, SQUAD_SOUND.refM, SQUAD_SOUND.maxM)
+  if vol < 0.02 then return end
+  local GS = require("pog_lib/gun_sound")
+  local n = GS.variants(weapon, false)
+  local file = n > 0 and GS.file(weapon, false, GS.pickVariant(n, rand())) or nil
+  local ok, err
+  if file then
+    ok, err = adapter().playSoundAt(file, pos, vol, GS.pitch(rand()))
+  else
+    ok, err = adapter().playSoundAt(D.SOUNDS.shot, pos, vol, D.SHOT_PITCH[weapon] or 1)
+  end
+  local s = state.stats
+  if ok then s.sounds = s.sounds + 1 else
+    s.soundFailures = s.soundFailures + 1
+    s.lastSoundError = err
+  end
+end
+
+--- "Firing squad" test (Greyson 2026-12-10): many rounds at the car the player drives from a line of shooters on
+-- one side (front / back / left / right) or all around it, see pog_lib/firing_squad. Options default to the
+-- weapons.squad* settings (POG Weapons app, Fire tab): { side, weapon, rounds, rpm (0 = the gun's rate),
+-- spreadDeg, distanceM, shooters }. Each shot plays the gun's recorded outside gunshot at its shooter
+-- (squadShotSound); rounds get the softer damage rules for rounds that are not the player's own.
+-- Returns the rounds queued, or nil and a reason.
+function M.firingSquad(opts)
+  if not state.ctx then return nil, "weapons not running" end
+  opts = opts or {}
+  local a = adapter()
+  local player = a.playerVehicleId()
+  if not player then return nil, "no player car" end
+  local o = {
+    side = opts.side or cfg("weapons.squadSide"), weapon = opts.weapon or cfg("weapons.squadWeapon"),
+    rounds = math.max(1, math.floor(opts.rounds or cfg("weapons.squadRounds"))),
+    rpm = opts.rpm or cfg("weapons.squadRate"), spreadDeg = opts.spreadDeg or cfg("weapons.squadSpreadDeg"),
+    distanceM = opts.distanceM or cfg("weapons.squadDistanceM"),
+    shooters = opts.shooters or cfg("weapons.squadShooters"),
+  }
+  local w = D.weapon(o.weapon)
+  if not w then return nil, "unknown weapon " .. tostring(o.weapon) end
+  M.stopSquad()
+  local gap = Squad.gap(o.rpm, w.rpm)
+  local volley = Squad.volley(o, rand)
+  local tasks = {}
+  state.squadTasks = tasks
+  for i = 1, o.rounds do
+    tasks[i] = state.ctx.scheduler.after((i - 1) * gap, function()
+      local box, fwd = a.objectBox(player), a.direction(player)
+      if not (state.ctx and box and fwd) then return end
+      local sh = Squad.shot(i, o, volley, { center = box.center, axes = box.axes, half = box.half, fwd = fwd }, rand)
+      M.fire({ origin = sh.origin, dir = B.sub(sh.aim, sh.origin), weapon = o.weapon, spreadDeg = o.spreadDeg,
+        tag = "firingSquad" })
+      squadShotSound(o.weapon, sh.origin)
+    end, { owner = OWNER })
+  end
+  return o.rounds
+end
+
+--- Stop a firing squad: rounds not fired yet are called off (rounds in the air fly on).
+function M.stopSquad()
+  if not state.ctx then return false end
+  for _, t in ipairs(state.squadTasks or {}) do state.ctx.scheduler.cancel(t) end
+  state.squadTasks = nil
+  return true
 end
 
 --- Hold-to-fire: fires at once, then repeats at the weapon's rate while it is automatic.
@@ -635,6 +725,8 @@ local function ownSound(name, volume, pitch)
   return true
 end
 
+-- A round hitting the world: the mod's impact file at the point of impact (Greyson 2026-12-10: "impact noises
+-- should originate from point of impact"; it used to play at the player's car), the game's event there without one.
 local function impactSound(pos, result)
   if not cfg("weapons.impactSounds") or not state.camPos then return end
   if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
@@ -642,9 +734,21 @@ local function impactSound(pos, result)
   local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
-  if ownSound(IS.forWorldHit(result), vol) then return end
-  playSound(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, vol,
-    IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+  local name = IS.forWorldHit(result)
+  local n = cfg("weapons.impactSoundFiles") and IS.variants(name) or 0
+  local ok, err
+  if n > 0 then
+    local file = IS.file(name, 1 + math.floor(rand() * n))
+    ok, err = adapter().playSoundAt(file, pos, vol * IS.volume(name), 1 + (rand() * 2 - 1) * 0.06)
+  else
+    ok, err = adapter().playSoundAt(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, pos, vol,
+      IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+  end
+  local s = state.stats
+  if ok then s.sounds = s.sounds + 1 else
+    s.soundFailures = s.soundFailures + 1
+    s.lastSoundError = err
+  end
 end
 
 -- A supersonic round passing within NEAR_MISS_RADIUS of the camera cracks once.
@@ -1255,6 +1359,9 @@ function M.uiAction(action, arg)
     else M.startTurret(nearest, player, arg or 2) end
   elseif action == "policeTest" then
     if not M.policeTest({ rounds = arg }) then return false end
+  elseif action == "firingSquad" then
+    if not M.firingSquad() then return false end
+  elseif action == "stopSquad" then M.stopSquad()
   elseif action == "stopTurrets" then
     for key in pairs(state.turrets) do M.stopTurret(tonumber(key) or key) end
   elseif action == "clearHoles" then M.clearHoles()

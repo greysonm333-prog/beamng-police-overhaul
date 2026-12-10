@@ -321,7 +321,8 @@ function M.install(opts)
   engine.sounds = {}
   _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } },
     Audio = { playOnce = function(channel, event, data)
-      table.insert(engine.sounds, { channel = channel, event = event, volume = data.volume, pitch = data.pitch })
+      table.insert(engine.sounds, { channel = channel, event = event, volume = data.volume, pitch = data.pitch,
+        position = data.position })
     end } }
   _G.createObject = function(class)
     local o = { class = class, fields = {}, deleted = false }

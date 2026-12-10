@@ -173,7 +173,8 @@ describe("weapons main: world", function()
     expect(#engine.sounds).toBe(1)
     local near = engine.sounds[1]
     expect(near.channel).toBe("AudioGui")
-    expect(near.event).toContain("impact")
+    expect(near.event).toContain("hit_world") -- the mod's file, at the wall (Greyson 2026-12-10)
+    expect(near.position.y).toBeNear(20, 0.05)
     engine.sounds = {}
     engine.planes = { { p = { x = 0, y = 60, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fire({ origin = { x = 0, y = -9, z = 1.5 }, dir = { x = 0, y = 1, z = 0 }, spreadDeg = 0 })
@@ -729,6 +730,83 @@ describe("weapons main: police rounds on the player's car", function()
     expect(main.uiAction("policeTest", 3)).toBe(true)
   end)
 
+  it("fires a firing squad at the player's car with the chosen side, gun, rounds, rate and distance", function()
+    core.config.set("weapons.squadSide", "front")
+    core.config.set("weapons.squadWeapon", "pistol")
+    core.config.set("weapons.squadRounds", 12)
+    core.config.set("weapons.squadRate", 600)
+    core.config.set("weapons.squadDistanceM", 20)
+    core.config.set("weapons.squadSpreadDeg", 0)
+    local fired = {}
+    local real = main.fire
+    main.fire = function(spec) fired[#fired + 1] = spec; return real(spec) end
+    local n = main.firingSquad()
+    expect(n).toBe(12)
+    frames(3) -- 600 rounds a minute: one every 0.1 s
+    expect(#fired).toBe(1)
+    frames(200)
+    main.fire = real
+    expect(#fired).toBe(12)
+    local pos = engine.vehicle(mine).pos
+    for _, f in ipairs(fired) do
+      expect(f.weapon).toBe("pistol")
+      expect(f.spreadDeg).toBe(0)
+      expect(f.tag).toBe("firingSquad")
+      expect(f.origin.y - pos.y > 20).toBeTruthy() -- in front of the car (it faces +y), past its nose
+      expect(f.origin.y - pos.y < 30).toBeTruthy()
+    end
+    expect(#requestsTo(mine) >= 8).toBeTruthy() -- most land on the car
+  end)
+
+  it("takes options from the console over the saved settings, and stops when asked", function()
+    local fired = 0
+    local real = main.fire
+    main.fire = function(spec) fired = fired + 1; return real(spec) end
+    expect(main.firingSquad({ rounds = 50, rpm = 60, side = "back", weapon = "rifle" })).toBe(50)
+    frames(70) -- a bit over one second at one round a second
+    expect(main.stopSquad()).toBe(true)
+    frames(300)
+    main.fire = real
+    expect(fired).toBe(2)
+    expect(main.uiAction("firingSquad")).toBe(true)
+    expect(main.uiAction("stopSquad")).toBe(true)
+  end)
+
+  it("plays each squad shooter's gunshot at that shooter, quieter further off (gun audio tests)", function()
+    local GS = require("pog_lib/gun_sound")
+    engine.sounds = {}
+    main.firingSquad({ rounds = 2, rpm = 60, side = "front", weapon = "rifle", distanceM = 10, shooters = 1 })
+    frames(2)
+    expect(#engine.sounds).toBe(1)
+    local snd = engine.sounds[1]
+    expect(snd.position).toBeTruthy()
+    expect(snd.position.y > 10 + 10).toBeTruthy() -- out in front of the car at y = 10, where the shooter stands
+    expect(snd.event:find(GS.soundOf("rifle"), 1, true) ~= nil).toBeTruthy() -- the rifle's recorded outside file
+    expect(snd.event:find("_ext_", 1, true) ~= nil).toBeTruthy()
+    local near = snd.volume
+    engine.sounds = {}
+    main.firingSquad({ rounds = 1, side = "front", weapon = "rifle", distanceM = 150, shooters = 1 })
+    frames(2)
+    expect(engine.sounds[1].volume < near * 0.5).toBeTruthy()
+    core.config.set("weapons.shotSound", false)
+    engine.sounds = {}
+    main.firingSquad({ rounds = 1, side = "front", weapon = "rifle" })
+    frames(2)
+    local guns = 0
+    for _, x in ipairs(engine.sounds) do if x.event:find("gun_", 1, true) then guns = guns + 1 end end
+    expect(guns).toBe(0)
+  end)
+
+  it("refuses a firing squad without a car, or with a gun it does not know", function()
+    local n, err = main.firingSquad({ weapon = "banana" })
+    expect(n).toBeNil()
+    expect(err).toBe("unknown weapon banana")
+    engine.playerId = nil
+    n, err = main.firingSquad()
+    expect(n).toBeNil()
+    expect(err).toBe("no player car")
+  end)
+
   it("refuses the police test without a car to shoot at", function()
     engine.playerId = nil
     local n, err = main.policeTest({})
@@ -861,26 +939,29 @@ describe("weapons main: impact sound files", function()
     expect(toMine[1].settings.listenerInside).toBe(false)
   end)
 
-  it("plays a world hit through the player's car as the mod's own sound, quieter with distance", function()
+  it("plays a world hit as the mod's own sound at the point of impact, not at the player's car", function()
     engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     engine.sounds = {}
     main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
       spreadDeg = 0 })
     frames(10)
     local _, played = callsTo(mine)
-    expect(#played).toBe(1)
-    expect(played[1].name).toBe("world")
-    expect(played[1].volume > 0.02 and played[1].volume < 0.6).toBeTruthy()
-    expect(played[1].inside).toBe(false)
-    expect(#engine.sounds).toBe(0)                    -- not the placeholder event as well
+    expect(#played).toBe(0)                           -- Greyson 2026-12-10: from where it hit
+    expect(#engine.sounds).toBe(1)
+    local snd = engine.sounds[1]
+    expect(snd.event:match("/hit_world_%d+%.ogg$")).toBeTruthy()
+    expect(snd.position.x).toBeNear(-20, 0.05)
+    expect(snd.position.y).toBeNear(20, 0.05)
+    expect(snd.volume > 0.02 and snd.volume < 0.6).toBeTruthy()
   end)
 
   it("plays a ricochet off the road as the whine", function()
     local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    engine.sounds = {}
     main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
     frames(3)
-    local _, played = callsTo(mine)
-    expect(played[1].name).toBe("ricochet")
+    expect(engine.sounds[1].event:match("/hit_ricochet_%d+%.ogg$")).toBeTruthy()
+    expect(engine.sounds[1].position.z).toBeNear(0, 0.05) -- on the road
   end)
 
   it("snaps when a supersonic round passes the camera", function()

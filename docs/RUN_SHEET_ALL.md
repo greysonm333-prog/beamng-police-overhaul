@@ -186,6 +186,12 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L14 | Same with the rifle, firing fast, while watching the fps (POG Debug). | A streak on every round; the fps stays where it was. |
 | L15 | Let the police shoot at you (or POG Weapons > Police volley at my car), watch from first person. | You can see their rounds coming as streaks too. Say if you would rather only see your own. |
 | L16 | Driver camera, gun out. Look all the way left out of the window, then all the way right, then back. | The gun stays out the whole time. Switching to orbit still puts it away; back to driver brings it out. |
+| L17 | Sit in your car, orbit camera. POG Weapons > Fire tab > firing squad: side front, gun rifle, rounds 60, rate 0, spread 2, distance 15, shooters 5. Press **Fire squad**. | Rounds come at the nose from five points in a line 15 m ahead, landing all over the front: grille, headlights, windshield, hood. Tracers show where they come from. |
+| L18 | Change side to back, then left, right and around, gun to pistol or shotgun, rate 1200, distance 40, spread 8. Fire each. | The rounds come from the side you picked (around = from every direction); higher spread and distance make more of them miss. Rate 1200 is a fast hail. **Stop squad** ends it early. |
+| L19 | Fire squad while driving slowly. | The shooters keep up with your car. |
+| L20 | Firing squad with each gun in turn, distance 15 then 100, sitting in the car (first person) and outside it (orbit). | Every shot is heard. Tell me: does the sound come from the shooters' side (left/right in your headphones), or from everywhere at once? Is the far shot quieter and more distant? Which guns sound wrong? |
+| L21 | Stand outside a parked car (orbit camera, 5 m off its side). Shoot its front bumper, then its rear bumper. Then shoot a wall 30 m to your left and the road 20 m to your right. | Car hits sound from the front, then the back of that car; the wall hit from the left, the road hit from the right. Tell me if any of them still sounds like it comes from your own car. |
+| L22 | Use "Nearest car shoots me 2 s" with your camera beside the shooting car, front then back. | Its gunshots come from the end of the car nearest where it fires from. |
 
 ## M. Third-person cursor aim (about 10 min)
 
