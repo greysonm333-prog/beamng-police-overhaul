@@ -9,13 +9,14 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.025,
-          0.025,
-          0.025,
+          0.035,
+          0.035,
+          0.037,
           1.0
         ],
-        "roughnessFactor": 0.55,
-        "metallicFactor": 0.0
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0.0,
+        "normalMap": "/vehicles/common/pog/pog_grain_n.normal.png"
       },
       {},
       {},
@@ -32,13 +33,17 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.04,
-          0.04,
-          0.045,
-          1.0
+          1,
+          1,
+          1,
+          1
         ],
-        "roughnessFactor": 0.35,
-        "metallicFactor": 0.3
+        "roughnessFactor": 0.5,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/vehicles/common/pog/pog_carbon_b.color.png",
+        "normalMap": "/vehicles/common/pog/pog_carbon_n.normal.png",
+        "clearCoatFactor": 1,
+        "clearCoatRoughnessFactor": 0.04
       },
       {},
       {},
@@ -55,13 +60,14 @@
     "Stages": [
       {
         "baseColorFactor": [
-          0.015,
-          0.015,
-          0.015,
+          0.02,
+          0.02,
+          0.02,
           1.0
         ],
-        "roughnessFactor": 0.9,
-        "metallicFactor": 0.0
+        "roughnessFactor": 0.75,
+        "metallicFactor": 0.0,
+        "normalMap": "/vehicles/common/pog/pog_grain_n.normal.png"
       },
       {},
       {},
@@ -84,7 +90,9 @@
           1.0
         ],
         "roughnessFactor": 0.05,
-        "metallicFactor": 0.6
+        "metallicFactor": 0.6,
+        "clearCoatFactor": 1,
+        "clearCoatRoughnessFactor": 0.02
       },
       {},
       {},
@@ -107,30 +115,8 @@
           1.0
         ],
         "roughnessFactor": 0.3,
-        "metallicFactor": 1.0
-      },
-      {},
-      {},
-      {}
-    ]
-  },
-  "pog_fabric": {
-    "name": "pog_fabric",
-    "mapTo": "pog_fabric",
-    "class": "Material",
-    "version": 1.5,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.03,
-          0.03,
-          0.035,
-          1.0
-        ],
-        "roughnessFactor": 0.95,
-        "metallicFactor": 0.0
+        "metallicFactor": 1.0,
+        "normalMap": "/vehicles/common/pog/pog_brushed_n.normal.png"
       },
       {},
       {},
@@ -160,75 +146,6 @@
       {}
     ]
   },
-  "pog_led_red": {
-    "name": "pog_led_red",
-    "mapTo": "pog_led_red",
-    "class": "Material",
-    "version": 1.5,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.8,
-          0.05,
-          0.03,
-          1.0
-        ],
-        "roughnessFactor": 0.3,
-        "metallicFactor": 0.0
-      },
-      {},
-      {},
-      {}
-    ]
-  },
-  "pog_billet": {
-    "name": "pog_billet",
-    "mapTo": "pog_billet",
-    "class": "Material",
-    "version": 1.5,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.78,
-          0.78,
-          0.8,
-          1.0
-        ],
-        "roughnessFactor": 0.16,
-        "metallicFactor": 1.0
-      },
-      {},
-      {},
-      {}
-    ]
-  },
-  "pog_bolt": {
-    "name": "pog_bolt",
-    "mapTo": "pog_bolt",
-    "class": "Material",
-    "version": 1.5,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "Stages": [
-      {
-        "baseColorFactor": [
-          0.32,
-          0.32,
-          0.34,
-          1.0
-        ],
-        "roughnessFactor": 0.35,
-        "metallicFactor": 1.0
-      },
-      {},
-      {},
-      {}
-    ]
-  },
   "pog_button": {
     "name": "pog_button",
     "mapTo": "pog_button",
@@ -245,89 +162,12 @@
           1.0
         ],
         "roughnessFactor": 0.6,
-        "metallicFactor": 0.0
+        "metallicFactor": 0.0,
+        "normalMap": "/vehicles/common/pog/pog_grain_n.normal.png"
       },
       {},
       {},
       {}
     ]
-  },
-  "pog_tint_light": {
-    "name": "pog_tint_light",
-    "mapTo": "pog_tint_light",
-    "class": "Material",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/vehicles/common/pog/pog_tint_b.color.png",
-        "opacityMap": "/vehicles/common/pog/pog_tint_light_o.data.png",
-        "metallicFactor": 1,
-        "roughnessFactor": 0.07,
-        "pixelSpecular": true
-      },
-      {},
-      {},
-      {}
-    ],
-    "alphaRef": 0,
-    "castShadows": false,
-    "dynamicCubemap": true,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "translucent": true,
-    "translucentBlendOp": "PreMulAlpha",
-    "translucentRecvShadows": true
-  },
-  "pog_tint_dark": {
-    "name": "pog_tint_dark",
-    "mapTo": "pog_tint_dark",
-    "class": "Material",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/vehicles/common/pog/pog_tint_b.color.png",
-        "opacityMap": "/vehicles/common/pog/pog_tint_dark_o.data.png",
-        "metallicFactor": 1,
-        "roughnessFactor": 0.07,
-        "pixelSpecular": true
-      },
-      {},
-      {},
-      {}
-    ],
-    "alphaRef": 0,
-    "castShadows": false,
-    "dynamicCubemap": true,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "translucent": true,
-    "translucentBlendOp": "PreMulAlpha",
-    "translucentRecvShadows": true
-  },
-  "pog_tint_limo": {
-    "name": "pog_tint_limo",
-    "mapTo": "pog_tint_limo",
-    "class": "Material",
-    "version": 1.5,
-    "Stages": [
-      {
-        "baseColorMap": "/vehicles/common/pog/pog_tint_b.color.png",
-        "opacityMap": "/vehicles/common/pog/pog_tint_limo_o.data.png",
-        "metallicFactor": 1,
-        "roughnessFactor": 0.07,
-        "pixelSpecular": true
-      },
-      {},
-      {},
-      {}
-    ],
-    "alphaRef": 0,
-    "castShadows": false,
-    "dynamicCubemap": true,
-    "materialTag0": "beamng",
-    "materialTag1": "vehicle",
-    "translucent": true,
-    "translucentBlendOp": "PreMulAlpha",
-    "translucentRecvShadows": true
   }
 }

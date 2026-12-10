@@ -76,6 +76,15 @@
   Street plates and plate cover (2026-12-09, unit-tested): QUIET plates in three own designs (Lone Star white,
   blackout, yellow, like his Corvette photo; text setting parts.plateText) and a Smoked / Dark smoked cover over any plate design;
   run sheet Q1-Q5. Decorations dropped (Greyson).
+  **2026-12-10, after Greyson's first run with items fitted** ("they all fall off, spin off, look like crap";
+  tint did not show at all): removed window tint, beadlock wheels, drag pack, dash cams (and the split-screen
+  rear view), radar detector (and its app), laser jammer, police scanner (and its app) and Dragy box. Police
+  radio messages now always show (setting chase.radioToasts; the scanner gate and chase.radioWithoutScanner are
+  gone). Kept: gap cam, plates, plate cover, flip plates, strobes, blackout, run-flats. Gap cam mount rebuilt
+  (unit-tested + spring solver stand-in, not yet in game): root cause was light nodes on stiff, lightly damped
+  springs (about 2x vanilla mirror stiffness per kg) that shook apart in the 2000 Hz solver, plus ties to doors
+  and hatches. Now heavier nodes, damping 50-60, a third suction cup, invisible stays from the tip, and no ties
+  to moving parts (docs/parts.md "Universal mount"). The older notes above on removed items are history.
 
 - **M3 pursuit AI (branch `m3/pursuit-ai`, unit-tested only, 865 tests):** fast modern fleet (Bastion V8,
   interceptors, Roamer SUVs; slow/odd configs excluded, fastest-config fallback by 0-60/top speed); headlights at

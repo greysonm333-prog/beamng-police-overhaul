@@ -1409,7 +1409,7 @@ end
 
 -- Capability report ------------------------------------------------------------------------------
 
--- Name of the active camera of the main view, e.g. "orbit", "pog_dashcam".
+-- Name of the active camera of the main view, e.g. "orbit", "pog_gapcam".
 -- [unverified: core_camera.getActiveCamName(0), atlas 0.40.5 core/camera]
 function M.activeCameraName()
   local ok, name = callGlobal("core_camera.getActiveCamName", 0)

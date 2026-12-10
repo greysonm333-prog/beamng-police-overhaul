@@ -161,77 +161,32 @@ describe("parts kit: jbeam file", function()
     end
   end)
 
-  it("ships front and front+rear dash cams with the view entry, mounts and sliders", function()
-    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
-    local dash
-    for _, item in ipairs(kit.items()) do
-      if item.key == "dashcam" then dash = item end
-    end
-    expect(dash ~= nil).toBe(true)
-    expect(dash.default).toBe("none")
-    local front, both = dash.choices[2].jbeam, dash.choices[3].jbeam
-    expect(front.cameras.pog_dashcam.pogDashcam).toBe(true)
-    expect(front.cameras.pog_dashcam.rear).toBe(false)
-    expect(both.cameras.pog_dashcam.rear).toBe(true)
-    expect(front.pogMounts.dashcamRear).toBeNil()
-    expect(both.pogMounts.dashcamRear.kind).toBe("dashcamRear")
-    for _, jb in ipairs({ front, both }) do
-      local declared = {}
-      for i, row in ipairs(jb.variables) do
-        if i > 1 then declared[row[1]] = true end
-      end
-      for _, spec in pairs(jb.pogMounts) do
-        expect(mountMod.KINDS[spec.kind] ~= nil).toBe(true)
-        for _, v in pairs(spec) do
-          if type(v) == "string" and v:sub(1, 1) == "$" then expect(declared[v]).toBe(true) end
-        end
-      end
-    end
-    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
-    local dae = f:read("*a")
-    f:close()
-    for i, row in ipairs(both.flexbodies) do
-      if i > 1 then expect(dae).toContain('<node id="' .. row[1] .. '"') end
-    end
-    expect(kit.loadout(kit.items(), { pog = "pog_kit", pog_dashcam = "pog_dashcam_both" }).dashcam).toBe("both")
-  end)
-
-  it("ships a drag pack and plates whose sections line up", function()
-    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
+  it("ships plates whose sections line up", function()
     local byKey = {}
     for _, item in ipairs(kit.items()) do byKey[item.key] = item end
-    local chute = byKey.dragpack.choices[2].jbeam
-    expect(mountMod.KINDS[chute.pogMounts.dragpack.kind] ~= nil).toBe(true)
-    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
-    local dae = f:read("*a")
-    f:close()
-    for i, row in ipairs(chute.flexbodies) do
-      if i > 1 then expect(dae).toContain('<node id="' .. row[1] .. '"') end
-    end
     expect(byKey.plate.default).toBe("stock")
     expect(byKey.plate.choices[2].jbeam.pogPlates.hide).toBe(true)
     expect(byKey.plate.choices[3].jbeam.pogPlates.text).toBe("QUIET")
   end)
 
-  it("ships the small items with a mount kind, a mesh in the model file and two sliders", function()
-    local mountMod = load("lua/ge/extensions/pog/parts/mount.lua")
-    local f = assert(io.open("mod/vehicles/common/pog/pog_items.dae", "r"))
-    local dae = f:read("*a")
+  it("ships only the items Greyson kept (2026-12-10): no tint, drag pack, dash cams, gadgets or beadlocks", function()
+    local keys = {}
+    for _, item in ipairs(kit.items()) do keys[#keys + 1] = item.key end
+    expect(keys).toEqual({ "gapcam", "tires", "blackout", "strobes", "plate", "platecover" })
+  end)
+
+  it("ships every texture the POG materials name", function()
+    local f = assert(io.open("mod/vehicles/common/pog/main.materials.json", "r"))
+    local text = f:read("*a")
     f:close()
-    local byKey = {}
-    for _, item in ipairs(kit.items()) do byKey[item.key] = item end
-    for _, key in ipairs({ "detector", "jammer", "scanner", "dragy" }) do
-      local item = byKey[key]
-      expect(item ~= nil).toBe(true, key)
-      expect(item.default).toBe("none")
-      local jb = item.choices[2].jbeam
-      local kind, m = next(jb.pogMounts)
-      expect(m.kind).toBe(kind)
-      expect(mountMod.KINDS[kind] ~= nil).toBe(true, kind)
-      expect(dae).toContain('<node id="' .. jb.flexbodies[2][1] .. '"')
-      expect(#jb.variables).toBe(3)
+    local count = 0
+    for file in text:gmatch('"/vehicles/common/pog/([%w_%.]+)"') do
+      count = count + 1
+      local tex = io.open("mod/vehicles/common/pog/" .. file, "rb")
+      expect(tex ~= nil).toBe(true, file)
+      if tex then tex:close() end
     end
-    expect(kit.loadout(kit.items(), { pog = "pog_kit", pog_detector = "pog_detector_radar" }).detector).toBe("radar")
+    expect(count >= 4).toBe(true)
   end)
 
   it("encodes jbeam values as strict JSON", function()

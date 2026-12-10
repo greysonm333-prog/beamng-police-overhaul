@@ -18,16 +18,11 @@ local plateDesign = require("pog_lib/plate_design")
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
-  "pog_parts_kit", "pog_parts_mount", "pog_parts_plates", "pog_parts_tint" }
+  "pog_parts_kit", "pog_parts_mount", "pog_parts_plates" }
 
 M.SETTINGS = {
   ["parts.slot"] = { type = "boolean", default = true,
     description = "Add the POG slot to every car's parts menu (applies on the next spawn or vehicle reload)." },
-  ["parts.tintWindshield"] = { type = "boolean", default = false,
-    description = "Window tint also darkens the windshield (applies on the next spawn or Ctrl+R)." },
-  ["parts.tintMethod"] = { type = "enum", default = "override", values = { "override", "base", "both" },
-    description = "Testing: how tinted glass is put on (override = materialOverride, base = deformMaterialBase, "
-      .. "both). Try another if tint does not show; applies on Ctrl+R." },
   ["parts.plateText"] = { type = "string", default = "QUIET",
     description = "Text on the POG street plates (up to 8 characters; applies on the next spawn or Ctrl+R)." },
 }
@@ -99,14 +94,6 @@ local function tableHook(vehicle)
   if flip then
     state.flipMeshes = flip
     logInfo("flip plate: %d plate meshes", #flip)
-  end
-  local cfg = rawget(_G, "pog_core_config")
-  local tint = rawget(_G, "pog_parts_tint").apply(vehicle, {
-    windshield = cfg and cfg.get("parts.tintWindshield") == true,
-    method = cfg and cfg.get("parts.tintMethod") or nil })
-  if tint then
-    state.tinted = tint.tinted
-    logInfo("window tint %s: %d windows (%s)", tint.level, tint.tinted, tint.method)
   end
   local report = rawget(_G, "pog_parts_mount").apply(vehicle)
   if not report then return end
@@ -289,7 +276,7 @@ function M.pogStatus()
   return {
     running = state.ctx ~= nil, hooked = state.hooked, hookError = state.hookError, hook = hook,
     slotsAdded = state.slotsAdded, mountsApplied = state.mountsApplied or 0, lastMount = state.lastMount,
-    platesHidden = state.platesHidden, tinted = state.tinted, plateDesign = state.plateDesign,
+    platesHidden = state.platesHidden, plateDesign = state.plateDesign,
     vehId = state.vehId, loadout = M.loadout(), changes = state.changes,
     lastError = state.lastError,
   }

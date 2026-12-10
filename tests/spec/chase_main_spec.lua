@@ -73,7 +73,6 @@ local function start(opts)
   chase.onExtensionLoaded()
   core.config.set("pool.size", opts.poolSize or 2)
   core.config.set("chase.maxBackups", 0) -- single-unit tests; backup tests turn it on
-  core.config.set("chase.radioWithoutScanner", true) -- radio toasts on; the scanner test turns it off
   core.config.set("chase.raceDriver", false) -- the game's AI drives, as before; the race tests turn it on
   core.config.set("chase.containEnabled", false) -- a stopped car is pulled in behind, as before; see "boxing in"
   core.config.set("chase.pitNeedsBackup", false) -- single-unit tests; "waits with the PIT" turns it on
@@ -197,25 +196,21 @@ describe("radar stop and pursuit", function()
     expect(messages("with no plates")).toBe(1)
   end)
 
-  it("shows radio messages only with a police scanner fitted, unless the test switch is on", function()
-    start({ config = { ["chase.radioWithoutScanner"] = false } })
+  it("shows police radio messages on screen without any POG item, unless radio toasts are off", function()
+    start()
     step(3)
     stage(80, 30) -- speeding: radar stop, radio call
     step(2)
-    expect(#emitted > 0).toBe(true)
-    local heard = 0
-    for _, e in ipairs(emitted) do if e[1] == "chase.radio" then heard = heard + 1 end end
-    expect(heard > 0).toBe(true)
-    local toastsWithout = #engine.messages
-    expect(toastsWithout).toBe(0)
+    expect(messages("radar hit")).toBe(1)
     chase.pogStop(ctx)
-    start({ config = { ["chase.radioWithoutScanner"] = false } })
-    _G.pog_parts_main = { loadout = function() return { kit = true, scanner = "scanner" } end }
+    start({ config = { ["chase.radioToasts"] = false } })
     step(3)
     stage(80, 30)
     step(2)
-    _G.pog_parts_main = nil
-    expect(messages("radar hit")).toBe(1)
+    local heard = 0
+    for _, e in ipairs(emitted) do if e[1] == "chase.radio" then heard = heard + 1 end end
+    expect(heard > 0).toBe(true) -- the radio still runs; only the on-screen message is off
+    expect(messages("radar hit")).toBe(0)
   end)
 
   it("pulls over a car whose flip plates are turned away", function()

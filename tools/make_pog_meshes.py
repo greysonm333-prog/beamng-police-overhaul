@@ -10,35 +10,9 @@ space (metres, +Z up, +Y towards the rear of the car, -Y forward). Each mesh is 
 which is the name a jbeam flexbody row uses.
 
 Gap camera (pog_parts_mount places them): the knuckle on top of the suction mount is the origin.
-    pog_gapcam_mount  two suction cups, arms and the knuckle
+    pog_gapcam_mount  three suction cups (a pair and one 0.3 m ahead on the roof), arms and the knuckle
     pog_gapcam_pole   a 1 m pole along +Y (scaled to the chosen length by the flexbody scale)
     pog_gapcam_head   the 360 camera: upright body with a lens on the front and back
-
-Dash cams: the adhesive pad on top is the origin, lens facing -Y (the rear cam is turned 180
-degrees by its flexbody rotation).
-    pog_dashcam_front   a small dash cam body hanging under its pad
-    pog_dashcam_rear    a smaller rear cam
-
-Small items (origin = their node): radar detector and laser jammer hang below / sit at the node,
-scanner and Dragy box sit on the dash above it.
-    pog_detector   detector body with a colour screen facing the driver (+Y), suction mount on top
-    pog_jammer     two laser jammer heads 0.6 m apart facing forward (-Y) on a thin bar
-    pog_scanner    scanner body with a screen and an antenna
-    pog_dragybox   small Dragy-style GPS box with a status light
-
-Window tint (pog_parts_tint puts these on each window's outer glass while the car loads):
-    pog_tint_light / pog_tint_dark / pog_tint_limo  tinted glass like vanilla's "<car>_glass.skin_glass.tint"
-    (PreMulAlpha, metallic 1, roughness 0.07) with flat textures pog_tint_b.color.png and
-    pog_tint_<level>_o.data.png (opacity; vanilla clear glass averages 0.49, its tint 0.64-0.73).
-
-Drag pack (cosmetic): origin = the mount spot on top of the rear bumper.
-    pog_dragpack_frame  tube frame from the bumper out to the bag (0.35 m back, 0.18 m up)
-    pog_dragpack_bag    the chute bag with its release strap hanging down; origin = bag node
-
-Beadlock ring (tools/beadlock_wheels.lua puts it on the vanilla Alder Dragger rear wheels): wheel frame,
-axle along +X with +X the outer face, as in vanilla generic_wheels.dae. The ring's back face is the origin
-plane (x = 0), so its flexbody pos is the wheel's pos plus the rim lip.
-    pog_beadlock_ring  machined ring over the tyre bead (r 0.168-0.224 m, 9 mm thick) with 24 hex bolts
 
 Plate images (pog_lib/plate_design uses them): mod/vehicles/common/licenseplates/pog/pog_star_<colour>.png and\npog_texas_<colour>.png (white, grey, yellow).
 """
@@ -47,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import struct
 import sys
 import zlib
@@ -54,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pog_mesh_lib import (  # noqa: E402  (tools/ is not a package)
-    Mesh, add, box, cross, dome, hex_bolt, lathe, norm, rounded_box, sphere, sub, tube,
+    Mesh, add, box, cross, dome, lathe, norm, rounded_box, sphere, sub, tube,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -80,30 +55,31 @@ SEGMENTS = 14  # cylinder sides
 
 # name -> (base colour RGBA, roughness, metallic)
 MATERIAL_DEFS = {
-    "pog_black_plastic": ((0.025, 0.025, 0.025, 1.0), 0.55, 0.0),
-    "pog_carbon": ((0.04, 0.04, 0.045, 1.0), 0.35, 0.3),
-    "pog_rubber": ((0.015, 0.015, 0.015, 1.0), 0.9, 0.0),
+    "pog_black_plastic": ((0.035, 0.035, 0.037, 1.0), 0.5, 0.0),
+    "pog_carbon": ((0.04, 0.04, 0.045, 1.0), 0.5, 0.0),
+    "pog_rubber": ((0.02, 0.02, 0.02, 1.0), 0.75, 0.0),
     "pog_lens": ((0.02, 0.03, 0.05, 1.0), 0.05, 0.6),
     "pog_metal": ((0.55, 0.55, 0.57, 1.0), 0.3, 1.0),
-    "pog_fabric": ((0.03, 0.03, 0.035, 1.0), 0.95, 0.0),
     "pog_screen": ((0.02, 0.06, 0.16, 1.0), 0.08, 0.1),
-    "pog_led_red": ((0.8, 0.05, 0.03, 1.0), 0.3, 0.0),
-    "pog_billet": ((0.78, 0.78, 0.8, 1.0), 0.16, 1.0),
-    "pog_bolt": ((0.32, 0.32, 0.34, 1.0), 0.35, 1.0),
     "pog_button": ((0.07, 0.07, 0.075, 1.0), 0.6, 0.0),
 }
 
-# Beadlock ring, metres. The Dragger's rim lip reaches r 0.2076 and the drag tyre's bead sits at r 0.2025,
-# so the ring covers the bead and stops short of the bulging sidewall (measured from the game meshes).
-BEADLOCK_INNER_R = 0.168
-BEADLOCK_OUTER_R = 0.224
-BEADLOCK_THICK = 0.009
-BEADLOCK_SEGMENTS = 72
-BEADLOCK_BOLTS = 24
-BEADLOCK_BOLT_R = 0.198  # bolt circle radius
-BEADLOCK_BOLT_SIZE = 0.0055  # hex head radius
-BEADLOCK_BOLT_HEIGHT = 0.005
-
+# Surface detail (2026-12-10, Greyson asked for vanilla-like quality): generated tileable textures and the extra
+# material keys, all key names as used by vanilla 0.40.6 vehicle materials (Barstow main.materials.json).
+# tile = metres of surface per texture repeat (box-projected UVs); the pole uses cylindrical UVs instead.
+SURFACES = {
+    "pog_carbon": {"tile": 0.04, "baseColorMap": "pog_carbon_b.color.png", "normalMap": "pog_carbon_n.normal.png",
+                   "clearCoatFactor": 1, "clearCoatRoughnessFactor": 0.04},
+    "pog_rubber": {"tile": 0.03, "normalMap": "pog_grain_n.normal.png"},
+    "pog_black_plastic": {"tile": 0.04, "normalMap": "pog_grain_n.normal.png"},
+    "pog_button": {"tile": 0.03, "normalMap": "pog_grain_n.normal.png"},
+    "pog_metal": {"tile": 0.03, "normalMap": "pog_brushed_n.normal.png"},
+    "pog_lens": {"tile": 0.05, "clearCoatFactor": 1, "clearCoatRoughnessFactor": 0.02},
+}
+TEXTURE_PX = 256
+POLE_U_REPEAT = 2  # carbon texture repeats around the pole (2.5 cm diameter: 2.5 mm tows)
+POLE_DEFAULT_LENGTH = 1.6  # m; the pole mesh is 1 m, scaled to length in game, so V is set for the default
+                           # length (the weave stretches by length/1.6: 0.4-1.6x over the slider range)
 
 def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None, segments=SEGMENTS):
     """Smooth round bar (kept for callers of the old helper; cap_material is ignored)."""
@@ -130,6 +106,12 @@ def gapcam_meshes() -> list[Mesh]:
         sphere(mount, "pog_metal", top, 0.009, 14, 7)
         tube(mount, "pog_metal", top, (x * 0.18, -0.004, -0.03), 0.0065, 14)
         sphere(mount, "pog_metal", (x * 0.18, -0.004, -0.03), 0.008, 14, 7)
+    # Front cup on the roof, 0.3 m ahead of the pair (pog_parts_mount GAPCAM.frontCup), with its arm.
+    front = (0.0, cup_y - 0.3, cup_z)
+    suction_cup(mount, front, (0.0, -1.0, 0.0))
+    front_top = (0.0, front[1], cup_z + 0.036)
+    sphere(mount, "pog_metal", front_top, 0.009, 14, 7)
+    tube(mount, "pog_carbon", front_top, (0.0, -0.024, -0.026), 0.0075, 18)
     rounded_box(mount, "pog_black_plastic", (0.0, 0.0, -0.02), (0.05, 0.04, 0.03), 0.007, 3)
     lathe(mount, "pog_black_plastic", (0.0, -0.012, 0.0), (0.0, 1.0, 0.0),  # pole clamp collar
           [(0.0, 0.0), (0.019, 0.0), (0.02, 0.003), (0.02, 0.027), (0.019, 0.03), (0.0, 0.03)], 24)
@@ -156,120 +138,23 @@ def gapcam_meshes() -> list[Mesh]:
     return [mount, pole, head]
 
 
-def dashcam_mesh(name: str, width: float, height: float, depth: float, lens_r: float) -> Mesh:
-    mesh = Mesh(name)
-    rounded_box(mesh, "pog_black_plastic", (0.0, 0.0, -0.003), (0.036, 0.03, 0.006), 0.0025, 2)  # adhesive pad
-    tube(mesh, "pog_black_plastic", (0.0, 0.0, -0.005), (0.0, 0.0, -0.014), 0.0045, 14)
-    sphere(mesh, "pog_black_plastic", (0.0, 0.0, -0.016), 0.0065, 14, 7)  # ball joint
-    cz = -0.02 - height / 2
-    rounded_box(mesh, "pog_black_plastic", (0.0, 0.0, cz), (width, depth, height), min(width, height) * 0.14, 3)
-    front = (0.0, -depth / 2, cz)
-    lathe(mesh, "pog_black_plastic", front, (0.0, -1.0, 0.0),  # lens barrel
-          [(0.0, 0.0), (lens_r * 1.35, 0.0), (lens_r * 1.35, 0.006), (lens_r * 1.15, 0.0085), (0.0, 0.0085)], 28)
-    lathe(mesh, "pog_metal", add(front, (0.0, -0.0085, 0.0)), (0.0, -1.0, 0.0),
-          [(lens_r * 1.12, 0.0), (lens_r * 1.12, 0.0008), (lens_r * 1.02, 0.0008), (lens_r * 1.02, 0.0)], 28)
-    dome(mesh, "pog_lens", add(front, (0.0, -0.0085, 0.0)), (0.0, -1.0, 0.0), lens_r, lens_r * 0.35, 28, 5)
-    box(mesh, "pog_screen", (0.0, depth / 2 + 0.0004, cz), (width - 0.014, 0.0012, height - 0.012))
-    box(mesh, "pog_led_red", (width / 2 - 0.006, -depth / 2 - 0.0004, cz + height / 2 - 0.006),
-        (0.003, 0.0012, 0.003))
-    return mesh
-
-
-def dashcam_meshes() -> list[Mesh]:
-    return [
-        dashcam_mesh("pog_dashcam_front", 0.075, 0.045, 0.03, 0.013),
-        dashcam_mesh("pog_dashcam_rear", 0.05, 0.03, 0.025, 0.009),
-    ]
-
-
-def dragpack_meshes() -> list[Mesh]:
-    frame = Mesh("pog_dragpack_frame")
-    bag_at = (0.0, 0.35, 0.18)
-    r = 0.011
-    for a in ((-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), (0.0, 0.0, -0.12)):
-        tube(frame, "pog_metal", a, bag_at, r, 18)
-        sphere(frame, "pog_metal", a, r * 1.25, 16, 8)
-    sphere(frame, "pog_metal", bag_at, r * 1.6, 18, 9)
-    tube(frame, "pog_metal", (-0.15, 0.0, 0.0), (0.15, 0.0, 0.0), r, 18)
-    for x in (-0.15, 0.15):  # bumper clamps
-        rounded_box(frame, "pog_black_plastic", (x, 0.0, 0.0), (0.05, 0.034, 0.044), 0.006, 2)
-        hex_bolt(frame, "pog_metal", (x, 0.0, 0.022), (0.0, 0.0, 1.0), 0.006, 0.005)
-    rounded_box(frame, "pog_black_plastic", (0.0, 0.0, -0.12), (0.05, 0.034, 0.044), 0.006, 2)
-
-    bag = Mesh("pog_dragpack_bag")
-    rounded_box(bag, "pog_fabric", (0.0, 0.07, 0.1), (0.28, 0.14, 0.22), 0.035, 4)
-    rounded_box(bag, "pog_fabric", (0.0, 0.07, 0.212), (0.25, 0.125, 0.03), 0.012, 3)  # top flap
-    for x in (-0.1, 0.1):  # webbing straps over the bag
-        rounded_box(bag, "pog_black_plastic", (x, 0.07, 0.1), (0.022, 0.146, 0.226), 0.008, 2)
-    for x in (-0.06, 0.06):  # release strap loop hanging under the bag
-        rounded_box(bag, "pog_led_red", (x, 0.15, -0.16), (0.03, 0.006, 0.32), 0.002, 1)
-    rounded_box(bag, "pog_led_red", (0.0, 0.15, -0.32), (0.15, 0.006, 0.03), 0.002, 1)
-    lathe(bag, "pog_metal", (0.0, 0.142, -0.006), (0.0, 1.0, 0.0),  # D-ring where the strap leaves the bag
-          [(0.016, 0.0), (0.02, 0.0), (0.02, 0.004), (0.016, 0.004), (0.016, 0.0)], 20)
-    return [frame, bag]
-
-
-def small_item_meshes() -> list[Mesh]:
-    detector = Mesh("pog_detector")
-    rounded_box(detector, "pog_black_plastic", (0.0, 0.0, -0.005), (0.032, 0.05, 0.01), 0.003, 2)  # mount bracket
-    body_c, body = (0.0, 0.0, -0.031), (0.115, 0.08, 0.034)
-    rounded_box(detector, "pog_black_plastic", body_c, body, 0.009, 4)
-    hood_y = body[1] / 2
-    rounded_box(detector, "pog_black_plastic", (0.0, hood_y + 0.004, -0.031), (0.094, 0.012, 0.03), 0.005, 3)
-    box(detector, "pog_screen", (0.0, hood_y + 0.0102, -0.031), (0.074, 0.0012, 0.02))
-    for i, x in enumerate((-0.03, -0.01, 0.01, 0.03)):  # MENU - + power
-        rounded_box(detector, "pog_button", (x, hood_y - 0.012, -0.0135), (0.018, 0.012, 0.004), 0.0018, 2)
-    box(detector, "pog_lens", (0.0, -body[1] / 2 - 0.0004, -0.032), (0.07, 0.0012, 0.016))  # front radar window
-    rounded_box(detector, "pog_button", (0.0, 0.006, -0.0135), (0.03, 0.006, 0.003), 0.0014, 2)  # mute bar
-
-    jammer = Mesh("pog_jammer")
-    tube(jammer, "pog_metal", (-0.3, 0.02, 0.0), (0.3, 0.02, 0.0), 0.005, 14)
-    for x in (-0.3, 0.3):
-        rounded_box(jammer, "pog_black_plastic", (x, 0.0, 0.0), (0.06, 0.032, 0.04), 0.008, 3)
-        rounded_box(jammer, "pog_black_plastic", (x, 0.02, 0.0), (0.02, 0.016, 0.026), 0.003, 2)  # bracket
-        for dx in (-0.014, 0.014):
-            face = (x + dx, -0.016, 0.0)
-            lathe(jammer, "pog_metal", face, (0.0, -1.0, 0.0),
-                  [(0.0, 0.0), (0.0115, 0.0), (0.0115, 0.0015), (0.0, 0.0015)], 24)
-            dome(jammer, "pog_lens", add(face, (0.0, -0.0015, 0.0)), (0.0, -1.0, 0.0), 0.0095, 0.004, 24, 4)
-
-    scanner = Mesh("pog_scanner")
-    sw, sd, sh = 0.058, 0.032, 0.115
-    rounded_box(scanner, "pog_black_plastic", (0.0, 0.0, sh / 2), (sw, sd, sh), 0.009, 4)
-    box(scanner, "pog_screen", (0.0, sd / 2 + 0.0004, 0.088), (0.042, 0.0012, 0.026))
-    for row in range(4):
-        for col in range(3):
-            rounded_box(scanner, "pog_button", (-0.014 + col * 0.014, sd / 2 + 0.0008, 0.064 - row * 0.012),
-                        (0.011, 0.003, 0.008), 0.0015, 2)
-    lathe(scanner, "pog_rubber", (0.017, 0.0, sh), (0.0, 0.0, 1.0),  # rubber duck antenna
-          [(0.0, 0.0), (0.0065, 0.0), (0.0065, 0.012), (0.0048, 0.016), (0.004, 0.105), (0.0052, 0.11),
-           (0.0, 0.115)], 18)
-    lathe(scanner, "pog_black_plastic", (-0.014, 0.0, sh), (0.0, 0.0, 1.0),  # volume knob
-          [(0.0, 0.0), (0.0065, 0.0), (0.0065, 0.011), (0.0055, 0.012), (0.0, 0.012)], 18)
-
-    dragy = Mesh("pog_dragybox")
-    rounded_box(dragy, "pog_black_plastic", (0.0, 0.0, 0.011), (0.06, 0.06, 0.022), 0.009, 4)
-    rounded_box(dragy, "pog_carbon", (0.0, 0.0, 0.0215), (0.044, 0.044, 0.002), 0.003, 2)  # top panel
-    box(dragy, "pog_led_red", (0.0, 0.0302, 0.013), (0.012, 0.0012, 0.003))
-    return [detector, jammer, scanner, dragy]
-
-
-def beadlock_meshes() -> list[Mesh]:
-    ring = Mesh("pog_beadlock_ring")
-    c = 0.0025  # chamfer on the machined edges
-    ri, ro, t = BEADLOCK_INNER_R, BEADLOCK_OUTER_R, BEADLOCK_THICK
-    lathe(ring, "pog_billet", (0.0, 0.0, 0.0), (1.0, 0.0, 0.0),
-          [(ri, 0.0), (ro, 0.0), (ro, t - c), (ro - c, t), (ri + c, t), (ri, t - c), (ri, 0.0)], BEADLOCK_SEGMENTS)
-    for i in range(BEADLOCK_BOLTS):
-        ang = 2 * math.pi * (i + 0.5) / BEADLOCK_BOLTS
-        y, z = BEADLOCK_BOLT_R * math.cos(ang), BEADLOCK_BOLT_R * math.sin(ang)
-        hex_bolt(ring, "pog_bolt", (t, y, z), (1.0, 0.0, 0.0), BEADLOCK_BOLT_SIZE, BEADLOCK_BOLT_HEIGHT,
-                 washer=BEADLOCK_BOLT_SIZE * 1.35, washer_material="pog_billet")
-    return [ring]
-
-
 def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
+
+
+def tri_uvs(mesh_name: str, material: str, pts, face) -> list:
+    """Texture coordinates of one triangle. The pole (1 m along +Y, scaled to length in game) wraps the carbon
+    around its axis with the fibres along it; everything else is box-projected along the face's main axis."""
+    tile = SURFACES.get(material, {}).get("tile", 0.05)
+    if mesh_name == "pog_gapcam_pole":
+        us = [(math.atan2(p[2], p[0]) / (2 * math.pi) + 0.5) * POLE_U_REPEAT for p in pts]
+        if max(us) - min(us) > POLE_U_REPEAT / 2:  # across the seam: unwrap
+            us = [u + POLE_U_REPEAT if u < POLE_U_REPEAT / 2 else u for u in us]
+        v_tile = 2 * math.pi * 0.0125 / POLE_U_REPEAT  # one repeat as long as it is wide at the default length
+        return [(u, p[1] * POLE_DEFAULT_LENGTH / v_tile) for u, p in zip(us, pts)]
+    axis = max(range(3), key=lambda i: abs(face[i]))
+    a, b = [(1, 2), (0, 2), (0, 1)][axis]
+    return [(p[a] / tile, p[b] / tile) for p in pts]
 
 
 def collada(meshes: list[Mesh]) -> str:
@@ -292,17 +177,18 @@ def collada(meshes: list[Mesh]) -> str:
     out.append("  </library_materials>")
     out.append("  <library_geometries>")
     for mesh in meshes:
-        positions, normals, prims = [], [], []
+        positions, normals, uvs, prims = [], [], [], []
         for material, tris in sorted(mesh.parts.items()):
             indices = []
             for t in tris:
                 a, b, c = t[0], t[1], t[2]
                 face = norm(cross(sub(b, a), sub(c, a)))
+                uvs += tri_uvs(mesh.name, material, (a, b, c), face)
                 for k, p in enumerate((a, b, c)):
                     positions.append(p)
                     normals.append(norm(t[3][k]) if len(t) > 3 else face)
                     i = len(positions) - 1
-                    indices += [i, i]
+                    indices += [i, i, i]
             prims.append((material, len(tris), indices))
         gid = mesh.name + "-mesh"
         out.append(f'    <geometry id="{gid}" name="{mesh.name}"><mesh>')
@@ -320,12 +206,20 @@ def collada(meshes: list[Mesh]) -> str:
             '<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>'
             "</accessor></technique_common></source>"
         )
+        out.append(
+            f'      <source id="{gid}-uvs"><float_array id="{gid}-uvs-array" count="{len(uvs) * 2}">'
+            f"{fmt([c for p in uvs for c in p])}</float_array><technique_common>"
+            f'<accessor source="#{gid}-uvs-array" count="{len(uvs)}" stride="2">'
+            '<param name="S" type="float"/><param name="T" type="float"/>'
+            "</accessor></technique_common></source>"
+        )
         out.append(f'      <vertices id="{gid}-vertices"><input semantic="POSITION" source="#{gid}-positions"/></vertices>')
         for material, count, indices in prims:
             out.append(
                 f'      <triangles material="{material}-material" count="{count}">'
                 f'<input semantic="VERTEX" source="#{gid}-vertices" offset="0"/>'
                 f'<input semantic="NORMAL" source="#{gid}-normals" offset="1"/>'
+                f'<input semantic="TEXCOORD" source="#{gid}-uvs" offset="2" set="0"/>'
                 f"<p>{' '.join(str(i) for i in indices)}</p></triangles>"
             )
         out.append("    </mesh></geometry>")
@@ -345,24 +239,6 @@ def collada(meshes: list[Mesh]) -> str:
     out.append('  <scene><instance_visual_scene url="#Scene"/></scene>')
     out.append("</COLLADA>")
     return "\n".join(out) + "\n"
-
-
-# Window tint: level -> opacity (0..1). VLT in the item labels: light 35%, dark 20%, limo 5%.
-TINT_LEVELS = {"light": 0.62, "dark": 0.8, "limo": 0.93}
-TINT_BASE_RGB = (6, 7, 8)          # near-black, slightly cool
-TINT_TEXTURE_PX = 8                 # flat colour; tiny is enough
-
-
-def png(path: Path, width: int, height: int, channels: int, pixel: tuple) -> None:
-    """Write a flat-colour PNG (8-bit grey or RGB) without third-party libraries."""
-    colour_type = {1: 0, 3: 2}[channels]
-    row = b"\x00" + bytes(pixel) * width
-    raw = row * height
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, colour_type, 0, 0, 0))
-    data += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-    path.write_bytes(data)
 
 
 def png_rgba(path: Path, width: int, height: int, pixels: list) -> None:
@@ -448,46 +324,92 @@ def plate_textures() -> list[Path]:
     return out
 
 
-def tint_textures() -> list[Path]:
-    out = [OUT_DIR / "pog_tint_b.color.png"]
-    png(out[0], TINT_TEXTURE_PX, TINT_TEXTURE_PX, 3, TINT_BASE_RGB)
-    for level, opacity in TINT_LEVELS.items():
-        p = OUT_DIR / f"pog_tint_{level}_o.data.png"
-        png(p, TINT_TEXTURE_PX, TINT_TEXTURE_PX, 1, (round(opacity * 255),))
-        out.append(p)
+def _noise_grid(n: int, cells_x: int, cells_y: int, seed: int) -> list:
+    """Tileable value noise, n x n, smooth (cosine) between random lattice values."""
+    rng = random.Random(seed)
+    lattice = [[rng.random() for _ in range(cells_x)] for _ in range(cells_y)]
+    out = []
+    for py in range(n):
+        gy = py * cells_y / n
+        y0 = int(gy) % cells_y
+        y1, sy = (y0 + 1) % cells_y, (1 - math.cos(math.pi * (gy - int(gy)))) / 2
+        row = []
+        for px in range(n):
+            gx = px * cells_x / n
+            x0 = int(gx) % cells_x
+            x1, sx = (x0 + 1) % cells_x, (1 - math.cos(math.pi * (gx - int(gx)))) / 2
+            a = lattice[y0][x0] + (lattice[y0][x1] - lattice[y0][x0]) * sx
+            b = lattice[y1][x0] + (lattice[y1][x1] - lattice[y1][x0]) * sx
+            row.append(a + (b - a) * sy)
+        out.append(row)
     return out
 
 
-def tint_materials() -> dict:
-    out = {}
-    for level in TINT_LEVELS:
-        name = f"pog_tint_{level}"
-        out[name] = {
-            "name": name,
-            "mapTo": name,
-            "class": "Material",
-            "version": 1.5,
-            "Stages": [
-                {
-                    "baseColorMap": "/vehicles/common/pog/pog_tint_b.color.png",
-                    "opacityMap": f"/vehicles/common/pog/pog_tint_{level}_o.data.png",
-                    "metallicFactor": 1,
-                    "roughnessFactor": 0.07,
-                    "pixelSpecular": True,
-                },
-                {},
-                {},
-                {},
-            ],
-            "alphaRef": 0,
-            "castShadows": False,
-            "dynamicCubemap": True,
-            "materialTag0": "beamng",
-            "materialTag1": "vehicle",
-            "translucent": True,
-            "translucentBlendOp": "PreMulAlpha",
-            "translucentRecvShadows": True,
-        }
+def _sum_grids(grids_weights: list) -> list:
+    n = len(grids_weights[0][0])
+    return [[sum(g[y][x] * w for g, w in grids_weights) for x in range(n)] for y in range(n)]
+
+
+def _normal_map(height: list, strength: float) -> list:
+    """RGBA rows of a tangent-space normal map (flat = 128,128,255) from a tileable height grid."""
+    n = len(height)
+    rows = []
+    for y in range(n):
+        row = []
+        for x in range(n):
+            dx = (height[y][(x + 1) % n] - height[y][(x - 1) % n]) * strength
+            dy = (height[(y + 1) % n][x] - height[(y - 1) % n][x]) * strength
+            nx, ny, nz = norm((-dx, -dy, 1.0))
+            row.append((round(127.5 + nx * 127.5), round(127.5 + ny * 127.5), round(127.5 + nz * 127.5), 255))
+        rows.append(row)
+    return rows
+
+
+def surface_textures() -> list[Path]:
+    """Carbon fibre twill, fine plastic/rubber grain and brushed metal. Tileable, generated, no third-party data."""
+    n = TEXTURE_PX
+    out = []
+    # carbon: 2x2 twill, 16 tows per repeat. Warp tows (fibres along V) and weft tows (along U) alternate in the
+    # diagonal twill steps; each tow is a rounded ridge across its width with fine fibre streaks along it.
+    cells = 16
+    cell = n // cells
+    fibre = _noise_grid(n, 128, 128, 12)
+    blotch = _noise_grid(n, 4, 4, 13)
+    height, colour = [], []
+    for y in range(n):
+        hrow, crow = [], []
+        for x in range(n):
+            i, j = x // cell, y // cell
+            warp = (i - j) % 4 < 2
+            across = ((x if warp else y) % cell + 0.5) / cell  # position across the tow, 0..1
+            ridge = math.sin(math.pi * across)
+            h = 0.75 * ridge + 0.25 * fibre[y][x]
+            shade = (0.62 if warp else 0.38) * (0.55 + 0.45 * ridge) + 0.12 * fibre[y][x] + 0.08 * blotch[y][x]
+            v = 6 + 26 * shade
+            hrow.append(h)
+            crow.append((round(v), round(v), round(v * 1.05), 255))
+        height.append(hrow)
+        colour.append(crow)
+    for name, rows in (("pog_carbon_b.color.png", colour), ("pog_carbon_n.normal.png", _normal_map(height, 0.9))):
+        png_rgba(OUT_DIR / name, n, n, rows)
+        out.append(OUT_DIR / name)
+    grain = _sum_grids([(_noise_grid(n, 64, 64, 21), 0.7), (_noise_grid(n, 128, 128, 22), 0.3)])
+    png_rgba(OUT_DIR / "pog_grain_n.normal.png", n, n, _normal_map(grain, 0.22))
+    out.append(OUT_DIR / "pog_grain_n.normal.png")
+    brushed = _sum_grids([(_noise_grid(n, 256, 2, 31), 0.8), (_noise_grid(n, 64, 1, 32), 0.2)])
+    png_rgba(OUT_DIR / "pog_brushed_n.normal.png", n, n, _normal_map(brushed, 0.35))
+    out.append(OUT_DIR / "pog_brushed_n.normal.png")
+    return out
+
+
+def stage(name: str, rgba, rough, metal) -> dict:
+    out = {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal}
+    for key, value in SURFACES.get(name, {}).items():
+        if key == "tile":
+            continue
+        out[key] = "/vehicles/common/pog/" + value if key.endswith("Map") else value
+    if "baseColorMap" in out:
+        out["baseColorFactor"] = [1, 1, 1, 1]  # the map carries the colour
     return out
 
 
@@ -502,23 +424,22 @@ def materials() -> dict:
             "materialTag0": "beamng",
             "materialTag1": "vehicle",
             "Stages": [
-                {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal},
+                stage(name, rgba, rough, metal),
                 {},
                 {},
                 {},
             ],
         }
-    out.update(tint_materials())
     return out
 
 
 def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    meshes = gapcam_meshes() + dashcam_meshes() + dragpack_meshes() + small_item_meshes() + beadlock_meshes()
+    meshes = gapcam_meshes()
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
-    tint_textures()
     plate_textures()
+    surface_textures()
     tris = sum(len(t) for m in meshes for t in m.parts.values())
     print(f"wrote {DAE.relative_to(REPO)} ({len(meshes)} meshes, {tris} triangles) and {MATERIALS.relative_to(REPO)}")
     return 0
