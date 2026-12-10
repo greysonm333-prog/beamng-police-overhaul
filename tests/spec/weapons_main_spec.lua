@@ -173,7 +173,8 @@ describe("weapons main: world", function()
     expect(#engine.sounds).toBe(1)
     local near = engine.sounds[1]
     expect(near.channel).toBe("AudioGui")
-    expect(near.event).toContain("impact")
+    expect(near.event).toContain("hit_world") -- the mod's file, at the wall (Greyson 2026-12-10)
+    expect(near.position.y).toBeNear(20, 0.05)
     engine.sounds = {}
     engine.planes = { { p = { x = 0, y = 60, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fire({ origin = { x = 0, y = -9, z = 1.5 }, dir = { x = 0, y = 1, z = 0 }, spreadDeg = 0 })
@@ -791,7 +792,9 @@ describe("weapons main: police rounds on the player's car", function()
     engine.sounds = {}
     main.firingSquad({ rounds = 1, side = "front", weapon = "rifle" })
     frames(2)
-    expect(#engine.sounds).toBe(0)
+    local guns = 0
+    for _, x in ipairs(engine.sounds) do if x.event:find("gun_", 1, true) then guns = guns + 1 end end
+    expect(guns).toBe(0)
   end)
 
   it("refuses a firing squad without a car, or with a gun it does not know", function()
@@ -936,26 +939,29 @@ describe("weapons main: impact sound files", function()
     expect(toMine[1].settings.listenerInside).toBe(false)
   end)
 
-  it("plays a world hit through the player's car as the mod's own sound, quieter with distance", function()
+  it("plays a world hit as the mod's own sound at the point of impact, not at the player's car", function()
     engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     engine.sounds = {}
     main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
       spreadDeg = 0 })
     frames(10)
     local _, played = callsTo(mine)
-    expect(#played).toBe(1)
-    expect(played[1].name).toBe("world")
-    expect(played[1].volume > 0.02 and played[1].volume < 0.6).toBeTruthy()
-    expect(played[1].inside).toBe(false)
-    expect(#engine.sounds).toBe(0)                    -- not the placeholder event as well
+    expect(#played).toBe(0)                           -- Greyson 2026-12-10: from where it hit
+    expect(#engine.sounds).toBe(1)
+    local snd = engine.sounds[1]
+    expect(snd.event:match("/hit_world_%d+%.ogg$")).toBeTruthy()
+    expect(snd.position.x).toBeNear(-20, 0.05)
+    expect(snd.position.y).toBeNear(20, 0.05)
+    expect(snd.volume > 0.02 and snd.volume < 0.6).toBeTruthy()
   end)
 
   it("plays a ricochet off the road as the whine", function()
     local d = { x = 0, y = math.cos(math.rad(3)), z = -math.sin(math.rad(3)) }
+    engine.sounds = {}
     main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
     frames(3)
-    local _, played = callsTo(mine)
-    expect(played[1].name).toBe("ricochet")
+    expect(engine.sounds[1].event:match("/hit_ricochet_%d+%.ogg$")).toBeTruthy()
+    expect(engine.sounds[1].position.z).toBeNear(0, 0.05) -- on the road
   end)
 
   it("snaps when a supersonic round passes the camera", function()

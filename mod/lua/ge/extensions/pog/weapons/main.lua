@@ -360,7 +360,8 @@ function M.fire(spec)
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
       adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
-        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true, spec.outsideMix)
+        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true, spec.outsideMix,
+        { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }) -- muzzle: the sound plays at the nearest corner
     end
   end
   ensureStepTask()
@@ -724,6 +725,8 @@ local function ownSound(name, volume, pitch)
   return true
 end
 
+-- A round hitting the world: the mod's impact file at the point of impact (Greyson 2026-12-10: "impact noises
+-- should originate from point of impact"; it used to play at the player's car), the game's event there without one.
 local function impactSound(pos, result)
   if not cfg("weapons.impactSounds") or not state.camPos then return end
   if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
@@ -731,9 +734,21 @@ local function impactSound(pos, result)
   local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
-  if ownSound(IS.forWorldHit(result), vol) then return end
-  playSound(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, vol,
-    IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+  local name = IS.forWorldHit(result)
+  local n = cfg("weapons.impactSoundFiles") and IS.variants(name) or 0
+  local ok, err
+  if n > 0 then
+    local file = IS.file(name, 1 + math.floor(rand() * n))
+    ok, err = adapter().playSoundAt(file, pos, vol * IS.volume(name), 1 + (rand() * 2 - 1) * 0.06)
+  else
+    ok, err = adapter().playSoundAt(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, pos, vol,
+      IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+  end
+  local s = state.stats
+  if ok then s.sounds = s.sounds + 1 else
+    s.soundFailures = s.soundFailures + 1
+    s.lastSoundError = err
+  end
 end
 
 -- A supersonic round passing within NEAR_MISS_RADIUS of the camera cracks once.

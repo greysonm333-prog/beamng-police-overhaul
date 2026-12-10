@@ -619,3 +619,20 @@ makes; whether that channel is placed in 3D is unverified, so the volume also fa
 camera: full to 25 m, then 25/d). Off with `weapons.shotSound`, louder/quieter with `weapons.shotVolume`. Useful
 for gun audio tuning: pick a gun and distance and listen. The rounds get the softer damage rules for rounds that
 are not his own (`weapons.policeDamage`), like the volley. Geometry in `pog_lib/firing_squad`.
+
+## Sounds from where they happen (2026-12-10, unit-tested only)
+
+Greyson: "all volume for all guns every time they are fired should originate from point of firing. impact noises
+should originate from point of impact." Before: a car's gunshot (player, police, test turrets) played at its
+reference node; a hit on a car at the hit car's reference node; a round hitting a wall or the road played at the
+player's car (volume by distance). Now:
+- Gunshots from a car: the outside version plays at the car's corner node nearest the muzzle (`pog_lib/sound_anchor`:
+  reference node + the node furthest toward each of the car's 8 corners; sources are pooled per node, because a
+  car's sound source is fixed to its node). The inside version (camera in the shooter's car) stays at the
+  driver's head, which is where the gun is fired from.
+- Firing squad shots and wall/road hits: GE `adapter.playSoundAt` at the exact point (Engine.Audio.playOnce with
+  `position`, the vanilla SFX previewer's call; whether that channel is placed in 3D is unverified, the volume also
+  falls off with distance).
+- Hits on a car: at the corner node nearest the hit (cabin version at the driver's head when he sits in that car).
+  Glass breaking keeps the game's events at the broken pane's nodes.
+- The near-miss snap still plays at the listener: it is the round passing him.
