@@ -1,14 +1,23 @@
 -- pog_lib/car_lights: blackout switch and strobe patterns for the player's car, plus the mild dazzle
 -- the strobes have on police behind (or ahead). Pure; used by the vehicle extension pog_lights
--- (which writes the electrics values) and by the GE subsystem pog_parts_lights (dazzle).
+-- (which shows the result) and by the GE subsystem pog_parts_lights (dazzle).
 --
--- Vanilla lights are drawn from electrics values after every vehicle extension's updateGFX
--- (lua/vehicle/main.lua 0.40.6: electrics.updateGFXSecondStep, then extensions.hook("updateGFX"),
--- then props.updateGFX and material.updateGFX), so writing these values there wins for the frame.
+-- Why an override map and not plain electrics writes (root cause, 2026-12-10, from the 0.40.6 game
+-- Lua): the glowing light materials and the light emitters do not read brakelights / lowbeam / ...
+-- directly. Each car's jbeam defines custom electrics values such as brakelight_filament =
+-- electrics.brakelights * electrics.electricalLoadCoef, which vanilla electrics.updateGFXSecondStep
+-- computes (electricsCustomValueParser) BEFORE the vehicle extensions' updateGFX. So writing
+-- brakelights = 0 in our updateGFX came too late: the filament values were already lit. Daytime
+-- running lights are glow maps fed straight from "running" or "ignitionLevel" (e.g. utv_drl,
+-- desert pickup running signals), which the engine and sounds also read, so they must not be
+-- changed in electrics itself. pog_lights therefore shows these overrides ONLY to the light
+-- materials and light props (vanilla material.updateGFX and props.updateGFX read electrics.values
+-- at call time), and leaves the real electrics alone.
 --
---   L.blackout(values)            -- every outside light off, brake lights included
---   L.strobe(values, t, "rear")   -- brake + reverse lights flash left/right ("all" adds headlights)
---   L.dazzle(player, unit, mode)  -- 0..1, how much the strobes bother a police driver there
+--   L.isLightKey(key)                  -- electrics name that lights something outside
+--   L.overrides(keys, out, opts)       -- fills out[key] = value for blackout / strobes
+--   L.phase(t)                         -- "L", "R" or nil: which side flashes at time t
+--   L.dazzle(player, unit, mode)       -- 0..1, how much the strobes bother a police driver there
 
 local M = {}
 
@@ -20,6 +29,14 @@ M.OUTSIDE_LIGHTS = {
   "signal_L", "signal_R", "hazard", "turnsignal",
   "lowhighbeam_signal_L", "lowhighbeam_signal_R", "highbeam_wigwag_L", "highbeam_wigwag_R",
 }
+
+-- Daytime running light sources: glow maps read these directly (vanilla utv.jbeam "utv_drl":
+-- {"running":0.1, ...}; pickup_desert_taillights.jbeam running signals: {"ignitionLevel":2}).
+-- Darkened for the lights only, never in the real electrics.
+M.DRL_SOURCES = { "running", "ignitionLevel", "ignition" }
+
+-- Our own white strobe emitters (pog_lib/strobe_props).
+M.STROBE_FUNCS = { L = "pog_strobe_L", R = "pog_strobe_R", C = "pog_strobe_C" }
 
 M.MODES = { rear = true, all = true }
 
@@ -36,9 +53,35 @@ M.DAZZLE_MAX = 0.35           -- strongest effect, right behind you
 M.DAZZLE_CONE_DEG = 40        -- the unit must be within this angle of straight behind (or ahead)
 M.FACING_DEG = 50             -- and looking roughly at you
 
-function M.blackout(values)
-  if type(values) ~= "table" then return end
-  for _, k in ipairs(M.OUTSIDE_LIGHTS) do values[k] = 0 end
+local OUTSIDE, DRL, STROBE = {}, {}, {}
+for _, k in ipairs(M.OUTSIDE_LIGHTS) do OUTSIDE[k] = true end
+for _, k in ipairs(M.DRL_SOURCES) do DRL[k] = true end
+for _, k in pairs(M.STROBE_FUNCS) do STROBE[k] = true end
+
+-- True for an electrics name that lights something on the outside of the car.
+function M.isLightKey(key)
+  if type(key) ~= "string" then return false end
+  if OUTSIDE[key] or DRL[key] or STROBE[key] then return true end
+  local s = key:lower()
+  return s:sub(-9) == "_filament" or s:find("drl", 1, true) ~= nil or s:find("daytime", 1, true) ~= nil
+end
+
+-- "L", "R" or nil from an electrics name (signal_L, brakeSignal_R_filament, ...).
+function M.side(key)
+  local s = type(key) == "string" and key:lower() or ""
+  if s:find("_l_", 1, true) or s:sub(-2) == "_l" then return "L" end
+  if s:find("_r_", 1, true) or s:sub(-2) == "_r" then return "R" end
+  return nil
+end
+
+-- What a strobe does to a light key: "brake" (same side), "cross" (other side) or nil (untouched).
+function M.strobeKind(key, mode)
+  local s = type(key) == "string" and key:lower() or ""
+  if s:find("parkingbrake", 1, true) then return nil end
+  if s:find("brake", 1, true) then return "brake" end
+  if s:find("reverse", 1, true) then return "cross" end
+  if mode == "all" and (s:find("highbeam", 1, true) or s:find("lowhighsignal", 1, true)) then return "cross" end
+  return nil
 end
 
 local function sideTime()
@@ -56,20 +99,35 @@ function M.phase(t)
   return nil
 end
 
-function M.strobe(values, t, mode)
-  if type(values) ~= "table" or not M.MODES[mode] then return end
-  local p = M.phase(t)
-  local l, r = p == "L" and 1 or 0, p == "R" and 1 or 0
-  local any = math.max(l, r)
-  values.brakelights = any
-  values.brakelight_signal_L, values.brakelight_signal_R = l, r
-  values.reverse = any
-  values.reverse_wigwag_L, values.reverse_wigwag_R = r, l -- crossed, so a light is always moving
-  if mode == "all" then
-    values.highbeam, values.lowhighbeam = any, any
-    values.lowhighbeam_signal_L, values.lowhighbeam_signal_R = r, l
-    values.highbeam_wigwag_L, values.highbeam_wigwag_R = r, l
+-- Fill `out` (cleared first) with the values the lights should see. keys = list of electrics names
+-- the car's light materials and light props read; opts = { blackout = bool, strobe = mode, t = s }.
+-- Blackout: every light key 0 (wins over the strobes). Strobes: brake lights flash on their own
+-- side, reverse (and headlights for "all") on the other side, the white emitters crossed with the
+-- red so each taillight alternates red / white. Returns out, or nil when nothing is overridden.
+function M.overrides(keys, out, opts)
+  for k in pairs(out) do out[k] = nil end
+  opts = type(opts) == "table" and opts or {}
+  if opts.blackout then
+    for _, k in ipairs(keys) do
+      if M.isLightKey(k) then out[k] = 0 end
+    end
+    return out
   end
+  local mode = M.MODES[opts.strobe] and opts.strobe or nil
+  if not mode then return nil end
+  local p = M.phase(opts.t)
+  local on = { L = p == "L" and 1 or 0, R = p == "R" and 1 or 0 }
+  local cross = { L = on.R, R = on.L }
+  local any = math.max(on.L, on.R)
+  for _, k in ipairs(keys) do
+    local kind = M.strobeKind(k, mode)
+    if kind then
+      local side = M.side(k)
+      out[k] = side and (kind == "brake" and on or cross)[side] or any
+    end
+  end
+  out[M.STROBE_FUNCS.L], out[M.STROBE_FUNCS.R], out[M.STROBE_FUNCS.C] = cross.L, cross.R, any
+  return out
 end
 
 local function angle(ax, ay, bx, by)

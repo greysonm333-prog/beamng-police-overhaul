@@ -1,20 +1,51 @@
 -- pog_lib/car_lights and the vehicle extension pog_lights: blackout, strobes, dazzle.
+-- luacheck: globals material props
 local L = require("pog_lib/car_lights")
 local load = require("modfile")
 
 local function v(x, y) return { x = x, y = y, z = 0 } end
 
+-- Keys a typical car's light materials and props read (vanilla roamer/utv jbeam names).
+local CAR_KEYS = { "lowhighbeam_filament", "brakelight_filament", "lowhighBrakeSignal_L_filament",
+  "lowhighBrakeSignal_R_filament", "reverselight_filament", "highbeam_filament", "running", "ignitionLevel",
+  "brakelights", "brakelight_signal_L", "reverse", "rpm", "steering", "utv_drl", "pog_strobe_L", "pog_strobe_R",
+  "pog_strobe_C" }
+
+describe("car lights: light keys", function()
+  it("knows outside lights, filaments, daytime running lights and our emitters, not engine values", function()
+    for _, k in ipairs({ "lowbeam", "brakelights", "brakelight_filament", "lowhighBrakeSignal_R_filament",
+        "running", "ignitionLevel", "utv_drl", "pog_strobe_C" }) do
+      expect(L.isLightKey(k)).toBe(true)
+    end
+    for _, k in ipairs({ "rpm", "steering", "brake", "throttle", "wheelspeed", 5 }) do
+      expect(L.isLightKey(k)).toBe(false)
+    end
+  end)
+
+  it("reads the side from the name", function()
+    expect(L.side("brakeSignal_L_filament")).toBe("L")
+    expect(L.side("signal_R")).toBe("R")
+    expect(L.side("brakelight_filament")).toBeNil()
+  end)
+end)
+
 describe("car lights: blackout", function()
-  it("turns every outside light value off, brake lights included, and leaves the rest", function()
-    local values = { lowbeam = true, highbeam = 1, brakelights = 1, reverse = true, brake = 0.8, rpm = 3000 }
-    L.blackout(values)
-    expect(values.lowbeam).toBe(0)
-    expect(values.highbeam).toBe(0)
-    expect(values.brakelights).toBe(0)
-    expect(values.brakelight_signal_L).toBe(0)
-    expect(values.reverse).toBe(0)
-    expect(values.brake).toBe(0.8)
-    expect(values.rpm).toBe(3000)
+  it("zeroes every light key the car reads, filaments and DRL sources included, and leaves the rest", function()
+    local out = L.overrides(CAR_KEYS, { stale = 1 }, { blackout = true, strobe = "rear" })
+    expect(out.stale).toBeNil()
+    expect(out.brakelight_filament).toBe(0)
+    expect(out.lowhighBrakeSignal_L_filament).toBe(0)
+    expect(out.lowhighbeam_filament).toBe(0)
+    expect(out.running).toBe(0)
+    expect(out.ignitionLevel).toBe(0)
+    expect(out.utv_drl).toBe(0)
+    expect(out.pog_strobe_C).toBe(0)
+    expect(out.rpm).toBeNil()
+    expect(out.steering).toBeNil()
+  end)
+
+  it("overrides nothing when off", function()
+    expect(L.overrides(CAR_KEYS, {}, {})).toBeNil()
   end)
 end)
 
@@ -29,24 +60,26 @@ describe("car lights: strobes", function()
     expect(table.concat(seen, "", 1, 6)).toBe("LLLRRR")
   end)
 
-  it("drives brake and reverse lights for rear strobes and adds headlights for all", function()
-    local values = {}
-    L.strobe(values, 0.01, "rear")
-    expect(values.brakelight_signal_L).toBe(1)
-    expect(values.brakelight_signal_R).toBe(0)
-    expect(values.brakelights).toBe(1)
-    expect(values.reverse_wigwag_R).toBe(1)
-    expect(values.highbeam).toBeNil()
-    L.strobe(values, 0.01, "all")
-    expect(values.highbeam).toBe(1)
-    L.strobe(values, 0.05, "rear") -- between flashes
-    expect(values.brakelights).toBe(0)
+  it("flashes brake filaments on their side and white emitters and reverse on the other", function()
+    local out = L.overrides(CAR_KEYS, {}, { strobe = "rear", t = 0.01 }) -- left phase
+    expect(out.lowhighBrakeSignal_L_filament).toBe(1)
+    expect(out.lowhighBrakeSignal_R_filament).toBe(0)
+    expect(out.brakelight_filament).toBe(1)
+    expect(out.pog_strobe_R).toBe(1)
+    expect(out.pog_strobe_L).toBe(0)
+    expect(out.pog_strobe_C).toBe(1)
+    expect(out.reverselight_filament).toBe(1)
+    expect(out.highbeam_filament).toBeNil()
+    expect(out.running).toBeNil()
+    local all = L.overrides(CAR_KEYS, {}, { strobe = "all", t = 0.01 })
+    expect(all.highbeam_filament).toBe(1)
+    local gap = L.overrides(CAR_KEYS, {}, { strobe = "rear", t = 0.05 }) -- between flashes
+    expect(gap.brakelight_filament).toBe(0)
+    expect(gap.pog_strobe_C).toBe(0)
   end)
 
   it("ignores unknown modes", function()
-    local values = { brakelights = 1 }
-    L.strobe(values, 0.01, "disco")
-    expect(values.brakelights).toBe(1)
+    expect(L.overrides(CAR_KEYS, {}, { strobe = "disco", t = 0.01 })).toBeNil()
   end)
 end)
 
@@ -75,32 +108,76 @@ describe("car lights: dazzle", function()
 end)
 
 describe("vehicle extension pog_lights", function()
-  local ext
+  local ext, seenByMaterial, seenByProps
   before_each(function()
-    _G.electrics = { values = { lowbeam = true, brakelights = 1, brake = 1 } }
+    if ext then ext.onExtensionUnloaded() end
+    _G.electrics = { values = { lowbeam = 1, brakelight_filament = 1, running = 1, brake = 1, rpm = 900 } }
+    _G.v = { data = { _materials = { triggerList = { "brakelight_filament", "running" } },
+      props = { [0] = { func = "pog_strobe_L" }, { func = "steering" } } } }
+    _G.material = { updateGFX = function()
+      local e = electrics.values
+      seenByMaterial = { brakelight_filament = e.brakelight_filament, running = e.running, rpm = e.rpm }
+    end }
+    _G.props = { updateGFX = function()
+      local e = electrics.values
+      seenByProps = { pog_strobe_L = e.pog_strobe_L, steering = e.steering }
+    end }
+    seenByMaterial, seenByProps = nil, nil
     ext = load("lua/vehicle/extensions/pog/lights.lua")
   end)
-
   it("does nothing until told", function()
     ext.updateGFX(0.016)
-    expect(electrics.values.lowbeam).toBe(true)
+    material.updateGFX()
+    expect(seenByMaterial.brakelight_filament).toBe(1)
+    expect(electrics.values.lowbeam).toBe(1)
   end)
 
-  it("blacks out every frame and blackout wins over strobes", function()
+  it("shows the blackout to the lights only, never to the real electrics", function()
     ext.set({ blackout = true, strobe = "rear" })
     ext.updateGFX(0.016)
-    expect(electrics.values.lowbeam).toBe(0)
-    expect(electrics.values.brakelights).toBe(0)
+    material.updateGFX()
+    props.updateGFX()
+    expect(seenByMaterial.brakelight_filament).toBe(0)
+    expect(seenByMaterial.running).toBe(0)
+    expect(seenByMaterial.rpm).toBe(900)
+    expect(seenByProps.pog_strobe_L).toBe(0)
+    expect(electrics.values.running).toBe(1)        -- engine still sees itself running
+    expect(electrics.values.brakelight_filament).toBe(1)
     expect(ext.state().strobe).toBe("rear")
   end)
 
-  it("runs the strobe pattern and stops when cleared", function()
+  it("re-wraps props after a reset puts its own updateGFX back", function()
+    ext.set({ blackout = true })
+    ext.updateGFX(0.016)
+    props.updateGFX = function() seenByProps = { pog_strobe_L = electrics.values.pog_strobe_L } end
+    ext.updateGFX(0.016)
+    props.updateGFX()
+    expect(seenByProps.pog_strobe_L).toBe(0)
+  end)
+
+  it("runs the strobe pattern, lights the white emitters and stops when cleared", function()
     ext.set({ strobe = "rear" })
-    ext.updateGFX(0.01)
-    expect(electrics.values.brakelight_signal_L).toBe(1)
+    ext.updateGFX(0.01) -- left flash
+    material.updateGFX()
+    props.updateGFX()
+    expect(seenByMaterial.brakelight_filament).toBe(1)
+    expect(seenByMaterial.running).toBe(1)          -- strobes leave the DRLs alone
+    expect(seenByProps.pog_strobe_L).toBe(0)        -- white crossed with red: right side white
+    ext.updateGFX(0.29) -- t = 0.30 s: right side, first flash
+    props.updateGFX()
+    expect(seenByProps.pog_strobe_L).toBe(1)
     ext.set({})
-    _G.electrics.values.brakelights = 1
     ext.updateGFX(0.01)
-    expect(electrics.values.brakelights).toBe(1)
+    material.updateGFX()
+    expect(seenByMaterial.brakelight_filament).toBe(1)
+    expect(seenByMaterial.running).toBe(1)
+  end)
+
+  it("puts vanilla updateGFX back on unload", function()
+    local f = material.updateGFX
+    ext.updateGFX(0.01)
+    expect(material.updateGFX ~= f).toBe(true)
+    ext.onExtensionUnloaded()
+    expect(material.updateGFX).toBe(f)
   end)
 end)
