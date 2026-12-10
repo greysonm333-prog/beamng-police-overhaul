@@ -632,3 +632,99 @@ describe("vehicle hits: parts stay on the car", function()
     expect(#effectsOf(r, "dent")).toBe(0)
   end)
 end)
+
+-- A police car's roof: a lightbar and a trunk antenna bolted on with breakable mounts (bastion_police.jbeam:
+-- lightbar_* nodes on roof nodes rf1l/rf2l/rf1 through beams with breakGroup "lightbar_break", beamStrength
+-- 12000 N; antenna nodes on trunk nodes through breakGroup "antenna_trunk", 3200 N). The pieces' own shell
+-- nodes are tied to the mount nodes by plain beams, so they are not on any breakGroup beam themselves.
+local function policeRoof()
+  local nodes, beams, tris, pos = {}, {}, {}, {}
+  local function node(p)
+    local key = #nodes + 1
+    nodes[key] = { cid = key + 300, nodeMaterial = 3 }
+    pos[key + 300] = p
+    return key
+  end
+  local function beam(k1, k2, extra)
+    local b = { cid = 7000 + #beams, id1 = k1, id2 = k2, beamStrength = 12000 }
+    for k, val in pairs(extra or {}) do b[k] = val end
+    beams[#beams + 1] = b
+  end
+  local function tri(a, b, c)
+    tris[#tris + 1] = { cid = 9800 + #tris, id1 = a, id2 = b, id3 = c }
+  end
+  -- roof panel (body), x 0..2, y -0.6..0.6, z 1.4
+  local r1, r2, r3, r4 = node(v(0, -0.6, 1.4)), node(v(2, -0.6, 1.4)), node(v(2, 0.6, 1.4)), node(v(0, 0.6, 1.4))
+  local r5 = node(v(1, 0, 1.4))
+  for _, pr in ipairs({ { r1, r2 }, { r2, r3 }, { r3, r4 }, { r4, r1 }, { r1, r5 }, { r3, r5 } }) do
+    beam(pr[1], pr[2], { beamStrength = math.huge })
+  end
+  tri(r1, r2, r5)
+  tri(r2, r3, r5)
+  -- lightbar: mount nodes on the roof, a shell above them held by plain beams
+  local mounts = { node(v(0.9, -0.5, 1.45)), node(v(1.1, -0.5, 1.45)), node(v(1.1, 0.5, 1.45)),
+    node(v(0.9, 0.5, 1.45)) }
+  for _, m in ipairs(mounts) do
+    for _, r in ipairs({ r1, r2, r3, r4 }) do
+      beam(m, r, { breakGroup = "lightbar_break", deformGroup = { "lightbar_R", "lightbar_L", "lightbar_M",
+        "lightbar_break" } })
+    end
+  end
+  local t1, t2, t3 = node(v(0.9, -0.5, 1.6)), node(v(1.1, -0.5, 1.6)), node(v(1.0, 0.5, 1.6))
+  for _, t in ipairs({ t1, t2, t3 }) do
+    for _, m in ipairs(mounts) do beam(t, m) end
+  end
+  tri(t1, t2, t3)
+  -- trunk antenna: two foot nodes on the trunk (breakGroup "antenna_trunk"), a mast node on the feet
+  local k1, k2 = node(v(-1, -0.3, 1.0)), node(v(-1, 0.3, 1.0))
+  beam(k1, k2, { beamStrength = math.huge })
+  -- the rest of the body: trunk, pillars and sills tie roof and trunk into one piece, the car's largest
+  local prev = r1
+  for i = 1, 8 do
+    local b = node(v(-0.2 * i, -0.8, 0.5))
+    beam(prev, b, { beamStrength = math.huge })
+    prev = b
+  end
+  beam(prev, k1, { beamStrength = math.huge })
+  local f1, f2 = node(v(-1.05, -0.05, 1.02)), node(v(-0.95, 0.05, 1.02))
+  for _, f in ipairs({ f1, f2 }) do
+    beam(f, k1, { breakGroup = "antenna_trunk", beamStrength = 3200 })
+    beam(f, k2, { breakGroup = "antenna_trunk", beamStrength = 3200 })
+  end
+  local mast = node(v(-1.0, 0.0, 1.5))
+  beam(mast, f1)
+  beam(mast, f2)
+  tri(f1, f2, mast)
+  local model = H.build({ nodes = nodes, beams = beams, triangles = tris })
+  local cid = function(key) return nodes[key].cid end
+  return model, function(id) return pos[id] end, { shell = { cid(t1), cid(t2), cid(t3), cid(mast) },
+    roof = { cid(r5) } }
+end
+
+describe("vehicle hits: police lightbars and small bolt-on parts stay on", function()
+  local model, posOf, ids = policeRoof()
+
+  it("never pushes any node of a lightbar, its shell included, so it cannot be knocked off the roof", function()
+    -- Greyson 2026-12-10: police lightbars "physically drop and tumble off the roof" when shot
+    for _, c in ipairs(ids.shell) do expect(model.fragile[c]).toBe(true) end
+    local r = trace(model, posOf, v(1.0, -0.2, 2.5), v(0, 0, -1), 0.95, { smallDents = true })
+    local shell = false
+    for _, c in ipairs(r.crossings) do shell = shell or c.kind == "plastic" end
+    expect(shell).toBe(true)
+    expect(#effectsOf(r, "dent")).toBe(0)
+    expect(#effectsOf(r, "breakGroup")).toBe(0)
+  end)
+
+  it("never pushes a small part such as a trunk antenna that hangs on its own breakable mount", function()
+    local r = trace(model, posOf, v(-1.0, -2, 1.2), v(0, 1, 0), 3, { smallDents = true })
+    expect(r.crossings[1].kind).toBe("plastic")
+    expect(#effectsOf(r, "dent")).toBe(0)
+  end)
+
+  it("still dents the roof panel itself", function()
+    for _, c in ipairs(ids.roof) do expect(model.fragile[c]).toBeFalsy() end
+    local r = trace(model, posOf, v(1.6, -0.1, 2.5), v(0, 0, -1), 1.5, { smallDents = true })
+    expect(r.crossings[1].kind).toBe("plastic")
+    expect(#effectsOf(r, "dent")).toBe(1)
+  end)
+end)

@@ -51,6 +51,12 @@ M.GLASS_BROKEN_EPS = 1e-6       -- six hits of 1/6 must count as 1
 M.PANE_MAX_NODES = 16           -- a pane without a glass-material node larger than this is not trusted
 M.PANE_BOX_TOL = 0.02           -- m; a frame node this close to the box of a pane's glass beams still counts
 M.WINDSHIELD_BREAK_J = 2000
+-- Bolt-on pieces (lightbars, spotlights, lights, mirrors, antennas) that hang on a breakable mount: a dent
+-- kick on any of their nodes can tear the mount (bastion_police.jbeam lightbar mounts 12000 N, antenna 3200 N),
+-- so none of their nodes is pushed. A piece larger than this is not a bolt-on (doors have 15-16 nodes and
+-- never count: their mounts are hinges, not one of these groups).
+M.BOLT_ON_MAX_NODES = 40
+M.BOLT_ON_WORDS = { "antenna", "siren" } -- breakGroup words for small parts besides lights and mirrors
 
 -- Small dents (optional): a dent is a short velocity kick of the hit nodes, sized so a 9 mm round
 -- leaves roughly a 1-2 cm dimple on a door (the momentum of a real bullet is far too small to bend a
@@ -99,6 +105,85 @@ local KIND_MATERIAL = {
 M.KIND_MATERIAL = KIND_MATERIAL
 
 -- Model ----------------------------------------------------------------------------------------------
+
+--- True for a breakGroup that holds a bolt-on piece on the car: a light (lightbar, spotlight, lamp), a mirror,
+-- or a name with one of BOLT_ON_WORDS (antenna).
+function M.isBoltOnGroup(name)
+  local gk = M.groupKind(name)
+  if gk == "light" or gk == "mirror" then return true end
+  local s = lower(name)
+  for _, w in ipairs(M.BOLT_ON_WORDS) do
+    if s:find(w, 1, true) then return true end
+  end
+  return false
+end
+
+--- Mark every node of the bolt-on pieces as fragile (no dent push). A piece = nodes joined by beams without a
+-- breakGroup. For each bolt-on breakGroup, every piece its beams touch is the part, except the largest one,
+-- which is what the part is bolted to (roof, trunk, door), and except pieces another breakGroup also holds
+-- (bumper, fender, hood carry the headlights). Pieces above BOLT_ON_MAX_NODES never count.
+-- Greyson 2026-12-10: police lightbars "physically drop and tumble off the roof" when shot: the mount nodes
+-- were spared, but kicks on the lightbar's own shell nodes still tore its 12 kN mounts.
+function M.markBoltOns(fragile, groupNodes, plainBeams)
+  local parent = {}
+  local function find(x)
+    local r = x
+    while parent[r] and parent[r] ~= r do r = parent[r] end
+    while parent[x] and parent[x] ~= r do parent[x], x = r, parent[x] end
+    return r
+  end
+  local function add(x) if parent[x] == nil then parent[x] = x end end
+  for _, pr in ipairs(plainBeams) do
+    local a, b = pr[1], pr[2]
+    if a and b then
+      add(a)
+      add(b)
+      local ra, rb = find(a), find(b)
+      if ra ~= rb then parent[ra] = rb end
+    end
+  end
+  local size = {}
+  for x in pairs(parent) do
+    local r = find(x)
+    size[r] = (size[r] or 0) + 1
+  end
+  -- a piece that any other breakGroup also holds (bumper, fender, hood: headlights hang on them) is a body
+  -- panel, not a bolt-on
+  local panel = {}
+  for g, set in pairs(groupNodes) do
+    if not M.isBoltOnGroup(g) then
+      for cid in pairs(set) do panel[parent[cid] and find(cid) or cid] = true end
+    end
+  end
+  local members = nil -- piece root -> list of cids, built on first need
+  for g, set in pairs(groupNodes) do
+    if M.isBoltOnGroup(g) then
+      local pieces, largest = {}, nil
+      for cid in pairs(set) do
+        local r = parent[cid] and find(cid) or cid
+        pieces[r] = true
+        if largest == nil or (size[r] or 1) > (size[largest] or 1)
+            or ((size[r] or 1) == (size[largest] or 1) and r < largest) then
+          largest = r
+        end
+      end
+      for r in pairs(pieces) do
+        if r ~= largest and not panel[r] and (size[r] or 1) <= M.BOLT_ON_MAX_NODES then
+          if not members then
+            members = {}
+            for x in pairs(parent) do
+              local root = find(x)
+              members[root] = members[root] or {}
+              members[root][#members[root] + 1] = x
+            end
+          end
+          fragile[r] = true
+          for _, cid in ipairs(members[r] or {}) do fragile[cid] = true end
+        end
+      end
+    end
+  end
+end
 
 local function centreAndRadius(cids, posOf, minR, maxR)
   local n, cx, cy, cz = 0, 0, 0, 0
@@ -160,6 +245,7 @@ function M.build(src)
   local groupNodes = {}       -- breakGroup -> set of node cids
   local deformBeams = {}      -- component kind -> { beamCid = first beam, nodes = {cid...} }
   local beamByName = {}
+  local plainBeams = {}       -- {c1, c2} of beams without a breakGroup (what holds a piece together)
   local glassPanes = {}       -- glass deformGroup -> { name, kind, nodes (set), beams, breakGroup, hasGlassNode }
   local lightDeform = {}      -- light deformGroup -> set of node cids of the beams that trigger it
   local spiderMat, spiderScore = nil, nil -- the windshield's cracked material, see below
@@ -171,6 +257,7 @@ function M.build(src)
         if c1 then wheelOfNode[c1] = b.wheelID end
         if c2 then wheelOfNode[c2] = b.wheelID end
       end
+      if b.breakGroup == nil or b.breakGroup == "" then plainBeams[#plainBeams + 1] = { c1, c2 } end
       for _, g in ipairs(list(b.breakGroup)) do
         local set = groupNodes[g] or {}
         if c1 then set[c1] = true end
@@ -408,6 +495,7 @@ function M.build(src)
       end
     end
   end
+  M.markBoltOns(model.fragile, groupNodes, plainBeams)
   local lightNames = {}
   for g in pairs(lightDeform) do lightNames[#lightNames + 1] = g end
   table.sort(lightNames)

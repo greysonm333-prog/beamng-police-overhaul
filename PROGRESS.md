@@ -143,6 +143,12 @@
 
 
 ## Next
+- **Police lightbars and small bolt-on parts stay on; no spark particle on metal hits (2026-12-10, unit-tested
+  only):** `pog_lib/vehicle_hits.markBoltOns` marks every node of a bolt-on piece (nodes joined by beams
+  without a breakGroup, held only by light/mirror/antenna/siren breakGroups, not the car's largest piece,
+  <= `BOLT_ON_MAX_NODES` 40) as fragile, so dent kicks never tear its mount. The car VM no longer adds the
+  game's BNGP_1 spark particle where a round hits metal (Greyson: "remove that"); drawn debris stays.
+  Checked on the police Bastion/Roamer jbeam (lightbar itself is in common.zip, not read). Run sheet L9-L10.
 - **Fixes from Greyson's first run of the 2026-12-09 build (2026-12-10, unit-tested only, 1611 tests):**
   rounds no longer break lights and mirrors off (lens deformGroup only, `model.lens`; dent kicks skip fragile
   nodes); side windows stand `weapons.sideGlassHits` (6) rounds, holes first, spiderweb from the third;

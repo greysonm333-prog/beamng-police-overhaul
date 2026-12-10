@@ -47,7 +47,6 @@ local ENGINE_OIL_DAMAGE_PER_J = 1 / 200000    -- oil pan leak damage per joule (
 local ENGINE_OIL_DAMAGE_MAX = 0.005
 local SOUND_VOLUME = 0.8
 local GLASS_PARTICLES = 6
-local SPARK_PARTICLES = 4
 local SHATTER_PARTICLES = 20
 local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
@@ -333,11 +332,9 @@ local function feedback(res, settings)
       guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME,
         D.IMPACT_PITCH[kind] or 1.4)
     end
-    if kind == "steel" then
-      guard("particles", function()
-        obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.sparks, 0, SPARK_PARTICLES)
-      end)
-    elseif kind == "windshield" or kind == "glass" then
+    -- No particle on metal: the game's spark (BNGP_1) read as a little flame on the panel; Greyson asked
+    -- for it to go (2026-12-10). Paint chips and drawn sparks come from pog_lib/impact_fx on the GE side.
+    if kind == "windshield" or kind == "glass" then
       local n = (shattered and kind == "glass") and SHATTER_PARTICLES or GLASS_PARTICLES
       guard("particles", function()
         obj:addParticleByNodesRelative(nodes[1], nodes[2], 0.5, D.PARTICLES.glass1, 0, n)
