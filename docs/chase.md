@@ -314,7 +314,8 @@ most every 10 s); averages and maxima per section are in `status.json` (`chase.t
 ## Test tools (POG Cops app)
 
 UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`): **1 cop behind me** (`solo()`: chase
-reset, one sedan from the pool placed ~120 m behind on the road, wanted level 3, no backup until `reset()`),
+reset, one sedan from the pool placed in line ~3 m behind the player's bumper at the player's speed; further back
+if a car or wall is there, else the nearest road node within 40 m; wanted level 3, no backup until `reset()`),
 **Spawn patrol** (`spawn()`), **Make me wanted** (`offense("stolen")`), **Remove all cops** (`clearCops()`: every
 car back to the pool, none placed until spawn/solo), **Reset chase**; steppers for backup units and aggression,
 PIT / box switches, lead-cop chase/follow mode, and a list of units (role, distance, mph, lights).

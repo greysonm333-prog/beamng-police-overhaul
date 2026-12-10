@@ -1262,6 +1262,25 @@ describe("test tools (POG Cops app)", function()
     expect(chase.pogStatus().held).toBe(false)
   end)
 
+  it("one-on-one: steps further back past a car right behind, starts at the player's speed", function()
+    start({ poolSize = 3 })
+    step(3)
+    chase.clearCops()
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 10, z = 0 }
+    engine.addVehicle({ pos = { x = 200, y = -8, z = 0 }, dir = { x = 0, y = 1, z = 0 } }) -- a car right behind
+    expect(chase.solo()).toBe(true)
+    step(1)
+    local id = unitId()
+    expect(id ~= nil).toBe(true)
+    local cp = engine.vehicle(id).pos
+    expect(math.abs(cp.x - 200) < 0.5).toBe(true)
+    expect(cp.y <= -13 + 0.5 and cp.y > -23).toBe(true) -- past the other car (8 and 10 m are taken)
+    local v = engine.vehicle(id).vel
+    expect(math.abs(v.y - 10) < 0.5).toBe(true)
+  end)
+
   it("one-on-one: one sedan behind the player, wanted at once, no backup however long it lasts", function()
     start({ poolSize = 3, config = { ["chase.maxBackups"] = 2 } })
     step(3)
@@ -1271,7 +1290,9 @@ describe("test tools (POG Cops app)", function()
     step(2)
     local id = unitId()
     expect(id ~= nil).toBe(true)
-    expect(engine.vehicle(id).pos.x < 200).toBe(true) -- behind the player
+    local cp = engine.vehicle(id).pos -- right behind the player, in line: about a 3 m bumper gap
+    expect(math.abs(cp.x - 192) < 0.5).toBe(true)
+    expect(math.abs(cp.y) < 0.5).toBe(true)
     local s = chase.pogStatus()
     expect(s.solo).toBe(true)
     expect(s.level >= 3).toBe(true)

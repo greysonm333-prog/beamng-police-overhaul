@@ -153,8 +153,11 @@ local CUTOFF_AGGRESSION = 0.7
 local SECONDARY_AGGRESSION = 0.6   -- followers drive calmer than the lead unit
 local SECONDARY_TRAIL_GAP = 30     -- m: a follower behind an off-road suspect keeps this far back on its tracks
 local HANDOFF_M = 20               -- m: a new player vehicle this close to the old one is the same suspect (on foot)
-local SOLO_BEHIND_M = 120          -- m behind the player where the one-on-one test car is placed ...
-local SOLO_RADIUS_M = 60           -- ... on a road within this radius of that point
+-- One-on-one test car: right behind the player, in line with the player's car (same road, same heading).
+-- Steps are reference point to reference point along the player's heading: 8 m leaves about a 3 m bumper gap
+-- between two ~5 m cars; the later steps are tried when a car or wall is in the way. Last resort: any road
+-- spot within FALLBACK_M of the player (in view is fine; it is a test button).
+local SOLO = { STEPS_M = { 8, 10, 13, 17, 22 }, LIFT_M = 1.0, FALLBACK_MIN_M = 6, FALLBACK_M = 40 }
 local POST_DIST_M = 300            -- m along each route out of the search area where a unit is posted
 local BACKUP_AHEAD_M = 300         -- m along the predicted road where backup is placed (ahead of the suspect)
 local BACKUP_MIN_M, BACKUP_MAX_M = 40, 180    -- m around that point
@@ -1565,6 +1568,57 @@ local function speedLimitAt(pos)
   return state.limit
 end
 
+-- One-on-one test (POG Cops "1 cop behind me"): a fast sedan right behind the player's car, facing the same
+-- way at the player's speed. Tries the SOLO steps straight back (no wall between), then any nearby road spot.
+local function placeSolo(pp)
+  local p = pool()
+  if not p or (p.counts().parked or 0) == 0 then
+    state.lastSpawnError = p and "no parked pool car" or "no pool"
+    return false
+  end
+  local fl = math.sqrt(pp.dir.x * pp.dir.x + pp.dir.y * pp.dir.y)
+  if fl < 1e-6 then
+    state.lastSpawnError = "player heading is vertical"
+    return false
+  end
+  local f = { x = pp.dir.x / fl, y = pp.dir.y / fl, z = 0 }
+  local fwdSpeed = math.max(0, (pp.vel.x or 0) * f.x + (pp.vel.y or 0) * f.y)
+  local eye = { x = pp.pos.x, y = pp.pos.y, z = pp.pos.z + SOLO.LIFT_M }
+  local function place(pos, dir, speed, how)
+    local slot, err = p.materialize(pos, dir, speed, "sedan")
+    if not slot then return false, err end
+    state.pending = { slot = slot, t = now(), purpose = "solo", spot = { pos = pos, dir = dir, node = how } }
+    state.lastSpawnError = nil
+    log().info("chase", "solo: unit placed %.1f m behind the player (%s)", dist2d(pos, pp.pos), how)
+    return true
+  end
+  local why
+  for _, back in ipairs(SOLO.STEPS_M) do
+    local pos = { x = pp.pos.x - f.x * back, y = pp.pos.y - f.y * back, z = pp.pos.z }
+    if ray(eye, { x = pos.x, y = pos.y, z = pos.z + SOLO.LIFT_M }) then
+      why = "wall behind the player"
+      break -- further back is behind the same wall
+    end
+    local ok, err = place(pos, f, fwdSpeed, "in line")
+    if ok then return true end
+    why = err
+  end
+  -- Nearest road nodes first (a random sample rarely lands in so small a circle), facing the player's way.
+  local near = {}
+  for _, node in ipairs(state.index and state.index.list or {}) do
+    local d = dist2d(node, pp.pos)
+    if d >= SOLO.FALLBACK_MIN_M and d <= SOLO.FALLBACK_M then near[#near + 1] = { node = node, d = d } end
+  end
+  table.sort(near, function(a, b) return a.d < b.d end)
+  for _, c in ipairs(near) do
+    local ok, err = place({ x = c.node.x, y = c.node.y, z = c.node.z }, f, 0, c.node.name)
+    if ok then return true end
+    why = err
+  end
+  state.lastSpawnError = why or "no road in range"
+  return false
+end
+
 local function maintainUnit(playerPose)
   local t = now()
   if state.pending and t - state.pending.t > PENDING_TIMEOUT_S then
@@ -1576,14 +1630,8 @@ local function maintainUnit(playerPose)
     state.lastHeadlights = nil
   end
   if state.soloSpawn and not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
-    -- One-on-one test: a fast sedan on the road behind the player (out of view), any spot near if none.
     state.lastSpawnTry = t
-    local behind = { x = playerPose.pos.x - playerPose.dir.x * SOLO_BEHIND_M,
-      y = playerPose.pos.y - playerPose.dir.y * SOLO_BEHIND_M, z = playerPose.pos.z }
-    if spawnNear(behind, 0, SOLO_RADIUS_M, "solo", "sedan")
-        or spawnNear(playerPose.pos, SOLO_BEHIND_M, SOLO_BEHIND_M * 2, "solo", "sedan") then
-      state.soloSpawn = nil
-    end
+    if placeSolo(playerPose) then state.soloSpawn = nil end
     return
   end
   if state.held then return end -- cops removed from the test app: none until one is asked for
