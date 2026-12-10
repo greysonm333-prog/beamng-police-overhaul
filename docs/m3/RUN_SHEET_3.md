@@ -30,11 +30,11 @@ ready for a turn you could still make. The game's AI only takes over to turn a c
 | 8 | Rock it | Same, but keep creeping: forward a little, stop, reverse a little, stop (stay under 10 mph) | Tell me whether it blocks the end you were about to use. If you then floor it: "box is broken" and the chase goes on | 3 min |
 | 9 | Wall | Stop with your nose 1-2 m from a wall or barrier | The cop comes to your **rear** bumper instead (you can only reverse) | 2 min |
 | 10 | Several cops | Backups on, normal chase, then stop | One across the nose, one at the rear, one beside your door, any others hang back. Nobody rams your side. Note any hit: who, how hard | 4 min |
-| 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving at 30-60 mph | Cops do **not** drop back: the lead stays on your bumper and goes for a PIT sooner (up to about 70 mph, no waiting for backup), others may box you. Nobody shoots while driving. (A build from before this change drops back to about 30 m instead) | 3 min |
+| 11 | Shots, moving | Backups on. In a chase fire a few shots (any direction), keep driving at 30-60 mph | Cops do **not** drop back: the lead stays on your bumper and goes for a PIT sooner (up to about 100 mph), others may box you. Nobody shoots while driving. (A build from before this change drops back to about 30 m instead) | 3 min |
 | 12 | Shots, stopped | Backups on. Fire again, then stop and stay stopped; keep firing now and then | Units box you in as in run 10 (nose, rear, door), and the **two** nearest return fire in pairs from there while you keep shooting. No arrest while you shoot. Stop shooting: about 20 s later they stop firing, 5 s after that you are arrested. Note any cop car that gets hit by police fire, or cops that never fire. (A build from before this change: they stop about 20 m back and you are arrested after 5 s) | 4 min |
-| 13 | PIT, open road | Backups on, get to 3 stars or keep a chase going for a minute, then cruise at 30-40 mph on a straight open road with no traffic | Radio "attempting a PIT". The cop comes up beside your **rear** wheel (from the right if it was straight behind you), touches, steers in. If you spin: the others box you in at once | 4 min |
+| 13 | PIT, open road | Get to 3 stars or keep a chase going for 20 s, then cruise at 30-40 mph on a straight open road with no traffic | Radio "attempting a PIT". The cop comes up beside your **rear** wheel (from the right if it was straight behind you), touches, steers in. If you spin: the others box you in at once | 4 min |
 | 14 | PIT, no room | Same chase, but drive 30-40 mph along a wall or barrier on one side, then between two walls (tunnel, bridge) | It pushes only from the open side, and never between two walls or next to traffic | 3 min |
-| 15 | PIT, too fast | Same chase at 60 mph and more | No PIT attempt above about 45 mph (after you have fired shots: up to about 70 mph) | 2 min |
+| 15 | PIT, too fast | Same chase at 60 mph and more | No PIT attempt above about 90 mph (after you have fired shots: up to about 100 mph). Runs 3, 13 and 15 are redone in RUN_SHEET_4 after the 2026-12-10 fixes | 2 min |
 | 16 | Off-road, with backup | Backups on, normal chase, then leave the road at 30-40 mph across open ground towards another road a few hundred metres away, and join that road | The lead cop turns off where you did and stays on your tracks (no wide swing, no spin). Another unit should be on or near the road you come out on. Log: `role: ... cutoff` while you were in the field | 4 min |
 | 17 | Status | `pog_core_main.dumpStatus()` | | 10 s |
 
@@ -46,7 +46,7 @@ pog_core_main.setSetting("chase.pursuitAggression", 0.6)   -- uses less of the g
 pog_core_main.setSetting("chase.raceWallCheck", false)     -- if cops hug the middle of wide roads or stop for nothing
 pog_core_main.setSetting("drivers.raceMaxSpeed", 45)       -- top speed in m/s (default 60 = 134 mph)
 pog_core_main.setSetting("chase.containEnabled", false)    -- old behaviour at a stop (one cop pulls in behind)
-pog_core_main.setSetting("chase.pitNeedsBackup", false)    -- a lone cop may PIT too (default: waits for a second unit)
+pog_core_main.setSetting("chase.pitNeedsBackup", true)     -- a PIT waits for a second unit (default off: a lone cop PITs too)
 pog_core_main.setSetting("chase.armedResponse", "cautious") -- after shots cops keep 30-45 m back (default: aggressive)
 ```
 

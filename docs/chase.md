@@ -75,7 +75,8 @@ its own racing line (`docs/driver.md`, "Race mode").
     speed cap 1.15 x what the suspect drove there + 2 m/s). Unit-tested and simulated only:
     - The suspect counts as off the road 8 m outside the road's edge, or already 2.5 m outside it when it is
       heading away from the road at 1.5 m/s or more (a car that turns off is followed on its tracks at once; a
-      car on the verge alongside the road is not).
+      car on the verge alongside the road is not), or 0.5 m outside it when it darts off (4 m/s or more away
+      from the road and at least 14.5 degrees off its direction; a car running wide out of a bend is shallower).
     - A unit beside the tracks joins them 2 m further along per metre beside (at most 40 m); a unit that has
       not reached their start goes to their first crumb.
     - A unit that is faster than the tracks' cap gets caps it can meet at 5 m/s2 of braking (no flat-out
@@ -84,6 +85,22 @@ its own racing line (`docs/driver.md`, "Race mode").
       rad, any angle under 6 m/s) stays on the road corridor to where the road passes the tracks (`toTrail`; it
       ends there, so the unit arrives slowly); in open country it first runs straight on for its braking
       distance, then turns.
+    - **Sweep** (2026-12-10): a unit right behind the suspect (within 45 m, suspect ahead of it, no wall on a
+      level ray towards it) that is too fast to turn onto the tracks is not sent the careful way. It was told
+      of the turn-off up to half a second late and is past it; its corridor runs from where it is straight to
+      the suspect's line at least 1.5 s of its speed ahead. In the simulated chase it is 3-4 m wide of the
+      tracks for a moment, in the wedge between them and the road, keeps 8-15 m/s and is back on the tracks
+      within 2 s (before: braked to walking pace or ran 12-27 m wide, depending on the timing).
+    - **Told at once**: a unit on a road corridor gets a new corridor with the chase's next tick when the
+      suspect leaves the road (`pog_chase_corridor.leftRoad`), not with the next regular one up to 0.5 s
+      later; and in a pursuit the suspect's road is looked up every tick (0.1 s; it was every 0.5 s, so in
+      the game the news could be a full second old). Simulated over 21 timings of the turn-off: 2.9-3.8 m
+      wide; with the half second of delay it was up to 7.5 m.
+    - Crumbs a unit has already passed are never the way on (a corridor back to one was a hairpin).
+    - **No way over the road graph** (`noRoute` / `noRoad`; in Greyson's 2026-12-10 logs 35 times in two
+      sessions, also for a unit 8 m behind him in line; cause in the game's graph not found yet): a unit near
+      the suspect's tracks with the suspect ahead of it drives the tracks (`meta.fallback`, log "no way by
+      road (noRoute); following the suspect's tracks (...)"), not the game's AI for 3 s.
     - Tracks further than 60 m away (they begin out in a field): by road to where the road passes them, then
       a slow leg straight across (10 m/s, at most 200 m, not through a wall: one level ray).
   - **Where an off-road suspect comes out** (`pog_chase_predict.exits`): the roads its heading, and 25 degrees
@@ -91,7 +108,9 @@ its own racing line (`docs/driver.md`, "Race mode").
     as routes, so they wait where the suspect will reach a road instead of on the road it left. Roads nearer
     than 25 m are ignored (it is driving beside that road; the road routes cover it).
   - **Obstacles**: the nearest 8 cars on or beside the corridor (police, wrecks, traffic).
-- `racing.lua` (glue) sends command `race` (`gap` 7 m for the lead, 25 m for a secondary) and the corridors. When
+- `racing.lua` (glue) sends command `race` (`gap` 4.5 m for the lead, 25 m for a secondary; plus the driver's
+  headway, see driver.md "Gap to the suspect") and the corridors. The log line for a missing corridor says where
+  the cars were ("suspect 12 m away, unit on a-b, suspect on c-d, tracks 3 m away"). When
   there is no corridor (`uTurn`, `noRoute`, `noRoad`, `noTrail`, `short`, `headOn`, `far` > 700 m) or the car's
   driver gave up (`driver`), the unit is driven the old way (game AI / trail) for 3-8 s, then racing is tried
   again. `pogStatus().race` = `{on, kind, reason, corridors, length, wallsProbed, trail}`; log lines
@@ -106,7 +125,7 @@ its own racing line (`docs/driver.md`, "Race mode").
 | intercept | farther than 80 m (back to follow under 45 m) and a node on the predicted road can be reached first | `aiGoto` hot: no speed limit, whole road (`driveInLane off`), aggression `chase.pursuitAggression` (0.75) |
 | follow | otherwise | vanilla `chase` mode on the player (`chase.pressMode = "chase"`, default: aims ahead of the car and presses, does not match speed) or `aiFollow` (`"follow"`), aggression `chase.pursuitAggression` (0.75) |
 | trail | suspect or unit more than 6 m outside the road edge (back under 2 m) | our `follow` on the suspect's tracks (works off-road) |
-| pit | heat 3+ or 60 s pursuit, unit within 25 m behind, lined up (20 deg), next 80 m straight (radius > 150 m), 3 s of steady follow, 20 s cooldown, 3 per pursuit, and `pog_chase_pit` allows it (below) | our `pit` mode: align at the rear quarter, push, break off; result (spun / pushed / alignTimeout) read from telemetry |
+| pit | heat 3+ or 20 s pursuit, unit within 25 m behind, lined up (20 deg), next 80 m straight (radius > 150 m), 3 s of steady follow, 8 s cooldown, 8 per pursuit, and `pog_chase_pit` allows it (below) | our `pit` mode: align at the rear quarter, push, break off; result (spun / pushed / alignTimeout) read from telemetry |
 
 Each choice is kept 2 s (no flapping); going off-road switches to trail at once and an unsafe PIT (3 m/s over
 its speed limit, the car slowing under 6 m/s before the push, sight lost, off-road, 16 s without a result, or
@@ -196,9 +215,9 @@ A PIT is a use of force, so the primary unit may only start one when all of this
 | `chase.pitEnabled`, no rolling box or blockade running | | `disabled`, `boxing` |
 | No bystander's car where a spinning car could go | 15 m behind to 3 s ahead (at least 30 m), 12 m to either side | `bystanders` |
 | A vehicle a patrol car can turn | up to 6.5 m long, 2.4 m wide | `too big` |
-| Speed the force justifies | 8-20 m/s (18-45 mph); up to 31 m/s (70 mph) once shots were fired ("forced" level) | `too slow`, `too fast` |
+| Speed the force justifies | 8-40 m/s (18-90 mph, Greyson 2026-12-10: "allow pitting up to 90 mph"; real policies stop near 45 mph, fun comes first); up to 45 m/s (100 mph) once shots were fired ("forced" level) | `too slow`, `too fast` |
 | The suspect is not weaving or turning | yaw rate under 0.25 rad/s | `swerving` |
-| A second unit close enough to pin the car afterwards | within 200 m; not needed after 2 min of pursuit, after shots, or with `chase.pitNeedsBackup` off | `no backup` |
+| A second unit close enough to pin the car afterwards | only with `chase.pitNeedsBackup` on (default off since 2026-12-10: a lone unit PITs too): within 200 m; not needed after 2 min of pursuit or after shots | `no backup` |
 | Room on the side of the push | 4 m beside the car, measured with level rays now and 0.75 s and 1.5 s ahead | `no room` |
 
 The side: the car spins towards the side the patrol car pushes from, so that side needs the room. With both sides
@@ -280,7 +299,7 @@ the gunshot plays at that car), so they damage the player's car like any round; 
   its last shot, officers hold fire (`"fleeing"`) although the 20 s threat window is still open.
 - **Magazines**: pistol 15 (.40: 13), rifle 30 rounds, then 2.8 s to reload (`"reloading"`).
 - **Moving** (`chase.armedResponse`, changed 2026-12-09 on Greyson's feedback: backing off made shooting at the
-  police end the fun): `aggressive` (default) keeps everything a chase has. Units stay at 7 m and 25 m, the PIT is
+  police end the fun): `aggressive` (default) keeps everything a chase has. Units stay at 4.5 m and 25 m, the PIT is
   allowed sooner and faster ("forced" level, below), the rolling box may form and the game's `chase` mode may
   press. Shots make the police end the chase sooner, not watch it from a distance. `cautious` is the first
   design: since officers only shoot from a stopped car, racing units keep 30 m (lead) and 45 m (others), which
@@ -325,7 +344,7 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
 `chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
 `chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (60 m/s),
-`chase.pitEnabled`, `chase.pitNeedsBackup` (on), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
+`chase.pitEnabled`, `chase.pitNeedsBackup` (off), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).

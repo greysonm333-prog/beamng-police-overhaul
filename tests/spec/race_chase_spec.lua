@@ -115,8 +115,8 @@ local function run(opts)
   local d = RD.new()
   RD.command(d, { gap = opts.gap or 7, aggression = opts.aggression or 0.75 })
   local log = { outside = -math.huge, minGap = math.huge, faults = {}, kinds = {}, refused = {}, top = 0,
-    astray = 0, topOff = 0 }
-  local t, nextFeed = 0, 0
+    astray = 0, astrayLate = 0, unknown = 0, topOff = 0 }
+  local t, nextFeed, nextTick, lastKind = 0, 0, 0, nil
   local trail = {} -- the suspect's tracks, as pog_chase_racing.recordTrail keeps them (a crumb every 6 m)
   for _ = 1, math.floor((opts.seconds or 60) / DT) do
     sus.step(DT)
@@ -126,10 +126,19 @@ local function run(opts)
     if opts.path and (not crumb or (crumb.x - sp.pos.x) ^ 2 + (crumb.y - sp.pos.y) ^ 2 >= 36) then
       trail[#trail + 1] = { x = sp.pos.x, y = sp.pos.y, z = 0, v = sp.speed }
     end
-    if t >= nextFeed then
-      nextFeed = nextFeed + 0.5
+    -- Like pog_chase_racing.drive: a corridor every half second, and one at once (with the chase's next
+    -- tick, 10 a second) when the suspect leaves the road while the unit still has the road as its corridor.
+    local s1, s2, soff
+    local due = t >= nextFeed
+    if not due and opts.path and lastKind == "road" and t >= nextTick then
+      s1, s2, soff = closestEdge(idx, sp.pos.x, sp.pos.y)
+      due = C.leftRoad(idx, { pos = sp.pos, vel = sp.vel, n1 = s1, n2 = s2, roadDist = math.max(0, soff - HALF) })
+    end
+    if t >= nextTick then nextTick = nextTick + 0.1 end
+    if due then
+      nextFeed = t + 0.5
       local n1, n2, off = closestEdge(idx, inp.x, inp.y)
-      local s1, s2, soff = closestEdge(idx, sp.pos.x, sp.pos.y)
+      s1, s2, soff = closestEdge(idx, sp.pos.x, sp.pos.y)
       local horizon = math.max(120, math.min(400, car.speed ^ 2 / 16 * 1.2 + 80))
       local flat, meta = C.build(idx, {
         unit = { pos = { x = inp.x, y = inp.y, z = 0 }, dir = { x = inp.fx, y = inp.fy }, speed = car.speed,
@@ -141,6 +150,7 @@ local function run(opts)
         closestRoad = function(pos) return closestEdge(idx, pos.x, pos.y) end })
       if flat then
         log.kinds[meta.kind] = (log.kinds[meta.kind] or 0) + 1
+        lastKind = meta.kind
         RD.setCorridor(d, flat, { vEnd = meta.vEnd })
       else
         log.refused[meta] = (log.refused[meta] or 0) + 1
@@ -164,6 +174,9 @@ local function run(opts)
         away = math.min(away, math.sqrt((car.x - a.x - ex * u) ^ 2 + (car.y - a.y - ey * u) ^ 2))
       end
       log.astray = math.max(log.astray, away)
+      if t >= (opts.settled or 0) then log.astrayLate = math.max(log.astrayLate, away) end
+      -- ... and from any ground somebody has driven: the tracks or the road
+      log.unknown = math.max(log.unknown, math.min(away, off - HALF))
       log.topOff = math.max(log.topOff, car.speed)
     end
     local gap = math.sqrt((inp.target.x - inp.x) ^ 2 + (inp.target.y - inp.y) ^ 2)
@@ -250,16 +263,28 @@ describe("race driver off the road", function()
     below(log.gap, 30, "gap at the end")
   end)
 
-  it("stays on the tracks in open country, at a speed near the suspect's, and stops behind it", function()
-    local log = run({ seconds = 60, path = field(), vFast = 17, vCorner = 11 })
-    expect(#log.faults).toBe(0)
-    expect(next(log.refused)).toBeNil()
-    below(log.astray, 3.5, "away from the tracks")
-    below(log.topOff, 17 * 1.15 + 2 + 0.5, "top speed off the road")
-    above(log.minGap, 2.5, "closest to the suspect")
-    below(log.car.speed, 0.3, "final speed")
-    below(log.gap, 14, "final gap")
-  end)
+  -- The lead unit is some 10 m behind when the suspect darts off the road. It is told with the chase's next
+  -- tick, a little past the place and too fast to turn on the spot, and sweeps across to the suspect's line
+  -- (pog_chase_corridor, "sweep"): for a moment it is wider of the tracks than their 3 m of room, in the
+  -- wedge between them and the road. How wide depends on when between two ticks the suspect turned (starts
+  -- 68, 73 and 80 are the worst of 60 .. 80: 3.5 - 3.8 m; told only with the next regular corridor it was
+  -- up to 7.5 m, and the careful way cost it the suspect). From then on it is on the tracks.
+  for _, start in ipairs({ 68, 70, 73, 80 }) do
+    it("stays on the tracks in open country, at a speed near the suspect's, and stops behind it (start "
+        .. start .. ")", function()
+      local log = run({ seconds = 60, path = field(), vFast = 17, vCorner = 11, suspectStart = start,
+        settled = 10 })
+      expect(#log.faults).toBe(0)
+      expect(next(log.refused)).toBeNil()
+      below(log.astray, 4.5, "away from the tracks where the suspect darted off the road")
+      below(log.unknown, 4.0, "away from the tracks and the road")
+      below(log.astrayLate, 3.5, "away from the tracks after that")
+      below(log.topOff, 17 * 1.15 + 2 + 0.5, "top speed off the road")
+      above(log.minGap, 2.5, "closest to the suspect")
+      below(log.car.speed, 0.3, "final speed")
+      below(log.gap, 14, "final gap")
+    end)
+  end
 
   it("catches up across the field with a suspect that has a lead", function()
     -- Its tracks begin where it was first seen: on the verge, 9 m outside the road's edge. The cop comes
