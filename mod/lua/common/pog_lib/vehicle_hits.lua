@@ -37,11 +37,17 @@ M.REGATHER_DEG = 0.5            -- deg; a deflection above this rebuilds the bro
 M.BROAD_SLACK = 0.08            -- m added to triangle bounding spheres in the broad phase
 M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force = impulse / this)
 
--- Glass: damage per hit = round energy at the pane / threshold; a pane splinters (crack + hole) below 1
--- and gives way at 1. Tempered side/rear glass: 9 mm (~500 J) splinters, the second hit shatters it;
--- buckshot (9 pellets), rifles, slugs and .50 shatter it at once. Laminated windshield: ~4 pistol hits
--- or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
-M.SIDE_GLASS_SHATTER_J = 900
+-- Glass: damage per hit = round energy at the pane / threshold; a pane gives way at 1.
+-- Side/rear glass (Greyson, first run 2026-12-09: "one singular bullet shouldn't break a window, even if
+-- it's not realistic ... a lot harder"): a hit never adds more than 1 / SIDE_GLASS_MIN_HITS, so a pane
+-- stands that many rounds of any gun. The first rounds only leave their holes, from SIDE_GLASS_CRACK_AT
+-- the pane shows the spiderweb, at 1 it breaks the vanilla way.
+-- Laminated windshield (unchanged, "the front windshield is fine"): cracks from the first hit, ~4 pistol
+-- hits or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
+M.SIDE_GLASS_SHATTER_J = 3000
+M.SIDE_GLASS_MIN_HITS = 6       -- rounds a side window stands at least
+M.SIDE_GLASS_CRACK_AT = 0.45    -- damage share from which side glass shows the spiderweb
+M.GLASS_BROKEN_EPS = 1e-6       -- six hits of 1/6 must count as 1
 M.PANE_MAX_NODES = 16           -- a pane without a glass-material node larger than this is not trusted
 M.PANE_BOX_TOL = 0.02           -- m; a frame node this close to the box of a pane's glass beams still counts
 M.WINDSHIELD_BREAK_J = 2000
@@ -125,7 +131,9 @@ M.centreAndRadius = centreAndRadius
 function M.build(src)
   local nodes = src.nodes or {}
   local beams = src.beams or {}
-  local model = { tris = {}, components = {}, counts = {}, groups = {} }
+  -- lens: light/mirror breakGroup -> the deformGroup that cracks its lens; fragile: node cid -> true for
+  -- nodes a dent must not push (mounts of lights and mirrors, nodes that hold brittle side glass)
+  local model = { tris = {}, components = {}, counts = {}, groups = {}, lens = {}, fragile = {} }
 
   local cidOf = {}
   local nodeMat = {}
@@ -274,6 +282,11 @@ function M.build(src)
     model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup, meshes = meshes,
       mscs = mscs, nodes = cids, brittle = pane.brittle,
       used = pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES }
+    -- Brittle side glass beams are weak (roamer_glass.jbeam: beamStrength 9100 N, deformationTriggerRatio
+    -- 0.02) and run to the door's belt-line nodes: a dent kick on such a node breaks the whole window.
+    if pane.kind == "glass" and pane.brittle then
+      for _, c in ipairs(cids) do model.fragile[c] = true end
+    end
   end
   model.spiderMat = spiderMat
   -- A triangle is part of a pane when all three nodes are on the pane's glass beams (and, for panes
@@ -389,12 +402,32 @@ function M.build(src)
   for g, set in pairs(groupNodes) do
     local gk = M.groupKind(g)
     if gk == "light" or gk == "mirror" then
-      for cid in pairs(set) do lightNodes[cid] = true end
+      for cid in pairs(set) do
+        lightNodes[cid] = true
+        model.fragile[cid] = true
+      end
     end
   end
   local lightNames = {}
   for g in pairs(lightDeform) do lightNames[#lightNames + 1] = g end
   table.sort(lightNames)
+  -- The lens of a light that hangs on a breakGroup (roamer_headlights.jbeam: mounting beams breakGroup
+  -- "headlight_R", lens beams deformGroup "headlightglass_R_break" on the same nodes): the light deformGroup
+  -- sharing the most nodes with the group. A round cracks that lens; the mounts are never broken.
+  for g, set in pairs(groupNodes) do
+    local gk = M.groupKind(g)
+    if gk == "light" or gk == "mirror" then
+      local best, bestShared = nil, 0
+      for _, name in ipairs(lightNames) do
+        local shared = 0
+        for cid in pairs(lightDeform[name]) do
+          if set[cid] then shared = shared + 1 end
+        end
+        if shared > bestShared then best, bestShared = name, shared end
+      end
+      model.lens[g] = best
+    end
+  end
   for _, g in ipairs(lightNames) do
     local cids, covered = {}, 0
     for cid in pairs(lightDeform[g]) do
@@ -414,7 +447,7 @@ function M.build(src)
       local cids = {}
       for cid in pairs(groupNodes[g]) do cids[#cids + 1] = cid end
       table.sort(cids)
-      addComponent(gk, cids, { group = g })
+      addComponent(gk, cids, { group = g, deformGroup = model.lens[g] })
     end
   end
   return model
@@ -434,7 +467,8 @@ end
 -- round = { mass, diameter }
 -- opts = { rand, thicknessScale, isTriBroken(cid), openPanes (set of pane names rounds pass through),
 --          glassDamage (table pane -> damage 0..1+, updated),
---          sideGlassShatterJ, windshieldBreakJ, dentScale, smallDents, maxCrossings, maxRicochets }
+--          sideGlassShatterJ, sideGlassMinHits, windshieldBreakJ, dentScale, smallDents, maxCrossings,
+--          maxRicochets }
 -- Returns { crossings, effects, holes, exit = {pos, dir, speed} | nil, stopped = bool, tested }.
 function M.trace(model, posOf, ray, round, speed, opts)
   opts = opts or {}
@@ -570,7 +604,11 @@ function M.trace(model, posOf, ray, round, speed, opts)
       if before < 1 then
         local threshold = kind == "windshield" and (opts.windshieldBreakJ or M.WINDSHIELD_BREAK_J)
           or (opts.sideGlassShatterJ or M.SIDE_GLASS_SHATTER_J)
-        local after = before + 0.5 * round.mass * speed * speed / threshold
+        local share = 0.5 * round.mass * speed * speed / threshold
+        if kind == "glass" then
+          share = math.min(share, 1 / math.max(1, opts.sideGlassMinHits or M.SIDE_GLASS_MIN_HITS))
+        end
+        local after = before + share
         glassDmg[key] = after
         crossing.glassDamage = after
         -- Splinter: side glass gets the windshield's cracked (spiderweb) material, a windshield its own.
@@ -578,7 +616,10 @@ function M.trace(model, posOf, ray, round, speed, opts)
         -- structure beams are never in it, run 3) gives the shard material, sound and glass particles. A pane
         -- without such a group only switches to its damaged (shards) material. A windshield stays in place.
         local pane = bestTri.pane and model.glass and model.glass[bestTri.pane]
-        if after >= 1 then
+        if after >= 1 - M.GLASS_BROKEN_EPS then
+          after = math.max(after, 1)
+          glassDmg[key] = after
+          crossing.glassDamage = after
           crossing.shattered = true
           out.shatterNodes = out.shatterNodes or nodes
           local bg = nil
@@ -586,17 +627,18 @@ function M.trace(model, posOf, ray, round, speed, opts)
             if pane then bg = pane.brittle and pane.breakGroup or nil else bg = bestTri.group end
           end
           effect({ type = "glassShatter", kind = kind, pane = bestTri.pane, group = key, breakGroup = bg })
-        else
+        elseif kind == "windshield" or after >= M.SIDE_GLASS_CRACK_AT then
           effect({ type = "glassCrack", kind = kind, pane = bestTri.pane, group = key, damage = after,
             spiderMat = kind == "glass" and model.spiderMat or nil,
             mscs = (kind == "glass" and pane) and pane.mscs or nil })
         end
       end
-    elseif kind == "light" and comp and comp.deformGroup then
-      crossing.group = comp.deformGroup
-      effect({ type = "deformGroup", group = comp.deformGroup, kind = "light" })
-    elseif (kind == "light" or kind == "mirror") and crossing.group then
-      effect({ type = "breakGroup", group = crossing.group, kind = kind })
+    elseif kind == "light" or kind == "mirror" then
+      -- Greyson, first run 2026-12-09: lights and mirrors must not fall off; a cracked lens is what he
+      -- likes. So never the part's breakGroup (its mounting beams), only the lens deformGroup if it has one.
+      local lens = (comp and comp.deformGroup) or (crossing.group and model.lens and model.lens[crossing.group])
+      crossing.group = crossing.group or lens
+      if lens then effect({ type = "deformGroup", group = lens, kind = kind }) end
     elseif kind == "fuelTank" and comp then
       if comp.beamCid then
         effect({ type = "breakBeam", beamCid = comp.beamCid, kind = "fuelTank", storage = comp.storage })
@@ -609,16 +651,29 @@ function M.trace(model, posOf, ray, round, speed, opts)
       effect({ type = "engineDamage", device = comp.device, joules = res.absorbed })
     end
     if bestTri and (kind == "steel" or kind == "plastic") then
-      if opts.smallDents then
+      -- no push on fragile nodes (model.fragile): their share is dropped, not handed to the other nodes
+      local weights, pushed = bary, false
+      local fragile = model.fragile or {}
+      for i, cid in ipairs(nodes) do
+        if fragile[cid] then
+          if weights == bary then weights = { bary[1], bary[2], bary[3] } end
+          weights[i] = 0
+        elseif (bary[i] or 0) > 0 then
+          pushed = true
+        end
+      end
+      if not pushed then -- luacheck: ignore 542
+        -- every node is fragile: no dent here
+      elseif opts.smallDents then
         local kick = M.smallDentKick(res.absorbed or 0) * (opts.dentScale or 1)
         if kick > 0 then
-          effect({ type = "dent", nodes = nodes, weights = bary, kick = B.scale(d, kick),
+          effect({ type = "dent", nodes = nodes, weights = weights, kick = B.scale(d, kick),
             duration = M.DENT_DURATION })
         end
       else
         local j = B.impulse(round.mass, speed, res.speedOut) * (opts.dentScale or 1)
         if j > 0 then
-          effect({ type = "dent", nodes = nodes, weights = bary, impulse = B.scale(d, j),
+          effect({ type = "dent", nodes = nodes, weights = weights, impulse = B.scale(d, j),
             duration = M.DENT_DURATION })
         end
       end

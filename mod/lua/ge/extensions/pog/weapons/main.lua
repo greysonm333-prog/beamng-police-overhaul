@@ -53,9 +53,14 @@ M.SETTINGS = {
     description = "A tyre hit leaks down over ~25 s per 9 mm hole (slow) or goes flat at once." },
   ["weapons.tireLeakScale"] = { type = "number", default = 1, min = 0.05, max = 20,
     description = "Multiplier on the slow-leak time." },
-  ["weapons.sideGlassJ"] = { type = "number", default = 900, min = 50, max = 20000,
-    description = "Round energy (J) that shatters tempered side/rear glass; less splinters it first "
-      .. "(9 mm ~500 J: splinter, 2nd hit shatters; rifles shatter at once)." },
+  ["weapons.sideGlassJ"] = { type = "number", default = require("pog_lib/vehicle_hits").SIDE_GLASS_SHATTER_J,
+    min = 50, max = 20000,
+    description = "Total round energy (J) a side/rear window takes before it breaks. No single round "
+      .. "counts for more than one of the weapons.sideGlassHits hits." },
+  ["weapons.sideGlassHits"] = { type = "number", default = require("pog_lib/vehicle_hits").SIDE_GLASS_MIN_HITS,
+    min = 1, max = 50,
+    description = "Rounds a side/rear window stands at least, whatever the gun (holes first, spiderweb "
+      .. "about half way, then it breaks). 1 = a rifle round breaks it at once, as before." },
   ["weapons.windshieldJ"] = { type = "number", default = 2000, min = 100, max = 50000,
     description = "Total round energy (J) until a laminated windshield cracks all over (~4 pistol hits, "
       .. "2 rifle hits). It never falls out." },
@@ -728,7 +733,8 @@ local function settingsForVehicle(b, vehId)
     listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().cameraInside(state.camPos),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
-    sideGlassShatterJ = cfg("weapons.sideGlassJ"), windshieldBreakJ = cfg("weapons.windshieldJ"),
+    sideGlassShatterJ = cfg("weapons.sideGlassJ"), sideGlassMinHits = cfg("weapons.sideGlassHits"),
+    windshieldBreakJ = cfg("weapons.windshieldJ"),
     smallDents = cfg("weapons.smallDents"), applyDamage = cfg("weapons.applyDamage"),
   }
 end

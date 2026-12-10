@@ -221,7 +221,7 @@ local function planStep()
         string.format("%d of %d parts have a confirmed ray (%.0f ms in the car)", found,
           #(run.plan.targets or {}), run.plan.ms or 0)))
       run.shots = C.shotPlan(run.plan.targets, { sideGlassJ = cfg("weapons.sideGlassJ"),
-        windshieldJ = cfg("weapons.windshieldJ") })
+        sideGlassHits = cfg("weapons.sideGlassHits"), windshieldJ = cfg("weapons.windshieldJ") })
       run.watch = C.groupsToWatch(run.plan.targets)
     end,
   }
