@@ -4,9 +4,13 @@
 --   * Gun out / put away (key or HUD). Only while it is out does the fire key (left mouse suggested) shoot.
 --     Every player fire key goes through here: ammo, short reloads, the weapon's fire rate, one shot per press
 --     for semi-automatics.
---   * A fixed HUD crosshair (POG Gun app): screen centre in first person, a little above the centre in third
---     person. Aim by moving the camera (vanilla controls); nothing lags. The aim point is what lies under the
---     crosshair (own car ignored); the round leaves a hidden muzzle just outside the window on that side.
+--   * First person: a fixed HUD crosshair (POG Gun app) at the screen centre; aim by moving the camera (vanilla
+--     controls); nothing lags. The aim point is what lies under the crosshair (own car ignored); the round
+--     leaves a hidden muzzle just outside the window on that side.
+--   * Third person (Greyson 2026-12-10, free-cursor drive-bys): the crosshair is the mouse cursor and rounds
+--     go at whatever is under it, with the same window rules. Holding right mouse swings the camera as usual;
+--     the crosshair hides and the trigger holds while the mouse turns the camera (drive_aim.thirdPersonMode).
+--     gun.cursorAim off, or a camera turned by pad / keys = the fixed crosshair a little above the centre.
 --   * Crosshair colours: white = clear, yellow = your closed side window breaks on the first shot, red = no
 --     shot (within gun.frontBlockDeg of straight ahead, i.e. through the windshield, or your own car in the way).
 --     The gap shows the current spread (recoil bloom); a hit marker flashes when a round hits a car.
@@ -48,9 +52,12 @@ M.SETTINGS = {
   ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
     description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
       .. "screen, whatever this says." },
-  ["gun.firstPersonOnly"] = { type = "boolean", default = true,
+  ["gun.firstPersonOnly"] = { type = "boolean", default = false,
     description = "The gun is put away while the camera is outside the car (orbit and other third-person "
-      .. "views) and comes back out in first person. Off = the old third-person aiming, for testing." },
+      .. "views) and comes back out in first person. Off = shoot in third person too (gun.cursorAim)." },
+  ["gun.cursorAim"] = { type = "boolean", default = true,
+    description = "Third person: aim with the mouse cursor (the crosshair follows it; hold right mouse to swing "
+      .. "the camera). Off = a fixed crosshair a little above the screen centre." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -68,6 +75,7 @@ local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
 local WINDOW_DEBOUNCE_S = 0.6     -- s: a second press while the car has not answered is ignored
 local EYE_RETRY_S = 2             -- s before asking a car for its driver's eye again
+local CURSOR_MOVE_FRAC = 0.002    -- of the view: a smaller cursor change between samples is not a mouse move
 
 local state = {
   ctx = nil, out = false, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil, hitToken = nil,
@@ -77,6 +85,7 @@ local state = {
   hits = 0, stats = nil, rngState = 1,
   steady = S.new(), steadyFor = nil, steadyAt = nil, -- the car's speed and jolts (pog_lib/gun_steadiness)
   cars = nil, carFor = nil, carKey = nil,           -- gun per car: { [key] = weaponId }, the car it was read for
+  cursor = {}, mouseLocked = false,                 -- third person: last cursor { fx, fy, aspect, movedAt }
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
@@ -92,7 +101,7 @@ end
 
 local function newStats()
   return { shots = 0, dry = 0, reloads = 0, refused = 0, cycling = 0, windows = 0, windowsBroken = 0,
-    fadeErrors = 0, lastFadeError = nil, eyeRequests = 0, eyeReplies = 0, hits = 0, switches = 0 }
+    fadeErrors = 0, lastFadeError = nil, eyeRequests = 0, eyeReplies = 0, hits = 0, switches = 0, orbitHeld = 0 }
 end
 
 local function currentWeapon()
@@ -182,6 +191,26 @@ function M.onWindowInfo(r)
   end
 end
 
+--- Third person: read the mouse cursor (kept as fractions of the view; the last known position stays when the
+-- game hides the cursor) and how the camera was last turned; return the aim mode (drive_aim.thirdPersonMode).
+local function thirdPersonAimMode()
+  local a = adapter()
+  local cur = state.cursor
+  local c = a.cursor()
+  if c then
+    local fx, fy = c.x / c.w, c.y / c.h
+    if cur.fx == nil or math.abs(fx - cur.fx) > CURSOR_MOVE_FRAC or math.abs(fy - cur.fy) > CURSOR_MOVE_FRAC then
+      cur.movedAt = now()
+    end
+    cur.fx, cur.fy, cur.aspect = fx, fy, c.w / c.h
+  end
+  local turn = a.cameraTurn()
+  local t = now()
+  return DA.thirdPersonMode({ enabled = cfg("gun.cursorAim"), locked = state.mouseLocked, cursor = cur.fx ~= nil,
+    cursorMovedAt = cur.movedAt, rotatedAt = turn and (t - turn.agoS) or nil, rotatedBy = turn and turn.by,
+    now = t })
+end
+
 --- First thing under the crosshair: castRayStatic for the world, box tests for other cars (own car ignored).
 -- Returns the point rounds are sent at, the distance to what is under the crosshair, and the car hit.
 -- On a car the point is CONVERGE_DEPTH_M inside its box along the eye ray, not the box face: the hand
@@ -214,10 +243,18 @@ local function computeAim()
   if not cam then return nil end
   local a = adapter()
   local id = playerId()
-  local origin, dir = DA.aimRay(cam, cam.inside, cfg("gun.crosshairRaise"))
+  local mode = cam.inside and "fp" or (a.isWalking() and "centre" or thirdPersonAimMode())
+  local origin, dir
+  if mode == "cursor" then
+    local cur = state.cursor
+    origin, dir = DA.cursorRay(cam, cur.fx, cur.fy, cur.aspect)
+  else
+    origin, dir = DA.aimRay(cam, cam.inside, cfg("gun.crosshairRaise"))
+  end
   local target, dist, targetId = aimPoint(origin, dir, id)
-  local aim = { inside = cam.inside, fovDeg = cam.fovDeg, target = target, dist = dist, targetId = targetId,
-    status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)) }
+  local aim = { inside = cam.inside, mode = mode, fovDeg = cam.fovDeg, target = target, dist = dist,
+    targetId = targetId, status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)) }
+  if mode == "cursor" then aim.cursor = { x = state.cursor.fx, y = state.cursor.fy } end
   -- On foot (vanilla walking mode) there is no window to shoot from: rounds leave from the camera in
   -- first person, from just under the top of the walker in third person.
   if a.isWalking() then
@@ -296,7 +333,10 @@ function M.aimState()
   spread = spread * steadiness
   return {
     out = true, status = state.reloading and "reload" or aim.status or "clear",
-    raise = aim.inside == false and cfg("gun.crosshairRaise") or 0,
+    raise = aim.mode == "centre" and cfg("gun.crosshairRaise") or 0,
+    -- third person: the crosshair sits on the mouse cursor (fractions of the view), or hides while the mouse
+    -- swings the camera
+    cursor = aim.cursor, hidden = aim.mode == "orbit" or nil,
     spread = DA.spreadFrac(spread, aim.fovDeg), steadiness = steadiness, hits = state.hits, dist = aim.dist,
     crits = state.crits or 0, shots = state.stats.shots,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
@@ -392,6 +432,10 @@ function M.fire()
   local aim = computeAim()
   if not aim then return nil, "no camera" end
   state.aim = aim
+  if aim.mode == "orbit" then
+    state.stats.orbitHeld = state.stats.orbitHeld + 1
+    return nil, "turning camera"
+  end
   if aim.status == "blocked" then
     state.stats.refused = state.stats.refused + 1
     return nil, "blocked"
@@ -715,6 +759,7 @@ function M.uiState()
   local aim = state.aim or {}
   return {
     running = true, out = state.out, aiming = state.out, mode = aim.inside == false and "tp" or "fp",
+    aimMode = aim.mode,
     weapon = w.label, weaponId = w.id, pool = D.POOLS.player, ammo = cfg("gun.ammo") and ammoOf(w) or nil,
     magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
@@ -762,6 +807,7 @@ function M.pogStart(ctx)
     state.weaponList[#state.weaponList + 1] = { id = id, label = D.weapon(id).label }
   end
   state.parked, state.thirdPerson = false, false
+  state.cursor, state.mouseLocked = {}, false
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
     M.checkCar()
     M.checkView()
@@ -794,6 +840,13 @@ function M.pogStatus()
   local aim = state.aim or {}
   return { running = state.ctx ~= nil, out = state.out, stats = state.stats, lineOfFire = aim.status or "clear",
     eye = state.eye.data }
+end
+
+--- Game hook: the game locks (hides and holds) the mouse while the right button swings the camera
+-- (main.lua onMouseLocked -> extensions.hook, verified in game Lua 0.40.6). Third person holds fire meanwhile.
+function M.onMouseLocked(locked)
+  if not state.ctx then return end
+  state.mouseLocked = locked == true or locked == 1
 end
 
 function M.onExtensionLoaded()

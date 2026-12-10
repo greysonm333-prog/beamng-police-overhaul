@@ -195,6 +195,38 @@ describe("world", function()
   it("reads the camera", function()
     expect(adapter.camera().fovDeg).toBe(65)
   end)
+
+  it("reads the mouse cursor in window client pixels, nil when hidden or outside the window", function()
+    expect(adapter.cursor()).toBe(nil) -- no cursor reported
+    engine.cursor = { x = 960, y = 300 }
+    local c = adapter.cursor()
+    expect(c.x).toBe(960)
+    expect(c.y).toBe(300)
+    expect(c.w).toBe(1920)
+    expect(c.h).toBe(1080)
+    engine.window.ox, engine.window.oy = 100, 50 -- windowed: client area offset on the screen
+    c = adapter.cursor()
+    expect(c.x).toBe(860)
+    expect(c.y).toBe(250)
+    engine.cursor = { x = 50, y = 300 }        -- left of the client area
+    expect(adapter.cursor()).toBe(nil)
+    engine.cursor = { x = -1, y = -1 }         -- the game's "hidden"
+    expect(adapter.cursor()).toBe(nil)
+    _G.Point2I = nil                           -- no Point2I: origin taken as the screen corner
+    engine.cursor = { x = 10, y = 20 }
+    expect(adapter.cursor().x).toBe(10)
+    _G.scenetree.findObject = function() return nil end
+    expect(adapter.cursor()).toBe(nil)
+  end)
+
+  it("reads when and how the player last turned the camera", function()
+    engine.cameraTurn = { ms = 120, by = "relative" }
+    local t = adapter.cameraTurn()
+    expect(math.abs(t.agoS - 0.12) < 1e-9).toBeTruthy()
+    expect(t.by).toBe("relative")
+    _G.core_camera.timeSinceLastRotation = nil
+    expect(adapter.cameraTurn()).toBe(nil)
+  end)
 end)
 
 describe("vanilla police and traffic", function()

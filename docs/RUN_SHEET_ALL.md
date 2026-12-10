@@ -186,3 +186,21 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L14 | Same with the rifle, firing fast, while watching the fps (POG Debug). | A streak on every round; the fps stays where it was. |
 | L15 | Let the police shoot at you (or POG Weapons > Police volley at my car), watch from first person. | You can see their rounds coming as streaks too. Say if you would rather only see your own. |
 | L16 | Driver camera, gun out. Look all the way left out of the window, then all the way right, then back. | The gun stays out the whole time. Switching to orbit still puts it away; back to driver brings it out. |
+
+## M. Third-person cursor aim (about 10 min)
+
+New on 2026-12-10, unit-tested only. Replaces L7 and L8: the gun now stays out in third person.
+Bind "POG gun: fire" to left mouse if you have not.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| M1 | POG Control > Self-test, mouse over the game. | "Third-person aim can read the mouse cursor" passes. |
+| M2 | Parked next to a parked car, orbit camera, gun out. Move the mouse around. | The crosshair sits on the mouse pointer and follows it smoothly. The POG Gun app says "3rd person, cursor". |
+| M3 | Put the pointer on the parked car on your driver side, left click a few times. | Rounds hit where the pointer is (hit marker). Your driver window breaks on the first shot (yellow before it). |
+| M4 | Same with a car on the passenger side, beside you; then one behind you. | Passenger side: rounds go across the cabin and out of the passenger window. Behind: out of the rear glass. Straight through your own roof or hood: red, no shot. |
+| M5 | Hold right mouse and swing the camera around, clicking left while holding. | The crosshair disappears while you swing, no shots. Release: it is back on the pointer within a quarter second. |
+| M6 | Drive at 50+ mph down a road with traffic, shoot at cars beside and ahead with the pointer. | Shots land near the pointer (spread grows with speed as in first person). Say if aiming feels laggy or floaty. |
+| M7 | Left click on a car while the gun is put away. | Nothing fires; the game's normal clicks behave as before. |
+| M8 | Driver camera, gun out. | First person unchanged: crosshair in the centre, the mouse turns your head. |
+| M9 | If you have a controller: turn the orbit camera with the stick. | The crosshair jumps to a fixed spot a little above the centre; moving the mouse puts it back on the pointer. |
+| M10 | Swing the camera to one side with right mouse, let go, and keep driving and shooting for 20 seconds, through a turn too. | The camera keeps the angle you set, relative to the car (Greyson 2026-12-10: it must not auto-centre). The game's orbit camera has no centring timer in its code; if the view still creeps back or tilts by itself, tell me when (after how long, at what speed) and I will pin it. Also tell me if you want the camera to pan when the pointer reaches the screen edge. |

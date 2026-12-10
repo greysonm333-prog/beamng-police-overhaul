@@ -80,6 +80,46 @@ function M.aimRay(cam, inside, raise)
   return cam.pos, d or cam.fwd
 end
 
+--- Third-person cursor aim (Greyson 2026-12-10, "free-cursor" drive-bys as in GTA-style games): the ray from
+-- the camera through the mouse cursor. fx, fy = the cursor as fractions of the view (0,0 top left .. 1,1 bottom
+-- right), aspect = view width / height, cam = { pos, fwd, right, up, fovDeg (vertical) }. The exact inverse of
+-- the game's own world-to-screen math (core/vehicleTriggers.lua worldPosToScreenPercent01, 0.40.6), so the
+-- ray runs through the pixel under the cursor. Returns origin, unit direction.
+function M.cursorRay(cam, fx, fy, aspect)
+  if not (cam.right and cam.up and fx and fy) then return cam.pos, cam.fwd end
+  local halfTan = math.tan(math.rad((cam.fovDeg or 60) * 0.5))
+  local nx, ny = 2 * fx - 1, 1 - 2 * fy
+  local d = B.add(cam.fwd, B.add(B.scale(cam.right, nx * halfTan * (aspect or 16 / 9)), B.scale(cam.up, ny * halfTan)))
+  return cam.pos, B.norm(d) or cam.fwd
+end
+
+M.ORBIT_QUIET_S = 0.25 -- s after the mouse last turned the camera before the cursor aims again
+
+--- How third person aims right now (pure; the gun feeds it what the game reports):
+--   "orbit"  - the player is swinging the camera with the mouse (right button held: the game locks the mouse,
+--              or the mouse turned the camera within ORBIT_QUIET_S and the cursor has stood still since: a
+--              locked mouse moves the camera, not the cursor, so a moving cursor is never a swing): crosshair
+--              hidden, no shots;
+--   "cursor" - the crosshair is the mouse cursor;
+--   "centre" - the fixed crosshair a little above the screen centre: cursor aim switched off, no cursor
+--              position, or the camera was last turned by a pad / keys (like the game's own aim for car
+--              triggers: the cursor counts again as soon as the mouse moves).
+-- s = { enabled, locked, cursor (bool), cursorMovedAt, rotatedAt, rotatedBy ("relative" = mouse,
+-- "absolute" = pad / keys), now }; times in seconds on one clock.
+function M.thirdPersonMode(s)
+  if not s.enabled then return "centre" end
+  local sinceTurn = s.rotatedAt and s.now and (s.now - s.rotatedAt) or math.huge
+  local movedSince = s.rotatedAt ~= nil and (s.cursorMovedAt or -math.huge) > s.rotatedAt
+  if s.locked or (s.rotatedBy == "relative" and sinceTurn < M.ORBIT_QUIET_S and not movedSince) then
+    return "orbit"
+  end
+  if not s.cursor then return "centre" end
+  if s.rotatedBy == "absolute" and s.rotatedAt and (s.cursorMovedAt or -math.huge) < s.rotatedAt then
+    return "centre"
+  end
+  return "cursor"
+end
+
 --- Half width of a box (center, axes, half) across the given direction.
 function M.halfWidth(box, right)
   local w = 0

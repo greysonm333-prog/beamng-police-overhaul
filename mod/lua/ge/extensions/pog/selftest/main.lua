@@ -125,6 +125,9 @@ local function preflightStep()
       drawFailures = a.drawFailures(), hasPlayer = run.playerId ~= nil,
     })) do push(run, r) end
     push(run, C.evalOfficers(officersInput()))
+    local okAim, cursorAim = pcall(cfg, "gun.cursorAim") -- an unknown setting raises
+    push(run, C.evalCursorAim({ cursorAim = okAim and cursorAim == true, cursor = a.cursor(),
+      turn = a.cameraTurn() }))
     if not weapons() or not weapons().fire then
       push(run, result("weapons", "Bullet system is running", C.FAIL, "pog_weapons_main is not loaded"))
       run.noWeapons = true

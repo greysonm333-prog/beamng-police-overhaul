@@ -334,7 +334,19 @@ function M.install(opts)
     if engine.failCreateObject then return nil end
     return o
   end
-  _G.scenetree = { MissionGroup = { addObject = function() end } }
+  -- The game window (Canvas): engine.cursor = { x, y } in screen pixels (nil = no cursor; { -1, -1 } = hidden,
+  -- as the game reports it), engine.window = client size and its origin on the screen.
+  engine.cursor, engine.window = nil, { w = 1920, h = 1080, ox = 0, oy = 0 }
+  local canvas = {
+    getCursorPosXY = function()
+      if not engine.cursor then error("no cursor") end
+      return engine.cursor.x, engine.cursor.y
+    end,
+    getWindowClientSizeXY = function() return engine.window.w, engine.window.h end,
+    clientToScreenXY = function(_, p) return p.x + engine.window.ox, p.y + engine.window.oy end,
+  }
+  _G.scenetree = { MissionGroup = { addObject = function() end },
+    findObject = function(name) return name == "Canvas" and canvas or nil end }
   _G.cameraMouseRayCast = function() return engine.mouseHit end
   _G.core_camera = {
     getPosition = function() return engine.camera.pos end,
@@ -344,7 +356,11 @@ function M.install(opts)
     -- a 0 that is read as "true" hid third person from the whole mod until the first run of 2026-12-09
     isCameraInside = function() return engine.camera.inside == true and 1 or 0 end,
     getActiveCamName = function() return engine.camera.name end,
+    -- last camera turn by the player: ms ago (wall clock) and "relative" (mouse) / "absolute" (pad, keys)
+    timeSinceLastRotation = function() return engine.cameraTurn.ms end,
+    getLastCameraMovementType = function() return engine.cameraTurn.by end,
   }
+  engine.cameraTurn = { ms = 1e9, by = "none" }
   -- Second render views and the imgui overlay (dash cam split screen). Records what was set/drawn.
   engine.renderViews, engine.imageDraws, engine.destroyedViews = {}, {}, 0
   _G.RenderViewManagerInstance = {

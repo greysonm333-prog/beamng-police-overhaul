@@ -348,3 +348,15 @@ describe("officers in the police cars", function()
     expect(C.evalOfficers(nil).status).toBe(C.SKIP)
   end)
 end)
+
+describe("self-test: third-person cursor aim", function()
+  it("passes with a cursor and the camera turn timer, notes a missing cursor, fails without the timer", function()
+    local turn = { agoS = 3, by = "relative" }
+    local cur = { x = 10, y = 20, w = 1920, h = 1080 }
+    expect(C.evalCursorAim({ cursorAim = true, cursor = cur, turn = turn }).status).toBe(C.PASS)
+    expect(C.evalCursorAim({ cursorAim = true, cursor = nil, turn = turn }).status).toBe(C.NOTE)
+    expect(C.evalCursorAim({ cursorAim = true, cursor = cur, turn = nil }).status).toBe(C.FAIL)
+    expect(C.evalCursorAim({ cursorAim = false, cursor = cur, turn = turn }).status).toBe(C.SKIP)
+    expect(C.evalCursorAim(nil).status).toBe(C.SKIP)
+  end)
+end)
