@@ -2019,3 +2019,63 @@ describe("boxing in a slow or stopped car", function()
     expect(chase.pogStatus().contain.slots[id]).toBe("cover")
   end)
 end)
+
+-- The helicopter (pog_police_heli) talks to the chase through two calls.
+describe("air support", function()
+  local function pursue()
+    start()
+    step(3)
+    local cop, p = stage(80, 10)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    p.vel = { x = 25, y = 0, z = 0 }
+    step(0.5)
+    return cop, p
+  end
+
+  it("keeps units driving at a car only the helicopter can see, instead of searching", function()
+    local cop, p = pursue()
+    engine.walls = { { 150, -20, 150, 20 } }
+    p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    cop.vel = { x = 5, y = 0, z = 0 }
+    chase._state().brain.cfg.searchTimeoutS = 10
+    step(5)
+    expect(chase.pogStatus().state).toBe("lost")
+    for _ = 1, 400 do -- 40 s of air sightings at 10 Hz: far past the 25 s after which a track is lost
+      expect(chase.airSighting({ pos = p.pos, vel = p.vel, speed = 0, source = "Air-1" })).toBe(true)
+      step(0.1)
+    end
+    expect(chase.pogStatus().state).toBe("lost") -- still responding to the reported position
+    expect(#outcomes()).toBe(0)
+    expect(chase._state().track.last.source).toBe("Air-1")
+    expect(lastCommand(unitId())).toContain('mode="aiGoto"')
+    -- the helicopter loses it too: now the track ages, the search starts and the car escapes
+    step(30)
+    expect(chase.pogStatus().state).toBe("search")
+    step(11)
+    expect(outcomes()[1].kind).toBe("escape")
+  end)
+
+  it("turns a search back into a response when the helicopter finds the car", function()
+    local cop, p = pursue()
+    engine.walls = { { 150, -20, 150, 20 } }
+    p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    cop.vel = { x = 5, y = 0, z = 0 }
+    step(30)
+    expect(chase.pogStatus().state).toBe("search")
+    expect(chase.airSighting({ pos = p.pos, vel = p.vel, speed = 0 })).toBe(true)
+    step(0.3)
+    expect(chase.pogStatus().state).toBe("lost")
+  end)
+
+  it("takes no air sighting outside a chase and puts the helicopter's calls on the radio", function()
+    start()
+    expect(chase.airSighting({ pos = { x = 0, y = 0, z = 0 } })).toBe(false) -- patrol: nobody is wanted
+    expect(chase._state().track.last).toBeNil()
+    expect(chase.airSighting(nil)).toBe(false)
+    expect(chase.radioSay("Air-1", "heliEnroute", { unit = "Air-1", eta = 45 }, 3)).toBe(true)
+    step(1)
+    expect(messages("Air-1: Air-1, airborne and en route, ETA 45 seconds.")).toBe(1)
+  end)
+end)

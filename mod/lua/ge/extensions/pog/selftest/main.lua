@@ -128,6 +128,8 @@ local function preflightStep()
     local okAim, cursorAim = pcall(cfg, "gun.cursorAim") -- an unknown setting raises
     push(run, C.evalCursorAim({ cursorAim = okAim and cursorAim == true, cursor = a.cursor(),
       turn = a.cameraTurn() }))
+    local heli = rawget(_G, "pog_police_heli")
+    push(run, C.evalHeli(heli and heli.probe and heli.probe() or nil))
     if not weapons() or not weapons().fire then
       push(run, result("weapons", "Bullet system is running", C.FAIL, "pog_weapons_main is not loaded"))
       run.noWeapons = true

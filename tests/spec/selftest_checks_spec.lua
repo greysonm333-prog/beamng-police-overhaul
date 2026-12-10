@@ -359,4 +359,21 @@ describe("self-test: third-person cursor aim", function()
     expect(C.evalCursorAim({ cursorAim = false, cursor = cur, turn = turn }).status).toBe(C.SKIP)
     expect(C.evalCursorAim(nil).status).toBe(C.SKIP)
   end)
+
+  it("reports whether the engine could build the helicopter", function()
+    local ok = { model = true, rotor = true, tail = true, light = true, move = true, aim = true, sound = true,
+      soundVolume = true }
+    expect(C.evalHeli(ok).status).toBe(C.PASS)
+    expect(C.evalHeli(ok).id).toBe("heli.engine")
+    local noVolume = {}
+    for key, value in pairs(ok) do noVolume[key] = value end
+    noVolume.soundVolume = false
+    expect(C.evalHeli(noVolume).status).toBe(C.NOTE)
+    local failed = C.evalHeli({ model = "createObject: nil", sound = true, move = true, aim = true })
+    expect(failed.status).toBe(C.FAIL)
+    expect(failed.detail).toContain("model: createObject: nil")
+    expect(failed.detail).toContain("light not created")
+    expect(C.evalHeli(nil).status).toBe(C.SKIP)
+    expect(C.evalHeli({ busy = true }).status).toBe(C.SKIP)
+  end)
 end)

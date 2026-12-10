@@ -35,6 +35,7 @@ M.SUBSYSTEMS = {
   "pog_police_pool",      -- hidden, pre-spawned police cars
   "pog_police_drivers",   -- GE side of the police driver controller
   "pog_chase_main",       -- patrol unit, perception, pursuit brain, radio (M2)
+  "pog_police_heli",      -- police helicopter at high heat (a model, a searchlight and sounds; no vehicle)
   "pog_dragy_main",       -- performance meter
   "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
   "pog_weapons_gun",      -- the player's gun: aim, reticle, ammo, windows (idle until aiming)

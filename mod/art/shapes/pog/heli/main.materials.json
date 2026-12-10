@@ -1,0 +1,121 @@
+{
+  "pog_heli_body": {
+    "name": "pog_heli_body",
+    "mapTo": "pog_heli_body",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "object",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "roughnessFactor": 1,
+        "metallicFactor": 0.0,
+        "baseColorMap": "/art/shapes/pog/heli/pog_heli_livery.color.png",
+        "roughnessMap": "/art/shapes/pog/heli/pog_heli_livery.data.png",
+        "clearCoatFactor": 1,
+        "clearCoatRoughnessFactor": 0.08
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_heli_paint": {
+    "name": "pog_heli_paint",
+    "mapTo": "pog_heli_paint",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "object",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.04,
+          0.04,
+          0.047,
+          1.0
+        ],
+        "roughnessFactor": 0.34,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_heli_metal": {
+    "name": "pog_heli_metal",
+    "mapTo": "pog_heli_metal",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "object",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.05,
+          0.05,
+          0.055,
+          1.0
+        ],
+        "roughnessFactor": 0.45,
+        "metallicFactor": 0.6
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_heli_blade": {
+    "name": "pog_heli_blade",
+    "mapTo": "pog_heli_blade",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "object",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.028,
+          0.028,
+          0.03,
+          1.0
+        ],
+        "roughnessFactor": 0.6,
+        "metallicFactor": 0.0
+      },
+      {},
+      {},
+      {}
+    ]
+  },
+  "pog_heli_lens": {
+    "name": "pog_heli_lens",
+    "mapTo": "pog_heli_lens",
+    "class": "Material",
+    "version": 1.5,
+    "materialTag0": "beamng",
+    "materialTag1": "object",
+    "Stages": [
+      {
+        "baseColorFactor": [
+          0.35,
+          0.36,
+          0.4,
+          1.0
+        ],
+        "roughnessFactor": 0.06,
+        "metallicFactor": 0.8
+      },
+      {},
+      {},
+      {}
+    ]
+  }
+}

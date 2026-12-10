@@ -86,6 +86,19 @@ M.TEMPLATES = {
   witnessCall = "Dispatch to all units, caller reports shots fired from {vehicle}, last seen {dir}. Respond.",
   victimCall = "Dispatch to all units, caller says the driver of {vehicle} shot at their car, last seen {dir}.",
   witnessCallVague = "Dispatch, caller reports shots fired in the area, no vehicle description.",
+  -- the helicopter (pog_police_heli; the crew logic is pog_lib/heli_crew)
+  heliLaunch = "Dispatch to {unit}, launch for a pursuit in progress. All units, air support is on the way.",
+  heliEnroute = "{unit}, airborne and en route, ETA {eta} seconds.",
+  heliOnScene = "{unit}, overhead, I have the vehicle, {dir} at {speed}. Ground units, I'll call it.",
+  heliOnSceneNoVisual = "{unit}, on scene, no visual on the vehicle yet, searching.",
+  heliRelay = "{unit}, vehicle still {dir}, speed {speed}.",
+  heliRelayStopped = "{unit}, vehicle is stopped. Units, move in.",
+  heliLostVisual = "{unit}, lost visual, vehicle went under cover, last seen {dir}.",
+  heliReacquired = "{unit}, I have the vehicle again, {dir} at {speed}.",
+  heliLost = "{unit}, negative visual, I've lost it. Sweeping the area.",
+  heliBingo = "{unit}, low on fuel, returning to base. Ground units, it's yours.",
+  heliClear = "{unit}, clear of the area, returning to base.",
+  heliCancel = "Dispatch to {unit}, cancel your launch, the pursuit is over.",
 }
 
 --- Fill a template. Returns the text.

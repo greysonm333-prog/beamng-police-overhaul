@@ -1,6 +1,14 @@
 # PROGRESS
 
 ## Done
+- **Police helicopter "Air-1" (2026-12-10, unit-tested only, 39 tests; PR open, not merged):** launched at heat 4
+  with a radio call and an alert, ETA 35-55 s, appears out of view, follows beside the car (left-hand orbit when
+  it is slow), relays the car into the police picture (`pog_chase_main.airSighting`) and on the radio, searchlight
+  of real Nightsun size at night, eight loudspeaker lines, cover breaks its view (25 s hidden loses it), 8 min
+  fuel. Not a vehicle: three TSStatic models, a SpotLight, sounds. Vanilla has no helicopter, so the model, livery
+  and sounds are generated (`tools/make_heli.py`, `tools/make_heli_sounds.py`). Subsystem `pog_police_heli`,
+  logic `pog_lib/heli_crew` + `pog_lib/heli_flight`, settings `heli.*`, self-test row `heli.engine`, POG Cops
+  buttons. Design, sources and engine calls: `docs/heli.md`; run sheet `docs/heli/RUN_SHEET.md`.
 - **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
   shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
   (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.
@@ -327,6 +335,11 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
+  loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
+  flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`
+  is an untested 3D mode to try). Unknown: whether trees block its sight ray; how the model, the searchlight
+  brightness and the synthesized voice come across in game.
 - 2026-12-10, in game: Greyson heard a siren for a split second when units came to his shots on a silent
   approach. His log shows no light bar switching on for the lead unit in those moments, so it was not the
   silent-approach logic. Cause found in the code (NOT confirmed in game): a car going back to the hidden pool

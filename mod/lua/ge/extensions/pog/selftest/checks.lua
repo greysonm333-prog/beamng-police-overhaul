@@ -335,6 +335,37 @@ function M.evalImpactSounds(before, after, filesOn)
   return r
 end
 
+--- Can the engine make the police helicopter (pog_police_heli.probe())? probe = { model, rotor, tail, light,
+-- move, aim, sound (true or an error text), soundVolume, busy } or nil when the helicopter system is not loaded.
+-- Only what the game reports back: whether it looks and sounds right is for the run sheet.
+function M.evalHeli(probe)
+  local r = { id = "heli.engine", title = "The game can build the police helicopter" }
+  if type(probe) ~= "table" then
+    r.status, r.detail = M.SKIP, "pog_police_heli is not running"
+    return r
+  end
+  if probe.busy then
+    r.status, r.detail = M.SKIP, "the helicopter is in the air"
+    return r
+  end
+  local bad = {}
+  for _, key in ipairs({ "model", "move", "aim", "sound" }) do
+    if probe[key] ~= true then bad[#bad + 1] = key .. ": " .. tostring(probe[key]) end
+  end
+  for _, key in ipairs({ "rotor", "tail", "light" }) do
+    if probe[key] ~= true then bad[#bad + 1] = key .. " not created" end
+  end
+  if #bad > 0 then
+    r.status, r.detail = M.FAIL, table.concat(bad, "; ")
+  elseif probe.soundVolume ~= true then
+    r.status, r.detail = M.NOTE, "model, light and sound were created; a playing sound's volume cannot be "
+      .. "changed (the rotor gets louder and quieter in steps)"
+  else
+    r.status, r.detail = M.PASS, "model, rotors, searchlight and sound were created, moved and removed"
+  end
+  return r
+end
+
 --- Can the gun read what third-person cursor aim needs (pog_weapons_gun, drive_aim.thirdPersonMode)?
 -- inp = { cursorAim (gun.cursorAim setting), cursor (adapter.cursor(): { x, y, w, h } or nil), turn
 -- (adapter.cameraTurn(): { agoS, by } or nil) }.
