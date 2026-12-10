@@ -175,6 +175,20 @@ describe("parts kit: jbeam file", function()
     expect(keys).toEqual({ "gapcam", "tires", "blackout", "strobes", "plate", "platecover" })
   end)
 
+  it("ships every texture the POG materials name", function()
+    local f = assert(io.open("mod/vehicles/common/pog/main.materials.json", "r"))
+    local text = f:read("*a")
+    f:close()
+    local count = 0
+    for file in text:gmatch('"/vehicles/common/pog/([%w_%.]+)"') do
+      count = count + 1
+      local tex = io.open("mod/vehicles/common/pog/" .. file, "rb")
+      expect(tex ~= nil).toBe(true, file)
+      if tex then tex:close() end
+    end
+    expect(count >= 4).toBe(true)
+  end)
+
   it("encodes jbeam values as strict JSON", function()
     expect(kit.encode({ 1, 2.5, "a" })).toBe('[1, 2.5, "a"]')
     expect(kit.encode({ b = true, a = {} })).toBe('{"a": [], "b": true}')

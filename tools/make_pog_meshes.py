@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import struct
 import sys
 import zlib
@@ -54,14 +55,31 @@ SEGMENTS = 14  # cylinder sides
 
 # name -> (base colour RGBA, roughness, metallic)
 MATERIAL_DEFS = {
-    "pog_black_plastic": ((0.025, 0.025, 0.025, 1.0), 0.55, 0.0),
-    "pog_carbon": ((0.04, 0.04, 0.045, 1.0), 0.35, 0.3),
-    "pog_rubber": ((0.015, 0.015, 0.015, 1.0), 0.9, 0.0),
+    "pog_black_plastic": ((0.035, 0.035, 0.037, 1.0), 0.5, 0.0),
+    "pog_carbon": ((0.04, 0.04, 0.045, 1.0), 0.5, 0.0),
+    "pog_rubber": ((0.02, 0.02, 0.02, 1.0), 0.75, 0.0),
     "pog_lens": ((0.02, 0.03, 0.05, 1.0), 0.05, 0.6),
     "pog_metal": ((0.55, 0.55, 0.57, 1.0), 0.3, 1.0),
     "pog_screen": ((0.02, 0.06, 0.16, 1.0), 0.08, 0.1),
     "pog_button": ((0.07, 0.07, 0.075, 1.0), 0.6, 0.0),
 }
+
+# Surface detail (2026-12-10, Greyson asked for vanilla-like quality): generated tileable textures and the extra
+# material keys, all key names as used by vanilla 0.40.6 vehicle materials (Barstow main.materials.json).
+# tile = metres of surface per texture repeat (box-projected UVs); the pole uses cylindrical UVs instead.
+SURFACES = {
+    "pog_carbon": {"tile": 0.04, "baseColorMap": "pog_carbon_b.color.png", "normalMap": "pog_carbon_n.normal.png",
+                   "clearCoatFactor": 1, "clearCoatRoughnessFactor": 0.04},
+    "pog_rubber": {"tile": 0.03, "normalMap": "pog_grain_n.normal.png"},
+    "pog_black_plastic": {"tile": 0.04, "normalMap": "pog_grain_n.normal.png"},
+    "pog_button": {"tile": 0.03, "normalMap": "pog_grain_n.normal.png"},
+    "pog_metal": {"tile": 0.03, "normalMap": "pog_brushed_n.normal.png"},
+    "pog_lens": {"tile": 0.05, "clearCoatFactor": 1, "clearCoatRoughnessFactor": 0.02},
+}
+TEXTURE_PX = 256
+POLE_U_REPEAT = 2  # carbon texture repeats around the pole (2.5 cm diameter: 2.5 mm tows)
+POLE_DEFAULT_LENGTH = 1.6  # m; the pole mesh is 1 m, scaled to length in game, so V is set for the default
+                           # length (the weave stretches by length/1.6: 0.4-1.6x over the slider range)
 
 def cylinder(mesh: Mesh, material: str, a, b, radius, caps=True, cap_material=None, segments=SEGMENTS):
     """Smooth round bar (kept for callers of the old helper; cap_material is ignored)."""
@@ -124,6 +142,21 @@ def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
 
 
+def tri_uvs(mesh_name: str, material: str, pts, face) -> list:
+    """Texture coordinates of one triangle. The pole (1 m along +Y, scaled to length in game) wraps the carbon
+    around its axis with the fibres along it; everything else is box-projected along the face's main axis."""
+    tile = SURFACES.get(material, {}).get("tile", 0.05)
+    if mesh_name == "pog_gapcam_pole":
+        us = [(math.atan2(p[2], p[0]) / (2 * math.pi) + 0.5) * POLE_U_REPEAT for p in pts]
+        if max(us) - min(us) > POLE_U_REPEAT / 2:  # across the seam: unwrap
+            us = [u + POLE_U_REPEAT if u < POLE_U_REPEAT / 2 else u for u in us]
+        v_tile = 2 * math.pi * 0.0125 / POLE_U_REPEAT  # one repeat as long as it is wide at the default length
+        return [(u, p[1] * POLE_DEFAULT_LENGTH / v_tile) for u, p in zip(us, pts)]
+    axis = max(range(3), key=lambda i: abs(face[i]))
+    a, b = [(1, 2), (0, 2), (0, 1)][axis]
+    return [(p[a] / tile, p[b] / tile) for p in pts]
+
+
 def collada(meshes: list[Mesh]) -> str:
     out = [
         '<?xml version="1.0" encoding="utf-8"?>',
@@ -144,17 +177,18 @@ def collada(meshes: list[Mesh]) -> str:
     out.append("  </library_materials>")
     out.append("  <library_geometries>")
     for mesh in meshes:
-        positions, normals, prims = [], [], []
+        positions, normals, uvs, prims = [], [], [], []
         for material, tris in sorted(mesh.parts.items()):
             indices = []
             for t in tris:
                 a, b, c = t[0], t[1], t[2]
                 face = norm(cross(sub(b, a), sub(c, a)))
+                uvs += tri_uvs(mesh.name, material, (a, b, c), face)
                 for k, p in enumerate((a, b, c)):
                     positions.append(p)
                     normals.append(norm(t[3][k]) if len(t) > 3 else face)
                     i = len(positions) - 1
-                    indices += [i, i]
+                    indices += [i, i, i]
             prims.append((material, len(tris), indices))
         gid = mesh.name + "-mesh"
         out.append(f'    <geometry id="{gid}" name="{mesh.name}"><mesh>')
@@ -172,12 +206,20 @@ def collada(meshes: list[Mesh]) -> str:
             '<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>'
             "</accessor></technique_common></source>"
         )
+        out.append(
+            f'      <source id="{gid}-uvs"><float_array id="{gid}-uvs-array" count="{len(uvs) * 2}">'
+            f"{fmt([c for p in uvs for c in p])}</float_array><technique_common>"
+            f'<accessor source="#{gid}-uvs-array" count="{len(uvs)}" stride="2">'
+            '<param name="S" type="float"/><param name="T" type="float"/>'
+            "</accessor></technique_common></source>"
+        )
         out.append(f'      <vertices id="{gid}-vertices"><input semantic="POSITION" source="#{gid}-positions"/></vertices>')
         for material, count, indices in prims:
             out.append(
                 f'      <triangles material="{material}-material" count="{count}">'
                 f'<input semantic="VERTEX" source="#{gid}-vertices" offset="0"/>'
                 f'<input semantic="NORMAL" source="#{gid}-normals" offset="1"/>'
+                f'<input semantic="TEXCOORD" source="#{gid}-uvs" offset="2" set="0"/>'
                 f"<p>{' '.join(str(i) for i in indices)}</p></triangles>"
             )
         out.append("    </mesh></geometry>")
@@ -282,6 +324,95 @@ def plate_textures() -> list[Path]:
     return out
 
 
+def _noise_grid(n: int, cells_x: int, cells_y: int, seed: int) -> list:
+    """Tileable value noise, n x n, smooth (cosine) between random lattice values."""
+    rng = random.Random(seed)
+    lattice = [[rng.random() for _ in range(cells_x)] for _ in range(cells_y)]
+    out = []
+    for py in range(n):
+        gy = py * cells_y / n
+        y0 = int(gy) % cells_y
+        y1, sy = (y0 + 1) % cells_y, (1 - math.cos(math.pi * (gy - int(gy)))) / 2
+        row = []
+        for px in range(n):
+            gx = px * cells_x / n
+            x0 = int(gx) % cells_x
+            x1, sx = (x0 + 1) % cells_x, (1 - math.cos(math.pi * (gx - int(gx)))) / 2
+            a = lattice[y0][x0] + (lattice[y0][x1] - lattice[y0][x0]) * sx
+            b = lattice[y1][x0] + (lattice[y1][x1] - lattice[y1][x0]) * sx
+            row.append(a + (b - a) * sy)
+        out.append(row)
+    return out
+
+
+def _sum_grids(grids_weights: list) -> list:
+    n = len(grids_weights[0][0])
+    return [[sum(g[y][x] * w for g, w in grids_weights) for x in range(n)] for y in range(n)]
+
+
+def _normal_map(height: list, strength: float) -> list:
+    """RGBA rows of a tangent-space normal map (flat = 128,128,255) from a tileable height grid."""
+    n = len(height)
+    rows = []
+    for y in range(n):
+        row = []
+        for x in range(n):
+            dx = (height[y][(x + 1) % n] - height[y][(x - 1) % n]) * strength
+            dy = (height[(y + 1) % n][x] - height[(y - 1) % n][x]) * strength
+            nx, ny, nz = norm((-dx, -dy, 1.0))
+            row.append((round(127.5 + nx * 127.5), round(127.5 + ny * 127.5), round(127.5 + nz * 127.5), 255))
+        rows.append(row)
+    return rows
+
+
+def surface_textures() -> list[Path]:
+    """Carbon fibre twill, fine plastic/rubber grain and brushed metal. Tileable, generated, no third-party data."""
+    n = TEXTURE_PX
+    out = []
+    # carbon: 2x2 twill, 16 tows per repeat. Warp tows (fibres along V) and weft tows (along U) alternate in the
+    # diagonal twill steps; each tow is a rounded ridge across its width with fine fibre streaks along it.
+    cells = 16
+    cell = n // cells
+    fibre = _noise_grid(n, 128, 128, 12)
+    blotch = _noise_grid(n, 4, 4, 13)
+    height, colour = [], []
+    for y in range(n):
+        hrow, crow = [], []
+        for x in range(n):
+            i, j = x // cell, y // cell
+            warp = (i - j) % 4 < 2
+            across = ((x if warp else y) % cell + 0.5) / cell  # position across the tow, 0..1
+            ridge = math.sin(math.pi * across)
+            h = 0.75 * ridge + 0.25 * fibre[y][x]
+            shade = (0.62 if warp else 0.38) * (0.55 + 0.45 * ridge) + 0.12 * fibre[y][x] + 0.08 * blotch[y][x]
+            v = 6 + 26 * shade
+            hrow.append(h)
+            crow.append((round(v), round(v), round(v * 1.05), 255))
+        height.append(hrow)
+        colour.append(crow)
+    for name, rows in (("pog_carbon_b.color.png", colour), ("pog_carbon_n.normal.png", _normal_map(height, 0.9))):
+        png_rgba(OUT_DIR / name, n, n, rows)
+        out.append(OUT_DIR / name)
+    grain = _sum_grids([(_noise_grid(n, 64, 64, 21), 0.7), (_noise_grid(n, 128, 128, 22), 0.3)])
+    png_rgba(OUT_DIR / "pog_grain_n.normal.png", n, n, _normal_map(grain, 0.22))
+    out.append(OUT_DIR / "pog_grain_n.normal.png")
+    brushed = _sum_grids([(_noise_grid(n, 256, 2, 31), 0.8), (_noise_grid(n, 64, 1, 32), 0.2)])
+    png_rgba(OUT_DIR / "pog_brushed_n.normal.png", n, n, _normal_map(brushed, 0.35))
+    out.append(OUT_DIR / "pog_brushed_n.normal.png")
+    return out
+
+
+def stage(name: str, rgba, rough, metal) -> dict:
+    out = {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal}
+    for key, value in SURFACES.get(name, {}).items():
+        if key == "tile":
+            continue
+        out[key] = "/vehicles/common/pog/" + value if key.endswith("Map") else value
+    if "baseColorMap" in out:
+        out["baseColorFactor"] = [1, 1, 1, 1]  # the map carries the colour
+    return out
+
+
 def materials() -> dict:
     out = {}
     for name, (rgba, rough, metal) in MATERIAL_DEFS.items():
@@ -293,7 +424,7 @@ def materials() -> dict:
             "materialTag0": "beamng",
             "materialTag1": "vehicle",
             "Stages": [
-                {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal},
+                stage(name, rgba, rough, metal),
                 {},
                 {},
                 {},
@@ -308,6 +439,7 @@ def main() -> int:
     DAE.write_text(collada(meshes), encoding="utf-8")
     MATERIALS.write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     plate_textures()
+    surface_textures()
     tris = sum(len(t) for m in meshes for t in m.parts.values())
     print(f"wrote {DAE.relative_to(REPO)} ({len(meshes)} meshes, {tris} triangles) and {MATERIALS.relative_to(REPO)}")
     return 0

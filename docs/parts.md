@@ -53,7 +53,15 @@ now always show on screen (they needed the scanner before). What is left:
 
 ## Models
 
-The gap cam model is scripted (`tools/make_pog_meshes.py`, shapes in `tools/pog_mesh_lib.py`): rounded boxes, lathed profiles (lenses, suction cups, knobs, bolts), spheres and tubes with smooth normals; about 1-4.5k triangles per item (2026-12-09, Greyson asked for higher quality). Preview: `/mnt/project-files/parts/previews/pog_models_v2.png`.
+The gap cam model is scripted (`tools/make_pog_meshes.py`, shapes in `tools/pog_mesh_lib.py`): rounded boxes, lathed
+profiles, spheres and tubes with smooth normals, about 6.7k triangles. Since 2026-12-10 (Greyson asked for
+vanilla-like quality) it has UVs and generated tileable surface textures: 2x2 twill carbon on the pole and front arm
+(colour + normal map, clear coat; cylindrical UVs on the pole, set for the default 1.6 m length, so the weave
+stretches 0.4-1.6x across the length slider), fine grain on plastic and rubber, brushed metal, clear-coated lens.
+Material keys are the ones vanilla 0.40.6 uses (`baseColorMap`, `normalMap`, `clearCoatFactor`,
+`clearCoatRoughnessFactor`; Barstow `main.materials.json`). Previews (three.js PBR render, not the game):
+`/mnt/project-files/parts/previews/gapcam_v3_{wide,mount,head}.png`. Not photo-scanned or artist-baked: no baked
+ambient occlusion, no wear. Unverified in game: the normal map's green channel convention.
 
 ## Universal mount (gap cam)
 
