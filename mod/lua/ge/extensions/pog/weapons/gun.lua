@@ -20,6 +20,7 @@
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local DA = require("pog_lib/drive_aim")
+local MF = require("pog_lib/muzzle_flash")
 local S = require("pog_lib/gun_steadiness")
 
 local M = {}
@@ -43,7 +44,10 @@ M.SETTINGS = {
   ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
     description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
-    description = "Short muzzle flash at the gun, in first and third person." },
+    description = "Short muzzle flash at the gun (a small star burst for two frames)." },
+  ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
+    description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
+      .. "screen, whatever this says." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -56,7 +60,6 @@ local OWNER = "weapons.gun"
 local FRAME_HZ = 240              -- scheduler runs at most once per frame: every frame
 local AIM_HZ = 30                 -- aim point, status and crosshair updates per second
 local UI_HZ = 8
-local FLASH_S = 0.06
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
 local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
@@ -246,34 +249,23 @@ function M.steadiness()
   return S.factor(state.steady, cfg("gun.movingAccuracy"))
 end
 
--- Muzzle flash: a bright core cone along the shot and FLASH_PETALS short side petals, as depth-tested solid
--- triangles (seen through glass, hidden behind the body). Petal lengths change every shot.
-local FLASH_CORE = { 1, 0.95, 0.75, 0.95 }
-local FLASH_OUTER = { 1, 0.62, 0.18, 0.7 }
-local FLASH_PETALS = 5
-local FLASH_LEN_M = 0.22           -- core cone length
-local FLASH_PETAL_M = 0.09         -- petal length
-local FLASH_WIDTH_M = 0.035        -- half-width of the core at the muzzle
-local function drawFlash(f)
+-- Muzzle flash: the small star burst of pog_lib/muzzle_flash, as depth-tested solid triangles (seen through
+-- glass, hidden behind the body). It faces the camera, lasts MF.LIFE_S and rides along with the car
+-- (state.flashAt.vel): at speed the old fixed-in-the-world flash was left metres behind the gun.
+local flashTris = {}
+local function drawFlash(f, age)
   local a = adapter()
-  local at, dir = f.pos, f.dir
-  local right = B.norm({ x = dir.y, y = -dir.x, z = 0 }) or { x = 1, y = 0, z = 0 }
-  local up = { x = right.y * dir.z - right.z * dir.y, y = right.z * dir.x - right.x * dir.z,
-    z = right.x * dir.y - right.y * dir.x }
-  local tip = B.add(at, B.scale(dir, FLASH_LEN_M * f.scale))
-  local function rim(th)
-    return B.add(at, B.add(B.scale(right, math.cos(th) * FLASH_WIDTH_M), B.scale(up, math.sin(th) * FLASH_WIDTH_M)))
+  local cam = a.camera()
+  local shown = f
+  if f.vel then
+    shown = f.moved or { dir = f.dir, scale = f.scale, spikes = f.spikes }
+    f.moved = shown
+    shown.pos = B.add(f.pos, B.scale(f.vel, age))
   end
-  for i = 0, 3 do -- core: four triangles around the shot line
-    a.drawTriSolid(rim(i / 4 * 2 * math.pi), rim((i + 1) / 4 * 2 * math.pi), tip, FLASH_CORE)
-  end
-  for i = 1, FLASH_PETALS do
-    local th = f.roll + i / FLASH_PETALS * 2 * math.pi
-    local spoke = B.add(B.scale(right, math.cos(th)), B.scale(up, math.sin(th)))
-    local side = B.add(B.scale(right, -math.sin(th)), B.scale(up, math.cos(th)))
-    local base = B.add(at, B.scale(dir, 0.02))
-    local petalTip = B.add(base, B.add(B.scale(spoke, FLASH_PETAL_M * f.petals[i]), B.scale(dir, 0.04)))
-    a.drawTriSolid(B.add(base, B.scale(side, 0.012)), B.sub(base, B.scale(side, 0.012)), petalTip, FLASH_OUTER)
+  local n = MF.build(shown, age, cam and cam.pos, flashTris)
+  for i = 1, n do
+    local t = flashTris[i]
+    a.drawTriSolid(t.a, t.b, t.c, t.colour)
   end
 end
 
@@ -305,7 +297,7 @@ local function aimFrame()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
-  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt) end
+  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt, t - (state.flashUntil - MF.LIFE_S)) end
 end
 
 local function onHit(entry)
@@ -398,11 +390,10 @@ function M.fire()
   state.stats.shots = state.stats.shots + 1
   local t = now()
   if cfg("gun.muzzleFlash") then
-    local petals = {}
-    for i = 1, FLASH_PETALS do petals[i] = 0.5 + rand() end
-    state.flashUntil = t + FLASH_S
-    state.flashAt = { pos = aim.muzzle, dir = dir, roll = rand() * 2 * math.pi, petals = petals,
-      scale = (w.flashScale or 1) * (0.8 + rand() * 0.4) }
+    state.flashUntil = t + MF.LIFE_S
+    state.flashAt = MF.new({ pos = aim.muzzle, dir = dir, rand = rand,
+      scale = (w.flashScale or 1) * cfg("gun.muzzleFlashSize") })
+    state.flashAt.vel = id and adapter().velocity(id) or nil
   end
   if cfg("gun.brass") then
     local delay = BRASS_DELAY[1] + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])

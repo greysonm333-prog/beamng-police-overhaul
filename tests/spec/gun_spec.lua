@@ -624,6 +624,93 @@ describe("player gun: aim (third person)", function()
     expect(select(2, gun.fire())).toBe("blocked")
   end)
 
+  it("shows the flash for two frames only (first run 2026-12-09: 60 ms was too much)", function()
+    gun.setOut(true)
+    gun.fire()
+    frames(2)
+    engine.draws = {}
+    frames(1) -- 0.05 s after the shot
+    expect(triCount()).toBe(0)
+  end)
+
+  it("keeps the first-person flash small on screen and facing the eye", function()
+    local MF = require("pog_lib/muzzle_flash")
+    local B = require("pog_lib/ballistics")
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    engine.draws = {}
+    gun.fire()
+    restore()
+    frames(1)
+    local muzzle, cam = specs[1].origin, engine.camera.pos
+    local dist = B.len(B.sub(muzzle, cam))
+    local view = B.scale(B.sub(muzzle, cam), 1 / dist)
+    expect(triCount() >= 12).toBeTruthy() -- a star burst, not one triangle
+    for _, d in ipairs(engine.draws) do
+      if d[1] == "tri" then
+        for i = 2, 4 do
+          local rel = B.sub(d[i], muzzle)
+          local off = B.len(B.sub(rel, B.scale(view, B.dot(rel, view))))
+          expect(off <= MF.MAX_TAN * dist + 1e-6).toBeTruthy()
+        end
+      end
+    end
+  end)
+
+  it("carries the flash along with a moving car instead of leaving it behind", function()
+    local B = require("pog_lib/ballistics")
+    look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
+    engine.vehicles[car].vel = { x = 0, y = 40, z = 0 } -- about 90 mph
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    engine.draws = {}
+    gun.fire()
+    restore()
+    frames(1)
+    local n, sum = 0, { x = 0, y = 0, z = 0 }
+    for _, d in ipairs(engine.draws) do
+      if d[1] == "tri" then
+        for i = 2, 4 do
+          n = n + 1
+          sum = B.add(sum, d[i])
+        end
+      end
+    end
+    local centre = B.scale(sum, 1 / n)
+    local moved = centre.y - specs[1].origin.y
+    expect(moved > 40 * DT * 0.6 and moved < 40 * DT * 1.4).toBeTruthy()
+  end)
+
+  it("scales the flash with gun.muzzleFlashSize", function()
+    local B = require("pog_lib/ballistics")
+    local function reach(size)
+      core.config.set("gun.muzzleFlashSize", size)
+      look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
+      gun.setOut(true)
+      frames(30)
+      local specs, restore = recordFire()
+      engine.draws = {}
+      gun.fire()
+      restore()
+      frames(1)
+      local far = 0
+      for _, d in ipairs(engine.draws) do
+        if d[1] == "tri" then
+          for i = 2, 4 do far = math.max(far, B.len(B.sub(d[i], specs[1].origin))) end
+        end
+      end
+      return far
+    end
+    local big, small = 0, 0
+    for _ = 1, 6 do -- the flash differs from shot to shot: compare the largest of a few
+      big = math.max(big, reach(2))
+      small = math.max(small, reach(0.5))
+    end
+    expect(small > 0).toBeTruthy()
+    expect(big > small * 2).toBeTruthy()
+  end)
+
   it("shows the muzzle flash in third person too (run 8)", function()
     look({ x = 6, y = -1, z = 2 }, { x = 1, y = 0, z = 0 }, false)
     gun.setOut(true)
