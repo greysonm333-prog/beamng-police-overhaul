@@ -422,7 +422,7 @@ Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switc
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.forceOnRam` (on),
-`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
 
 ## Unverified in game
 

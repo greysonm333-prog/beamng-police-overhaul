@@ -63,7 +63,7 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -149,6 +149,33 @@ describe("spawning", function()
     core.config.set("chase.enabled", true)
     step(3)
     expect(unitId() ~= nil).toBe(true)
+  end)
+
+  it("sends a pursuing unit that falls far behind back to the pool, out of view, and brings another", function()
+    start()
+    step(3)
+    local first = unitId()
+    local cop, p = stage(80, 10)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    -- (A helicopter's eye, in effect: the unit keeps the suspect in sight however far, so the pursuit holds.)
+    local P = _G.pog_chase_perception
+    local look = P.look
+    P.look = function(eye, dt, ...) local _, r, d = look(eye, dt, ...) eye.seen = true return true, r, d end
+    -- The suspect pulls away east at 30 m/s, the unit follows at 10 m/s 800 m behind, west of the camera's view.
+    local t = 0
+    for _ = 1, 60 do
+      t = t + 0.5
+      p.pos = { x = 100 + 400 + 30 * t, y = 0, z = 0 }
+      p.vel = { x = 30, y = 0, z = 0 }
+      if unitId() == first then cop.pos, cop.vel = { x = -300 + 10 * t, y = 0, z = 0 }, { x = 10, y = 0, z = 0 } end
+      step(0.5)
+      if chase.pogStatus().stragglers > 0 then break end
+    end
+    P.look = look
+    expect(chase.pogStatus().stragglers).toBe(1)
+    expect(unitId() ~= first).toBe(true)
   end)
 
   it("moves a patrol unit up when it is left far behind", function()

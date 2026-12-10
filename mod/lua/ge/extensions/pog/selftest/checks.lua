@@ -381,6 +381,40 @@ function M.evalOfficers(inp)
   return r
 end
 
+--- Did the police pool load our own cop cars (vehicles/<model>/pog_*.pc) for every wanted-level tier?
+-- slots = pog_police_pool.pogStatus().slots ({ tier, source, model, config, state, error }) or nil.
+function M.evalFleet(slots)
+  local r = { id = "police.fleet", title = "The cop cars by wanted level loaded" }
+  if not slots or #slots == 0 then
+    r.status, r.detail = M.SKIP, "the police pool is empty (pool.size 0, or the level is still loading)"
+    return r
+  end
+  local tiered, fallback, failed, untiered = {}, {}, {}, 0
+  for _, s in ipairs(slots) do
+    local name = tostring(s.model) .. "/" .. tostring(s.config)
+    if s.state == "failed" then
+      failed[#failed + 1] = name
+    elseif not s.tier then
+      untiered = untiered + 1
+    elseif s.source == "tiered" then
+      tiered[#tiered + 1] = s.tier .. " " .. name
+    else
+      fallback[#fallback + 1] = s.tier .. " " .. name .. " (" .. tostring(s.source) .. ")"
+    end
+  end
+  if #failed > 0 then
+    r.status, r.detail = M.FAIL, "cars that did not spawn: " .. table.concat(failed, ", ")
+  elseif untiered == #slots then
+    r.status, r.detail = M.SKIP, "the pool uses a fleet override or mode all, not the cars by wanted level"
+  elseif #fallback > 0 then
+    r.status = M.FAIL
+    r.detail = "stand-ins in use, so the game did not list our config: " .. table.concat(fallback, ", ")
+  else
+    r.status, r.detail = M.PASS, string.format("%d cars: %s", #tiered, table.concat(tiered, ", "))
+  end
+  return r
+end
+
 --- Checks that need no shooting.
 -- inp = { subsystems = { [name] = { loaded, failure } }, tasks = scheduler.stats(), capabilities = { name =
 -- bool } or nil, drawFailures = { [call] = error } or nil (pog_adapter.drawFailures()), hasPlayer = bool }
