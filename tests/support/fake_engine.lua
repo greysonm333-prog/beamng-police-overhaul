@@ -20,7 +20,7 @@ local GLOBALS = {
   "map", "castRayStatic", "core_camera", "gameplay_police", "gameplay_traffic", "guihooks", "ui_message",
   "jsonReadFile", "jsonWriteFile", "getCurrentLevelIdentifier", "extensions", "setExtensionUnloadMode",
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
-  "core_environment",
+  "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
   "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
 }
@@ -398,6 +398,47 @@ function M.install(opts)
     registerSpecialVehicleProvider = function(p) engine.trafficProviders[p.name] = p end,
     getState = function() return engine.trafficState end,
   }
+  -- The game's seat system: engine.seats[vehId][seatId] = { dummy = true, color = {r, g, b} }. Every car has
+  -- a driver seat "FL" and a passenger seat "FR" unless engine.noSeats[vehId] is set. Like the game, a new
+  -- figure gets a colour from three math.random(64, 240) calls.
+  engine.seats, engine.noSeats = {}, {}
+  _G.gameplay_seatOccupants = {
+    getSeats = function(id)
+      if not engine.vehicles[id] or engine.noSeats[id] then return {} end
+      local occ = engine.seats[id] or {}
+      return {
+        { seatId = "FL", isDriver = true, occupied = occ.FL ~= nil },
+        { seatId = "FR", isDriver = false, occupied = occ.FR ~= nil },
+        { seatId = "RL", isDriver = false, occupied = occ.RL ~= nil },
+      }
+    end,
+    setDummyOccupant = function(id, seatId)
+      if not engine.vehicles[id] then return false, "invalidVehicle" end
+      if engine.noSeats[id] or not ({ FL = true, FR = true, RL = true })[seatId] then return false, "invalidSeat" end
+      engine.seats[id] = engine.seats[id] or {}
+      local old = engine.seats[id][seatId]
+      local color = old and old.color
+        or { r = math.random(64, 240), g = math.random(64, 240), b = math.random(64, 240) }
+      engine.seats[id][seatId] = { dummy = true, color = color }
+      return true
+    end,
+    clearDummyOccupant = function(id, seatId)
+      local occ = engine.seats[id]
+      if not occ or not occ[seatId] then return false, "notDummy" end
+      occ[seatId] = nil
+      return true
+    end,
+    clearDummyOccupants = function(id)
+      engine.seats[id] = nil
+    end,
+  }
+  -- The game's own options: engine.gameSettings[name] (nil: the caller's default).
+  engine.gameSettings = {}
+  _G.settings = { getValue = function(name, default)
+    local v = engine.gameSettings[name]
+    if v == nil then return default end
+    return v
+  end }
   -- engine.night: true/false for core_environment.getLightState().isNight (nil: no environment info).
   _G.core_environment = { getLightState = function() return { isNight = engine.night } end }
   _G.guihooks = { trigger = function(name, data) table.insert(engine.uiEvents, { name = name, data = data }) end }

@@ -23,7 +23,12 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 | `squad.lua` | pure | Backup dispatch and the rolling box (lead, side, rear; form, squeeze, pinned) |
 | `lightbar.lua` | pure | When lights and siren really come on: reaction delay, silent approach to unseen gunfire |
 | `command.lua` | pure | The pursuit commander: one role per unit (primary, secondary, cutoff, respond, search, post) from the shared picture |
-| `shooting.lua` | pure | When an officer may shoot back (use-of-force rules, fire team, reloads), which weapon, how accurately |
+| `shooting.lua` | pure | One officer's trigger: draw, controlled pairs, reloads, the fire team, which weapon |
+| `force.lua` | pure | The use-of-force ladder (holstered, drawn, free), rams on police cars, what backup carries |
+| `marksman.lua` | pure | How well an officer aims right now: loose first, settling on a held line; juking, speed, distance, night |
+| `firepos.lua` | pure | Seats and where each officer fires from, angles, safe lines, the pass alongside, the way on foot round a car |
+| `gunfight.lua` | glue | Crews and their figures in the seats, books rams, runs the ladder, fires the rounds, sends the unit alongside |
+| `dismount.lua` | glue | Test: one officer steps out as the game's walking figure and fires from cover behind his car |
 | `corridor.lua` | pure | The road ahead of a racing unit: route, predicted road, widths, junction caps, tracks, obstacles |
 | `racing.lua` | glue | Keeps racing units fed with corridors; fallback timers; the suspect's tracks |
 | `contain.lua` | pure | Boxing in a slow or stopped car: which way it will go, who takes which slot |
@@ -290,6 +295,72 @@ the gunshot plays at that car), so they damage the player's car like any round; 
 (not picked). Radio "returning fire!" at most every 20 s per unit. Settings `chase.policeShoot`,
 `chase.policeFireMode`, `chase.policeAccuracy`, `chase.policeFireTeam`.
 
+**Smarter police shooting (2026-12-10, Greyson's picks 1, 2 and 4; unit-tested only)** replaces three parts of
+the paragraph above: when officers may fire, how well they aim, and where they fire from.
+
+*Use-of-force ladder* (`force.lua`), one state for the whole chase, shown in POG Cops and `wanted().force`:
+
+| Rung | When | Radio |
+|---|---|---|
+| holstered | traffic offenses, an ordinary chase, and whenever no chase or stop is on | - |
+| drawn | heat level 3 or more, shots on the record, or a unit was rammed, while a chase or stop is on | lead unit: "felony stop. Guns out, hold your fire." (low priority) |
+| free | the police perceived shots in the last 20 s (as before); **one hard ram** on a unit (20 mph or more into it) or **two rams in a minute**, for 25 s after the last (`chase.forceOnRam`); heat level `chase.weaponsFreeLevel` (5; 6 = never) in a live chase | dispatch: "... is ramming units / is a danger to the public. Cleared to fire." Shots need no clearance |
+
+Stepping down from free takes 3 s ("hold your fire"). An arrest starts the ladder over. Rams are measured, not
+guessed: the bodies' gap seen from above and the suspect's speed toward the unit just before contact; a unit
+driving into the suspect, a PIT, a box or a blockade slot is not a ram. Each ram books `ramPolice` (10 points,
+once per 20 s) and the unit calls it in. A car officers are cleared to fire on gets one more backup unit, like
+an armed one. Units sent once guns are out carry **two officers and a patrol rifle**; before that 50 % have a
+partner and 35 % a rifle (the rifle rides with the partner).
+
+*Aim* (`marksman.lua`). Each officer has his own aim. The spread of his weapon is multiplied by
+
+- 5 for a snap shot, falling to 2 while he keeps an open line on the car, over 4 s plus 0.03 s per metre
+  (5 s at 30 m, 7 s at 100 m). The clock starts when he is cleared to fire, so the first pair is the loose one;
+  it runs only on an open line (nothing and nobody in it), and 0.6 s without one throws the aim away.
+- Swerving: what counts is how hard the car accelerates across his line of sight. Above 3 m/s² the aim stops
+  settling, at 11 m/s² it is lost in under a second. Driving steadily, however fast, does not do this.
+- Crossing (up to +2 at 0.35 rad/s across his view), the car's speed (up to +0.5 at 30 m/s), his own car's
+  motion (`pog_lib/gun_steadiness`, the player's rule), distance (up to +1 at the far end of the weapon's range),
+  night (x1.8, x1.3 when the car shows lights), the hold (below), and 1 / `chase.policeAccuracy`. Capped at x14.
+
+In numbers (`marksman.hitChance`, a pistol at a stopped car's rear from 30 m): about one round in six for a snap
+shot, two in three once settled; a box-in at 8 m cannot miss.
+
+*Positions* (`firepos.lua`). Every car has a driver (left seat) and maybe a partner (right seat):
+
+| Situation | Who fires | Hold (spread factor) |
+|---|---|---|
+| car driving, `realistic` | only the partner, out of the right window, at a car on his side up to 150° back; nearly straight ahead he leans out | window 1.0, lean 1.5 |
+| car driving, `action` | also the driver, one hand out of his window, to his own side | driving 1.6 |
+| car stopped | both from their open doors: ahead, their own side, 40° across the hood | door 0.9 |
+| on foot (test) | from behind the engine block on the side away from the suspect, over the hood | cover 0.8 |
+
+The muzzle is where the officer is (window, door, cover), not the car's middle, and the car's own body blocks
+his angle. A line is safe when no static geometry and no police car is in it, and no bystander's car within
+1.2 m plus two sigmas of the shot's current spread (at most 3 m more) of it, or up to 25 m past the suspect: a
+loose shot keeps more room, and an officer waits ("crossfire") until his aim is tight enough.
+The fire team (`chase.policeFireTeam`, 2) now counts **cars**: both officers of a car on the team fire.
+
+*The pass alongside* (`chase.alongsideShooter`, on). While officers are cleared to fire and the suspect keeps
+driving between 9 and 54 mph, the nearest unit with a partner that is not boxing, blocking or PITting pulls up on
+the suspect's **left** (the partner's window faces it; in `action` mode a car without a partner may take the
+right), 1.6 m off its side with the front seats level with its front half, for at most 12 s, then drops back
+for 10 s. It needs 1.2 m of spare road on that side and no traffic in that lane. With other units in the chase
+the lead car keeps pressing; alone, it makes the pass itself. Driver mode `holdBeside` with a `gap`.
+
+*Officers in the cars* (`chase.officerFigures`, on). The game's own seat system
+(`gameplay_seatOccupants.setDummyOccupant`) shows a figure in each crewed seat, in navy; they leave with the car.
+The game draws them only with its option "seat occupants" (`enableSeatOccupants`) on.
+
+*Officer steps out (test)* (`dismount.lua`, POG Cops button). The driver of the nearest stopped unit gets out
+as the game's walking figure (vehicle `unicycle`, steered through its `playerController` by the vehicle
+extension `pog_walker`), jogs round the car to cover, crouches, faces the suspect and fires from there when
+cleared. His car stays put meanwhile. He goes back when the button is pressed again or the suspect drives off
+(6 m/s and 35 m away), and is back in his seat at once if his car moves. No gun in his hand and no arm
+animation (the figure has none). Nothing sends officers out by itself yet, and there are no roadblocks yet:
+"fire from cover behind their cars" exists as this test only.
+
 **Fire discipline and distance from an armed suspect** (2026-12-09, unit-tested only):
 
 - **Fire team**: only the `chase.policeFireTeam` (2) nearest officers who can shoot (eyes on, in range, stopped
@@ -338,6 +409,9 @@ if a car or wall is there, else the nearest road node within 40 m; wanted level 
 **Spawn patrol** (`spawn()`), **Make me wanted** (`offense("stolen")`), **Remove all cops** (`clearCops()`: every
 car back to the pool, none placed until spawn/solo), **Reset chase**; steppers for backup units and aggression,
 PIT / box switches, lead-cop chase/follow mode, and a list of units (role, distance, mph, lights).
+Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switches **Officers shoot**,
+**Shooter alongside**, **Officers in seats**, a stepper **Fire at heat** (level 3-5, never), and the button
+**Officer steps out (test)** (`officerStepOut()`).
 
 ## Settings
 
@@ -347,7 +421,8 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
 `chase.pitEnabled`, `chase.pitNeedsBackup` (off), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`, `chase.policeFireTeam` (2), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
+`chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.forceOnRam` (on),
+`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: `pool.fleetMode` (pursuit = fast modern configs | all), `pool.suvShare` (0.34).
 
 ## Unverified in game
 
@@ -367,8 +442,15 @@ PIT / box switches, lead-cop chase/follow mode, and a list of units (role, dista
   road width (off-road detection).
 - Shot-up units: `pog_adapter.resetVehicle` right before the pool parks the car (same order as the
   self-test); whether the damage points match how fast a car really dies from our rounds.
-- Police fire: muzzle at the exit of the police car's box toward the aim point (no gun model), how the
-  numbers feel; officers still pull in 7 m behind a stopped armed suspect (no felony-stop distance yet).
+- Police fire: how the numbers feel (ladder thresholds, 4 s aim settle, the holds); muzzles are points beside
+  the car with no gun model. Ram detection against real contact (the suspect's speed drops within one 0.1 s
+  tick). The pass alongside: `holdBeside` at 1.6 m beside a moving car, the room rays.
+- Officers in the seats: `gameplay_seatOccupants` getSeats / setDummyOccupant / clearDummyOccupants on our pool
+  cars (read in the game's Lua, never called by us in game), whether every police config has the occupant
+  slots, the navy colour (set by answering the game's three `math.random(64, 240)` calls), 89 kg per figure.
+- Officer on foot: everything. Spawning `unicycle` next to a car (how long the game hitches, whether it falls
+  over or clips the door), `playerController` driven without a camera (walk, sprint, crouch, facing through
+  `setCameraControlData`), whether the game's traffic or other systems mind an extra walking figure.
 - Bystanders: `pog_adapter.trafficReact` (traffic role `setTarget` / `setAction("fleePostCrash" | "pullOver")`,
   vehicle `honkHorn`, all from the atlas, actions called without arguments).
 - `ui_message` toasts for radio calls. No night, weather or lights-off detection yet; traffic does not block

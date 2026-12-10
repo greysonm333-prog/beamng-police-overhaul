@@ -118,6 +118,10 @@ export default defineComponent({
         if (d.solo) tags.push("one-on-one")
         if (d.held) tags.push("no cops")
         if (d.silent) tags.push("silent approach")
+        if (d.force && d.force !== "holstered") {
+          tags.push(d.force === "free" ? "cleared to fire" + (d.forceReason ? " (" + d.forceReason + ")" : "") : "guns out")
+        }
+        if (d.onFoot) tags.push("officer on foot: " + d.onFoot)
         if (tags.length) out.push(h("div", { style: S.small }, tags.join(" | ")))
       }
       out.push(h("div", { style: S.grid }, [
@@ -126,6 +130,8 @@ export default defineComponent({
         btn("Make me wanted", "#b45309", () => chase("offense(\"stolen\")")),
         btn("Remove all cops", "#475569", () => chase("clearCops()")),
         btn("Reset chase", "#475569", () => chase("reset()")),
+        btn(d && d.onFoot ? "Officer back in car" : "Officer steps out (test)", "#7c3aed",
+          () => chase("officerStepOut()")),
       ]))
       const s = d && d.settings
       if (s) {
@@ -142,6 +148,16 @@ export default defineComponent({
           out.push(toggle("PIT needs backup", s.pitNeedsBackup, "chase.pitNeedsBackup"))
         }
         out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
+        if (typeof s.shoot === "boolean") out.push(toggle("Officers shoot", s.shoot, "chase.policeShoot"))
+        if (typeof s.alongside === "boolean") {
+          out.push(toggle("Shooter alongside", s.alongside, "chase.alongsideShooter"))
+        }
+        if (typeof s.figures === "boolean") out.push(toggle("Officers in seats", s.figures, "chase.officerFigures"))
+        if (typeof s.freeLevel === "number") {
+          out.push(stepper("Fire at heat", s.freeLevel, s.freeLevel >= 6 ? "never" : "lvl " + s.freeLevel,
+            () => setting("chase.weaponsFreeLevel", Math.max(3, s.freeLevel - 1)),
+            () => setting("chase.weaponsFreeLevel", Math.min(6, s.freeLevel + 1))))
+        }
         if (typeof s.armedResponse === "string") {
           out.push(h("div", { style: S.row }, [
             h("span", "After shots"),

@@ -1525,6 +1525,112 @@ function M.drawImageStrips(texName, strips)
   return true
 end
 
+-- Officers: figures in the seats and the walking figure -----------------------------------------------
+
+M.OFFICER_COLOR = { r = 38, g = 50, b = 92 } -- uniform navy, 0..255 per channel
+
+--- Front seats of a car in the game's seat system: { driver = seatId, passenger = seatId } (either may be
+-- missing), or nil and a reason when the car has none. gameplay_seatOccupants.getSeats(vehId) returns
+-- { seatId ("FL", "FR", "RL", ...), isDriver, occupied, ... } per seat.
+-- [verified in game Lua 0.40.6: gameplay/seatOccupants.lua getSeats; unverified in game]
+function M.frontSeats(id)
+  local ok, seats = callGlobal("gameplay_seatOccupants.getSeats", id)
+  if not ok then
+    return nil, seats
+  end
+  local out = {}
+  for _, s in ipairs(type(seats) == "table" and seats or {}) do
+    if type(s) == "table" and type(s.seatId) == "string" then
+      if s.isDriver then
+        out.driver = s.seatId
+      elseif s.seatId:sub(1, 1) == "F" and not out.passenger then
+        out.passenger = s.seatId
+      end
+    end
+  end
+  if not out.driver and not out.passenger then
+    return nil, "no seats in the seat system"
+  end
+  return out
+end
+
+--- Put a figure in a seat (on = true) or take it out. The game shows the seat's occupant meshes (the car's
+-- seat_occupant_<seat> slot, part occupant_generic) and adds its weight: setDummyOccupant(vehId, seatId,
+-- weight) / clearDummyOccupant(vehId, seatId). The figure shows only while the game option "seat
+-- occupants" (enableSeatOccupants) is on. Returns true, or false and the game's reason
+-- ("invalidSeat", "occupied", ...).
+-- The game picks a random colour for each figure (three math.random(64, 240) calls in randomDummyColor)
+-- and takes none as an argument, so for the length of this one call math.random answers those three
+-- two-argument calls with the uniform colour. callGlobal runs under pcall, so it is always put back.
+-- [verified in game Lua 0.40.6: gameplay/seatOccupants.lua; unverified in game]
+function M.setSeatFigure(id, seatId, on)
+  if not on then
+    local ok, done, why = callGlobal("gameplay_seatOccupants.clearDummyOccupant", id, seatId)
+    if not ok then
+      return false, done
+    end
+    return done == true or why == "notDummy", why
+  end
+  local c = M.OFFICER_COLOR
+  local channels, n = { c.r, c.g, c.b }, 0
+  local real = math.random
+  rawset(math, "random", function(...)
+    if n < 3 and select("#", ...) == 2 then
+      n = n + 1
+      return channels[n]
+    end
+    return real(...)
+  end)
+  local ok, done, why = callGlobal("gameplay_seatOccupants.setDummyOccupant", id, seatId)
+  rawset(math, "random", real)
+  if not ok then
+    return false, done
+  end
+  return done == true, why
+end
+
+--- Take every figure out of a car's seats (the car goes back to the pool).
+-- [verified in game Lua 0.40.6: clearDummyOccupants(vehId); unverified in game]
+function M.clearSeatFigures(id)
+  local ok, err = callGlobal("gameplay_seatOccupants.clearDummyOccupants", id)
+  return ok, (not ok) and err or nil
+end
+
+--- A game option (the game's own settings, not the mod's): settings.getValue(name, default), the call the
+-- game makes itself (gameplay/seatOccupants.lua reads "enableSeatOccupants" this way). Returns the value,
+-- or nil when it cannot be read. [verified in game Lua 0.40.6; unverified in game]
+function M.gameSetting(name, default)
+  local ok, value = callGlobal("settings.getValue", name, default)
+  if not ok then
+    return nil
+  end
+  return value
+end
+
+--- Spawn the game's walking figure: the vehicle "unicycle" with the character meshes, the way
+-- gameplay/walk.lua spawns the player on foot (config { model, format = 2, parts = { unicycle_meshes =
+-- "unicycle_character" } }; playerUsable = false keeps the player from switching into it). BLOCKS like
+-- every spawn (a small vehicle, so shorter than a car). Returns its id, or nil and a reason.
+-- [verified in game Lua 0.40.6: gameplay/walk.lua getUnicyleAtPosition; unverified in game]
+function M.spawnWalker(pos, dir)
+  local config = { model = "unicycle", format = 2, parts = { unicycle_meshes = "unicycle_character" } }
+  local id, err = M.spawnVehicle("unicycle", config, pos, dir)
+  if not id then
+    return nil, err
+  end
+  local veh = M.getVehicle(id)
+  pcall(function() veh.playerUsable = false end)
+  -- uniform colour, the way walk.lua paints the figure (configureUnicycle): linear ColorF on color and both
+  -- palettes. [verified in game Lua 0.40.6; unverified in game]
+  pcall(function()
+    local c = M.OFFICER_COLOR
+    local ctor = global("ColorF")
+    local linear = ctor(c.r / 255, c.g / 255, c.b / 255, 1):asLinear4F()
+    veh.color, veh.colorPalette0, veh.colorPalette1 = linear, linear, linear
+  end)
+  return id
+end
+
 -- Which engine calls exist right now (for the run sheet and the debug overlay).
 M.CAPABILITIES = {
   "getObjectByID", "getAllVehicles", "be.getObjectCount", "be.getObjectActive", "be.getPlayerVehicle",
@@ -1540,6 +1646,10 @@ M.CAPABILITIES = {
   "be.getObjectOOBBHalfAxisXYZ", "castRay", "Engine.Render.DynamicDecalMgr.addDecal", "Engine.Audio.playOnce",
   "core_camera.getRight", "core_camera.isCameraInside",
   "createObject", "cameraMouseRayCast", "be.getSimulationTimeScale", "be.getPhysicsRunning",
+  -- officers in the seats
+  "gameplay_seatOccupants.getSeats", "gameplay_seatOccupants.setDummyOccupant",
+  "gameplay_seatOccupants.clearDummyOccupant", "gameplay_seatOccupants.clearDummyOccupants",
+  "settings.getValue",
 }
 
 function M.capabilities()
