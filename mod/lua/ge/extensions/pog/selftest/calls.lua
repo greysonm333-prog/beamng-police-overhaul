@@ -613,6 +613,13 @@ probe { fns = { "playSound2D", "playSoundAt", "playSoundFile", "soundVolume", "s
       or "no source object to stop")
   end }
 
+-- The gun shows the pointer again while right mouse is down (so the game can swing the orbit camera).
+probe { fns = { "rightMouseDown" }, run = function(_, rec, a)
+  local down = a.rightMouseDown()
+  rec("rightMouseDown", down == nil and M.FAIL or M.RAN, down == nil and "imgui did not answer"
+    or ("imgui answered " .. tostring(down) .. " (whether it sees the button over the game is for the run sheet)"))
+end }
+
 -- The ear ring's muffling writes the game's own audio blur; 0 is what core_sounds itself writes every frame.
 probe { fns = { "setAudioParam" }, run = function(_, rec, a)
   local ok, err = a.setAudioParam("g_GameAudioBlur", 0)
