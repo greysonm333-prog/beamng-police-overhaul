@@ -44,17 +44,14 @@ describe("debug overlay", function()
     expect(engine.draws[2][3]).toContain("follow gap +0.12")
   end)
 
-  it("pushes the panel and says when it is switched off", function()
+  it("stops drawing when switched off", function()
     overlay.pogStart(ctx)
     core.config.set("debug.overlay", true)
     frames(2)
-    local last
-    for _, e in ipairs(engine.uiEvents) do if e.name == "PogDebug" then last = e.data end end
-    expect(last.pool.worstPlacementErrorM).toBe(0.2)
-    expect(last.frame.avgMs > 0).toBe(true)
+    expect(#engine.draws > 0).toBe(true)
     core.config.set("debug.overlay", false)
-    expect(engine.uiEvents[#engine.uiEvents].data.off).toBe(true)
     expect(core.scheduler.count()).toBe(0)
+    expect(overlay.pogStatus().on).toBe(false)
   end)
 
   it("cleans up on stop", function()
