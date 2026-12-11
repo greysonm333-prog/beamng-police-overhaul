@@ -84,7 +84,10 @@ function M.materialsResult() return loadedMaterials[Model.dir .. "main.materials
 --- Build the model and its lights ahead of time (hidden, dark): the first load of a model can take a moment,
 -- and that moment belongs to the launch, not to the second it appears. Returns true or false, err.
 function M.prepare(craft)
-  if craft.props then return true end
+  if craft.props then
+    if a(craft).propAlive(craft.props.body) then return true end
+    M.remove(craft) -- the level took the parked model away: build it again
+  end
   local ad, spec = a(craft), craft.spec
   local matFile = Model.dir .. "main.materials.json"
   if not loadedMaterials[matFile] then
@@ -125,7 +128,27 @@ function M.stopSound(craft)
   craft.sound = nil
 end
 
---- Remove everything (model, lights, sound); craft.heli becomes nil.
+--- Out of the sky, but the model and its lights stay, hidden and dark, for the next flight (a deleted model is
+-- imported from its .dae again next time: about 80 ms in the middle of a chase, Greyson's 2026-12-11 log).
+-- craft.heli becomes nil.
+function M.park(craft)
+  M.stopSound(craft)
+  local p = craft.props
+  if p then
+    for _, handle in ipairs({ p.body, p.rotor, p.tail }) do
+      if handle then a(craft).hideModel(handle) end
+    end
+    for _, nav in ipairs(p.nav or {}) do
+      if nav.on then
+        nav.on = false
+        a(craft).setPropFields(nav.handle, { isEnabled = false })
+      end
+    end
+  end
+  craft.heli = nil
+end
+
+--- Remove everything (model, lights, sound); craft.heli becomes nil. For the end of a level and of the mod.
 function M.remove(craft)
   M.stopSound(craft)
   local p = craft.props

@@ -1652,6 +1652,17 @@ function M.spawnModel(shapePath, name)
   return keepProp(object, "TSStatic")
 end
 
+--- Hide a model (obj.hidden, as spawnModel leaves it); moveModel shows it again. Kept hidden rather than deleted,
+-- a model's shape stays loaded: deleting the last one frees it and the next one imports the .dae again (about
+-- 80 ms each time the helicopter came, his 2026-12-11 log). [verified in game Lua 0.40.6 (ui/arrowGPS.lua
+-- obj.hidden); unverified in game]
+function M.hideModel(handle)
+  local object = propObject(handle)
+  if object == nil then return false, "no model " .. tostring(handle) end
+  local ok, err = pcall(function() object.hidden = true end)
+  return ok, ok and nil or tostring(err)
+end
+
 --- Place a model: position, the direction its nose (+Y) points and its up vector. The rotation is the game's
 -- own quatFromDir(dir, up) passed unchanged to setPosRot(x, y, z, qx, qy, qz, qw), as ui/arrowGPS.lua:173-175
 -- and core/groundMarkerArrows.lua:190/285 do every frame. Shows the model. [verified in game Lua 0.40.6;

@@ -567,11 +567,12 @@ local function propLife(rec, a, o)
   end
 end
 
-probe { fns = { "spawnModel", "moveModel" }, run = function(env, rec, a)
+probe { fns = { "spawnModel", "moveModel", "hideModel" }, run = function(env, rec, a)
   return propLife(rec, a, { what = "the helicopter model", createFn = "spawnModel",
     create = function() return a.spawnModel(HeliModel.dir .. HeliModel.body, "pog_selftest_model") end,
-    changeFns = { "moveModel" }, changeText = { "placed under the ground" },
-    change = { function(h) return a.moveModel(h, hiddenPos(env), v3(0, 1, 0), v3(0, 0, 1)) end } })
+    changeFns = { "moveModel", "hideModel" }, changeText = { "placed under the ground", "hidden again" },
+    change = { function(h) return a.moveModel(h, hiddenPos(env), v3(0, 1, 0), v3(0, 0, 1)) end,
+      function(h) return a.hideModel(h) end } })
 end }
 
 probe { fns = { "spawnLight", "setPropFields", "aimLight" }, run = function(env, rec, a)

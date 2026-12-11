@@ -120,6 +120,7 @@ local SUBTITLE_S = 4.5
 local ALERT_S = 6
 local PROBE_HEIGHT_M = 60          -- m over the car where the self-test probe puts the model for a moment
 local MPS_TO_MPH = 2.23694
+local PREWARM_S = 3                 -- s after the level is ready: build the model, hidden
 
 local state = { ctx = nil, levelReady = false }
 
@@ -191,9 +192,19 @@ local function removeProps()
   state.heli = nil
 end
 
+-- Out of the sky. The model and searchlight stay (hidden, dark) for the next flight, except at the end of a
+-- level or when the model is gone.
 local function despawn(why)
   local wasUp = state.heli ~= nil
-  removeProps()
+  if why == "level end" or why == "model gone" then
+    removeProps()
+  else
+    if state.craft then air().park(state.craft) end
+    if state.light and state.lightOn ~= false then
+      adapter().setPropFields(state.light, { isEnabled = false, intensity = 0 })
+    end
+    state.heli = nil
+  end
   if wasUp then
     log().info("heli", "helicopter removed (%s)", tostring(why))
     state.ctx.events.emit("heli.left", { why = why })
@@ -412,7 +423,6 @@ local function crewTick(dt)
   if crew.phase == "launched" then
     prepare()
   elseif crew.phase == "idle" then
-    if (state.craft.props or state.light) and not state.heli then removeProps() end -- called off before it appeared
     state.test = nil
   end
   if out.relay and player and chase() and chase().airSighting and not state.test then
@@ -483,7 +493,7 @@ end
 -- emitter, emitterMove } (true or an error text); emitter = the 3D rotor sound source.
 function M.probe()
   if not state.ctx then return nil, "helicopter not started" end
-  if state.heli or state.craft.props or state.light then return { busy = true } end
+  if state.heli then return { busy = true } end
   local a = adapter()
   local out = {}
   local craft = air().new(state.ctx, aircraftSpec())
@@ -554,6 +564,13 @@ end
 function M.pogLevelReady()
   state.levelReady = true
   air().resetMaterials()
+  -- build the model now, hidden, so the shape import (about 80 ms) is part of loading the level, not of a chase
+  state.ctx.scheduler.after(PREWARM_S, function()
+    if not state.levelReady or state.heli or not cfg("heli.enabled") then return end
+    local t0 = os.clock()
+    if prepare() then log().info("heli", "helicopter model ready (%.0f ms, hidden until it is launched)",
+      (os.clock() - t0) * 1000) end
+  end, { owner = OWNER, name = "heli.prewarm" })
 end
 
 function M.pogLevelEnd()

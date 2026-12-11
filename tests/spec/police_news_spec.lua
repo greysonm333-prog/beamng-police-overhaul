@@ -25,6 +25,19 @@ local function objects(class)
   return list
 end
 
+-- What can be seen or heard: models not hidden, lights switched on, live sound objects.
+local function visible()
+  local n = 0
+  for _, o in ipairs(engine.objects) do
+    if not o.deleted and ((o.class == "TSStatic" and not o.hidden) or o.fields.isEnabled == "true"
+      or o.class == "SFXEmitter") then n = n + 1 end
+  end
+  for _, s in ipairs(engine.audioSources) do
+    if not s.deleted then n = n + 1 end
+  end
+  return n
+end
+
 local function newsBody()
   for _, o in ipairs(objects("TSStatic")) do
     if o.fields.shapeName == Model.dir .. Model.newsBody then return o end
@@ -79,7 +92,7 @@ describe("news helicopter", function()
     chase.state = { level = 4, state = "pursuit", seen = true }
     run(5)
     expect(news.pogStatus().crew.phase).toBe("idle")
-    expect(#engine.objects).toBe(0)
+    expect(visible()).toBe(0) -- built hidden after the level loaded, nothing shown
   end)
 
   it("comes to a long high-heat chase out of view, later than the police, and films from high and wide", function()
@@ -133,7 +146,8 @@ describe("news helicopter", function()
     expect(news.pogStatus().crew.phase).toBe("leaving")
     run(Crew.DEFAULTS.leaveTimeoutS + 2)
     expect(news.pogStatus().spawned).toBe(false)
-    for _, class in ipairs({ "TSStatic", "PointLight", "SFXEmitter" }) do expect(#objects(class)).toBe(0) end
+    expect(visible()).toBe(0)
+    expect(#objects("TSStatic")).toBe(3) -- kept hidden for the next story
     -- a new big chase brings it again
     arrive()
     expect(news.pogStatus().crew.phase).toBe("filming")
