@@ -2,10 +2,12 @@
 // POG Weapons: test bench for the bullet system (pog_weapons_main).
 // Shows the "PogWeapons" event pushed 4 times a second and calls back with
 // pog_weapons_main.uiAction(action, arg) through engineLua.
-// Tabs: Test (police volley, firing squad, holes, debug view, the test weapon of the key bindings, each car's
-// hit model), Tune (every weapons.* setting; saved through pog_ui_devtools.set), Hits (last hits with per-surface
-// detail and effects), Perf (costs, counters, errors). The camera / mouse test-fire buttons and the "shoot nearest
-// car" turrets were removed 2026-12-11 (Greyson's OK): the player's gun (POG Gun) covers them.
+// Tabs: Test (the gun in your hand and the test weapon of the key bindings, both dropdowns of every weapon; police
+// volley, firing squad, holes, debug view, each car's hit model), Tune (every weapons.* setting; saved through
+// pog_ui_devtools.set), Hits (last hits with per-surface detail and effects), Perf (costs, counters, errors).
+// The camera / mouse test-fire buttons and the "shoot nearest car" turrets were removed 2026-12-11 (Greyson's OK):
+// the player's gun (POG Gun) covers them. Choice settings are dropdowns (weapon ids show their names) since
+// 2026-12-11.
 // Render function, no <template>, same pattern as the M0-proven PogDragyProbe app.
 import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
 import { useBridge } from "@/bridge"
@@ -73,6 +75,8 @@ const S = {
   small: "font-size:0.85em;color:#94a3b8;",
   warn: "color:#fbbf24;",
   error: "color:#f87171;",
+  select: "max-width:14em;padding:0.1em 0.2em;font-weight:700;font-size:1em;color:#e2e8f0;background:#1e293b;" +
+    "border:1px solid #334155;border-radius:3px;",
   input: "width:6em;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:0.1em;",
 }
 
@@ -122,15 +126,28 @@ export default defineComponent({
 
     function isSquad(s) { return String(s.key).indexOf("weapons.squad") === 0 }
 
-    // One setting with its control: on/off button, enum button that cycles, or a number box.
-    function settingRow(s, label) {
+    // A dropdown of { id, label } items; onPick gets the chosen id.
+    function dropdown(items, value, onPick, title) {
+      return h("select", { style: S.select, value: value, title: title || "",
+        onChange: (e) => onPick(e.target.value) },
+      items.map((it) => h("option", { value: it.id, selected: it.id === value }, it.label || it.id)))
+    }
+    // Weapon ids show their names (e.g. "Glock 19 (9mm)") in every dropdown.
+    function weaponLabels(d) {
+      const out = {}
+      list(d.weapons).forEach((w) => { out[w.id] = w.label })
+      return out
+    }
+
+    // One setting with its control: on/off button, dropdown for a choice, or a number box.
+    function settingRow(s, label, labels) {
       let control
       if (s.type === "boolean") {
         control = button(s.value ? "on" : "off", () => set(s.key, !s.value), s.value ? S.on : "")
       } else if (s.type === "enum") {
-        const vals = list(s.values)
-        const next = vals[(vals.indexOf(s.value) + 1) % vals.length]
-        control = button(String(s.value), () => set(s.key, next))
+        const names = labels || {}
+        control = dropdown(list(s.values).map((v) => ({ id: v, label: names[v] || String(v) })), s.value,
+          (v) => set(s.key, v), s.description)
       } else {
         control = h("input", { type: "number", style: S.input, value: s.value, min: s.min, max: s.max,
           step: s.type === "integer" ? 1 : "any",
@@ -149,7 +166,10 @@ export default defineComponent({
       const out = [h("div", { style: S.head }, "firing squad (at my car)")]
       const byKey = {}
       list(d.settings).filter(isSquad).forEach((s) => { byKey[s.key] = s })
-      Object.keys(SQUAD_LABELS).forEach((k) => { if (byKey[k]) out.push(settingRow(byKey[k], SQUAD_LABELS[k])) })
+      const names = weaponLabels(d)
+      Object.keys(SQUAD_LABELS).forEach((k) => {
+        if (byKey[k]) out.push(settingRow(byKey[k], SQUAD_LABELS[k], names))
+      })
       out.push(h("div", [
         button("Fire squad", () => action("firingSquad"), S.hot),
         button("Stop squad", () => action("stopSquad")),
@@ -170,16 +190,21 @@ export default defineComponent({
           setting(d, "weapons.debug") ? S.on : ""),
         button("Inspect my car", () => action("describe")),
       ]))
+      const weapons = list(d.weapons)
+      if (d.gunWeapon) {
+        out.push(h("div", { style: S.head }, "your gun (in your hand)"))
+        out.push(h("div", { style: S.row }, [h("span", "any weapon"),
+          dropdown(weapons, d.gunWeapon, (id) => lua("if pog_weapons_gun then pog_weapons_gun.selectWeapon(" +
+            lit(id) + ") end"), "The gun in your hand: street, police or test guns")]))
+      }
       out.push(h("div", { style: S.head }, "test weapon (key binding \"POG: fire test weapon\")"))
-      list(d.weapons).forEach((w) => {
-        const sel = w.id === d.weapon
-        out.push(h("div", { style: S.row + "cursor:pointer;" + (sel ? "color:#fde047;" : ""),
-          onClick: () => set("weapons.weapon", w.id) }, [
-          h("span", (sel ? "> " : "") + w.label),
-          h("span", { style: S.mono }, fmt(w.speed, 0) + " m/s " + fmt(w.energy, 0) + " J" +
-            (w.pellets > 1 ? " x" + w.pellets : "") + (w.auto ? " auto" : "")),
-        ]))
-      })
+      out.push(h("div", { style: S.row }, [h("span", "weapon"),
+        dropdown(weapons, d.weapon, (id) => set("weapons.weapon", id), "The weapon the test key fires")]))
+      const w = weapons.find((x) => x.id === d.weapon)
+      if (w) {
+        out.push(row(w.round || "", fmt(w.speed, 0) + " m/s " + fmt(w.energy, 0) + " J" +
+          (w.pellets > 1 ? " x" + w.pellets : "") + (w.auto ? " auto" : ""), S.small))
+      }
       list(d.cars).forEach((c) => {
         out.push(h("div", { style: S.head }, "car " + c.vehId + " hit model"))
         if (c.loadError) out.push(h("div", { style: S.error }, c.loadError))
@@ -202,7 +227,7 @@ export default defineComponent({
       const out = []
       // the firing squad settings live on the Test tab, next to its button
       list(d.settings).filter((s) => !isSquad(s)).forEach((s) => {
-        out.push(settingRow(s, s.key.replace("weapons.", "")))
+        out.push(settingRow(s, s.key.replace("weapons.", ""), weaponLabels(d)))
         if (s.description) out.push(h("div", { style: S.small }, s.description))
       })
       return out
