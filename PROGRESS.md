@@ -219,6 +219,12 @@
   that thread), so other causes are not ruled out. Note: with a partner aboard, rounds also come from the
   right window, and in realistic mode a driver does not fire while driving.
 
+- **Cops wait, then roll their windows down before firing (2026-12-11, Greyson's run notes; unit-tested only):**
+  after the ladder clears them for heat or rams they wait `chase.openFireDelayS` (4 s +/- 1) before the first
+  shot; no wait when he shot first. Each seated officer rolls his window down first (pane opened in
+  `pog_ballistics.setWindow`, glass faded over 1.5 s; the game has no roll-down animation); up again when guns
+  are holstered or the car returns to the pool. Log lines "cleared to fire (...)" and "unit N driver window down".
+
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
   third-person crosshair is drawn by the game every frame at the pointer (`pog_lib/crosshair`,

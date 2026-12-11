@@ -27,10 +27,10 @@
 --   lastThreatT (police-perceived shot, nil = none), sees, dist (m), ownSpeed (m/s), targetSpeed (m/s),
 --   rangeRate (m/s the distance grows, optional), canBear (false: no position to fire from; default true),
 --   mobile (may fire from a moving car), lineClear, onTeam (false: not on the fire team; default true),
---   rand () -> [0,1) }
+--   windowDown (false: his window is still going down; default true), rand () -> [0,1) }
 -- d = { fire = true, weapon, lead (0..1 of the target's travel to aim ahead) } or
 --     { fire = false, reason = "holstered" | "hold fire" | "no sight" | "too far" | "fleeing" | "no angle" |
---       "moving" | "crossfire" | "covering" | "drawing" | "pause" | "reloading" | "off" }
+--       "moving" | "crossfire" | "covering" | "window" | "drawing" | "pause" | "reloading" | "off" }
 
 local M = {}
 
@@ -126,6 +126,7 @@ function M.decide(officer, inp)
   if not inp.mobile and (inp.ownSpeed or 0) > M.STOPPED_SPEED then return hold(officer, "moving", true) end
   if not inp.lineClear then return hold(officer, "crossfire", true) end
   if inp.onTeam == false then return hold(officer, "covering", true) end
+  if inp.windowDown == false then return hold(officer, "window", true) end -- rolling it down first
   if t < officer.readyAt then
     officer.lastReason = "drawing"
     return { fire = false, reason = "drawing" }
