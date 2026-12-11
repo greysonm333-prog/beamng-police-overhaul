@@ -98,7 +98,7 @@ local function send(unit)
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
     node = c.node, targetId = c.targetId, aggression = c.aggression, hot = c.hot, offset = c.offset, box = c.box,
-    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq,
+    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq, catchUp = c.catchUp,
     ax = c.ax, ay = c.ay, ex = c.ex, ey = c.ey, halfWidth = c.halfWidth })
 end
 
@@ -280,7 +280,8 @@ function M.command(vehId, cmd)
   unit.cmd = { mode = cmd.mode, gap = cmd.gap, side = cmd.side, along = cmd.along, speedCap = cmd.speedCap,
     node = cmd.node, targetId = (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and cmd.targetId or nil,
     aggression = cmd.aggression, hot = cmd.hot and true or nil, offset = cmd.offset, box = cmd.box and true or nil,
-    squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil, closing = cmd.closing }
+    squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil, closing = cmd.closing,
+    catchUp = cmd.catchUp and true or nil }
   if cmd.mode == "kturn" then
     for _, key in ipairs(KTURN_KEYS) do unit.cmd[key] = cmd[key] end
   end

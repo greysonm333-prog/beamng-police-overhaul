@@ -34,6 +34,8 @@ M.PACE_GROW_M = 15.0        -- ... when it lost this much in that time
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
 M.U_TURN_MAX_S = 12.0       -- s a U-turn in the road (pog_chase_corridor.uTurn) is kept at most ...
 M.U_TURN_DONE_COS = 0.7     -- ... or until the unit points within 45 degrees of the way back
+M.CATCH_UP_ON_M = 80.0      -- m behind the suspect from which a unit drives in catch-up mode (all of its grip) ...
+M.CATCH_UP_OFF_M = 50.0     -- ... until it is this close again
 M.K_TURN_MAX_S = 35.0       -- s a three-point turn (pog_lib/kturn on the car) is given at most
 M.K_TURN_SETTLE_S = 0.5     -- s before the car's report about the turn counts (telemetry from before the command)
 M.BACK_M = 8.0              -- m of corridor behind the unit
@@ -318,9 +320,19 @@ function M.drive(rs, u, up, pp, env)
         and not env.command(u, { mode = "race", aggression = env.aggression, goal = "tracks" }) then
       return off(u, t, M.RETRY_S, "command")
     end
-  elseif not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId then
-    if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
-      return off(u, t, M.RETRY_S, "command")
+  else
+    -- Far behind: catch-up mode (no stand-off: a cautious unit keeps its distance on purpose).
+    local far = dist2d(up.pos, pp.pos)
+    local catchUp = not env.standOff and far > (u.applied.catchUp and M.CATCH_UP_OFF_M or M.CATCH_UP_ON_M)
+    if catchUp ~= (u.applied.catchUp == true) and racing then
+      log().info("chase", "unit %d: catch-up mode %s (%.0f m behind)", u.vehId, catchUp and "on" or "off", far)
+    end
+    if not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId
+        or catchUp ~= (u.applied.catchUp == true) then
+      if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression,
+          catchUp = catchUp or nil }) then
+        return off(u, t, M.RETRY_S, "command")
+      end
     end
   end
   local cars = {}

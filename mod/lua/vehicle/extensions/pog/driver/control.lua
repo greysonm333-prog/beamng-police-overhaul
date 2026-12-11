@@ -821,6 +821,9 @@ function M.normalizeCommand(cmd)
   if cmd.pass ~= nil then
     out.pass = cmd.pass == true
   end
+  if cmd.catchUp ~= nil then
+    out.catchUp = cmd.catchUp == true
+  end
   if out.offset and math.abs(out.offset) > 5 then
     return nil, "offset must be within 5 m"
   end
@@ -879,6 +882,7 @@ end
 local function raceOrders(ctl)
   local cap = ctl.cfg.raceMaxSpeed
   RD.command(ctl.race, { gap = ctl.cmd.gap, pass = ctl.cmd.pass, aggression = ctl.cmd.aggression,
+    catchUp = ctl.cmd.catchUp,
     speedCap = math.min(ctl.cmd.speedCap or cap, cap) })
 end
 
