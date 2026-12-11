@@ -25,6 +25,7 @@ end
 
 before_each(function()
   _G.pog_weapons_gun = nil -- the gun spec leaves its module behind; main's keys must use their own path here
+  _G.pog_weapons_audio = nil -- likewise the audio spec (it would delay and place sounds)
   Fake.uninstall()
   engine = Fake.install()
   core = Fake.loadCore()
@@ -1066,5 +1067,66 @@ describe("weapons main: impact sound files", function()
     local snaps = 0
     for _, s in ipairs(played) do if s.name == "snap" then snaps = snaps + 1 end end
     expect(snaps).toBe(1)
+  end)
+end)
+
+describe("weapons main: with pog_weapons_audio running", function()
+  local audio, shooter, target
+
+  local function vmCalls(id)
+    local out = {}
+    local saved = rawget(_G, "pog_ballistics")
+    _G.pog_ballistics = { hit = function(r) out[#out + 1] = { fn = "hit", req = r } end, describe = function() end,
+      shot = function(...) out[#out + 1] = { fn = "shot", args = { ... } } end, impactSound = function() end }
+    for _, chunk in ipairs(engine.lua[id] or {}) do assert(loadstring(chunk))() end
+    engine.lua[id] = {}
+    _G.pog_ballistics = saved
+    return out
+  end
+
+  before_each(function()
+    audio = load("lua/ge/extensions/pog/weapons/audio.lua")
+    _G.pog_weapons_audio = audio
+    core.config.defineAll(audio.SETTINGS)
+    audio.pogStart(ctx)
+    shooter = engine.addVehicle({ pos = { x = 0, y = 340, z = 0 }, dir = { x = 0, y = -1, z = 0 } })
+    target = engine.addVehicle({ pos = { x = 0, y = 10, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = target
+    core.scheduler.update(0.6)
+  end)
+
+  it("tells a far shooter's car to play its gunshot late, at the cabin loudness inside", function()
+    core.config.set("weapons.cabinShotVolume", 3.5)
+    main.fire({ origin = { x = 0, y = 333, z = 1 }, dir = { x = 0, y = -1, z = 0 }, weapon = "ar15",
+      shooterId = shooter, spreadDeg = 0 })
+    local shot
+    for _, c in ipairs(vmCalls(shooter)) do if c.fn == "shot" then shot = c end end
+    audio.pogStop(ctx)
+    _G.pog_weapons_audio = nil
+    expect(shot.args[9]).toBeNear(3.5, 1e-9)       -- cabin loudness
+    expect(shot.args[10]).toBeNear(343 / 343, 0.01) -- the camera is ~343 m away
+  end)
+
+  it("tells the hit car to play its hit late when the camera is far from it, at once when inside", function()
+    engine.camera = { pos = { x = 0, y = -330, z = 1 }, fwd = { x = 0, y = 1, z = 0 }, fov = 65, inside = false }
+    main.fire({ origin = { x = 0, y = -6, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
+    frames(3)
+    local req
+    for _, c in ipairs(vmCalls(target)) do if c.fn == "hit" then req = c.req end end
+    audio.pogStop(ctx)
+    _G.pog_weapons_audio = nil
+    expect(req.settings.soundDelay > 0.9).toBeTruthy()
+    expect(req.settings.impactGain).toBe(1)
+  end)
+
+  it("emits whether the shot was fired inside a sealed car, for the ears", function()
+    local got
+    core.events.on("weapons.shot", function(e) got = e end, "spec")
+    main.fire({ origin = { x = 0, y = 9, z = 1 }, dir = { x = 1, y = 0, z = 0 }, weapon = "glock",
+      shooterId = target, interior = true, sealed = true })
+    audio.pogStop(ctx)
+    _G.pog_weapons_audio = nil
+    expect(got.interior).toBe(true)
+    expect(got.sealed).toBe(true)
   end)
 end)

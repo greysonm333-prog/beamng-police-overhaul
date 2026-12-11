@@ -102,6 +102,11 @@ local function toyCar()
   -- the rear window as vanilla names it (etkc/etk800/bastion: breakGroup "backlight"), also two-faced
   quad(-0.86, 26.0, 27.0, 1.05, 1.5, { breakGroup = "backlight" })
   quad(-0.84, 26.0, 27.0, 1.05, 1.5, { breakGroup = "backlight" })
+  -- wheel 0's rim face: its nodes are held by wheel beams (wheelID), its triangles are in no pressure group
+  local rq = quad(-0.95, 30.0, 30.6, 0, 0.6)
+  for _, pr in ipairs({ { rq[1], rq[2] }, { rq[2], rq[3] }, { rq[3], rq[4] }, { rq[4], rq[1] }, { rq[1], rq[3] } }) do
+    beam(pr[1], pr[2], { wheelID = 0 })
+  end
   local src = {
     nodes = nodes, beams = beams, triangles = tris, wheels = { [0] = { pressureGroup = "wheel_FL" } },
     engines = { { name = "mainEngine", blockNodes = { nodes[e1].cid, nodes[e2].cid } } },
@@ -151,7 +156,7 @@ describe("vehicle hits: model", function()
     expect(model.counts.glass).toBe(16)
     expect(model.counts.windshield).toBe(6)
     expect(model.counts.plastic).toBe(2)
-    expect(model.counts.tire).toBe(2)
+    expect(model.counts.tire).toBe(4) -- the sidewall and the rim face (2 triangles each)
   end)
 
   it("finds the components", function()
@@ -220,6 +225,13 @@ describe("vehicle hits: trace", function()
     expect(#p).toBe(1)
     expect(p[1].wheelId).toBe(0)
     expect(#res.holes).toBe(0)
+    expect(res.crossings[1].rim).toBeNil()
+  end)
+
+  it("marks a hit on a wheel's rim (no pressure group) as rim, for its own sound", function()
+    local res = trace(model, posOf, v(30.3, -2, 0.3), v(0, 1, 0), 1.5)
+    expect(res.crossings[1].kind).toBe("tire")
+    expect(res.crossings[1].rim).toBe(true)
   end)
 
   it("only marks a side window with the first round, spiderwebs it with the second", function()

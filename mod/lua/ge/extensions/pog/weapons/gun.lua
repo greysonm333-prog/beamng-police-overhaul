@@ -24,6 +24,8 @@
 local B = require("pog_lib/ballistics")
 local D = require("pog_lib/ballistics_data")
 local DA = require("pog_lib/drive_aim")
+local GM = require("pog_lib/gun_mech")
+local IS = require("pog_lib/impact_sound")
 local MF = require("pog_lib/muzzle_flash")
 local S = require("pog_lib/gun_steadiness")
 local X = require("pog_lib/crosshair")
@@ -85,9 +87,11 @@ local FRAME_HZ = 240              -- scheduler runs at most once per frame: ever
 local AIM_HZ = 30                 -- aim point, status and crosshair updates per second
 local UI_HZ = 8
 local SEAT_PROMPT_RANGE_M = 40    -- m around the player's car whose seat-swap prompts go in outside views
-local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
-local BRASS_VOLUME = 0.12
-local RELOAD_VOLUME = 0.35
+local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot (or after a shotgun's pump) until the case lands
+local MECH_VOLUME = 0.55          -- handling recordings (close-miked real guns, pog_lib/gun_mech)
+local CASE_VOLUME = 0.45          -- spent case landing in the car, before impact_sound's own volume
+local CASE_AFTER_PUMP_S = 0.12    -- s after the pump stroke the shotgun shell lands
+local RELOAD_VOLUME = 0.35        -- the game's placeholder events, for a gun without recordings
 local WINDOW_DEBOUNCE_S = 0.6     -- s: a second press while the car has not answered is ignored
 local EYE_RETRY_S = 2             -- s before asking a car for its driver's eye again
 local CURSOR_MOVE_FRAC = 0.002    -- of the view: a smaller cursor change between samples is not a mouse move
@@ -319,6 +323,8 @@ local function computeAim()
     windows = { driver = not (open.driver or broken.driver), passenger = not (open.passenger or broken.passenger),
       rear = not broken.rear } })
   aim.status, aim.which, aim.muzzle = shot.status, shot.which, shot.muzzle
+  -- every window up and whole: the blast stays in the cabin (pog_weapons_audio: louder in the ears)
+  aim.sealed = not (open.driver or broken.driver or open.passenger or broken.passenger or broken.rear)
   aim.outsideMix = DA.outsideMix(cam.pos, box, DA.frame(fwd))
   return aim
 end
@@ -492,23 +498,88 @@ end
 
 -- Fire, ammo, reload ----------------------------------------------------------------------------------
 
+-- Handling sounds (Greyson 2026-12-11 audio audit, step 5): real recordings of each gun (pog_lib/gun_mech) in the
+-- player's hands, at weapons.handlingVolume, quieter while the ears ring (pog_weapons_audio). Until then the game's
+-- turn-signal clicks stood in for every reload, case and dry trigger.
+
+local function audioMod()
+  local m = rawget(_G, "pog_weapons_audio")
+  return m and m.isRunning and m.isRunning() and m or nil
+end
+
+local function playFile(file, volume, pitch)
+  local au = audioMod()
+  if au then return au.playUi(file, volume, pitch) end
+  return adapter().playSoundFile(file, volume, pitch or 1) ~= nil
+end
+
+-- One handling event of the weapon (gun_mech event name), or the game's placeholder when it has no recording.
+-- Returns true when something played.
+local function mech(weaponId, event, placeholder, pitch)
+  local file = GM.file(GM.setOf(weaponId), event)
+  if file and playFile(file, MECH_VOLUME, pitch) then return true end
+  if placeholder then return adapter().playSound2D(placeholder, RELOAD_VOLUME, pitch or 1) end
+  return false
+end
+
+-- A spent case landing (impact_sound name brass_small / brass_large / shell).
+local function caseSound(name)
+  local n = IS.variants(name)
+  if n == 0 then return end
+  playFile(IS.file(name, 1 + math.floor(rand() * n)), CASE_VOLUME * IS.volume(name), 0.95 + rand() * 0.1)
+end
+
+-- Later by delay s, cancelled with the reload (list = the reload's task handles) or the subsystem.
+local function later(delay, fn, list)
+  local h = state.ctx.scheduler.after(delay, fn, { owner = OWNER, name = "weapons.gun.handling" })
+  if list then list[#list + 1] = h end
+  return h
+end
+
+local function cancelReload()
+  local r = state.reloading
+  if not r then return end
+  if r.task then state.ctx.scheduler.cancel(r.task) end
+  for _, h in ipairs(r.sounds or {}) do state.ctx.scheduler.cancel(h) end
+  state.reloading = nil
+end
+
 local function finishReload()
   local r = state.reloading
   if not r then return end
   state.ammo[r.weapon] = r.magazine
   state.reloading = nil
-  adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME, 1.1)
   M.pushUi()
 end
 
 --- Start a reload of the selected weapon (short; you only hear it). Returns false if not needed.
+-- The gun's own steps play across the reload time: a magazine gun drops its magazine, seats a fresh one and, when
+-- it ran dry, sends the slide home; a pump shotgun loads shell by shell; a revolver swings out, drops its cases,
+-- loads and closes (pog_lib/gun_mech.reloadSteps).
 function M.reload()
   if not state.ctx or state.reloading then return false end
   local w = currentWeapon()
-  if not cfg("gun.ammo") or ammoOf(w) >= w.magazine then return false end
-  state.reloading = { weapon = w.id, magazine = w.magazine, untilT = now() + w.reloadS }
+  local have = ammoOf(w)
+  if not cfg("gun.ammo") or have >= w.magazine then return false end
+  state.reloading = { weapon = w.id, magazine = w.magazine, untilT = now() + w.reloadS, sounds = {} }
   state.stats.reloads = state.stats.reloads + 1
-  adapter().playSound2D(D.SOUNDS.magOut, RELOAD_VOLUME, 1.0)
+  local set = GM.setOf(w.id)
+  local missing = w.magazine - have
+  local steps = set and GM.reloadSteps(set, w.reloadS, missing, have <= 0) or {}
+  if #steps == 0 then
+    adapter().playSound2D(D.SOUNDS.magOut, RELOAD_VOLUME, 1.0)
+    later(w.reloadS, function() adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME, 1.1) end,
+      state.reloading.sounds)
+  end
+  local list = state.reloading.sounds
+  for _, step in ipairs(steps) do
+    if step.t <= 0 then mech(w.id, step.event) else later(step.t, function() mech(w.id, step.event) end, list) end
+  end
+  -- a revolver's cases leave when the cylinder swings out
+  local cases, caseName = GM.casesOnReload(w.id, missing)
+  for i = 1, cases do
+    later(0.12 * w.reloadS + (i - 1) * GM.EJECT_SPACING_S, function() caseSound(caseName) end, list)
+  end
   state.reloading.task = state.ctx.scheduler.after(w.reloadS, finishReload,
     { owner = OWNER, name = "weapons.gun.reload" })
   M.pushUi()
@@ -534,7 +605,7 @@ function M.fire()
   local w = currentWeapon()
   if cfg("gun.ammo") and ammoOf(w) <= 0 then
     state.stats.dry = state.stats.dry + 1
-    adapter().playSound2D(D.SOUNDS.dryFire, RELOAD_VOLUME, 1.6)
+    mech(w.id, "dry", D.SOUNDS.dryFire, 1)
     M.reload()
     return nil, "empty"
   end
@@ -555,7 +626,7 @@ function M.fire()
   if not dir then return nil, "no target" end
   local shot, why = weapons().fire({ origin = aim.muzzle, dir = dir, weapon = w.id, shooterId = id,
     hitOwnCar = false, rateLimit = true, interior = aim.inside and id ~= nil, spreadScale = M.steadiness(),
-    outsideMix = aim.outsideMix })
+    outsideMix = aim.outsideMix, sealed = aim.sealed })
   if not shot then
     if why == "cycling" then state.stats.cycling = state.stats.cycling + 1 end
     return nil, why or "fire failed"
@@ -570,11 +641,14 @@ function M.fire()
       scale = (w.flashScale or 1) * cfg("gun.muzzleFlashSize") })
     state.flashAt.vel = id and adapter().velocity(id) or nil
   end
-  if cfg("gun.brass") then
-    local delay = BRASS_DELAY[1] + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
-    local pitch = 1.7 + rand() * 0.5
-    state.ctx.scheduler.after(delay, function() adapter().playSound2D(D.SOUNDS.brass, BRASS_VOLUME, pitch) end,
-      { owner = OWNER, name = "weapons.gun.brass" })
+  -- a pump shotgun is pumped after every shot; its shell flies out with the pump
+  local after, afterS = GM.afterShot(GM.setOf(w.id))
+  if after then later(afterS, function() mech(w.id, after) end) end
+  local case = cfg("gun.brass") and GM.caseAfterShot(w.id)
+  if case then
+    local delay = (after and afterS + CASE_AFTER_PUMP_S or 0) + BRASS_DELAY[1]
+      + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
+    later(delay, function() caseSound(case) end)
   end
   return shot
 end
@@ -730,12 +804,13 @@ end
 -- reload in progress; each weapon keeps its own magazine.
 local function switchTo(id, quiet)
   M.triggerUp()
-  if state.reloading and state.reloading.task then state.ctx.scheduler.cancel(state.reloading.task) end
-  state.reloading = nil
+  cancelReload()
   state.ctx.config.set("gun.weapon", id)
   state.stats.switches = state.stats.switches + 1
   if not quiet then
-    adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME * 0.6, 1.3)
+    -- the new gun made ready: its slide, bolt or pump worked once
+    local draw = GM.drawEvent(GM.setOf(id))
+    if not (draw and mech(id, draw)) then adapter().playSound2D(D.SOUNDS.magIn, RELOAD_VOLUME * 0.6, 1.3) end
     adapter().uiMessage(D.weapon(id).label, 1.5, "pogGun")
   end
 end
@@ -980,7 +1055,8 @@ function M.pogLevelEnd()
   if not state.ctx then return end
   M.setOut(false)
   restoreSeatPrompts()
-  state.fades, state.reloading = {}, nil
+  cancelReload()
+  state.fades = {}
   state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
 end
 

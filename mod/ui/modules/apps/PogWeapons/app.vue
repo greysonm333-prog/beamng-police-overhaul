@@ -177,6 +177,32 @@ export default defineComponent({
       return out
     }
 
+    // Sound (pog_weapons_audio, Greyson 2026-12-11): loudness, ringing ears, muzzle light, where world sounds come
+    // from, and the sound direction test.
+    const SOUND_LABELS = {
+      "weapons.shotVolume": "gunshots outside", "weapons.cabinShotVolume": "your gunshot inside the car",
+      "weapons.fxVolume": "hits and cracks", "weapons.handlingVolume": "reloads, cases, dry trigger",
+      "weapons.earRing": "ringing ears", "weapons.earRingStrength": "ringing strength",
+      "weapons.soundDelay": "far shots heard late", "weapons.muzzleLight": "muzzle light at night",
+      "weapons.muzzleLightBrightness": "muzzle light brightness", "weapons.worldSound": "world sounds placed by",
+    }
+    function isSound(s) { return Object.prototype.hasOwnProperty.call(SOUND_LABELS, s.key) }
+    function soundSection(d) {
+      const out = [h("div", { style: S.head }, "sound")]
+      const byKey = {}
+      list(d.settings).filter(isSound).forEach((s) => { byKey[s.key] = s })
+      Object.keys(SOUND_LABELS).forEach((k) => {
+        if (byKey[k]) out.push(settingRow(byKey[k], SOUND_LABELS[k]))
+      })
+      out.push(h("div", [
+        button("Sound direction test",
+          () => lua("if pog_weapons_audio then pog_weapons_audio.soundDirectionTest() end")),
+      ]))
+      out.push(h("div", { style: S.small }, "Three gunshots 15 m to your left, one per way of placing sounds "
+        + "(ui, channel3d, emitter): which came from the left?"))
+      return out
+    }
+
     function testTab(d) {
       const out = []
       out.push(h("div", { style: S.head }, "police rounds on my car"))
@@ -184,6 +210,7 @@ export default defineComponent({
         button("Police volley at my car (10 rifle rounds)", () => action("policeTest", "10"), S.hot),
       ]))
       squadSection(d).forEach((x) => out.push(x))
+      soundSection(d).forEach((x) => out.push(x))
       out.push(h("div", [
         button("Clear holes", () => action("clearHoles")),
         button("Debug view " + (setting(d, "weapons.debug") ? "on" : "off"), () => action("toggleDebug"),
@@ -225,8 +252,8 @@ export default defineComponent({
 
     function tuneTab(d) {
       const out = []
-      // the firing squad settings live on the Test tab, next to its button
-      list(d.settings).filter((s) => !isSquad(s)).forEach((s) => {
+      // the firing squad and sound settings live on the Test tab
+      list(d.settings).filter((s) => !isSquad(s) && !isSound(s)).forEach((s) => {
         out.push(settingRow(s, s.key.replace("weapons.", ""), weaponLabels(d)))
         if (s.description) out.push(h("div", { style: S.small }, s.description))
       })

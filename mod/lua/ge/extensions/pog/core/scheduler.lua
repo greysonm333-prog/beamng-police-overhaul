@@ -85,6 +85,15 @@ function M.after(seconds, fn, opts)
   return newTask("after", opts.name, math.max(0, seconds or 0), fn, opts)
 end
 
+-- Run fn() every frame just before the frame is drawn (core main's onDrawDebug), after every extension's
+-- onPreRender work. For the few things that must be written after the game writes them each frame (the ear
+-- ring's audio blur: the game's core_sounds sets that parameter in its own onPreRender). Options: owner.
+function M.onRender(name, fn, opts)
+  local handle = newTask("render", name, 0, fn, opts)
+  byHandle[handle].due = math.huge -- never run by update()
+  return handle
+end
+
 -- Run fn() on the next update.
 function M.nextFrame(fn, opts)
   return M.after(0, fn, opts)
@@ -150,11 +159,19 @@ local function runTask(task)
   if log then
     log.error("scheduler", "task '%s' failed: %s", task.name, tostring(err))
   end
-  if task.kind == "every" and task.consecutiveErrors >= M.MAX_CONSECUTIVE_ERRORS then
+  if task.kind ~= "after" and task.consecutiveErrors >= M.MAX_CONSECUTIVE_ERRORS then
     if log then
       log.error("scheduler", "stopping task '%s' after %d failures in a row", task.name, task.consecutiveErrors)
     end
     M.cancel(task.handle)
+  end
+end
+
+-- Run the render tasks (core main's onDrawDebug, which follows every onPreRender).
+function M.render()
+  for i = 1, #tasks do
+    local task = tasks[i]
+    if task.kind == "render" and not task.cancelled then runTask(task) end
   end
 end
 

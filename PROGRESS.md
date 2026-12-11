@@ -1,6 +1,24 @@
 # PROGRESS
 
 ## Done
+- **Gun audio overhaul (2026-12-11, Greyson: "implement everything you said in the doc", unit-tested only; not
+  heard in game):** hits sound per car part (`pog_lib/impact_sound` PART map: panel, block, radiator, tank, rim,
+  tire, plastic; `_ext` outside, `_int` sitting in the hit car) with follow-ups (`followUps`: the next part a
+  round reaches, a cabin hit when it comes through into the car you sit in, glass raining after a shatter, a fuel
+  drip; played late from the car VM's pending queue). Your gunshot inside the car: `cab` (all windows up, decided by
+  the VM's `passPanes` when fired) or `int` (one open/broken), own loudness `weapons.cabinShotVolume`. New
+  subsystem `pog_weapons_audio`: far sounds heard distance/343 s late (`pog_lib/sound_travel`,
+  `weapons.soundDelay`; gunshots via the shooter VM's `shot(..., delay)`, car hits via `settings.soundDelay`,
+  world hits and squad shots via `playWorld`); ringing ears (`pog_lib/hearing`: whine `hit_ring`, our sounds
+  ducked, the game's `g_GameAudioBlur` written every frame by a scheduler render task, which core main now runs
+  from `onDrawDebug` = after every extension's `onPreRender`, so after core_sounds' own write; `weapons.earRing`,
+  `weapons.earRingStrength`); muzzle light at night (`pog_lib/muzzle_light`, pool of 3 shadowless PointLights,
+  60 ms, 7 m, `weapons.muzzleLight`, `weapons.muzzleLightBrightness`); `weapons.worldSound` ui / channel3d /
+  emitter (one-shot SFXEmitter, adapter `spawnSoundEmitter{looping = false}`) and the "Sound direction test" tool.
+  Gun handling: real CC0 recordings (`tools/import_gun_mech.py`, `pog_lib/gun_mech`): magazine out/in, slide only
+  after running dry, shell-by-shell pump loading, pump after each shotgun shot, revolver cases on reload, cases per
+  shot, dry trigger, rack on switch; `weapons.handlingVolume`. New adapter call `setAudioParam` [unverified, probe].
+  POG Weapons > Test has a "sound" section. Run sheet `docs/RUN_SHEET_ALL.md` section S (S1-S11).
 - **Engine-call check + car check (2026-12-11, Greyson's ask, unit-tested only, 2067 tests with PR 72; not run in game):**
   the self-test now runs every adapter function still marked unverified (65 of them; `pog_selftest_calls`, about
   40 probes) and judges each: pass (a readback agreed), ran (no error, nothing to read back), fail, skip. Results
@@ -471,6 +489,9 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Gun audio (2026-12-11, unverified in game): whether a partial `g_GameAudioBlur` muffles partly (it may be 0/1
+  only); whether GE `playOnce` accepts the "AudioDefault3D" description and places it; whether one-shot file
+  SFXEmitters play at all (the heli's looping ones are also unproven); PointLight lumens for the muzzle light.
 - Helicopter, first in-game run 2026-12-10 evening (log read 2026-12-11): the self-test row `heli.engine` PASSED in
   game three times (model, rotors, searchlight and a sound were created, moved and removed). It launched 11 times
   but reached him only once and was removed 5 s later by "remove all cops", so the loudspeaker never spoke. Fixed

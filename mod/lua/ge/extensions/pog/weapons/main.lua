@@ -217,6 +217,15 @@ local state = {
 }
 
 local function adapter() return rawget(_G, "pog_adapter") end
+-- pog_weapons_audio (far shots late, ringing ears, world sound placement), nil while it is not running
+local function audioMod()
+  local m = rawget(_G, "pog_weapons_audio")
+  return m and m.isRunning and m.isRunning() and m or nil
+end
+local function duck()
+  local au = audioMod()
+  return au and au.duck() or 1
+end
 local function holesMod() return rawget(_G, "pog_weapons_holes") end
 local function cfg(key) return state.ctx.config.get(key) end
 
@@ -312,6 +321,7 @@ end
 --          hitOwnCar (the round can hit the shooter's car: player gun from inside the cabin),
 --          rateLimit (refuse a shot sooner than the weapon cycles: "cycling"),
 --          interior (the camera is inside the shooter's car: the muffled cabin version of the gunshot),
+--          sealed (with interior: every window of that car is up, the blast is trapped: louder in the ears),
 --          outsideMix (0..1: inside/outside gunshot cross-fade, overrides interior),
 --          ignoreIds (cars the round passes as if they were not there: police rounds and police cars) }
 -- Returns the shot id, or nil and an error.
@@ -371,14 +381,21 @@ function M.fire(spec)
     state.stats.dropped = state.stats.dropped + 1
   end
   state.stats.shots = state.stats.shots + 1
+  -- loudness before this shot's own blast reaches the ears (pog_weapons_audio doses them on weapons.shot)
+  local au = audioMod()
+  local gain = au and au.duck() or 1
   emit("weapons.shot", { shotId = state.nextShot, weapon = w.id, shooterId = spec.shooterId, pellets = w.pellets,
-    origin = spec.origin, tag = spec.tag })
+    origin = spec.origin, tag = spec.tag, interior = spec.interior == true, sealed = spec.sealed })
   if spec.shooterId and cfg("weapons.shotSound") then
     local vol = cfg("weapons.shotVolume")
-    if vol > 0 then
-      adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
+    local cabVol = au and au.cabinVolume() or vol
+    if vol > 0 or cabVol > 0 then
+      -- heard late when the camera is far from the shooter (sound at 343 m/s)
+      local delay = au and au.delayFrom(spec.origin) or 0
+      adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol * gain,
         D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, USE_SOUND_FILES, spec.outsideMix,
-        { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }) -- muzzle: the sound plays at the nearest corner
+        { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }, -- muzzle: the sound plays at the nearest corner
+        cabVol * gain, delay)
     end
   end
   ensureStepTask()
@@ -489,11 +506,14 @@ local function squadShotSound(weapon, pos)
   local GS = require("pog_lib/gun_sound")
   local n = GS.variants(weapon, false)
   local file = n > 0 and GS.file(weapon, false, GS.pickVariant(n, rand())) or nil
+  local pitch = file and GS.pitch(rand()) or D.SHOT_PITCH[weapon] or 1
+  file = file or D.SOUNDS.shot
   local ok, err
-  if file then
-    ok, err = adapter().playSoundAt(file, pos, vol, GS.pitch(rand()))
+  local au = audioMod()
+  if au then -- late when far, placed as weapons.worldSound says, quieter while the ears ring
+    ok, err = au.playWorld(file, pos, cfg("weapons.shotVolume"), vol / cfg("weapons.shotVolume"), pitch)
   else
-    ok, err = adapter().playSoundAt(D.SOUNDS.shot, pos, vol, D.SHOT_PITCH[weapon] or 1)
+    ok, err = adapter().playSoundAt(file, pos, vol, pitch)
   end
   local s = state.stats
   if ok then s.sounds = s.sounds + 1 else
@@ -735,8 +755,8 @@ local function ownSound(name, volume, pitch)
   if not state.playerId then return false end
   local a = adapter()
   local inside = state.camPos ~= nil and a.firstPersonView(state.camPos)
-  local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name, volume,
-    pitch or 1, inside)
+  local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name,
+    volume * duck(), pitch or 1, inside)
   if not ok then return false end
   state.stats.sounds = state.stats.sounds + 1
   return true
@@ -754,13 +774,20 @@ local function impactSound(pos, result, energyJ)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
   local n = IS.variants(name)
-  local ok, err
+  local file, own, pitch
   if n > 0 then
-    local file = IS.file(name, 1 + math.floor(rand() * n))
-    ok, err = adapter().playSoundAt(file, pos, vol * IS.volume(name), 1 + (rand() * 2 - 1) * 0.06)
+    file, own, pitch = IS.file(name, 1 + math.floor(rand() * n)), IS.volume(name), 1 + (rand() * 2 - 1) * 0.06
   else
-    ok, err = adapter().playSoundAt(result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, pos, vol,
-      IMPACT_PITCH[result] or IMPACT_PITCH.stop)
+    file, own = result == "ricochet" and D.SOUNDS.ricochet or D.SOUNDS.impactWorld, 1
+    pitch = IMPACT_PITCH[result] or IMPACT_PITCH.stop
+  end
+  local ok, err
+  local au = audioMod()
+  if au then -- late when far (a far rifle's hit before its bang), placed as weapons.worldSound says
+    local near = cfg("weapons.fxVolume") * IMPACT_VOLUME * own
+    ok, err = au.playWorld(file, pos, near, vol * own / near, pitch)
+  else
+    ok, err = adapter().playSoundAt(file, pos, vol * own, pitch)
   end
   local s = state.stats
   if ok then s.sounds = s.sounds + 1 else
@@ -848,12 +875,16 @@ end
 -- Cars -----------------------------------------------------------------------------------------------
 
 local function settingsForVehicle(b, vehId)
+  local inside = vehId == state.playerId and state.camPos ~= nil and adapter().firstPersonView(state.camPos)
+  local au = audioMod()
   return {
     -- softer damage rules when someone else's round hits the car the player drives (pog_lib/hit_tuning)
     profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
     -- the mod's own impact sounds; the cabin version when the camera sits in the car that is hit
     impactFiles = USE_SOUND_FILES,
-    listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().firstPersonView(state.camPos),
+    listenerInside = inside,
+    -- heard late when far (the listener in this car hears it at once), quieter while the ears ring
+    soundDelay = (au and not inside) and au.delayFrom(b.pos) or 0, impactGain = au and au.duck() or 1,
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), sideGlassMinHits = cfg("weapons.sideGlassHits"),
@@ -1327,13 +1358,28 @@ local SETTING_KEYS = {}
 for key in pairs(M.SETTINGS) do SETTING_KEYS[#SETTING_KEYS + 1] = key end
 table.sort(SETTING_KEYS)
 
+-- This module's settings and pog_weapons_audio's (loudness, ear ring, muzzle light: shown in the same app tab),
+-- sorted by key: list of { key, spec }.
+local function settingRows()
+  local rows = {}
+  for _, key in ipairs(SETTING_KEYS) do rows[#rows + 1] = { key = key, spec = M.SETTINGS[key] } end
+  local au = rawget(_G, "pog_weapons_audio")
+  if type(au) == "table" and type(au.SETTINGS) == "table" then
+    for key, spec in pairs(au.SETTINGS) do
+      if state.ctx.config.isDefined(key) then rows[#rows + 1] = { key = key, spec = spec } end
+    end
+    table.sort(rows, function(a, b) return a.key < b.key end)
+  end
+  return rows
+end
+
 function M.uiState()
   if not state.ctx then return { running = false } end
   local settings = {}
-  for _, key in ipairs(SETTING_KEYS) do
-    local spec = M.SETTINGS[key]
-    settings[#settings + 1] = { key = key, value = cfg(key), type = spec.type, min = spec.min, max = spec.max,
-      values = spec.values, description = spec.description }
+  for _, row in ipairs(settingRows()) do
+    local spec = row.spec
+    settings[#settings + 1] = { key = row.key, value = cfg(row.key), type = spec.type, min = spec.min,
+      max = spec.max, values = spec.values, description = spec.description }
   end
   local hits = {}
   for i, h in ipairs(state.hits) do
@@ -1384,9 +1430,9 @@ function M.dumpReport(path)
   table.sort(cars, function(a, b) return (tonumber(a.vehId) or 0) > (tonumber(b.vehId) or 0) end)
   for i = #cars, REPORT_CARS + 1, -1 do cars[i] = nil end
   local settings = {}
-  for _, key in ipairs(SETTING_KEYS) do
-    local value = cfg(key)
-    if value ~= M.SETTINGS[key].default then settings[key] = value end
+  for _, row in ipairs(settingRows()) do
+    local value = cfg(row.key)
+    if value ~= row.spec.default then settings[row.key] = value end
   end
   local report = { version = state.ctx.version, level = state.ctx.levelName, realTime = state.realTime,
     stats = state.stats, hits = hits, cars = cars, holes = state.holes:counts(), settings = settings,

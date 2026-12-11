@@ -463,7 +463,8 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(created[1].desc).toBe("AudioDefault3D")
     expect(created[1].node).toBe(5)
     expect(created[2].profile ~= created[1].profile).toBeTruthy()
-    expect(created[3].file:match("^/art/sound/pog/gun_ar15_int_%d%.ogg$")).toBeTruthy()
+    -- every window up: the window-up cabin version (the blast trapped inside)
+    expect(created[3].file:match("^/art/sound/pog/gun_ar15_cab_%d%.ogg$")).toBeTruthy()
     expect(created[3].node).toBe(eyeNode)
     expect(#played).toBe(3)
     expect(played[1].vol).toBe(0.7)
@@ -521,7 +522,7 @@ describe("pog_ballistics (vehicle glue)", function()
     uninstall()
     expect(vm.sounds).toBe(0)
     expect(#created).toBe(1)
-    expect(created[1].file:match("^/art/sound/pog/hit_metal_ext_%d%.ogg$")).toBeTruthy()
+    expect(created[1].file:match("^/art/sound/pog/hit_panel_ext_%d%.ogg$")).toBeTruthy()
     expect(created[1].desc).toBe("AudioDefault3D")
     -- at the car's corner nearest the hit, not its reference node (Greyson 2026-12-10)
     expect(created[1].node ~= 5).toBeTruthy()
@@ -535,9 +536,40 @@ describe("pog_ballistics (vehicle glue)", function()
     ext.hit(req(DOOR, withFiles({ listenerInside = true })))
     local eyeNode = _G.v.data.cameras.driver.camNodeID
     uninstall()
-    expect(created[1].file:match("^/art/sound/pog/hit_metal_int_%d%.ogg$")).toBeTruthy()
+    expect(created[1].file:match("^/art/sound/pog/hit_panel_int_%d%.ogg$")).toBeTruthy()
     expect(created[1].node).toBe(eyeNode)
-    expect(played[1].vol).toBeNear(1.2, 1e-9)
+    expect(played[1].vol).toBeNear(1.25, 1e-9)
+    expect(#created).toBe(1) -- the round ending in the cabin comes a few ms later (updateGFX)
+  end)
+
+  it("follows a round through the skin of the car you sit in into the cabin, a moment later", function()
+    local created, played = recordSources()
+    ext.hit(req(DOOR, withFiles({ listenerInside = true })))
+    local before = #created
+    local t0 = os.clock()
+    while os.clock() - t0 < 0.02 do end -- the follow-up waits a few ms of wall clock
+    ext.updateGFX(0.02)
+    uninstall()
+    expect(before).toBe(1)
+    expect(#created).toBe(2)
+    expect(created[2].file:match("^/art/sound/pog/hit_cabin_int_%d%.ogg$")).toBeTruthy()
+    expect(played[2].vol).toBeNear(1.1 * 0.85, 1e-9)
+  end)
+
+  it("plays a far hit late, by the time sound takes to reach the listener (settings.soundDelay)", function()
+    local created = recordSources()
+    ext.hit(req(DOOR, withFiles({ soundDelay = 0.03 })))
+    local before = #created
+    ext.updateGFX(0.01)
+    local early = #created
+    local t0 = os.clock()
+    while os.clock() - t0 < 0.04 do end
+    ext.updateGFX(0.02)
+    uninstall()
+    expect(before).toBe(0)
+    expect(early).toBe(0)
+    expect(#created).toBe(1)
+    expect(created[1].file:match("^/art/sound/pog/hit_panel_ext_%d%.ogg$")).toBeTruthy()
   end)
 
   it("does not play the same hit variant twice in a row", function()
@@ -612,11 +644,54 @@ describe("pog_ballistics (vehicle glue)", function()
     ext.shot("event:>Test", 1, 1, "pistol", true, true, 0)   -- in the seat: inside version only
     uninstall()
     expect(#played).toBe(3)
-    expect(created[1]:find("_int_", 1, true) ~= nil).toBeTruthy()
+    expect(created[1]:find("_cab_", 1, true) ~= nil).toBeTruthy()
     expect(created[2]:find("_ext_", 1, true) ~= nil).toBeTruthy()
     expect(played[1]).toBeNear(math.sqrt(0.5), 1e-9) -- equal power
     expect(played[2]).toBeNear(math.sqrt(0.5), 1e-9)
     expect(played[3]).toBeNear(1, 1e-9)
+  end)
+
+  it("plays the window-down cabin shot once a window is open, at the cabin loudness", function()
+    local created, played = {}, {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file)
+      created[#created + 1] = file
+      return 300 + #created
+    end
+    _G.obj.setVolumePitch = function(_, _, vol) played[#played + 1] = vol end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    ext.shot("event:>Test", 1, 1, "pistol", true, true, 0, nil, 2.5) -- sealed: window-up version, cabin volume
+    ext.setWindow("driver", true, 7)
+    ext.shot("event:>Test", 1, 1, "pistol", true, true, 0, nil, 2.5) -- window down
+    uninstall()
+    expect(created[1]:find("_cab_", 1, true) ~= nil).toBeTruthy()
+    expect(created[2]:find("_int_", 1, true) ~= nil).toBeTruthy()
+    expect(played[1]).toBeNear(2.5, 1e-9)
+    expect(played[2]).toBeNear(2.5, 1e-9)
+  end)
+
+  it("plays a far gunshot late, with the window state from the moment it was fired", function()
+    local created = {}
+    _G.v.data.refNodes = { [0] = { ref = 5 } }
+    _G.obj.createSFXSource = function(_, file)
+      created[#created + 1] = file
+      return 300 + #created
+    end
+    _G.obj.setVolumePitch = function() end
+    _G.obj.cutSFX = function() end
+    _G.obj.playSFX = function() end
+    ext.shot("event:>Test", 1, 1, "pistol", true, true, 0, nil, 1, 0.03) -- sealed when fired
+    ext.setWindow("driver", true, 7)
+    ext.updateGFX(0.01)
+    local early = #created
+    local t0 = os.clock()
+    while os.clock() - t0 < 0.04 do end
+    ext.updateGFX(0.02)
+    uninstall()
+    expect(early).toBe(0)
+    expect(#created).toBe(1)
+    expect(created[1]:find("_cab_", 1, true) ~= nil).toBeTruthy()
   end)
 
   it("falls back to the placeholder event when a sound file cannot be loaded, and stops retrying", function()

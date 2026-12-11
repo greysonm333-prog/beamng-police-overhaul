@@ -353,6 +353,14 @@ function M.install(opts)
       if engine.failPlayOnce then return nil end
       engine.byId[sound.id] = sound
       return { sourceId = sound.id, len = 1 }
+    end,
+    -- core/sounds.lua: Engine.Audio.getGlobalParams():setParameterValue(name, value)
+    getGlobalParams = function()
+      return { setParameterValue = function(_, name, value)
+        engine.audioParams = engine.audioParams or {}
+        engine.audioParams[name] = value
+        engine.audioParamWrites = (engine.audioParamWrites or 0) + 1
+      end }
     end } }
   engine.nextObjectId, engine.byId = 9000, {}
   engine.materialFiles = {}

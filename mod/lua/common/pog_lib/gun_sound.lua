@@ -1,8 +1,10 @@
 --- Gunshot sound files and the small voice pool that plays them (pure, unit-tested).
 --
 -- Real recordings (Free Firearm Sound Library, CC0 1.0), cut by tools/import_gun_sounds.py: per sound up to
--- three separate shots (variants), each as an outside version (ext) and a version for a shot fired inside the
--- car the camera is in (int). Weapons name their sound in ballistics_data (WEAPONS[id].sound). A shot picks a
+-- three separate shots (variants), each as an outside version (ext) and two versions for a shot fired inside
+-- the car the camera is in: int (a window is open or broken) and cab (every window up: the blast is trapped).
+-- The `interior` argument below takes false/nil (ext), true or "int" (int) and "cab" (cab; int when a sound has
+-- no cab files). Weapons name their sound in ballistics_data (WEAPONS[id].sound). A shot picks a
 -- random variant, never the one played last, so rapid fire does not sound machine-identical. The vehicle side
 -- creates up to VOICES sources per file so rapid fire does not cut the previous shot's tail; a voice is free
 -- again once its audible length (scaled by pitch) has passed, otherwise the oldest voice is reused.
@@ -22,11 +24,20 @@ function M.soundOf(weapon)
   return Data.LENGTH[name] and name or nil
 end
 
+--- Which version an `interior` argument names for a recorded sound: "ext", "int" or "cab".
+function M.kindOf(name, interior)
+  if not interior then return "ext" end
+  if interior == "cab" and Data.LENGTH[name] and Data.LENGTH[name].cab and #Data.LENGTH[name].cab > 0 then
+    return "cab"
+  end
+  return "int"
+end
+
 --- Number of recorded variants of a weapon's sound (0 without a recording).
 function M.variants(weapon, interior)
   local name = M.soundOf(weapon)
   if not name then return 0 end
-  return #Data.LENGTH[name][interior and "int" or "ext"]
+  return #Data.LENGTH[name][M.kindOf(name, interior)]
 end
 
 --- Variant to play: from r in [0, 1), skipping `last` when there is more than one.
@@ -44,7 +55,7 @@ end
 function M.file(weapon, interior, n)
   local name = M.soundOf(weapon)
   if not name then return nil end
-  local kind = interior and "int" or "ext"
+  local kind = M.kindOf(name, interior)
   local lens = Data.LENGTH[name][kind]
   n = math.max(1, math.min(#lens, n or 1))
   local key = name .. "_" .. kind .. "_" .. n

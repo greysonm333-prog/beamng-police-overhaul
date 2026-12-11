@@ -40,6 +40,7 @@ M.SUBSYSTEMS = {
   "pog_dragy_main",       -- performance meter
   "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
   "pog_weapons_gun",      -- the player's gun: aim, reticle, ammo, windows (idle until aiming)
+  "pog_weapons_audio",    -- far shots heard late, ringing ears, muzzle light at night (idle until a shot)
   "pog_selftest_main",    -- one-button in-game self-test (idle until started)
   "pog_selftest_carcheck", -- car check: each cop car driven flat out and timed (idle until started)
   "pog_parts_main",       -- POG slot in the parts editor (gap cam and other POG items)
@@ -377,6 +378,14 @@ end
 
 function M.onUpdate(dtReal)
   scheduler().update(dtReal)
+end
+
+-- Render tasks (scheduler.onRender): the few writes that must come after the game's own per-frame ones. The game
+-- calls onDrawDebug right after every extension's onPreRender, every frame, debug view or not (ge/main.lua
+-- luaPreRender 0.40.6, lines 882-885), so a global audio parameter written here wins over core_sounds' own write
+-- in its onPreRender (hook order between extensions follows dependency resolution, not a fixed order).
+function M.onDrawDebug()
+  scheduler().render()
 end
 
 function M.onClientPostStartMission()
