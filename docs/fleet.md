@@ -9,7 +9,7 @@ no US livery for the model), no SUVs, no Sunburst, no unmarked cars. Faster cars
 |---|---|---|---|
 | patrol | 0-2 | `bastion/police_v8_awd_A` (stock), `etk800/pog_patrol` | 844 Police + stock `etk_engine_i4_2.0_ecu_250_stage1` and `_internals_heavy` (aim: a little quicker than the Bastion's 5.4 s) |
 | fast | 3 | `bastion/pog_sportgt` | stock Sport GT (488 hp) + police equipment and Belasco livery; speed limiter off (stock Sport GT stops at 139 mph, slower than the patrol Bastion) |
-| pursuit | 4-5 | `bastion/pog_battlehawk`, `etkc/pog_kc8x` | stock Battlehawk (717 hp) + police equipment and livery (no pushbar: its bumper has no slot); stock KC8x TTSport+ (603 hp) + the KC6x highway police lightbar, siren and flashers, paint Black Diamond, no livery (only a German one exists) |
+| pursuit | 4-5 | `bastion/pog_battlehawk`, `etkc/pog_kc8x` | stock Battlehawk (717 hp) + police equipment and livery (no pushbar: its bumper has no slot); stock KC8x TTSport+ (603 hp) + the KC6x highway police lightbar and flashers, the other cops' siren (`soundscape_siren_20`), paint Black Diamond, no livery (only a German one exists) |
 
 Stock numbers are from the game's `info_*.json`; ours have no numbers until measured in game (Dragy).
 
