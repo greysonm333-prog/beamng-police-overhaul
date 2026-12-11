@@ -150,8 +150,12 @@ M.DEFAULTS = {
   stuckHold = 3.0,              -- s: ...for this long means the car is stuck (wall, barrier, kerb)
 
   -- PIT (precision immobilisation technique). Phases: align -> contact -> clear (see pitStep).
-  pitAlong = 1.2,               -- m: police front bumper this far ahead of the target's rear bumper (front
-                                -- wheel at the target's rear wheel: the contact point real officers aim for)
+  -- In-game run 2026-12-11 (Greyson: "overshoots a lot ... just accelerates and sideswipes me, more on my side,
+  -- and not enough force"): the push ran at its entry speed + 2.5 m/s and slid 20-27 m past the slot along his
+  -- doors. Now it holds the slot behind his rear axle and turns its nose into the quarter (two-car contact
+  -- simulation, tests/support/sim_contact.lua: spins a car whose driver counter-steers from 40 to 90 mph).
+  pitAlong = 0.6,               -- m: police front bumper this far ahead of the target's rear bumper (its
+                                -- front corner on the target's rear quarter, behind the rear axle)
   pitLateralGap = 0.4,          -- m side clearance while aligning
   pitClosingSpeed = 8.0,        -- m/s: how much faster than the target it may come up to the slot
   pitAlignTol = 1.0,            -- m along-error accepted to start the push
@@ -159,11 +163,18 @@ M.DEFAULTS = {
   pitAlignHeading = 0.2,        -- rad heading difference accepted to start the push
   pitAlignHold = 0.25,          -- s the alignment must hold
   pitAlignTimeout = 10.0,       -- s to get aligned before giving up
-  -- The push is committed (in-game run 2026-12-09: "it brakes in the middle and doesn't commit"): no brake,
-  -- never slower than it went in plus pitSpeedBoost, and long enough to turn the car, not to tap it.
+  -- The push is committed (in-game run 2026-12-09: "it brakes in the middle and doesn't commit"): no hard
+  -- brake, nose held in, and long enough to turn the car, not to tap it.
   pitPush = 1.6,                -- m: the lateral goal in the push lies this far inside the touching line
   pitPushRate = 3.0,            -- m/s: lateral setpoint speed in the push (a firm, steady steer-in)
-  pitSpeedBoost = 2.5,          -- m/s faster than the target, and than its own speed at first contact
+  pitPushHeading = 0.5,         -- rad (29 deg) the nose turns into the target's rear quarter in the push
+  pitPushTurnS = 0.3,           -- s to turn the nose in (a firm quarter turn of the wheel, as officers are taught)
+  pitPushHeadingKp = 4.0,       -- (rad/s of yaw rate) per rad of heading error in the push
+  pitPushLatSpeed = 10.0,       -- m/s the nose closes in sideways at most (sets the angle at speed)
+  pitPushAccel = 11.0,          -- m/s^2 of the unit's own turn into the target (stays inside its grip)
+  pitHoldRel = 2.0,             -- m/s: the push holds the slot beside the rear quarter within this relative speed
+  pitPushCreep = 1.5,           -- m/s faster than the slot asks: keeps the nose pressed into the quarter
+  pitMaxBrake = 0.3,            -- the deepest brake the push may use (it holds the slot, it does not stop)
   pitContactTime = 2.5,         -- s of push before breaking off
   pitSpinYawRate = 0.7,         -- rad/s target yaw rate that means it is rotating (success)
   pitSpinHeading = 0.6,         -- rad heading difference to the target that also means it rotated
@@ -387,6 +398,21 @@ function M.lateralWheelAngle(cfg, eY, relHeading, speed, targetYawRate, headingF
   local headingDes = M.clamp(math.asin(M.clamp(vLat / v, -1, 1)), -maxHeading, maxHeading)
     + M.clamp(headingFF or 0, -cfg.maxRelHeading, cfg.maxRelHeading)
   local yawRateDes = cfg.headingKpLat * M.wrapAngle(headingDes - relHeading) + (targetYawRate or 0)
+  return math.atan(cfg.wheelbase * yawRateDes / v)
+end
+
+--- Wheel angle (rad, + = left) in the PIT push: turn the nose into the target (side +1 = the unit is on its
+-- left, so it turns right) to pitPushHeading over pitPushTurnS and hold it there.
+function M.pitPushWheel(cfg, side, t, relHeading, speed, targetYawRate)
+  local v = math.max(speed, cfg.minSteerSpeed)
+  local share = M.clamp(t / cfg.pitPushTurnS, 0, 1)
+  -- The angle sets how fast the nose closes in sideways (v sin angle): at speed a smaller angle does it, and
+  -- a wide one would make the unit spin itself.
+  local angle = math.min(cfg.pitPushHeading, math.asin(M.clamp(cfg.pitPushLatSpeed / v, 0, 1)))
+  local headingDes = -side * angle * share
+  local yawRateDes = cfg.pitPushHeadingKp * M.wrapAngle(headingDes - relHeading)
+  local yawMax = cfg.pitPushAccel / v
+  yawRateDes = M.clamp(yawRateDes, -yawMax, yawMax) + (targetYawRate or 0)
   return math.atan(cfg.wheelbase * yawRateDes / v)
 end
 
@@ -1054,6 +1080,7 @@ local function targetView(t, p)
   return {
     s = s, y = y, length = t.length, width = t.width, yawRate = t.yawRate or 0,
     relHeading = M.wrapAngle(M.heading(p.fx, p.fy) - M.heading(tfx, tfy)),
+    heading = M.heading(tfx, tfy),
     targetAlong = t.vx * tfx + t.vy * tfy,
     policeAlong = p.vx * tfx + p.vy * tfy,
   }
@@ -1210,12 +1237,14 @@ local function pitStep(ctl, fr, dt, gapErr, latErr)
       and math.abs(fr.relHeading) < cfg.pitAlignHeading
     pit.hold = lined and pit.hold + dt or 0
     if pit.hold >= cfg.pitAlignHold then
-      pit.phase, pit.t = "contact", 0
+      pit.phase, pit.t, pit.h0 = "contact", 0, fr.heading
     elseif ctl.modeTime > cfg.pitAlignTimeout then
       pit.phase, pit.t, pit.result = "clear", 0, "alignTimeout"
     end
   elseif pit.phase == "contact" then
-    if math.abs(fr.yawRate) > cfg.pitSpinYawRate or math.abs(fr.relHeading) > cfg.pitSpinHeading then
+    -- The pushed car's own turn: the unit's angle to it is large by design in the push, so it does not count.
+    local turned = fr.heading and pit.h0 and math.abs(M.wrapAngle(fr.heading - pit.h0)) or 0
+    if math.abs(fr.yawRate) > cfg.pitSpinYawRate or turned > cfg.pitSpinHeading then
       pit.phase, pit.t, pit.result = "clear", 0, "spun"
     elseif pit.t >= cfg.pitContactTime then
       pit.phase, pit.t, pit.result = "clear", 0, "pushed"
@@ -1383,7 +1412,8 @@ function M.update(ctl, inp, dt)
     local closing = math.min(ctl.cmd.closing or fastest, fastest)
     relGoal = M.clamp(cfg.gapKp * (ctl.sDes - fr.s) + sDesRate, -cfg.maxClosingSpeed, closing)
     if ctl.pit and ctl.pit.phase == "contact" then
-      relGoal = math.max(relGoal, 0) + cfg.pitSpeedBoost -- through the car, never backing out of the push
+      -- Hold the slot at the rear quarter: speed with the pushed car (it slows as it turns), never past it.
+      relGoal = M.clamp(cfg.gapKp * (sGoal - fr.s), -cfg.pitHoldRel, cfg.pitHoldRel) + cfg.pitPushCreep
     end
   end
   ctl.relCmd = M.slew(ctl.relCmd, relGoal, cfg.relSpeedSlewRate, dt)
@@ -1394,11 +1424,6 @@ function M.update(ctl, inp, dt)
   end
   local vCmd = M.clamp(fr.targetAlong + ctl.relCmd, 0, cap)
   local pushing = ctl.pit ~= nil and ctl.pit.phase == "contact"
-  if pushing then
-    -- Committed: the pushed car slows down and turns, the unit keeps driving through it.
-    ctl.pit.entrySpeed = ctl.pit.entrySpeed or speed
-    vCmd = math.min(cap, math.max(vCmd, ctl.pit.entrySpeed + cfg.pitSpeedBoost))
-  end
   if spec.squeeze and ctl.cmd.squeeze then
     -- Squeeze: never faster than the target minus boxSqueezeSpeed, so it closes up behind us and has to brake.
     vCmd = math.max(0, math.min(vCmd, fr.targetAlong - cfg.boxSqueezeSpeed))
@@ -1413,7 +1438,7 @@ function M.update(ctl, inp, dt)
   end
   local pedalGoal = M.pidStep(ctl.speedPid, speedErr, dt)
   ctl.pedal = M.slew(ctl.pedal, pedalGoal, cfg.pedalSlewRate, dt)
-  if pushing and ctl.pedal < 0 then ctl.pedal = 0 end -- no brake in the push
+  if pushing then ctl.pedal = math.max(ctl.pedal, -cfg.pitMaxBrake) end -- committed: never a hard stop in the push
   pedalsOut(ctl, out, speed)
   out.speedCmd = vCmd
 
@@ -1472,6 +1497,11 @@ function M.update(ctl, inp, dt)
     local slowShare = (not fr.trail and fr.targetAlong)
       and 1 - math.max(0, fr.targetAlong) / cfg.blockSlowSpeed or 0
     wheel = M.lateralWheelAngle(cfg, eY, fr.relHeading, speed, fr.yawRate, ff, slowShare) + cfg.lateralKi * ctl.latI
+    if pushing then
+      -- The push: nose turned into the rear quarter and held there, so the car's drive shoves the quarter
+      -- sideways (the tyres alone cannot push another car round; the body angled into it can).
+      wheel = M.pitPushWheel(cfg, ctl.cmd.side or DEFAULT_SIDE, ctl.pit.t, fr.relHeading, speed, fr.yawRate)
+    end
     -- Safety: lost the lateral position against the slewed setpoint (not during a PIT push or break-off,
     -- where the target pushes back by design).
     local pitBusy = ctl.pit and ctl.pit.phase ~= "align"

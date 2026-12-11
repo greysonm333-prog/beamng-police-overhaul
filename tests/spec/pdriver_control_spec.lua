@@ -1014,23 +1014,21 @@ describe("pit mode (closed loop)", function()
     expect(slowest > v - 1).toBe(true)
   end)
 
-  it("commits to the push: no brake and no lifting when the car it pushes slows down", function()
+  it("slows with a car it pushes that slows down instead of running up its side, without a hard brake", function()
     local slows = function(_, ctl) -- the pushed car loses 4 m/s as soon as the contact begins
       if ctl.pit and ctl.pit.phase == "contact" then return MPH30 - 4, 0 end
       return MPH30, 0
     end
     local _, log = simulate({ known = -1, targetScript = slows, plan = { { { mode = "pit", side = 1 }, 20 } } })
-    local entry, slowest, brake, n = nil, math.huge, 0, 0
+    local past, brake, n = 0, 0, 0
     for _, r in ipairs(log) do
       if r.out.pitPhase == "contact" then
-        entry = entry or r.police.v
-        slowest, brake, n = math.min(slowest, r.police.v), math.max(brake, r.out.brake), n + 1
+        past, brake, n = math.max(past, -r.out.gapError), math.max(brake, r.out.brake), n + 1
       end
     end
-    expect(n > 0).toBe(true)
-    expect(brake).toBe(0)
-    expect(slowest > entry - 0.3).toBe(true)
-    expect(n * SIM_DT > 2.0).toBe(true) -- and it stays in for longer than a tap
+    expect(n * SIM_DT > 2.0).toBe(true) -- it stays in for longer than a tap
+    expect(past < 3.5).toBe(true)      -- a step of 4 m/s at a light brake; in his run it ran 20-27 m past
+    expect(brake <= C.DEFAULTS.pitMaxBrake + 1e-9).toBe(true)
   end)
 
   it("gives up when it cannot line up in time", function()
