@@ -379,7 +379,14 @@ function M.install(opts)
     end,
     getWindowClientSizeXY = function() return engine.window.w, engine.window.h end,
     clientToScreenXY = function(_, p) return p.x + engine.window.ox, p.y + engine.window.oy end,
+    -- the game's own mouse pointer: shown or hidden (engine.cursorVisible), each change counted
+    setCursorVisible = function(_, on)
+      engine.cursorVisible = on == true
+      engine.cursorSets = engine.cursorSets + 1
+    end,
+    getCursorVisible = function() return engine.cursorVisible end,
   }
+  engine.cursorVisible, engine.cursorSets = true, 0
   _G.scenetree = { MissionGroup = { addObject = function() end },
     findObject = function(name) return name == "Canvas" and canvas or nil end,
     findObjectById = function(id) return engine.byId[id] end }

@@ -721,3 +721,29 @@ Greyson: "MAKE THE DROPDOWN ON POG WEAPONS LET YOU PICK ANY WEAPON FRM A DROPDOW
   round's speed / energy under it (was a clickable list).
 - Every choice setting in POG Weapons (squad side, squad gun, Tune tab enums) is a dropdown now instead of a
   button that cycles; weapon ids show their names.
+
+## Pointer only over HUD apps, shot origin from the driver's head on every car (2026-12-11, unit-tested only)
+
+Greyson: "the normal mouse icon still shows when gun out in orbit. it should only show on mouseover HUD apps" and
+"the origin of shooting is inconsistent across cars - develop a way to have it consistent across all cars, maybe
+based on location of human dummy".
+
+- **Pointer.** Only the HUD page hid its own arrow (CSS); the game's pointer over the 3D view was never touched.
+  `adapter.cursorHidden(hide)` (Canvas `setCursorVisible`, as `client/canvas.lua` and the editor's
+  `setInteractionCursorHidden` do) hides it every frame the crosshair is the pointer (third-person cursor aim, gun
+  out, not over a HUD app, setting `gun.hidePointer`, default on) and shows it again over a HUD app, with the gun
+  away, in first person, on foot and when the gun stops. It only shows a pointer the mod hid, and leaves it alone
+  while right mouse swings the camera. If the window reports -1, -1 for a pointer the mod hid, `adapter.cursor`
+  reads imgui's mouse instead (the editor does the same while it hides the pointer). All unverified in game.
+- **Shot origin.** Root cause: 0.40.6 jbeam (`lua/common/jbeam/sections/camera.lua`) renames `camerasInternal` to
+  `cameras.onboard` and deletes the old key; the mod read `v.data.camerasInternal` (as vanilla `sounds.lua` still
+  does), found no driver's head on ANY car, and placed the gun hand from a guess on the car's box (box centre
+  +0.38 m across, +0.40 m up; door glass 0.25 m inside the mirror-wide box). Different boxes gave different
+  origins. Now `pog_lib/driver_camera.find(v.data)`: `cameras.driver` (the game's driver seat entry), else the
+  occupant seat with `defaultPermissionMode = "driver"`, else the onboard camera named "driver", else the old
+  `camerasInternal`. The driver camera sits at the driver dummy's eyes on every vanilla car, so the hand is
+  measured from the dummy's head and that car's own door glass (the glass choice used the guess too). The cabin
+  gunshot / hit sounds play at that node too (were at the reference node).
+- Log: `car N: driver's head from cameras.driver at f .. r .. u .. m, driver glass ..` once per car, or a warning
+  "no driver camera ... guessed". Self-test row `gun.eye` (take the gun out once first).
+

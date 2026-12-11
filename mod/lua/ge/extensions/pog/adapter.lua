@@ -1399,6 +1399,22 @@ end
 -- (screen pixels), getWindowClientSizeXY and clientToScreenXY(Point2I(0, 0)) for the client origin.
 -- [verified in game Lua 0.40.6: core/vehicleTriggers.lua getCursorClientXY; unverified in game]
 local HIDDEN_CURSOR = -1
+local IMGUI_NO_MOUSE_POS = -1e5 -- imgui reports -FLT_MAX while it has no mouse position
+local cursorHiddenByMod = false -- M.cursorHidden: the mod hid the game's pointer
+
+-- imgui's mouse position in client pixels (the game's editor reads it while it hides the pointer:
+-- editor/ezObjectSelect/modalOperatorCommon.lua drawInteractionHint), or nil.
+local function imguiMouse()
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return nil end
+  local ok, mx, my = pcall(function()
+    local m, vp = im.GetMousePos(), im.GetMainViewport()
+    return m.x - (vp and vp.Pos and vp.Pos.x or 0), m.y - (vp and vp.Pos and vp.Pos.y or 0)
+  end)
+  if not ok or not mx or mx < IMGUI_NO_MOUSE_POS or my < IMGUI_NO_MOUSE_POS then return nil end
+  return mx, my
+end
+
 function M.cursor()
   local okC, canvas = callGlobal("scenetree.findObject", "Canvas")
   if not okC or canvas == nil then return nil end
@@ -1406,7 +1422,13 @@ function M.cursor()
   local okS, w, h = method(canvas, "getWindowClientSizeXY")
   x, y, w, h = tonumber(x), tonumber(y), tonumber(w), tonumber(h)
   if not (okP and okS and x and y and w and h) or w <= 0 or h <= 0 then return nil end
-  if x == HIDDEN_CURSOR and y == HIDDEN_CURSOR then return nil end
+  if x == HIDDEN_CURSOR and y == HIDDEN_CURSOR then
+    -- the window may stop reporting a pointer the mod itself hid: imgui still tracks the mouse
+    if not cursorHiddenByMod then return nil end
+    local mx, my = imguiMouse()
+    if not mx or mx < 0 or my < 0 or mx > w or my > h then return nil end
+    return { x = mx, y = my, w = w, h = h }
+  end
   -- Point2I is an engine class (a callable table or a function): call it under pcall whatever its type.
   -- Without it the client origin is taken as the screen's corner (right in borderless / fullscreen).
   local ox, oy = 0, 0
@@ -1418,6 +1440,31 @@ function M.cursor()
   local lx, ly = x - ox, y - oy
   if lx < 0 or ly < 0 or lx > w or ly > h then return nil end
   return { x = lx, y = ly, w = w, h = h }
+end
+
+--- Hide (true) or show (false) the game's own mouse pointer over the 3D view (Greyson 2026-12-11: with the gun
+-- out in third person the crosshair is the pointer; the normal pointer only over HUD apps). Shows it again only
+-- if the mod hid it; hides it again if the game showed it meanwhile (a menu closed). Safe to call every frame.
+-- Returns true, or false and a reason. Canvas setCursorVisible / getCursorVisible.
+-- [verified in game Lua 0.40.6: client/canvas.lua showCursor / hideCursor, editor/ezObjectSelect/
+-- modalOperatorCommon.lua setInteractionCursorHidden; unverified in game]
+function M.cursorHidden(hide)
+  local okC, canvas = callGlobal("scenetree.findObject", "Canvas")
+  if not okC or canvas == nil then return false, "no Canvas" end
+  if hide then
+    local okV, visible = method(canvas, "getCursorVisible")
+    if cursorHiddenByMod and okV and visible == false then return true end
+    if cursorHiddenByMod and not okV then return true end
+    local ok, err = method(canvas, "setCursorVisible", false)
+    if not ok then return false, tostring(err) end
+    cursorHiddenByMod = true
+    return true
+  end
+  if not cursorHiddenByMod then return true end
+  cursorHiddenByMod = false
+  local ok, err = method(canvas, "setCursorVisible", true)
+  if not ok then return false, tostring(err) end
+  return true
 end
 
 --- When and how the player last turned the camera: { agoS, by } with by = "relative" (mouse) or "absolute"

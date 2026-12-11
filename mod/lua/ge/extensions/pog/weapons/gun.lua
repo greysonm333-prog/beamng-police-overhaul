@@ -63,6 +63,9 @@ M.SETTINGS = {
   ["gun.gameCrosshair"] = { type = "boolean", default = true,
     description = "Third person: the game itself draws the crosshair at the mouse pointer every frame (no lag). "
       .. "Off = the HUD app draws it (a few frames behind the pointer)." },
+  ["gun.hidePointer"] = { type = "boolean", default = true,
+    description = "Third person, gun out: hide the game's mouse pointer over the 3D view (the crosshair is the "
+      .. "pointer); it comes back over HUD apps, with the gun away and in first person." },
   ["gun.centreDot"] = { type = "boolean", default = true,
     description = "Small dot in the middle of the crosshair." },
   ["gun.orbitSeatPrompt"] = { type = "boolean", default = false,
@@ -180,7 +183,16 @@ function M.onEye(r)
   if not state.ctx or type(r) ~= "table" then return end
   state.stats.eyeReplies = state.stats.eyeReplies + 1
   if r.vehId ~= state.eye.vehId then return end
-  if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side, glassR = r.glassR } end
+  if r.found then
+    state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side, glassR = r.glassR, source = r.source }
+    state.ctx.log.info(OWNER, "car %s: driver's head from %s at f %.2f r %.2f u %.2f m, driver glass %s",
+      tostring(r.vehId), tostring(r.source or "?"), tonumber(r.f) or 0, tonumber(r.r) or 0, tonumber(r.u) or 0,
+      r.glassR and string.format("glass %.2f m across", r.glassR) or "not found (glass taken from the box side)")
+  elseif state.eye.warnedFor ~= r.vehId then -- asked again every EYE_RETRY_S: say it once per car
+    state.eye.warnedFor = r.vehId
+    state.ctx.log.warn(OWNER, "car %s: no driver camera%s: the gun hand is guessed from the car's box",
+      tostring(r.vehId), r.error and (" (" .. tostring(r.error) .. ")") or "")
+  end
 end
 
 --- Ask the player's car once which side windows it has (a car with no glass on a side shoots clear there).
@@ -417,6 +429,22 @@ local function drawCursorCrosshair(t)
   end
 end
 
+--- Every frame: the game's own pointer is hidden while the crosshair is the pointer (third-person cursor aim, not
+-- over a HUD app; Greyson 2026-12-11) and shown otherwise. Left alone while right mouse swings the camera (the
+-- game holds and hides the mouse then).
+local function syncPointer()
+  if state.mouseLocked then return end
+  local a = adapter()
+  local aim = state.aim
+  local hide = state.out and aim ~= nil and aim.mode == "cursor" and cfg("gun.hidePointer") and state.cursor.fx ~= nil
+    and not a.mouseOverUi()
+  local ok, err = a.cursorHidden(hide and true or false)
+  if not ok and not state.pointerWarned then
+    state.pointerWarned = true
+    state.ctx.log.warn(OWNER, "could not hide the mouse pointer: %s", tostring(err))
+  end
+end
+
 local function aimFrame()
   if not state.ctx or not state.out then return end
   local t = now()
@@ -431,6 +459,7 @@ local function aimFrame()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
   drawCursorCrosshair(t)
+  syncPointer()
   local fl = state.flashAt
   if fl and (t < state.flashUntil or (fl.frames or 0) < MF.MIN_FRAMES) then
     drawFlash(fl, t - (state.flashUntil - MF.LIFE_S))
@@ -595,6 +624,7 @@ function M.setOut(on)
     if state.aimTask then state.ctx.scheduler.cancel(state.aimTask) end
     state.aimTask, state.aim = nil, nil
     M.triggerUp()
+    adapter().cursorHidden(false)
     adapter().uiTrigger(M.AIM_EVENT, { out = false })
   end
   M.pushUi()
@@ -960,6 +990,7 @@ function M.pogStop(ctx)
   if id then M.onVehicleReset(id) end -- put faded glass back
   M.pogLevelEnd()
   ctx = ctx or state.ctx
+  adapter().cursorHidden(false)
   ctx.scheduler.cancelOwner(OWNER)
   if state.hitToken then ctx.events.off(state.hitToken) end
   state.aimTask, state.uiTask, state.fadeTask, state.triggerTask, state.hitToken = nil, nil, nil, nil, nil

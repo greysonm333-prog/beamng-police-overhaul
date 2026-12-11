@@ -388,14 +388,20 @@ local function refNode()
   return refs and (refs.ref or refs.leftCorner) or 0
 end
 
--- Driver's eye node (camerasInternal camNodeID, as vanilla sounds.lua picks its camera node), else ref.
-local function eyeNode()
-  local cams = v and v.data and v.data.camerasInternal
-  if cams then
-    local _, c = next(cams)
-    if c and c.camNodeID then return c.camNodeID end
+-- The driver's head node (pog_lib/driver_camera: the driver camera, where the driver dummy's eyes are) or nil.
+local DCmod = nil
+local function driverCam()
+  if DCmod == nil then
+    local ok, m = pcall(require, "pog_lib/driver_camera")
+    DCmod = ok and m or false
   end
-  return refNode()
+  return DCmod and v and DCmod.find(v.data) or nil
+end
+
+-- Driver's eye node, else ref.
+local function eyeNode()
+  local c = driverCam()
+  return c and c.cid or refNode()
 end
 
 -- Sound anchors (pog_lib/sound_anchor): the reference node and the car's 8 corner nodes, picked on first use.
@@ -736,18 +742,17 @@ end
 
 local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
 
---- The driver's eye, relative to the car position: the first internal camera's node
--- (v.data.camerasInternal[*].camNodeID, as vanilla sounds.lua reads it), with the side it sits on.
--- Returns { rel, side (+1 right / -1 left of the car's centre line), axes } or nil.
+--- The driver's eye, relative to the car position: the driver camera node (pog_lib/driver_camera), with the
+-- side it sits on. Returns { rel, side (+1 right / -1 left of the car's centre line), axes, source } or nil.
 local function eye()
   local ax = axes()
   if not ax then return nil end
-  local cam = v.data.camerasInternal and select(2, next(v.data.camerasInternal))
-  local rel = cam and cam.camNodeID and obj:getNodePosition(cam.camNodeID)
+  local cam = driverCam()
+  local rel = cam and obj:getNodePosition(cam.cid)
   if not rel then return nil end
   rel = vec(rel)
   local lat = dot(rel, ax.right)
-  return { rel = rel, side = lat >= 0 and 1 or -1, axes = ax }
+  return { rel = rel, side = lat >= 0 and 1 or -1, axes = ax, source = cam.source }
 end
 
 local function paneBroken(name, pane)
@@ -776,6 +781,7 @@ function M.eyeInfo(id)
     reply.found = true
     reply.f, reply.r, reply.u = dot(e.rel, e.axes.fwd), dot(e.rel, e.axes.right), dot(e.rel, e.axes.up)
     reply.side = e.side
+    reply.source = e.source
     -- the driver's door glass, so the gun hand sits just outside it (Greyson 2026-12-11: "aligned with the
     -- dummy's head, and like half a foot outside the window"): its centre across the car
     if ensureModel() then

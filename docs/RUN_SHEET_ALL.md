@@ -249,3 +249,16 @@ New on 2026-12-11, unit-tested only.
 | P1 | Open POG Weapons, Test tab. Use the "your gun (in your hand)" dropdown to pick the patrol rifle, then the .50 BMG. | Both are in the list. The gun in your hand changes at once, with its name on screen, and fires that weapon. |
 | P2 | Open POG Gun and open its gun dropdown. | It lists every weapon: street guns first, then police guns, then the test .50 BMG. Next / previous weapon keys go through all of them. |
 | P3 | In POG Weapons, pick a weapon in the "test weapon" dropdown, then the firing squad "gun" and "side" dropdowns, and fire the squad. | Each is a dropdown that keeps your pick; the squad fires the gun you picked from the side you picked. |
+
+## Q. Pointer in orbit and shot origin on every car (about 10 min)
+
+New on 2026-12-11, unit-tested only.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| Q1 | Orbit view, gun out, move the mouse over the road. | Only the crosshair, no normal mouse pointer. |
+| Q2 | Move the mouse onto POG Weapons or POG Gun, click a button, then back over the road. | The normal pointer is back over the app and clicks work; it hides again over the road. |
+| Q3 | Hold right mouse and swing the camera, let go. Then put the gun away, then switch to the driver camera. | Swinging works as before. With the gun away, and in first person, the normal pointer is back. |
+| Q4 | Debug view on, orbit from straight above. Fire a few rounds to the driver side in 4 different cars (a small car, a sedan, a pickup, a van or SUV). | In every car the red lines start level with the driver dummy's head, about half a foot outside the driver's window. |
+| Q5 | POG Control > Self-test after taking the gun out once. | Row "The gun hand starts at the driver's head" passes and names where it read it from. |
+
