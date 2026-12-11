@@ -1,26 +1,20 @@
--- pog_debug_overlay: developer view of what the mod is doing. Off by default.
+-- pog_debug_overlay: 3D markers over the police cars. Off by default.
 --
--- Switched by the "debug.overlay" setting (control panel, or
--- pog_core_main.setDebugOverlay(true) in the console). While on:
---   * every frame: a marker and a label over each pool car that is in the world
---     (slot, model, pool state, driver mode and errors) and a line to its target;
---   * twice a second: a "PogDebug" UI event for the PogDebug app with frame time, the
---     costliest scheduler tasks, pool and driver state, and recent warnings/errors.
+-- Switched by the "debug.overlay" setting (POG Control > Home "3D markers", or
+-- pog_core_main.setDebugOverlay(true) in the console). While on, every frame: a marker and a label over each
+-- pool car that is in the world (slot, model, pool state, driver mode and errors, the lead unit's chase state)
+-- and a line to its target. The numbers that used to come with it (frame time, costliest tasks, pool, recent
+-- warnings) are in the POG Debug app now, which works without the markers (pog_ui_devtools.debugRequest).
 -- Costs nothing while off: no tasks are scheduled.
 
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_adapter" }
 
-M.UI_EVENT = "PogDebug"
-local PANEL_HZ = 2
 local DRAW_HZ = 240               -- scheduler runs it at most once per frame, i.e. every frame
 local DRAW_BUDGET_MS = 0.5
 local MARKER_HEIGHT_M = 2.2
 local MARKER_RADIUS_M = 0.35
-local TOP_TASKS = 8
-local RECENT_LOG = 6
-local FRAME_WINDOW = 120          -- frames averaged for the frame-time readout
 
 local STATE_COLOURS = {
   active = { 0.1, 0.9, 0.2, 0.8 },
@@ -30,7 +24,7 @@ local STATE_COLOURS = {
 local LINE_COLOUR = { 0.2, 0.6, 1.0, 0.8 }
 local TEXT_COLOUR = { 1, 1, 1, 1 }
 
-local state = { ctx = nil, on = false, frames = {}, frameIndex = 0 }
+local state = { ctx = nil, on = false }
 
 local function adapter() return rawget(_G, "pog_adapter") end
 
@@ -43,22 +37,6 @@ local function status(name)
     end
   end
   return nil
-end
-
-local function recordFrame(dt)
-  state.frameIndex = state.frameIndex % FRAME_WINDOW + 1
-  state.frames[state.frameIndex] = dt
-end
-
-local function frameStats()
-  local n, sum, worst = 0, 0, 0
-  for _, dt in pairs(state.frames) do
-    n, sum, worst = n + 1, sum + dt, math.max(worst, dt)
-  end
-  if n == 0 then
-    return nil
-  end
-  return { avgMs = sum / n * 1000, worstMs = worst * 1000, fps = sum > 0 and n / sum or 0 }
 end
 
 local function label(slot, unit)
@@ -79,8 +57,7 @@ local function label(slot, unit)
 end
 
 -- Draw markers for every pool car in the world. Returns how many were drawn.
-function M.draw(dt)
-  recordFrame(dt or 0)
+function M.draw()
   local pool = status("pog_police_pool")
   if not pool or type(pool.slots) ~= "table" then
     return 0
@@ -114,38 +91,6 @@ function M.draw(dt)
   return drawn
 end
 
--- Data for the PogDebug app.
-function M.panel()
-  local ctx = state.ctx
-  local tasks = {}
-  for i, t in ipairs(ctx.scheduler.stats()) do
-    if i > TOP_TASKS then break end
-    tasks[i] = { name = t.name, avgMs = t.avgMs, maxMs = t.maxMs, hz = t.hz, overBudget = t.overBudget,
-      errors = t.errors }
-  end
-  local recent = {}
-  for _, e in ipairs(ctx.log.recent()) do
-    if e.level == "warn" or e.level == "error" then
-      recent[#recent + 1] = e
-    end
-  end
-  while #recent > RECENT_LOG do
-    table.remove(recent, 1)
-  end
-  local pool = status("pog_police_pool")
-  return {
-    frame = frameStats(), tasks = tasks, log = recent,
-    pool = pool and { counts = pool.counts, wanted = pool.wanted, building = pool.building,
-      failedSpawns = pool.failedSpawns, worstPlacementErrorM = pool.worstPlacementErrorM } or nil,
-    drivers = status("pog_police_drivers"), vanilla = status("pog_police_vanilla"),
-    drawFailures = adapter().drawFailures(),
-  }
-end
-
-function M.pushPanel()
-  adapter().uiTrigger(M.UI_EVENT, M.panel())
-end
-
 local function apply()
   local ctx = state.ctx
   if not ctx then
@@ -158,11 +103,7 @@ local function apply()
   state.on = want
   ctx.scheduler.cancelOwner("overlay")
   if want then
-    state.frames, state.frameIndex = {}, 0
     ctx.scheduler.every("overlay.draw", DRAW_HZ, M.draw, { owner = "overlay", budgetMs = DRAW_BUDGET_MS })
-    ctx.scheduler.every("overlay.panel", PANEL_HZ, M.pushPanel, { owner = "overlay", immediate = true })
-  else
-    adapter().uiTrigger(M.UI_EVENT, { off = true })
   end
 end
 
@@ -179,14 +120,11 @@ end
 function M.pogStop(ctx)
   ctx.scheduler.cancelOwner("overlay")
   ctx.events.offOwner("overlay")
-  if state.on then
-    adapter().uiTrigger(M.UI_EVENT, { off = true })
-  end
   state.on, state.ctx = false, nil
 end
 
 function M.pogStatus()
-  return { on = state.on, frame = frameStats() }
+  return { on = state.on }
 end
 
 return M

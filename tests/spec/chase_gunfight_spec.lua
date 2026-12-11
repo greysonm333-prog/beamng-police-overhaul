@@ -199,6 +199,96 @@ describe("gunfight: the ladder", function()
     expect(Gf.status(gf).shots).toBe(#fired)
   end)
 
+  -- vehicle Lua sent to a car that contains `text`
+  local function luaTo(id, text)
+    local n = 0
+    for _, chunk in ipairs(engine.lua[id] or {}) do if chunk:find(text, 1, true) then n = n + 1 end end
+    return n
+  end
+  -- run until the first round (or `limit` s); returns the seconds it took, or nil
+  local function untilFirstShot(limit, over)
+    local t0 = t
+    for _ = 1, math.floor(limit / 0.1 + 0.5) do
+      run(0.1, over)
+      if #fired > 0 then return t - t0 end
+    end
+    return nil
+  end
+
+  it("waits about four seconds after heat clears them before the first shot (3 to 5 s, then the draw)", function()
+    for _, r in ipairs({ 0, 0.5, 0.999 }) do
+      setup()
+      crewed()
+      local took = untilFirstShot(12, { heatLevel = 5, rand = function() return r end })
+      expect(took ~= nil).toBe(true)
+      local wait = 4 + (r * 2 - 1) * Gf.FIRE_DELAY_JITTER_S
+      expect(took >= wait).toBe(true)
+      expect(took <= wait + 1.0).toBe(true) -- the gun is already out: a quick draw on top
+    end
+  end)
+
+  it("waits the set number of seconds, and not at all with the setting at 0", function()
+    crewed()
+    local took = untilFirstShot(15, { heatLevel = 5, settings = { fireDelay = 8 } })
+    expect(took >= 8).toBe(true)
+    setup()
+    crewed()
+    took = untilFirstShot(6, { heatLevel = 5, settings = { fireDelay = 0 } })
+    expect(took < Gf.WINDOW_ROLL_S + 1.0).toBe(true)
+  end)
+
+  it("does not wait when the suspect shot first, and stops waiting when he shoots", function()
+    crewed()
+    local took = untilFirstShot(6, { lastThreatT = 0.05 })
+    expect(took ~= nil and took < Gf.WINDOW_ROLL_S + 1.0).toBe(true)
+    setup()
+    crewed()
+    run(1, { heatLevel = 5 })
+    expect(#fired).toBe(0)
+    took = untilFirstShot(6, { heatLevel = 5, armed = true, lastThreatT = t })
+    expect(took ~= nil and took < 1.5).toBe(true)
+  end)
+
+  it("rolls the officer's window down before his first shot, and up again when guns are holstered", function()
+    crewed()
+    _G.pog_chase_main = { _state = function() return { gunfight = gf } end }
+    run(0.1, { lastThreatT = 0.05 })
+    expect(luaTo(cop, 'setWindow("driver",true')).toBe(1)
+    expect(luaTo(cop, 'setWindow("passenger",true')).toBe(1)
+    expect(#fired).toBe(0)
+    -- the car answers with the pane's glass: it fades out as the window goes down
+    Gf.onWindow({ id = 1, vehId = cop, which = "driver", found = true, open = true, pane = "door_FL_glass",
+      meshes = { "door_FL_glass" } })
+    run(Gf.WINDOW_ROLL_S / 2, { lastThreatT = 0.05 })
+    local half = engine.vehicle(cop).meshAlpha.door_FL_glass
+    expect(half > 0.3 and half < 0.7).toBe(true)
+    expect(#fired).toBe(0) -- not before it is down
+    local took = untilFirstShot(4, { lastThreatT = 0.05 })
+    expect(took ~= nil).toBe(true)
+    expect(engine.vehicle(cop).meshAlpha.door_FL_glass).toBe(0)
+    expect(luaTo(cop, 'setWindow("driver",true')).toBe(1) -- asked once
+    -- the threat is long gone and the heat is low: guns away, windows up
+    run(_G.pog_chase_force.STEP_DOWN_S * 3 + 25, { lastThreatT = 0.05, active = false, engaged = false })
+    expect(engine.vehicle(cop).meshAlpha.door_FL_glass).toBe(1)
+    expect(luaTo(cop, 'setWindow("driver",false')).toBe(1)
+    _G.pog_chase_main = nil
+  end)
+
+  it("puts the glass back when the car goes back to the pool", function()
+    crewed()
+    _G.pog_chase_main = { _state = function() return { gunfight = gf } end }
+    run(0.1, { lastThreatT = 0.05 })
+    Gf.onWindow({ id = 2, vehId = cop, which = "passenger", found = true, open = true, meshes = { "glass_R" } })
+    Gf.onWindow({ id = 99, vehId = cop, which = "driver", found = true, open = true, meshes = { "other" } })
+    run(Gf.WINDOW_ROLL_S + 0.1, { lastThreatT = 0.05 })
+    expect(engine.vehicle(cop).meshAlpha.glass_R).toBe(0)
+    expect(engine.vehicle(cop).meshAlpha.other).toBeNil() -- an answer to another request is ignored
+    Gf.release(gf, cop)
+    expect(engine.vehicle(cop).meshAlpha.glass_R).toBe(1)
+    expect(luaTo(cop, 'setWindow("passenger",false')).toBe(1)
+    _G.pog_chase_main = nil
+  end)
+
   it("tightens the spread while the line is held", function()
     crewed({ partner = false })
     run(8, { lastThreatT = 0.1 })
@@ -208,9 +298,11 @@ describe("gunfight: the ladder", function()
 
   it("opens fire at a high heat level on dispatch's word, and holds again when the reason is gone", function()
     crewed()
-    local out = run(4, { heatLevel = 5 })
+    local out = run(2.5, { heatLevel = 5 })
     expect(out.force.reason).toBe("heat")
     expect(saidKey("forceFreeHeat")).toBe(1)
+    expect(#fired).toBe(0) -- they give him a moment first
+    run(4, { heatLevel = 5 })
     expect(#fired > 0).toBe(true)
     expect(saidKey("openingFire") >= 1).toBe(true)
     expect(saidKey("returningFire")).toBe(0)

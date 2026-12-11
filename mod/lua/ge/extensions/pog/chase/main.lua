@@ -39,10 +39,6 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
     description = "Police patrol and chase you (M2). Off removes the patrol unit." },
-  ["chase.pursuitDriver"] = { type = "enum", values = { "pro", "aiFollow", "trail" }, default = "pro",
-    session = true,
-    description = "Who drives a pursuit: pro (intercepts ahead, race-line follow, off-road tracking, PIT), "
-      .. "vanilla AI follow only, or our trail-following controller only. Test setting: not saved." },
   ["chase.pursuitAggression"] = { type = "number", default = 0.75, min = 0.3, max = 1.0,
     description = "How hard the lead unit drives in a pursuit (0.3 normal traffic .. 1 limit of grip)." },
   ["chase.pressMode"] = { type = "enum", values = { "chase", "follow" }, default = "chase",
@@ -93,6 +89,9 @@ M.SETTINGS = {
   ["chase.weaponsFreeLevel"] = { type = "integer", default = 5, min = 3, max = 6,
     description = "Heat level from which officers fire to stop your car even if you never fired "
       .. "(6 = never by heat alone)." },
+  ["chase.openFireDelayS"] = { type = "number", default = 4, min = 0, max = 10,
+    description = "Seconds (plus or minus one) the officers wait after they are cleared to fire at you for "
+      .. "your heat or your rams before the first shot. Not when you shot first." },
   ["chase.forceOnRam"] = { type = "boolean", default = true,
     description = "Ramming a police car (one hard ram, or two within a minute) clears officers to fire for a "
       .. "while." },
@@ -455,7 +454,7 @@ local function onMaterialized(p)
   if pend.purpose == "backup" then
     local n = #state.backups + 1
     local b = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(), slowFor = 0,
-      tactics = T().new(), callsign = newCallsign(), leaving = false }
+      tactics = T().new(), callsign = newCallsign(), leaving = false, pinned = pend.pinned == true }
     crewUp(p.vehId)
     state.backups[n] = b
     state.spawns = state.spawns + 1
@@ -807,10 +806,6 @@ end
 
 -- Pursuit commander ----------------------------------------------------------------------------
 
-local function commanderOn()
-  return cfg("chase.pursuitDriver") == "pro"
-end
-
 local function nodePos(name)
   local n = name and state.index and state.index.byName[name]
   return n and { x = n.x, y = n.y, z = n.z } or nil
@@ -855,16 +850,13 @@ local function applyDriver(d, unitPose, playerPose)
     if u.applied.mode ~= "aiTraffic" then command({ mode = "aiTraffic" }) end
   elseif mode == "pursue" then
     local role = S().roleOf(state.squad, u.vehId)
-    local driver = cfg("chase.pursuitDriver")
     if role then
       boxCommand(u, role, state.boxState)
     elseif state.contained[u.vehId] then -- luacheck: ignore 542
       -- in its slot around a slow or stopped car: pog_chase_blockade drives it
     elseif updateParking(playerPose, unitPose) then
       parkCommand(u)
-    elseif driver == "trail" then
-      trailCommand(u, d.gap)
-    elseif driver == "aiFollow" or state.brain.state ~= "pursuit" then
+    elseif state.brain.state ~= "pursuit" then
       aiFollowCommand(u) -- a traffic stop is a plain follow: no intercepts, no PIT
     elseif state.roles[u.vehId] then
       driveRole(u, state.roles[u.vehId], unitPose, playerPose, state.tactics, state.brain.callsign, d.gap, d.pos)
@@ -1040,9 +1032,11 @@ end
 -- Ask the pool for one more backup car: ahead of the suspect on its predicted road if possible.
 -- One-on-one test (POG Cops "1 cop behind me"): a fast sedan right behind the player's car, facing the same
 -- way at the player's speed. Tries the SOLO steps straight back (no wall between), then any nearby road spot.
--- (The squad test places its backups the same way, further back: steps, tiers and purpose.)
-local function placeSolo(pp, steps, tiers, purpose)
-  purpose = purpose or "solo"
+-- (The squad test places its backups the same way, further back: steps, tiers and purpose.) `tiers`: pool tiers or
+-- "model/config" to take the car from (default a patrol car); `pinned`: the car joins as a backup the backup count
+-- does not send home (test: POG Cops "behind me" buttons).
+local function placeSolo(pp, steps, tiers, purpose, pinned)
+  purpose = purpose or (pinned and "backup") or "solo"
   local p = pool()
   if not p or (p.counts().parked or 0) == 0 then
     state.lastSpawnError = p and "no parked pool car" or "no pool"
@@ -1059,7 +1053,8 @@ local function placeSolo(pp, steps, tiers, purpose)
   local function place(pos, dir, speed, how)
     local slot, err = p.materialize(pos, dir, speed, tiers or { "patrol" })
     if not slot then return false, err end
-    state.pending = { slot = slot, t = now(), purpose = purpose, spot = { pos = pos, dir = dir, node = how } }
+    state.pending = { slot = slot, t = now(), purpose = purpose, pinned = pinned,
+      spot = { pos = pos, dir = dir, node = how } }
     state.lastSpawnError = nil
     log().info("chase", "%s: unit placed %.1f m behind the player (%s)", purpose, dist2d(pos, pp.pos), how)
     return true
@@ -1100,7 +1095,7 @@ local function requestBackup(pp)
   if state.solo then
     -- Squad test (POG Cops "several cops behind me"): in line behind the player, each further back than the last.
     local base = 18 + 11 * #state.backups
-    placeSolo(pp, { base, base + 3, base + 7, base + 12 }, tierPrefs(), "backup")
+    placeSolo(pp, { base, base + 3, base + 7, base + 12 }, state.soloTiers or tierPrefs(), "backup")
     return
   end
   if not state.backupCalled then
@@ -1214,7 +1209,7 @@ local function driveBackups(dt, pp)
     end
   end
   for _, b in ipairs(state.backups) do
-    if not b.leaving and (not CHASE_ACTIVE[bstate] or active > want) then
+    if not b.leaving and (not CHASE_ACTIVE[bstate] or (active > want and not b.pinned)) then
       b.leaving, b.leftAt, active = true, now(), active - 1
       commandUnit(b, { mode = "aiTraffic" })
       unitLights(b, 0)
@@ -1519,7 +1514,8 @@ local function policeGunfight(dt, pp, up, bstate, seen)
     settings = { shoot = cfg("chase.policeShoot") and cfg("chase.gunfireReactions"),
       mode = cfg("chase.policeFireMode"), accuracy = cfg("chase.policeAccuracy"),
       team = cfg("chase.policeFireTeam"), freeLevel = cfg("chase.weaponsFreeLevel"),
-      ramForce = cfg("chase.forceOnRam"), alongside = cfg("chase.alongsideShooter") },
+      ramForce = cfg("chase.forceOnRam"), alongside = cfg("chase.alongsideShooter"),
+      fireDelay = cfg("chase.openFireDelayS") },
     command = commandUnit, say = say,
     offense = function(name) H().offense(state.heat, name, now()) end,
     rand = function() return rng:next() end,
@@ -1572,10 +1568,6 @@ local ROLE_RADIO = { cutoff = "cutoff", post = "posted" }
 
 -- Give every unit its role for this tick (pog_chase_command).
 local function updateCommand(pp, up)
-  if not commanderOn() then
-    state.roles = {}
-    return
-  end
   local bstate = state.brain.state
   local est = K().estimate(state.track, now())
   local pos, vel
@@ -1656,7 +1648,7 @@ local function maintainUnit(playerPose)
   end
   if state.soloSpawn and not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
-    if placeSolo(playerPose) then state.soloSpawn = nil end
+    if placeSolo(playerPose, nil, state.soloTiers) then state.soloSpawn = nil end
     return
   end
   if state.held then return end -- cops removed from the test app: none until one is asked for
@@ -1830,8 +1822,8 @@ local function tickInner(dt)
     if (out.state == "pursuit" and from ~= "lost") or responding then
       H().newEpisode(state.heat)
       state.pursuitSince = t
-      log().info("chase", "pursuit driver: %s, aggression %.2f, PIT %s, box %s, backups %d",
-        cfg("chase.pursuitDriver"), cfg("chase.pursuitAggression"), tostring(cfg("chase.pitEnabled")),
+      log().info("chase", "pursuit: aggression %.2f, PIT %s, box %s, backups %d",
+        cfg("chase.pursuitAggression"), tostring(cfg("chase.pitEnabled")),
         tostring(cfg("chase.boxEnabled")), cfg("chase.maxBackups"))
       T().reset(state.tactics)
       Cmd().reset(state.command)
@@ -2010,7 +2002,7 @@ end
 --- Forget the chase and the record; the unit goes back to patrol.
 function M.reset()
   if not state.ctx then return false end
-  state.solo, state.soloSpawn, state.held, state.soloBackups = nil, nil, nil, nil
+  state.solo, state.soloSpawn, state.held, state.soloTiers, state.soloBackups = nil, nil, nil, nil, nil
   releaseAllBackups()
   releaseAllWrecks()
   resetChase()
@@ -2030,13 +2022,15 @@ function M.clearCops()
   return true
 end
 
---- Test (POG Cops app): one fast sedan on the road behind the player, chasing at once (wanted, level 3),
--- with no backup for the rest of this chase. `reset` ends the one-on-one mode.
-function M.solo()
+--- Test (POG Cops app): one car on the road behind the player, chasing at once (wanted, level 3), with no
+-- backup for the rest of this chase. `choice`: a pool tier ("patrol" | "fast" | "pursuit") or "model/config"
+-- (default patrol). `reset` ends the one-on-one mode.
+function M.solo(choice)
   if not M.reset() then return false end
   releaseUnit()
   state.pending, state.lastSpawnTry = nil, -math.huge
   state.solo, state.soloSpawn = true, true
+  state.soloTiers = type(choice) == "string" and { choice } or nil
   H().offense(state.heat, "stolen", now())
   log().info("chase", "test: one-on-one with a sedan behind the player, no backup")
   return true
@@ -2052,6 +2046,49 @@ function M.soloSquad(n)
   state.soloBackups = n - 1
   log().info("chase", "test: %d police cars in line behind the player", n)
   return true
+end
+
+--- Test (POG Cops app): set the wanted level (stars) to exactly `level` 0..5. A level of 1 or more starts a
+-- pursuit when the police were only patrolling; 0 leaves the chase where it is. Returns the new level.
+function M.setStars(level)
+  if not state.heat or not state.brain then return false end
+  local lvl = H().setLevel(state.heat, level, now())
+  if lvl > 0 and (state.brain.state == "patrol" or state.brain.state == "clear") then
+    B().force(state.brain, "pursuit", now())
+  end
+  log().info("chase", "test: wanted level set to %d", lvl)
+  return lvl
+end
+
+-- Lowest wanted level of pool tier `name` (pog_police_configs.TIERS), or nil.
+local function tierMinLevel(name)
+  local c = rawget(_G, "pog_police_configs")
+  for _, tier in ipairs(c and c.TIERS or {}) do
+    if tier.name == name then return tier.minLevel end
+  end
+  return nil
+end
+
+--- Test (POG Cops app): one more police car on the road right behind the player, from pool tier `choice`
+-- ("patrol" | "fast" | "pursuit") or car "model/config". With a unit already out it joins as a backup that
+-- stays in the chase whatever the backup count (several of them test the rolling box); otherwise it becomes
+-- the unit. With no chase on, the player becomes wanted at that tier's stars (at least 1) so the car chases.
+-- Returns true, or false and the reason.
+function M.spawnBehind(choice)
+  if not state.ctx or not state.playerId or not state.brain then return false, "chase not running" end
+  if type(choice) ~= "string" or choice == "" then return false, "no tier or car given" end
+  if state.pending then return false, "a car is already on its way" end
+  local pp = adapter().pose(state.playerId)
+  if not pp then return false, "no player vehicle" end
+  state.held = nil
+  if not CHASE_ACTIVE[state.brain.state] then
+    local tier = choice:find("/", 1, true) and nil or choice
+    local want = math.max(1, tierMinLevel(tier) or 1, H().level(state.heat))
+    M.setStars(want)
+  end
+  local ok = placeSolo(pp, nil, { choice }, nil, state.unit ~= nil)
+  log().info("chase", "test: %s car behind the player: %s", choice, ok and "placed" or tostring(state.lastSpawnError))
+  return ok, not ok and state.lastSpawnError or nil
 end
 
 --- Test (POG Cops app): the driver of the nearest stopped police car steps out, takes cover behind his car
@@ -2139,10 +2176,10 @@ function M.pushTestUi()
     data.state = state.brain and state.brain.state or "patrol"
     data.level = H().level(state.heat)
     data.solo, data.held = state.solo == true, state.held == true
+    data.spawnError = state.lastSpawnError -- why the last "behind me" car could not be placed
     data.silent = state.lightbar ~= nil and state.lightbar.silent or false
     data.settings = { maxBackups = cfg("chase.maxBackups"), pit = cfg("chase.pitEnabled"),
-      box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode"),
-      driver = cfg("chase.pursuitDriver") }
+      box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode") }
     -- Our own race driver (Fable thread, PR 30): shown in the app only where that setting exists.
     local okRace, race = pcall(cfg, "chase.raceDriver")
     if okRace then data.settings.raceDriver = race end
@@ -2162,7 +2199,9 @@ function M.pushTestUi()
     local function add(vehId, callsign, lights)
       local up = adapter().exists(vehId) and adapter().pose(vehId)
       local r = state.roles[vehId]
+      local slot = pool() and pool().slotOf and pool().slotOf(vehId)
       data.units[#data.units + 1] = { callsign = callsign, role = r and r.role or "-",
+        car = slot and (slot.model .. "/" .. slot.config) or nil, tier = slot and slot.tier or nil,
         dist = (up and pp) and math.floor(dist2d(up.pos, pp.pos) + 0.5) or nil,
         mph = up and math.floor(up.speed * MPS_TO_MPH + 0.5) or nil, lights = lights or 0 }
     end
@@ -2170,6 +2209,25 @@ function M.pushTestUi()
     for _, bk in ipairs(state.backups) do
       if not bk.leaving then add(bk.vehId, bk.callsign, bk.lastLights) end
     end
+  end
+  -- The pool's cars for the "behind me" picker: one row per car, with its tier and how many are parked.
+  local ps = pool() and pool().pogStatus and pool().pogStatus()
+  if ps and ps.slots then
+    local rows, byCar = {}, {}
+    for _, sl in ipairs(ps.slots) do
+      if sl.model and sl.config then
+        local key = sl.model .. "/" .. sl.config
+        local row = byCar[key]
+        if not row then
+          row = { car = key, tier = sl.tier, parked = 0, total = 0 }
+          byCar[key] = row
+          rows[#rows + 1] = row
+        end
+        row.total = row.total + 1
+        if sl.state == "parked" then row.parked = row.parked + 1 end
+      end
+    end
+    data.fleet = rows
   end
   local heli = g("pog_police_heli")
   if heli and heli.uiStatus then data.heli = heli.uiStatus() end
@@ -2217,7 +2275,7 @@ function M.pogStart(ctx)
       -- over for a while. Any other driver abort takes the unit out until it is replaced.
       local applied = state.unit.applied.mode
       local reason = tostring(p.reason)
-      local pro = cfg("chase.pursuitDriver") == "pro" and CONTROLLER_MODES[applied]
+      local pro = CONTROLLER_MODES[applied]
       if pro and state.brain.state == "pursuit" and reason:sub(1, 5) ~= "stuck" then
         log().info("chase", "%s driver gave up in %s (%s); vanilla AI follows", state.brain.callsign, applied, reason)
         if applied == "race" then

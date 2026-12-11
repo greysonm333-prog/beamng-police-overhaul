@@ -13,6 +13,9 @@
 --     (or from cover behind the car when he has stepped out) with the spread the marksman gives him,
 --   * sends one unit with a partner alongside the suspect for a firing pass (holdBeside), and tells the
 --     chase which unit that is so its normal driving leaves it alone,
+--   * waits openFireDelay (3-5 s) after the ladder turns "free" for heat or rams before anyone fires, and
+--     has each seated officer roll his window down before his first shot (the glass fades out over
+--     WINDOW_ROLL_S; pog_ballistics in the car opens the pane), up again when guns are holstered,
 --   * walks officers who have stepped out (pog_chase_dismount; a test button for now) and keeps their cars
 --     where they are meanwhile.
 --
@@ -45,6 +48,11 @@ M.LANE_LATERAL_M = 6         -- ... and within this of its side is in the lane a
 M.LANE_CLEAR_M = 1.0         -- m kept to such a car
 M.DEFAULT_SIZE = { length = 4.6, width = 1.9 }
 M.FORCE_EVENT = "chase.force"
+M.WINDOW_ROLL_S = 1.5        -- s a power window takes to go down; the officer fires once it is down
+M.FIRE_DELAY_JITTER_S = 1.0  -- s: the wait after weapons free is the setting plus or minus this
+M.DEFAULT_FIRE_DELAY_S = 4.0 -- s, when the settings give none
+M.WINDOW_SEAT = { driver = "driver", passenger = "passenger" } -- pane names pog_ballistics knows
+M.WINDOW_REPLY = "pog_chase_gunfight.onWindow"
 
 local function g(name) return rawget(_G, name) end
 local function adapter() return g("pog_adapter") end
@@ -71,7 +79,7 @@ end
 function M.new()
   return { force = Fo().new(), gunner = Fp().newGunner(), crews = {}, onFoot = {}, walkers = {},
     last = { level = 0, name = "holstered" }, shots = 0, rooms = nil, sentTo = nil, figureWarned = false,
-    dismount = nil, held = {} }
+    dismount = nil, held = {}, windows = {}, freeAt = nil, windowSeq = 0 }
 end
 
 --- A new pursuit: the pass alongside starts over. The ladder stays with the record.
@@ -129,6 +137,7 @@ end
 
 --- The car goes back to the pool: its figures leave the seats, its crew is forgotten.
 function M.release(gf, vehId)
+  M.closeWindows(gf, vehId)
   if gf.dismount then Dm().unitGone(gf.dismount, gf, vehId) end
   gf.held[vehId] = nil
   local crew = gf.crews[vehId]
@@ -245,6 +254,21 @@ local function stepForce(gf, env)
     heatLevel = env.heatLevel,
     armed = env.armed, threat = F().threat(env.lastThreatT, env.t), freeLevel = s.freeLevel,
     ramForce = s.ramForce })
+  if f.level < Fo().FREE then
+    gf.freeAt = nil
+  elseif not gf.freeAt then
+    -- just cleared: they wait a moment first (a fair warning), unless the suspect shot first
+    local delay = 0
+    if f.reason ~= "shots" then
+      local base = s.fireDelay or M.DEFAULT_FIRE_DELAY_S
+      local rand = env.rand or math.random
+      delay = base > 0 and math.max(0, base + (rand() * 2 - 1) * M.FIRE_DELAY_JITTER_S) or 0
+    end
+    gf.freeAt = env.t + delay
+    log().info("chase", "cleared to fire (%s): first shot in %.1f s at the earliest", tostring(f.reason), delay)
+  elseif f.reason == "shots" and gf.freeAt > env.t then
+    gf.freeAt = env.t -- he shot while they waited: no more waiting
+  end
   if f.changed then
     log().info("chase", "use of force: %s%s", f.name, f.reason and (" (" .. f.reason .. ")") or "")
     if f.radio and env.say then
@@ -259,6 +283,91 @@ local function stepForce(gf, env)
   end
   gf.last = { level = f.level, name = f.name, reason = f.reason }
   return f
+end
+
+-- Windows ------------------------------------------------------------------------------------------------
+
+local function ballisticsExt()
+  local wm = weapons()
+  return wm and wm.VEHICLE_EXTENSION or "pog_ballistics"
+end
+
+-- An officer's window: { t0 (when it started down), id, meshes (glass to fade, from the car), alpha } or nil.
+local function windowOf(gf, vehId, seatName)
+  local car = gf.windows[vehId]
+  return car and car[seatName] or nil
+end
+
+-- Start an officer's window down (once). The car opens the pane and answers with its glass (M.onWindow).
+local function openWindow(gf, env, vehId, seatName)
+  local w = windowOf(gf, vehId, seatName)
+  if w then return w end
+  gf.windowSeq = gf.windowSeq + 1
+  w = { t0 = env.t, id = gf.windowSeq, meshes = nil, alpha = 1 }
+  gf.windows[vehId] = gf.windows[vehId] or {}
+  gf.windows[vehId][seatName] = w
+  adapter().callVehicleExtensionEnsure(vehId, ballisticsExt(), "setWindow", M.WINDOW_SEAT[seatName], true, w.id,
+    "police")
+  return w
+end
+
+-- The window is down: WINDOW_ROLL_S after it started (whether or not the car found a pane to open).
+local function windowDown(w, t)
+  return w ~= nil and t - w.t0 >= M.WINDOW_ROLL_S
+end
+
+-- The glass of windows on their way down fades with them (every tick).
+local function stepWindows(gf, env)
+  local a = adapter()
+  for vehId, seats in pairs(gf.windows) do
+    for _, w in pairs(seats) do
+      if w.meshes and w.alpha > 0 then
+        local alpha = math.max(0, 1 - (env.t - w.t0) / M.WINDOW_ROLL_S)
+        if alpha < w.alpha then
+          for _, mesh in ipairs(w.meshes) do a.setMeshAlpha(vehId, alpha, mesh) end
+          w.alpha = alpha
+        end
+      end
+    end
+  end
+end
+
+--- A car's windows go up again (guns holstered, the car goes back to the pool): glass shown, panes closed.
+function M.closeWindows(gf, vehId)
+  local seats = gf.windows[vehId]
+  if not seats then return end
+  gf.windows[vehId] = nil
+  local a = adapter()
+  for seatName, w in pairs(seats) do
+    if w.meshes and w.alpha < 1 then
+      for _, mesh in ipairs(w.meshes) do a.setMeshAlpha(vehId, 1, mesh) end
+    end
+    a.callVehicleExtensionEnsure(vehId, ballisticsExt(), "setWindow", M.WINDOW_SEAT[seatName], false, 0, "police")
+  end
+end
+
+local function closeAllWindows(gf)
+  local ids = {}
+  for id in pairs(gf.windows) do ids[#ids + 1] = id end
+  for _, id in ipairs(ids) do M.closeWindows(gf, id) end
+end
+
+--- The car's answer to setWindow (pog_ballistics): { id, vehId, which, found, pane, open, broken, meshes }.
+-- A window going down fades its glass; no pane or a broken one: nothing to fade, the officer still waits
+-- the roll time (he does not know).
+function M.onWindow(r)
+  if type(r) ~= "table" or not r.vehId or not r.open then return end
+  local main = g("pog_chase_main")
+  local gf = main and main._state and main._state().gunfight
+  if not gf then return end
+  for seatName, which in pairs(M.WINDOW_SEAT) do
+    local w = which == r.which and windowOf(gf, r.vehId, seatName)
+    if w and w.id == r.id then
+      w.meshes = (r.found and not r.broken and type(r.meshes) == "table") and r.meshes or nil
+      log().info("chase", "unit %s %s window down (%s, %d glass meshes)", tostring(r.vehId), seatName,
+        tostring(r.pane or "no pane"), w.meshes and #w.meshes or 0)
+    end
+  end
 end
 
 -- Officers -----------------------------------------------------------------------------------------------
@@ -348,13 +457,21 @@ local function officersFire(gf, env, tick)
   local team = F().fireTeam(cands, { size = env.settings.team })
   local rand = env.rand or math.random
   local fired = 0
+  local waiting = gf.freeAt ~= nil and env.t < gf.freeAt -- cleared, but they give him a moment
   for _, c in ipairs(list) do
     local member, e = c.member, c.e
+    -- a seated officer who is cleared and has the suspect in his sights rolls his window down (also while
+    -- they wait: the glass going down is the warning)
+    local seated = not (gf.onFoot[e.u.vehId] and gf.onFoot[e.u.vehId][c.seat])
+    local win = windowOf(gf, e.u.vehId, c.seat)
+    if seated and enabled and f.level >= Fo().FREE and e.sees and c.shot then
+      win = openWindow(gf, env, e.u.vehId, c.seat)
+    end
     -- the line check costs a few rays and box tests: only for an officer who is cleared to fire and has a
     -- shot. His aim settles from that moment on, so the first rounds are the loose ones. It settles on an
     -- open line even while a bystander is too close for a loose shot: once it is tight enough, he fires.
     local open, clear = false, false
-    if enabled and f.level >= Fo().FREE and e.sees and c.shot then
+    if enabled and f.level >= Fo().FREE and not waiting and e.sees and c.shot then
       local w = WD.weapon(c.weapon)
       local k = Mk().scale(member.aim, aimInput(env, c))
       open, clear = lineClear(gf, env, tick, c, (w and w.spreadDeg or 0.3) * k)
@@ -363,11 +480,12 @@ local function officersFire(gf, env, tick)
       los = c.los, dist = c.dist })
     local rangeRate = (member.lastDist and env.dt and env.dt > 0) and (c.dist - member.lastDist) / env.dt or 0
     member.lastDist = c.dist
-    local d = F().decide(member.officer, { t = env.t, enabled = enabled, force = f.level, reason = f.reason,
+    local d = F().decide(member.officer, { t = env.t, enabled = enabled,
+      force = waiting and math.min(f.level, Fo().DRAWN) or f.level, reason = f.reason,
       lastThreatT = env.lastThreatT, sees = e.sees, dist = c.dist, ownSpeed = e.pose.speed,
       targetSpeed = math.sqrt(env.pp.vel.x ^ 2 + env.pp.vel.y ^ 2), rangeRate = rangeRate,
       canBear = c.shot ~= nil, mobile = c.mobile, lineClear = clear, onTeam = team[c.id] == true,
-      rand = rand })
+      windowDown = not seated or windowDown(win, env.t), rand = rand })
     if d.fire and fire(gf, env, tick, c, d) then fired = fired + 1 end
   end
   return fired
@@ -539,6 +657,8 @@ function M.update(gf, env)
   end
   tick.force = stepForce(gf, env)
   out.force = tick.force
+  if tick.force.level < Fo().DRAWN then closeAllWindows(gf) end -- guns away: windows up
+  stepWindows(gf, env)
   if env.pp then
     officersOnFoot(gf, env, tick, out)
     out.fired = officersFire(gf, env, tick)
@@ -585,9 +705,13 @@ end
 function M.status(gf)
   local crews = 0
   for _ in pairs(gf.crews) do crews = crews + 1 end
+  local windows = 0
+  for _, seats in pairs(gf.windows) do
+    for _ in pairs(seats) do windows = windows + 1 end
+  end
   return { force = Fo().status(gf.force), gunner = Fp().gunnerStatus(gf.gunner), shots = gf.shots,
     crews = crews, rooms = gf.rooms and { left = gf.rooms.left, right = gf.rooms.right } or nil,
-    onFoot = gf.dismount and Dm().status(gf.dismount) or nil }
+    onFoot = gf.dismount and Dm().status(gf.dismount) or nil, freeAt = gf.freeAt, windowsDown = windows }
 end
 
 return M

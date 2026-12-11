@@ -22,7 +22,7 @@ collision and no damage. His pick for getting away from it: **cover breaks its v
 | Its view is cut for 3 s (tunnel, bridge, garage, tall building) | "Lost visual". It orbits where it last saw you with the light on that spot. Come out within `heli.loseAfterS` (25 s) and it has you again at once. |
 | Hidden for 25 s | "Negative visual, I've lost it. Sweeping the area." The light sweeps a widening spiral. It finds you only within 90 m of where it is looking, or when a ground unit sees you. |
 | 8 minutes on station (`heli.fuelMin`) | "Low on fuel, returning to base." It does not come back in the same chase. |
-| Chase over | It flies away and is removed once it is 700 m off and not on screen (or 1.9 km away, or after 60 s). |
+| Chase over | Only after 6 s with no chase (`endGraceS`; a disabled lead car counts as chase). It flies away and is removed once it is 700 m off and not on screen (or 1.9 km away, or after 60 s). |
 
 ## Real-world numbers used
 
@@ -87,7 +87,7 @@ step for it. If it works it should become the default.
   the chase is in pursuit, lost or search; a search turns back into a response. `pog_chase_main.radioSay(...)` puts
   the crew's calls on the same radio channel as the units'. Templates `heli*` in `pog_chase_radio`.
 - Self-test row `heli.engine` (`pog_police_heli.probe()`); POG Cops app: helicopter status, "Helicopter now
-  (test)", "Helicopter go home", "Loudspeaker (test)", switch "Helicopter at 4 stars".
+  ", "Helicopter go home", "Loudspeaker line", switch "Helicopter at 4 stars".
 
 Settings (`heli.*`): `enabled`, `launchLevel`, `altitudeM`, `sideM`, `spotlight` (night / always / off),
 `beamDeg`, `lightPower`, `lightShadows`, `navLights`, `megaphone`, `megaphoneGapS`, `coverBreaksSight`,

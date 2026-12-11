@@ -294,16 +294,6 @@ describe("radar stop and pursuit", function()
     for _, e in ipairs(engine.uiEvents) do if e.name == "PogChaseOutcome" then ui = true end end
     expect(ui).toBe(true)
   end)
-
-  it("uses our trail controller with a gap when chase.pursuitDriver is trail", function()
-    start({ config = { ["chase.pursuitDriver"] = "trail" } })
-    step(3)
-    local id = unitId()
-    stage(80, 30)
-    step(1)
-    expect(lastCommand(id)).toContain('mode="follow"')
-    expect(lastCommand(id)).toContain("gap=15")
-  end)
 end)
 
 describe("losing the suspect", function()
@@ -581,18 +571,6 @@ describe("pro pursuit tactics", function()
     step(6)
     expect(chase.pogStatus().tactics.mode).toBe("follow")
     expect(chase.pogStatus().tactics.pitAttempts).toBe(0)
-  end)
-
-  it("keeps the plain AI follow when the setting asks for it", function()
-    start({ config = { ["chase.pursuitDriver"] = "aiFollow" } })
-    step(3)
-    local cop, p = stage(150, 10)
-    step(1)
-    chase.offense("stolen")
-    chase.force("pursuit")
-    cop.vel, p.vel, p.dir = { x = 20, y = 0, z = 0 }, { x = -20, y = 0, z = 0 }, { x = -1, y = 0, z = 0 }
-    step(1)
-    expect(lastCommand(unitId())).toContain('mode="aiFollow"')
   end)
 end)
 
@@ -1132,9 +1110,11 @@ describe("police shoot back", function()
     armed()
     for _, name in ipairs(LEVEL5) do chase.offense(name) end
     chase.force("pursuit")
-    step(3)
+    step(2)
     expect(chase.wanted().force).toBe("free")
     expect(chase.wanted().forceReason).toBe("heat")
+    expect(#fired).toBe(0) -- a moment's grace (chase.openFireDelayS) before the first shot
+    step(5)
     expect(#fired >= 2).toBe(true)
     expect(messages("is a danger to the public")).toBe(1)
     step(4) -- dispatch first, then the unit
@@ -1618,6 +1598,55 @@ describe("squad test (several cops behind me)", function()
     expect(chase._state().soloBackups).toBe(5)
     expect(chase.soloSquad(1)).toBe(true)
     expect(chase._state().soloBackups).toBe(1)
+  end)
+end)
+
+describe("POG Cops test tools", function()
+  it("sets the stars and starts a pursuit from patrol", function()
+    start({ poolSize = 2 })
+    step(3)
+    expect(chase.setStars(4)).toBe(4)
+    step(1)
+    local s = chase.pogStatus()
+    expect(s.level).toBe(4)
+    expect(s.state ~= "patrol").toBe(true)
+    expect(chase.setStars(0)).toBe(0)
+    expect(chase.pogStatus().level).toBe(0)
+  end)
+
+  it("puts a chosen car behind the player as a backup the backup count does not send home", function()
+    start({ poolSize = 4, config = { ["chase.maxBackups"] = 0 } })
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    expect(chase.spawnBehind()).toBe(false)
+    local d = chase.pushTestUi()
+    expect(#d.fleet >= 1).toBe(true)
+    local car
+    for _, f in ipairs(d.fleet) do
+      if f.parked > 0 and not car then car = f.car end
+    end
+    expect(chase.spawnBehind(car)).toBe(true)
+    expect(chase.pogStatus().level).toBe(1)
+    local ok, why = chase.spawnBehind(car)
+    expect(ok).toBe(false)
+    expect(why).toBe("a car is already on its way")
+    step(2)
+    local P = _G.pog_chase_perception -- the units keep the player in sight, so the pursuit holds
+    local look = P.look
+    P.look = function(eye, dt, ...) local _, r, d2 = look(eye, dt, ...) eye.seen = true return true, r, d2 end
+    for i = 1, 4 do -- the player drives on east at 10 m/s (a stopped one is arrested)
+      p.pos, p.vel = { x = 200 + 5 * i, y = 0, z = 0 }, { x = 10, y = 0, z = 0 }
+      step(0.5)
+    end
+    expect(chase.pogStatus().state).toBe("pursuit")
+    P.look = look
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(1)
+    expect(s.backupUnits[1].leaving).toBe(false) -- maxBackups 0 sends an ordinary backup home at once
+    d = chase.pushTestUi()
+    expect(#d.units).toBe(2)
+    expect(d.units[2].car).toBe(car)
   end)
 end)
 

@@ -82,6 +82,19 @@ function M.standsOff(heat, response)
   return heat.violent == true and response == "cautious"
 end
 
+--- Test (POG Cops app): set the record to exactly `level` (0..5) by booking or writing off points, so the level
+-- reads `level` at once. Returns the new level.
+function M.setLevel(heat, level, t)
+  level = math.max(0, math.min(#M.LEVELS, math.floor(tonumber(level) or 0)))
+  local target = level > 0 and M.LEVELS[level] or 0
+  local delta = target - heat.points
+  if delta ~= 0 then
+    heat.points = target
+    heat.ledger[#heat.ledger + 1] = { name = "test", label = "test: set to level " .. level, t = t, points = delta }
+  end
+  return M.level(heat)
+end
+
 --- Response level 0..5 from the booked points.
 function M.level(heat)
   local lvl = 0

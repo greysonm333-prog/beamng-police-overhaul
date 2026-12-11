@@ -2,14 +2,22 @@
 // POG Cops: test panel for the police AI.
 //
 // Polls pog_chase_main.pushTestUi() twice a second, which answers with the "PogCops" event (chase
-// state, settings, every police car). Buttons call the chase test functions and pog_core_main.setSetting
-// through engineLua. Render function, no <template>, same pattern as POG Control.
+// state, settings, every police car). The buttons are the "cops" and "heli" groups of the dev-tools registry
+// (pog_ui_devtools, "PogDevTools" event), so a button another module registers shows here and in POG Control >
+// Tools without touching this file. The switches are the chase settings tested most, in foldable sections
+// (all of them are in POG Control > Settings > Cops). Render function, no <template>, same pattern as POG Control.
 import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
 import { useBridge } from "@/bridge"
 
 const EVENT = "PogCops"
+const TOOLS_EVENT = "PogDevTools"
+const TOOL_GROUPS = ["cops", "heli"]
+const TOOLS_REFRESH_MS = 2000
+const TOOLS_REQUEST = "if pog_ui_devtools then pog_ui_devtools.toolsRequest() end"
 const POLL_MS = 500
 const STALE_MS = 3000
+const MAX_STARS = 5
+const TIER_NAMES = { patrol: "patrol 0-2*", fast: "3*", pursuit: "4-5*" }
 const PUSH = "if pog_chase_main then pog_chase_main.pushTestUi() end"
 const AGGRESSION_STEP = 0.05
 const MAX_BACKUPS = 3
@@ -50,6 +58,7 @@ const S = {
   step: "padding:0.1em 0.55em;font-size:0.9em;font-weight:700;color:#f1f5f9;border:none;border-radius:4px;" +
     "cursor:pointer;background:#475569;margin-left:0.3em;",
   unit: "display:flex;justify-content:space-between;font-size:0.82em;margin:0.1em 0;",
+  head: "color:#7dd3fc;margin-top:0.5em;cursor:pointer;font-weight:700;font-size:0.85em;",
 }
 
 const LIGHTS = ["dark", "lights", "siren"]
@@ -58,7 +67,8 @@ export default defineComponent({
   name: "PogCops",
   setup() {
     const link = connect()
-    const st = reactive({ d: null, at: 0, now: Date.now(), note: "" })
+    const st = reactive({ d: null, at: 0, now: Date.now(), note: "", tools: null, toolsAt: 0,
+      folded: { driving: false, force: true, heli: true, fleet: true } })
     let timer = null
 
     function lua(code) {
@@ -66,7 +76,15 @@ export default defineComponent({
       try { link.engineLua(code) } catch (e) { st.note = "call failed: " + (e && e.message ? e.message : e) }
     }
     function chase(call) { lua("if pog_chase_main then pog_chase_main." + call + " end"); lua(PUSH) }
-    function heli(call) { lua("if pog_police_heli then pog_police_heli." + call + " end"); lua(PUSH) }
+    function toolsRequest() { st.toolsAt = Date.now(); lua(TOOLS_REQUEST) }
+    function runTool(id) {
+      lua("if pog_ui_devtools then pog_ui_devtools.run(" + JSON.stringify(id) + ") end")
+      lua(PUSH)
+    }
+    function onTools(raw) {
+      const d = decode(raw)
+      if (d) st.tools = d
+    }
     function setting(key, value) {
       const v = typeof value === "string" ? JSON.stringify(value) : String(value)
       lua("if pog_core_main then pog_core_main.setSetting(" + JSON.stringify(key) + ", " + v + ") end")
@@ -80,17 +98,52 @@ export default defineComponent({
     }
 
     onMounted(() => {
-      if (link.events) link.events.on(EVENT, onData)
+      if (link.events) {
+        link.events.on(EVENT, onData)
+        link.events.on(TOOLS_EVENT, onTools)
+      }
       lua(PUSH)
-      timer = setInterval(() => { st.now = Date.now(); lua(PUSH) }, POLL_MS)
+      toolsRequest()
+      timer = setInterval(() => {
+        st.now = Date.now()
+        lua(PUSH)
+        if (st.now - st.toolsAt > TOOLS_REFRESH_MS) toolsRequest()
+      }, POLL_MS)
     })
     onBeforeUnmount(() => {
       if (timer) clearInterval(timer)
-      if (link.events && typeof link.events.off === "function") link.events.off(EVENT, onData)
+      if (link.events && typeof link.events.off === "function") {
+        link.events.off(EVENT, onData)
+        link.events.off(TOOLS_EVENT, onTools)
+      }
     })
 
-    function btn(label, color, onClick) {
-      return h("button", { style: S.button + "background:" + color + ";", onClick }, label)
+    function btn(label, color, onClick, title) {
+      return h("button", { style: S.button + "background:" + color + ";", onClick, title: title || "" }, label)
+    }
+    // A foldable block of switches: title (click to fold) and its rows.
+    function section(out, id, label, rows) {
+      const folded = st.folded[id] === true
+      out.push(h("div", { style: S.head, onClick: () => { st.folded[id] = !folded } },
+        (folded ? "\u25B8 " : "\u25BE ") + label))
+      if (!folded) rows.filter(Boolean).forEach((r) => out.push(r))
+    }
+    function toolButtons(out) {
+      const groups = (st.tools && Array.isArray(st.tools.groups) ? st.tools.groups : [])
+        .filter((g) => TOOL_GROUPS.indexOf(g.id) >= 0)
+      if (!groups.length) {
+        out.push(h("div", { style: S.small }, st.tools ? "No test buttons." : "Loading buttons..."))
+        return
+      }
+      const buttons = []
+      groups.forEach((g) => (g.tools || []).forEach((t) => buttons.push(btn(t.label,
+        t.on ? "#16a34a" : (t.danger ? "#b91c1c" : (g.id === "heli" ? "#0f766e" : "#2563eb")),
+        () => runTool(t.id), t.hint))))
+      out.push(h("div", { style: S.grid }, buttons))
+      const last = st.tools.last
+      if (last && !last.ok && last.age !== undefined && last.age < 10) {
+        out.push(h("div", { style: "font-size:0.78em;color:#f87171;" }, last.label + ": " + (last.note || "failed")))
+      }
     }
     function toggle(label, on, key) {
       return h("div", { style: S.row }, [
@@ -132,67 +185,68 @@ export default defineComponent({
         }
         if (tags.length) out.push(h("div", { style: S.small }, tags.join(" | ")))
       }
-      out.push(h("div", { style: S.grid }, [
-        btn("1 cop behind me", "#b91c1c", () => chase("solo()")),
-        btn("Spawn patrol", "#2563eb", () => chase("spawn()")),
-        btn("Make me wanted", "#b45309", () => chase("offense(\"stolen\")")),
-        btn("Remove all cops", "#475569", () => chase("clearCops()")),
-        btn("Reset chase", "#475569", () => chase("reset()")),
-        btn(d && d.onFoot ? "Officer back in car" : "Officer steps out (test)", "#7c3aed",
-          () => chase("officerStepOut()")),
-        btn("Make me 4 stars", "#b45309", () => { chase("offense(\"stolen\")"); chase("offense(\"ramPolice\")") }),
-        btn("Helicopter now (test)", "#0f766e", () => heli("launch(10)")),
-        btn("Helicopter go home", "#475569", () => heli("dismiss()")),
-        btn("Loudspeaker (test)", "#0f766e", () => heli("megaphone()")),
-      ]))
-      if (d && d.heli && typeof d.heli.enabled === "boolean") {
-        out.push(toggle("Helicopter at 4 stars", d.heli.enabled, "heli.enabled"))
+      toolButtons(out)
+      if (d && d.running && typeof d.level === "number") {
+        const lv = d.level
+        out.push(stepper("Wanted stars (test)", lv, lv + " / " + MAX_STARS,
+          () => chase("setStars(" + Math.max(0, lv - 1) + ")"),
+          () => chase("setStars(" + Math.min(MAX_STARS, lv + 1) + ")")))
+      }
+      if (d && d.running && d.spawnError) out.push(h("div", { style: S.small }, "Last spawn failed: " + d.spawnError))
+      if (d && d.running && d.fleet && d.fleet.length) {
+        // one row per pool car: Behind = add one to the chase, Solo = one-on-one with it
+        section(out, "fleet", "Pool cars (parked / total)", d.fleet.map((f) => {
+          const call = JSON.stringify(f.car)
+          return h("div", { style: S.unit }, [
+            h("span", (TIER_NAMES[f.tier] || f.tier || "any") + "  " + f.car + "  " + f.parked + "/" + f.total),
+            h("span", [
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("spawnBehind(" + call + ")") },
+                "Behind"),
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("solo(" + call + ")") }, "Solo"),
+            ]),
+          ])
+        }))
       }
       const s = d && d.settings
       if (s) {
         const agg = Number(s.aggression) || 0
-        out.push(stepper("Backup units", s.maxBackups, String(s.maxBackups),
-          () => setting("chase.maxBackups", Math.max(0, s.maxBackups - 1)),
-          () => setting("chase.maxBackups", Math.min(MAX_BACKUPS, s.maxBackups + 1))))
-        out.push(stepper("Aggression", agg, agg.toFixed(2),
-          () => setting("chase.pursuitAggression", Math.max(0.3, Math.round((agg - AGGRESSION_STEP) * 100) / 100)),
-          () => setting("chase.pursuitAggression", Math.min(1, Math.round((agg + AGGRESSION_STEP) * 100) / 100))))
-        if (typeof s.raceDriver === "boolean") out.push(toggle("Race driver", s.raceDriver, "chase.raceDriver"))
-        out.push(toggle("PIT", s.pit, "chase.pitEnabled"))
-        if (typeof s.pitNeedsBackup === "boolean") {
-          out.push(toggle("PIT needs backup", s.pitNeedsBackup, "chase.pitNeedsBackup"))
-        }
-        out.push(toggle("Rolling box", s.box, "chase.boxEnabled"))
-        if (typeof s.shoot === "boolean") out.push(toggle("Officers shoot", s.shoot, "chase.policeShoot"))
-        if (typeof s.alongside === "boolean") {
-          out.push(toggle("Shooter alongside", s.alongside, "chase.alongsideShooter"))
-        }
-        if (typeof s.figures === "boolean") out.push(toggle("Officers in seats", s.figures, "chase.officerFigures"))
-        if (typeof s.freeLevel === "number") {
-          out.push(stepper("Fire at heat", s.freeLevel, s.freeLevel >= 6 ? "never" : "lvl " + s.freeLevel,
-            () => setting("chase.weaponsFreeLevel", Math.max(3, s.freeLevel - 1)),
-            () => setting("chase.weaponsFreeLevel", Math.min(6, s.freeLevel + 1))))
-        }
-        if (typeof s.armedResponse === "string") {
-          out.push(h("div", { style: S.row }, [
+        section(out, "driving", "Driving", [
+          stepper("Backup units", s.maxBackups, String(s.maxBackups),
+            () => setting("chase.maxBackups", Math.max(0, s.maxBackups - 1)),
+            () => setting("chase.maxBackups", Math.min(MAX_BACKUPS, s.maxBackups + 1))),
+          stepper("Aggression", agg, agg.toFixed(2),
+            () => setting("chase.pursuitAggression", Math.max(0.3, Math.round((agg - AGGRESSION_STEP) * 100) / 100)),
+            () => setting("chase.pursuitAggression", Math.min(1, Math.round((agg + AGGRESSION_STEP) * 100) / 100))),
+          typeof s.raceDriver === "boolean" ? toggle("Race driver", s.raceDriver, "chase.raceDriver") : null,
+          toggle("PIT", s.pit, "chase.pitEnabled"),
+          typeof s.pitNeedsBackup === "boolean" ? toggle("PIT needs backup", s.pitNeedsBackup, "chase.pitNeedsBackup")
+            : null,
+          toggle("Rolling box", s.box, "chase.boxEnabled"),
+        ])
+        section(out, "force", "Shooting", [
+          typeof s.shoot === "boolean" ? toggle("Officers shoot", s.shoot, "chase.policeShoot") : null,
+          typeof s.alongside === "boolean" ? toggle("Shooter alongside", s.alongside, "chase.alongsideShooter") : null,
+          typeof s.figures === "boolean" ? toggle("Officers in seats", s.figures, "chase.officerFigures") : null,
+          typeof s.freeLevel === "number" ? stepper("Fire at heat", s.freeLevel, s.freeLevel >= 6 ? "never" : "lvl " +
+            s.freeLevel, () => setting("chase.weaponsFreeLevel", Math.max(3, s.freeLevel - 1)),
+          () => setting("chase.weaponsFreeLevel", Math.min(6, s.freeLevel + 1))) : null,
+          typeof s.armedResponse === "string" ? h("div", { style: S.row }, [
             h("span", "After shots"),
             h("button", { style: S.button + "background:#2563eb;",
               onClick: () => setting("chase.armedResponse", s.armedResponse === "aggressive" ? "cautious" : "aggressive") },
             s.armedResponse === "aggressive" ? "Stay close" : "Hang back"),
-          ]))
-        }
-        out.push(h("div", { style: S.row }, [
-          h("span", "Lead cop drives"),
-          h("button", { style: S.button + "background:#2563eb;",
-            onClick: () => setting("chase.pressMode", s.press === "chase" ? "follow" : "chase") },
-          s.press === "chase" ? "Chase mode" : "Follow mode"),
-        ]))
+          ]) : null,
+        ])
+      }
+      if (d && d.heli && typeof d.heli.enabled === "boolean") {
+        section(out, "heli", "Helicopter", [toggle("Helicopter at 4 stars", d.heli.enabled, "heli.enabled")])
       }
       if (d && d.units && d.units.length) {
-        out.push(h("div", { style: S.small }, "Units"))
+        out.push(h("div", { style: S.head }, "Units"))
         for (const u of d.units) {
           out.push(h("div", { style: S.unit }, [
-            h("span", u.callsign + "  " + u.role),
+            h("span", u.callsign + "  " + u.role +
+              (u.car ? "  " + (TIER_NAMES[u.tier] || u.tier || "") + " " + u.car : "")),
             h("span", (u.dist != null ? u.dist + " m  " : "") + (u.mph != null ? u.mph + " mph  " : "") +
               (LIGHTS[u.lights] || "")),
           ]))

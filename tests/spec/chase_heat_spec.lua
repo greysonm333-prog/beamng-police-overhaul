@@ -15,6 +15,19 @@ describe("heat", function()
     expect(H.offenseLabels(h)).toEqual({ "speeding", "failure to yield", "evading police" })
   end)
 
+  it("sets the level exactly for tests, up or down, and books it in the ledger", function()
+    local h = H.new()
+    expect(H.setLevel(h, 4, 1)).toBe(4)
+    expect(h.points).toBe(H.LEVELS[4])
+    expect(h.ledger[#h.ledger].label).toBe("test: set to level 4")
+    expect(H.setLevel(h, 2, 2)).toBe(2)
+    expect(H.setLevel(h, 0, 3)).toBe(0)
+    expect(H.setLevel(h, 9, 4)).toBe(5)
+    local n = #h.ledger
+    expect(H.setLevel(h, 5, 5)).toBe(5)
+    expect(#h.ledger).toBe(n) -- no change, no entry
+  end)
+
   it("scores risk from speed over the limit, near misses and wrong way", function()
     local h = H.new()
     expect(H.riskSample(h, 0, { speed = 20, limit = 25 })).toBe(0)

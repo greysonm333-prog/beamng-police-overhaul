@@ -22,7 +22,7 @@ What your log showed, and what changed:
 ## Before you start
 
 1. The mod zip is swapped for you only while BeamNG is closed.
-2. **Freeroam > West Coast USA**, a fast car, **Borderless**, traffic off, POG Control: **Debug overlay** on.
+2. **Freeroam > West Coast USA**, a fast car, **Borderless**, traffic off, POG Control > Home: **3D markers over police cars** on.
 3. UI app **POG Cops**: **PIT needs backup** off, **After shots** on "Stay close", then **1 cop behind me**.
 4. Aggression as you had it (1). Default is 0.75.
 

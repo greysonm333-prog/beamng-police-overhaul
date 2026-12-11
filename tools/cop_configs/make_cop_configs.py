@@ -36,6 +36,7 @@ for k in ['etkc_lightbar','soundscape_siren','etkc_flashers']:
 for k,v in hw['parts'].items():
     if k.startswith('lightbar_'): kc['parts'][k]=v
 kc['parts']['paint_design']=''
+kc['parts']['soundscape_siren']='soundscape_siren_20'  # same siren as the other cops (Greyson 2026-12-11)
 res[('etkc','pog_kc8x')]=kc
 res[('bastion','pog_battlehawk')]['parts'].pop('bastion_bumper_accessory_F',None)  # no pushbar slot
 outdir=sys.argv[2]

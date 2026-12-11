@@ -1,7 +1,7 @@
 # Bullet system (R&D, standalone)
 
 Status: **first in-game run 2026-12-07 found three bugs, fixed and unit-tested; not re-run in game yet.**
-Run sheet: `docs/weapons/RUN_SHEET.md`.
+Run sheet: `docs/archive/run-sheets/weapons.md`.
 
 ## First in-game run (2026-12-07)
 
@@ -244,7 +244,7 @@ reticle good but too draggy, world sparks good. Problems and what changed:
   version (dense cabin reflections, muffled tail, slight saturation) per weapon. The shooter's car plays them on
   pooled sources (`obj:createSFXSource(file, "AudioDefault3D", profile, node)`, three voices per file, +-3 % pitch);
   inside version at the driver's eye when the camera is in the shooter's car. If a source cannot be created the
-  old placeholder event plays (`weapons.gunSoundFiles` off forces it). "AudioDefault3D" is the non-looping
+  old placeholder event plays (the `weapons.gunSoundFiles` switch that forced it was removed 2026-12-11). "AudioDefault3D" is the non-looping
   description modders use in SFXProfile json; vanilla's own file sources use the looping one.
 - **Performance.** Car hole decals (invisible on cars) were still drawn each frame (~2 ms in the run-4 log): now off
   unless `weapons.carHoleDecals`.
@@ -429,8 +429,8 @@ the car that is hit plays the mod's own file on a pooled source (`obj:createSFXS
 files use): sheet metal from outside, the cabin version at the driver's head when the camera sits in that car,
 ricochet whine, plastic, tyre. Glass keeps the game's recordings; a file that cannot be loaded falls back to
 the game's event for good. World hits and the near-miss snap play through the player's car
-(`pog_ballistics.impactSound`), and fall back to the old placeholder events without a player car. Setting
-`weapons.impactSoundFiles`.
+(`pog_ballistics.impactSound`), and fall back to the old placeholder events without a player car. (The switch `weapons.impactSoundFiles` was
+removed 2026-12-11: the files are always used.)
 
 **Softer damage on the car you drive** (`pog_lib/hit_tuning`): a round that is not the player's own and hits
 the player's car gets a profile, setting `weapons.policeDamage`:
@@ -606,7 +606,7 @@ default; `gun.firstPersonOnly` brings that rule back.
 ## Firing squad test (2026-12-10, unit-tested only)
 
 Greyson asked for a bigger test than the police volley (10 rounds from one point off the left side, one row):
-`pog_weapons_main.firingSquad(opts)` / POG Weapons > Fire tab > **firing squad**. A line of shooters (2.5 m
+`pog_weapons_main.firingSquad(opts)` / POG Weapons > Test tab > **firing squad**. A line of shooters (2.5 m
 apart, taking turns) stands on one side of the car he drives, or all around it, and fires at random points over the
 face of the car each one sees (85 % of its width and height), plus extra spread. Positions are worked out at each
 shot, so a moving car is followed. Settings (also the console options): `squadSide` left/right/front/back/around
@@ -695,3 +695,16 @@ player's car (volume by distance). Now:
   frames). Now spikes 6-16 cm, `MAX_TAN` 0.06, 60 ms and at least `MIN_FRAMES` (3) drawn frames, and every
   triangle is drawn from both faces (whether the game culls back faces of these triangles is unverified).
 - Run sheet `docs/RUN_SHEET_ALL.md` section O.
+
+## Draw cost in long chases (2026-12-11, unit-tested only)
+
+From Greyson's 2026-12-11 log (258 rounds, 132 car hits, 168 world hits): `weapons.draw` went over its 0.8 ms
+budget 7,862 times, logged frames 0.8-14 ms. The over-budget count rose in shooting bursts (1500-2100 s) and stalled
+when shooting stopped; logged frame times did not trend upward over the hour, and every per-shot list is capped
+(wall/road holes 150, hits 30, debug trails 24, tracer afterglows 60, debris bits). So the cost follows how much is
+flying at once, not how many shots were fired in total. The step peak (32 ms) was the first car hit building its hit
+model (11 ms) plus first-use loading. Changes: effect triangles (tracers, then sparks, then debris) are limited to
+240 a frame (`fxTrisSkipped` counts what was left out), debris bits 320 -> 160, each draw part is timed
+(`drawTracersMs`, `drawSparksMs`, `drawDebrisMs` next to holes/debug, shown in POG Weapons > Perf), and a frame over
+3 ms logs "slow draw" with the time of each part and the counts (once per 10 s), so the next log names the culprit.
+The debug view (`weapons.debug`) costs about 2.5 ms a frame by itself; it was on at some point in that session.

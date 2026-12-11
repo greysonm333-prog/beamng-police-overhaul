@@ -111,6 +111,8 @@ describe("police helicopter", function()
     -- called off before it took off: everything is removed again
     chase.state = { level = 0, state = "clear", seen = false }
     run(0.5)
+    expect(#objects("TSStatic")).toBe(3) -- not on the first sign: the chase must stay over for a few seconds
+    run(Crew.DEFAULTS.endGraceS)
     expect(#objects("TSStatic")).toBe(0)
     expect(chase.radio[#chase.radio].key).toBe("heliCancel")
   end)
@@ -255,7 +257,7 @@ describe("police helicopter", function()
   it("flies off when the chase ends and removes everything once out of view", function()
     arrive()
     chase.state = { level = 0, state = "clear", seen = false }
-    run(1)
+    run(Crew.DEFAULTS.endGraceS + 1)
     expect(heli.pogStatus().crew.phase).toBe("leaving")
     expect(radioKeys()[#chase.radio]).toBe("heliClear")
     run(4)
@@ -308,6 +310,53 @@ describe("police helicopter", function()
     expect(heli.dismiss()).toBe(true)
     run(Crew.DEFAULTS.leaveTimeoutS + 2)
     expect(heli.pogStatus().spawned).toBe(false)
+  end)
+
+  it("keeps the searchlight on the car at highway speed, a little ahead of it", function()
+    car.vel = { x = 0, y = 35, z = 0 } -- 78 mph
+    arrive()
+    run(5)
+    local st = heli._state()
+    expect(st.crew.track).toBe("tracking")
+    local ahead = st.aim.y - car.pos.y
+    expect(ahead >= 0).toBe(true)  -- never trailing the car (it trailed 12 m before)
+    expect(ahead < 9).toBe(true)   -- and the car stays inside the spot (radius about 10 m at 150 m)
+    expect(math.abs(st.aim.x - car.pos.x) < 2).toBe(true)
+  end)
+
+  it("fades the rotor in after it appears and out as it leaves, and is only removed once quiet", function()
+    chase.state = { level = 4, state = "pursuit", seen = false }
+    run(1)
+    run(heli._state().crew.spawnT - 1 + 0.2)
+    expect(heli.pogStatus().spawned).toBe(true)
+    local fadeIn = heli._state().rotorFade
+    expect(fadeIn < 0.2).toBe(true)
+    run(5)
+    expect(heli._state().rotorFade).toBe(1)
+    run(10)
+    chase.state = { level = 0, state = "clear", seen = false }
+    run(Crew.DEFAULTS.endGraceS + 1)
+    expect(heli.pogStatus().crew.phase).toBe("leaving")
+    local fading = heli._state().rotorFade
+    expect(fading < 1 and fading > 0).toBe(true)
+    run(30)
+    expect(heli.pogStatus().spawned).toBe(false)
+    expect(heli._state().rotorFade == nil or heli._state().rotorFade <= 0.02).toBe(true)
+  end)
+
+  it("plays a loudspeaker line as a sound check with no helicopter in the air, and logs every line", function()
+    expect(heli.pogStatus().spawned).toBe(false)
+    local calls = #sounds("heli_pa_")
+    expect(heli.megaphone("pullOver")).toBe(true)
+    expect(#sounds("heli_pa_")).toBe(calls + 1)
+    expect(engine.messages[#engine.messages]).toContain("loudspeaker")
+    local logged = false
+    for _, e in ipairs(core.log.recent()) do
+      logged = logged or (tostring(e.message):find("loudspeaker: pullOver", 1, true) ~= nil)
+    end
+    expect(logged).toBe(true)
+    for _, e in ipairs(core.log.recent()) do expect(e.level == "warn" and e.tag == "heli").toBe(false) end
+    expect(heli.megaphone("noSuchLine")).toBe(true) -- unknown names fall back to the next moving line
   end)
 
   it("does not relay from a helicopter the engine could not create", function()

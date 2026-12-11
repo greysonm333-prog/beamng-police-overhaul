@@ -2,7 +2,7 @@
 --
 -- Console (GE), in a level, with the mod on:   pog_spike_runner.run("perf")
 --   params: { maxCars = 8, settleS = 3, measureS = 6, budgetMs = 4 }
--- Instructions and how to read the result: docs/m1/RUN_SHEET.md.
+-- Instructions and how to read the result: docs/archive/run-sheets/m1.md.
 --
 -- Steps:
 --   1. make sure the pool holds maxCars cars (temporarily raises pool.size, not saved)

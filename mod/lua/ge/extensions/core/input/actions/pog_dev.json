@@ -1,0 +1,3 @@
+{
+"pog_dev_mark" :{"cat":"gameplay", "order": 940, "ctx": "tlua", "onDown":"if pog_ui_devtools then pog_ui_devtools.mark() end", "title": "POG dev: mark this moment", "desc": "Writes MARK n with the frame rate, chase state and car counts to beamng.log, so a moment you saw in game can be found in the log afterwards." }
+}
