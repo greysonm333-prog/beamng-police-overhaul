@@ -26,7 +26,8 @@ local M = {}
 
 M.FRONT_BLOCK_DEG = 0    -- default off: optional cone around straight ahead with no shots (old rule)
 M.TP_RAISE = 0.18        -- third person: crosshair height above the screen centre, fraction of half the height
-M.ARM_OUT = 0.35         -- m: the gun hand beyond the side of the car's box (driver window, arm out)
+M.ARM_OUT = 0.17         -- m: the gun hand beyond the side of the car's box (driver window, arm out; Greyson
+                         -- 2026-12-10: half the old 0.35, closer to the door)
 M.ARM_FWD = 0.30         -- m: ... ahead of the driver's eye
 M.ARM_DOWN = 0.12        -- m: ... below the driver's eye
 M.CABIN_REACH = 0.35     -- m: the gun hand inside the cabin toward the passenger window (across-the-car shots)
@@ -34,7 +35,8 @@ M.EYE_GUESS = { f = 0, r = 0.38, u = 0.40 } -- m from the box centre when the ca
 -- Run-8 limits (Greyson's walkthrough, 2026-12-09):
 M.ARM_INWARD_DEG = 4     -- deg: the arm out of the window can point at most this far in toward the car's other
                          -- side (no shots across the hood / right-front from the driver's hand)
-M.WINDOW_FWD = 0.55      -- m: the passenger window reaches this far ahead of the eye (A-pillar beyond) ...
+M.WINDOW_FWD = 0.90      -- m: the passenger window reaches this far ahead of the eye (A-pillar beyond; 0.55
+                         -- until 2026-12-10, Greyson: the front part of the window refused shots) ...
 M.WINDOW_BACK = 0.95     -- m: ... and this far behind it (B-pillar / rear door glass)
 M.BELT_BELOW = 0.45      -- m: the window sill is this far below the eye (lower = door / body)
 M.REAR_REACH = 0.35      -- m: shooting back over the seat: the hand behind the eye ...

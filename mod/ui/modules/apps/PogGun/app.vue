@@ -9,7 +9,10 @@
 // page body, so it sits at the screen centre (first person) wherever this app is placed. Third person (Greyson
 // 2026-12-10): it sits on the mouse cursor (the page's own mousemove when it gets one, else the cursor position
 // the game reports in the event) and hides while right mouse swings the camera; with cursor aim off it sits a
-// little above the centre. Run 8 (Greyson): four short, thick, see-through lines and no centre dot; white = clear,
+// little above the centre. Since Greyson's 2026-12-10 run the game draws the third-person crosshair itself,
+// every frame at the pointer (the event says drawn), because this page is painted a few frames late ("looks
+// like 10 fps"); the page only hides its arrow under it, and only over the game: over a HUD app the normal
+// pointer is back and there is no crosshair. A small centre dot is back in the middle. Run 8 (Greyson): four short, thick, see-through lines and no centre dot; white = clear,
 // yellow = a window of yours breaks first, red = no shot. The gap is the current spread (recoil bloom included)
 // and every shot kicks the lines out a little more, settling within a fraction of a second. Hit marker: a
 // small faint X, white for a hit, red for a critical hit (tire, engine, radiator, oil, fuel tank).
@@ -36,6 +39,7 @@ const CHASE_STATE = {
 const TICK = 6         // px, length of each crosshair line
 const THICK = 3        // px, line thickness
 const MIN_GAP = 3      // px, gap at zero spread
+const DOT_R = 1.5      // px, radius of the centre dot
 const KICK_PX = 3      // px the lines jump out per shot ...
 const KICK_MAX = 14    // px ... at most, stacked over rapid fire
 const KICK_TAU_MS = 110 // settle time constant
@@ -107,11 +111,18 @@ export default defineComponent({
   setup() {
     const link = connect()
     const st = reactive({ data: null, at: 0, now: Date.now(), note: "", aim: null, aimAt: 0, hits: 0, hitAt: 0,
-      crits: 0, critHit: false, shots: null, kick: 0, kickAt: 0, mouseX: 0, mouseY: 0, mouseAt: 0 })
+      crits: 0, critHit: false, shots: null, kick: 0, kickAt: 0, mouseX: 0, mouseY: 0, mouseAt: 0, overGame: true })
+    // over the game the event's target is the page itself; anything else is a HUD app or a menu
+    function overGame(e) {
+      const t = e.target
+      return !t || t === document.body || t === document.documentElement || t === document
+    }
     function onMouseMove(e) {
       st.mouseX = e.clientX
       st.mouseY = e.clientY
       st.mouseAt = Date.now()
+      st.overGame = overGame(e)
+      syncPointer()
     }
 
     function action(name, arg) {
@@ -174,13 +185,20 @@ export default defineComponent({
       hidPointer = on
       document.body.style.cursor = on ? "none" : ""
     }
+    // the arrow hides only while the crosshair is the pointer (third-person cursor aim) and it is over the game
+    function syncPointer() {
+      const a = st.aim
+      const live = a && a.out && a.cursor && !a.hidden && !a.overUi && Date.now() - st.aimAt <= STALE_AFTER_MS
+      pointerHidden(!!live && st.overGame)
+    }
     function bar(style) { return h("div", { style: "position:absolute;" + style }) }
     function kickNow(n) { return st.kick * Math.exp(-(n - st.kickAt) / KICK_TAU_MS) }
 
     // the fixed crosshair (nothing when the gun is away or the aim event went stale)
     function crosshair() {
       const a = st.aim
-      if (!a || !a.out || a.hidden || st.now - st.aimAt > STALE_AFTER_MS) { pointerHidden(false); return null }
+      syncPointer()
+      if (!a || !a.out || a.hidden || a.drawn || st.now - st.aimAt > STALE_AFTER_MS) return null
       const colour = CROSS[a.status] || CROSS.clear
       const halfH = (window.innerHeight || 1080) / 2
       const gap = Math.max(MIN_GAP, Math.min(halfH * 0.5, (Number(a.spread) || 0) * halfH)) + kickNow(Date.now())
@@ -193,6 +211,10 @@ export default defineComponent({
         bar(line + "top:" + (-gap - TICK) + "px;left:" + -half + "px;height:" + TICK + "px;width:" + THICK + "px;"),
         bar(line + "top:" + gap + "px;left:" + -half + "px;height:" + TICK + "px;width:" + THICK + "px;"),
       ]
+      if (a.dot !== false) {
+        parts.push(h("div", { style: "position:absolute;left:" + -DOT_R + "px;top:" + -DOT_R + "px;width:" + DOT_R * 2 +
+          "px;height:" + DOT_R * 2 + "px;border-radius:50%;background:" + colour + ";box-shadow:0 0 1px rgba(0,0,0,0.6);" }))
+      }
       if (Date.now() - st.hitAt < HIT_MS) {
         const m = "background:" + (st.critHit ? HIT_COLOUR.crit : HIT_COLOUR.hit) + ";width:5px;height:1.5px;"
         const r = gap + TICK + 3
@@ -212,7 +234,6 @@ export default defineComponent({
           "font:700 12px monospace;color:" + colour + ";text-shadow:0 0 3px #000;white-space:nowrap;" }, label))
       }
       let where = "left:50%;top:calc(50% - " + (raise * 50) + "vh);"
-      pointerHidden(!!a.cursor)
       if (a.cursor && Number.isFinite(Number(a.cursor.x)) && Number.isFinite(Number(a.cursor.y))) {
         const fresh = st.mouseAt >= st.aimAt - MOUSE_FRESH_MS
         const x = fresh ? st.mouseX : Number(a.cursor.x) * (window.innerWidth || 1920)
@@ -242,7 +263,8 @@ export default defineComponent({
       }
       const stale = st.now - st.at > STALE_AFTER_MS
       const TP_VIEW = { cursor: "3rd person, cursor", orbit: "turning camera" }
-      const view = d.mode === "tp" ? (TP_VIEW[d.aimMode] || "3rd person") : (d.mode === "fp" ? "1st person" : "")
+      const seen = d.mode === "tp" ? (TP_VIEW[d.aimMode] || "3rd person") : (d.mode === "fp" ? "1st person" : "")
+      const view = d.onFoot ? "on foot" + (seen ? ", " + seen : "") : seen
       const lof = LOF[d.lineOfFire] || LOF.clear
       const ammo = d.reloading !== undefined && d.reloading !== null
         ? h("span", { style: S.reload }, "RELOAD " + fmt(d.reloading, 1) + " s")

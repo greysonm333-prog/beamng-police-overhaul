@@ -1148,3 +1148,131 @@ describe("player gun: third-person cursor aim (Greyson 2026-12-10, free-cursor d
     expect(aimNow().hidden).toBe(nil)
   end)
 end)
+
+describe("player gun: game-drawn cursor crosshair, HUD apps, on foot (Greyson's 2026-12-10 run)", function()
+  local X = require("pog_lib/crosshair")
+  local function orbitBehind()
+    look({ x = 0, y = -10, z = 2 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+  end
+  local function drawnThisFrame()
+    engine.shapeDraws = {}
+    frames(1)
+    return engine.shapeDraws
+  end
+
+  it("draws the crosshair every frame at the pointer, with the centre dot, and tells the HUD not to", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    aimNow()
+    local shapes = drawnThisFrame()
+    expect(#shapes > 0).toBeTruthy()
+    local dots, cx, cy = 0, nil, nil
+    for _, s in ipairs(shapes) do
+      if s.kind == "dot" then dots, cx, cy = dots + 1, s.x, s.y end
+    end
+    expect(dots).toBe(2)
+    expect(near(cx, 480, 1e-6) and near(cy, 270, 1e-6)).toBeTruthy()
+    engine.cursor = { x = 900, y = 600 } -- the pointer moved: the very next frame follows, no 30 Hz wait
+    shapes = drawnThisFrame()
+    expect(near(shapes[#shapes].x, 900, 1e-6) and near(shapes[#shapes].y, 600, 1e-6)).toBeTruthy()
+    local st = aimNow()
+    expect(st.drawn).toBe(true)
+    expect(st.dot).toBe(true)
+  end)
+
+  it("uses imgui's own mouse position when it has one", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    engine.imMouse = { x = 500, y = 300 }
+    gun.setOut(true)
+    aimNow()
+    local shapes = drawnThisFrame()
+    expect(shapes[#shapes].x).toBe(500)
+    expect(shapes[#shapes].y).toBe(300)
+  end)
+
+  it("leaves the dot out with gun.centreDot off, and the HUD draws when gun.gameCrosshair is off", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    core.config.set("gun.centreDot", false)
+    gun.setOut(true)
+    aimNow()
+    for _, s in ipairs(drawnThisFrame()) do expect(s.kind ~= "dot").toBeTruthy() end
+    core.config.set("gun.gameCrosshair", false)
+    expect(#drawnThisFrame()).toBe(0)
+    expect(aimNow().drawn).toBe(nil)
+  end)
+
+  it("falls back to the HUD crosshair when the game cannot draw", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    _G.ui_imgui.GetBackgroundDrawList1 = function() error("no imgui") end
+    gun.setOut(true)
+    expect(aimNow().drawn).toBe(nil)
+  end)
+
+  it("draws nothing in first person or while right mouse swings the camera", function()
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    engine.camera.name = "driver"
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    aimNow()
+    expect(#drawnThisFrame()).toBe(0)
+    orbitBehind()
+    aimNow()
+    expect(#drawnThisFrame() > 0).toBeTruthy()
+    gun.onMouseLocked(true)
+    expect(#drawnThisFrame()).toBe(0)
+  end)
+
+  it("gives the pointer back over a HUD app: no crosshair, no shot", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    aimNow()
+    engine.cefMouse = true
+    expect(#drawnThisFrame()).toBe(0)
+    local st = aimNow()
+    expect(st.hidden).toBe(true)
+    expect(st.overUi).toBe(true)
+    local shot, why = gun.fire()
+    expect(shot).toBe(nil)
+    expect(why).toBe("over HUD")
+    engine.cefMouse = false
+    st = aimNow()
+    expect(st.hidden).toBe(nil)
+    expect(#drawnThisFrame() > 0).toBeTruthy()
+    expect(gun.fire() ~= nil).toBeTruthy()
+  end)
+
+  it("shows a hit marker in the drawn crosshair for a moment after a hit", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    aimNow()
+    core.events.emit("weapons.hit", { kind = "vehicle", shooterId = car, vehId = 999, effects = {} })
+    local lines = 0
+    for _, s in ipairs(drawnThisFrame()) do if s.kind == "line" then lines = lines + 1 end end
+    expect(lines).toBe(4)
+    frames(math.ceil(X.HIT_S / DT) + 2)
+    for _, s in ipairs(drawnThisFrame()) do expect(s.kind ~= "line").toBeTruthy() end
+  end)
+
+  it("calls the game's walking camera first person, and its orbit view third person", function()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    look({ x = 5, y = 5, z = 1.7 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "unicycle"
+    gun.setOut(true)
+    aimNow()
+    local ui = gun.uiState()
+    expect(ui.mode).toBe("fp")
+    expect(ui.onFoot).toBe(true)
+    engine.camera.name = "orbit"
+    aimNow()
+    ui = gun.uiState()
+    expect(ui.mode).toBe("tp")
+    expect(ui.onFoot).toBe(true)
+  end)
+end)

@@ -34,7 +34,8 @@ to credit or license. Rerun the script to rebuild them (fixed seeds, the output 
 |---|---|---|
 | `metal_ext` | 4 | round into sheet steel, heard from outside |
 | `metal_int` | 3 | the same hit heard inside the car that is hit (thump, longer dull ring, cabin reflections) |
-| `ricochet` | 4 | ping and falling whine |
+| `ricochet` | 4 | ping and falling whine (pistols, SMGs, buckshot) |
+| `ricochet_heavy` | 4 | rifle rounds and up (from 900 J): crack, lower clang, longer and deeper howl |
 | `plastic` | 2 | dull knock |
 | `tire` | 2 | thud and hiss |
 | `world` | 3 | round stopped by concrete or asphalt |

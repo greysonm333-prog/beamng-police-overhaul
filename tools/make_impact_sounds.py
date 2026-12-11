@@ -35,7 +35,12 @@ PAD_S = 0.05          # silence after each sound (s)
 PEAK = 0.89           # -1 dBFS
 TRIM_DB = -55         # files end where the 5 ms envelope falls this far below the peak
 FADE_S = 0.012        # fade-out at the end of each file
-VARIANTS = {"metal_ext": 4, "metal_int": 3, "ricochet": 4, "plastic": 2, "tire": 2, "world": 3, "snap": 3}
+VARIANTS = {"metal_ext": 4, "metal_int": 3, "ricochet": 4, "ricochet_heavy": 4, "plastic": 2, "tire": 2, "world": 3,
+            "snap": 3}
+# Seed group per sound. Fixed numbers (not the position in the sorted list), so adding a sound never changes
+# the files of the others: 1-7 are the 2026-12-09 set in its old order.
+SEED = {"metal_ext": 1, "metal_int": 2, "plastic": 3, "ricochet": 4, "snap": 5, "tire": 6, "world": 7,
+        "ricochet_heavy": 8}
 
 
 def t_axis(seconds):
@@ -183,8 +188,28 @@ def snap(rng):
     return band(saturate(x, 2.2), lo=500)
 
 
-MAKERS = {"metal_ext": metal_ext, "metal_int": metal_int, "ricochet": ricochet, "plastic": plastic, "tire": tire,
-          "world": world, "snap": snap}
+def ricochet_heavy(rng):
+    """Rifle rounds, slugs and heavier (Greyson 2026-12-10: heavy guns must not ping like an SMG): a hard crack,
+    a lower clang and a longer, deeper howl that drops further, with more body under it."""
+    crack = burst(rng, 0.035, 0.0022, lo=900, hi=8000)
+    clang = modes(rng, 0.22, rng.uniform(900, 1400), (1, 1.41, 1.93, 2.7), (0.06, 0.045, 0.03, 0.018),
+                  (1, 0.75, 0.5, 0.3))
+    thud, _ = tone(0.12, rng.uniform(150, 190), rng.uniform(70, 95), 0.02, 0.03)
+    length = rng.uniform(0.8, 1.1)
+    howl, f = tone(length, rng.uniform(2300, 3000), rng.uniform(650, 950), rng.uniform(0.20, 0.32),
+                   rng.uniform(0.28, 0.4), attack=0.006)
+    t = t_axis(length)
+    flutter_rate = rng.uniform(22, 34) * (0.5 + 0.5 * np.exp(-t / 0.4))
+    flutter = 1 + 0.55 * np.sin(2 * np.pi * np.cumsum(flutter_rate) / SR + rng.uniform(0, 6.28))
+    sub = np.sin(2 * np.pi * np.cumsum(0.5 * f) / SR) * np.exp(-t / 0.3) * 0.35
+    air = burst(rng, length, 0.2, lo=1500, hi=6000, attack=0.006) * 0.22
+    body = (howl + sub) * flutter + air
+    x = mix((1.0, crack, 0), (0.6, clang, 0.0005), (0.7, thud, 0), (0.8, body, 0.006))
+    return band(saturate(x, 1.8), lo=300, hi=9000)
+
+
+MAKERS = {"metal_ext": metal_ext, "metal_int": metal_int, "ricochet": ricochet, "ricochet_heavy": ricochet_heavy,
+          "plastic": plastic, "tire": tire, "world": world, "snap": snap}
 
 
 def write_ogg(path, x):
@@ -223,10 +248,10 @@ def write_data(table):
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     table = {}
-    for index, name in enumerate(sorted(VARIANTS)):
+    for name in sorted(VARIANTS):
         table[name] = []
         for n in range(1, VARIANTS[name] + 1):
-            rng = np.random.default_rng(1000 * (index + 1) + n)
+            rng = np.random.default_rng(1000 * SEED[name] + n)
             x = finish(MAKERS[name](rng))
             write_ogg(os.path.join(OUT_DIR, "hit_%s_%d.ogg" % (name, n)), x)
             table[name].append(len(x) / SR)

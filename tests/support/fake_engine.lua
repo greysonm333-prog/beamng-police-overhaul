@@ -22,7 +22,7 @@ local GLOBALS = {
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
-  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui",
+  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse",
 }
 
 local saved
@@ -394,12 +394,26 @@ function M.install(opts)
     GetMainViewport = function() return { Size = { x = engine.screen.w, y = engine.screen.h } } end,
     ImTextureHandler = function(path) return { getID = function() return path end } end,
     GetBackgroundDrawList1 = function() return "bg" end,
+    -- shapes drawn this run (engine.shapeDraws), and imgui's mouse (engine.imMouse; nil = none, as -FLT_MAX)
+    GetMousePos = function() return engine.imMouse or { x = -3.4e38, y = -3.4e38 } end,
+    ImDrawList_AddRectFilled = function(_, a, b, col)
+      engine.shapeDraws[#engine.shapeDraws + 1] = { kind = "rect", x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y, col = col }
+    end,
+    ImDrawList_AddCircleFilled = function(_, c, r, col)
+      engine.shapeDraws[#engine.shapeDraws + 1] = { kind = "dot", x = c.x, y = c.y, r = r, col = col }
+    end,
+    ImDrawList_AddLine = function(_, a, b, col, thick)
+      engine.shapeDraws[#engine.shapeDraws + 1] = { kind = "line", x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y, col = col,
+        thick = thick }
+    end,
     ImDrawList_AddImage = function(dl, id, pmin, pmax, uvmin, uvmax, col)
       engine.imageDraws[#engine.imageDraws + 1] = { dl = dl, tex = id, pmin = pmin, pmax = pmax, uvmin = uvmin,
         uvmax = uvmax, alpha = col.w }
     end,
   }
   engine.screen = { w = 1920, h = 1080 }
+  engine.shapeDraws, engine.imMouse, engine.cefMouse = {}, nil, false
+  _G.getCEFFocusMouse = function() return engine.cefMouse end
   _G.gameplay_police = {
     enabled = true,
     getPursuitVars = function() return engine.policeVars end,

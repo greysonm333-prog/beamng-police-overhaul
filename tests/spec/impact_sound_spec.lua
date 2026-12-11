@@ -4,7 +4,8 @@ local Data = require("pog_lib/impact_sound_data")
 
 describe("impact_sound", function()
   it("has every sound the game side asks for, with at least two variants each", function()
-    for _, name in ipairs({ "metal_ext", "metal_int", "ricochet", "plastic", "tire", "world", "snap" }) do
+    for _, name in ipairs({ "metal_ext", "metal_int", "ricochet", "ricochet_heavy", "plastic", "tire", "world",
+      "snap" }) do
       expect(IS.variants(name) >= 2).toBeTruthy()
     end
     expect(IS.variants("no such sound")).toBe(0)
@@ -68,5 +69,37 @@ describe("impact_sound", function()
     end
     expect(IS.volume("metal_int") >= IS.volume("metal_ext")).toBeTruthy()
     expect(IS.volume("unknown")).toBe(1)
+  end)
+
+  it("gives heavy rounds their own ricochet and light rounds the ping (Greyson 2026-12-10)", function()
+    local B = require("pog_lib/ballistics")
+    local D = require("pog_lib/ballistics_data")
+    local function ric(id)
+      local w = D.weapon(id)
+      return IS.ricochetFor(B.energy(w.mass, w.speed))
+    end
+    for _, id in ipairs({ "glock", "glockauto", "smg", "revolver", "pistol", "pistol40", "sawedoff" }) do
+      expect(ric(id)).toBe("ricochet")
+    end
+    for _, id in ipairs({ "ar15", "ak", "draco", "rifle", "marksman", "slug", "heavy" }) do
+      expect(ric(id)).toBe("ricochet_heavy")
+    end
+    expect(IS.ricochetFor(nil)).toBe("ricochet")
+    expect(IS.forWorldHit("ricochet", 2000)).toBe("ricochet_heavy")
+    expect(IS.forWorldHit("stop", 2000)).toBe("world")
+    expect(IS.forCarHit("steel", "ricochet", false, false, 2000)).toBe("ricochet_heavy")
+    expect(IS.forCarHit("steel", "penetrate", false, false, 2000)).toBe("metal_ext")
+  end)
+
+  it("holds ricochets down close to the listener and leaves other sounds alone", function()
+    expect(IS.nearGain("ricochet", 2)).toBe(IS.RICOCHET_NEAR_GAIN)
+    expect(IS.nearGain("ricochet_heavy", IS.RICOCHET_NEAR_M)).toBe(IS.RICOCHET_NEAR_GAIN)
+    expect(IS.nearGain("ricochet", IS.RICOCHET_FULL_M)).toBe(1)
+    expect(IS.nearGain("ricochet", 500)).toBe(1)
+    local mid = IS.nearGain("ricochet", (IS.RICOCHET_NEAR_M + IS.RICOCHET_FULL_M) / 2)
+    expect(math.abs(mid - (1 + IS.RICOCHET_NEAR_GAIN) / 2) < 1e-9).toBeTruthy()
+    expect(IS.nearGain("world", 2)).toBe(1)
+    expect(IS.nearGain("ricochet", nil)).toBe(1)
+    expect(IS.volume("ricochet") < IS.volume("world")).toBeTruthy()
   end)
 end)

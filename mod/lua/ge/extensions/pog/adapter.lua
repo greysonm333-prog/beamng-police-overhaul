@@ -1605,6 +1605,56 @@ function M.drawImageStrips(texName, strips)
   return true
 end
 
+--- Draw flat shapes over the game this frame, on imgui's background draw list, so they are on screen in the
+-- same frame as the mouse pointer (the HUD page is painted a few frames late). shapes: see pog_lib/crosshair
+-- (rect / dot / line, px offsets from the anchor, col = { r, g, b, a } 0..1); count = how many of them.
+-- anchor = { fx, fy }: fractions of the view; imgui's own mouse position is used instead when
+-- anchor.mouse is set and imgui has one (it shares the draw list's coordinates exactly).
+-- Returns true, or false and a reason. [verified in game Lua 0.40.6 common/extensions/ui/imgui_luaintf.lua:
+-- GetBackgroundDrawList1, ImDrawList_AddRectFilled / AddCircleFilled / AddLine, GetColorU322, GetMousePos,
+-- GetMainViewport; unverified in game]
+local IMGUI_NO_MOUSE = -1e5 -- imgui reports -FLT_MAX while it has no mouse position
+local shapeColours = {}     -- packed colour per colour table (the tables are constants of pog_lib/crosshair)
+function M.drawScreenShapes(shapes, count, anchor)
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return false, "no ui_imgui" end
+  local ok, err = pcall(function()
+    local vp = im.GetMainViewport()
+    local ax = (vp.Pos and vp.Pos.x or 0) + anchor.fx * vp.Size.x
+    local ay = (vp.Pos and vp.Pos.y or 0) + anchor.fy * vp.Size.y
+    if anchor.mouse then
+      local m = im.GetMousePos()
+      if m and m.x > IMGUI_NO_MOUSE and m.y > IMGUI_NO_MOUSE then ax, ay = m.x, m.y end
+    end
+    local dl = im.GetBackgroundDrawList1()
+    for i = 1, count or #shapes do
+      local s = shapes[i]
+      local col = shapeColours[s.col]
+      if not col then
+        col = im.GetColorU322(im.ImVec4(s.col[1], s.col[2], s.col[3], s.col[4]))
+        shapeColours[s.col] = col
+      end
+      if s.kind == "rect" then
+        im.ImDrawList_AddRectFilled(dl, im.ImVec2(ax + s.x0, ay + s.y0), im.ImVec2(ax + s.x1, ay + s.y1), col)
+      elseif s.kind == "dot" then
+        im.ImDrawList_AddCircleFilled(dl, im.ImVec2(ax + s.x, ay + s.y), s.r, col)
+      elseif s.kind == "line" then
+        im.ImDrawList_AddLine(dl, im.ImVec2(ax + s.x0, ay + s.y0), im.ImVec2(ax + s.x1, ay + s.y1), col, s.thick or 1)
+      end
+    end
+  end)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+--- True while the mouse is over a HUD app or another part of the game's page that takes the mouse: global
+-- getCEFFocusMouse(), the test the game's own car-trigger aiming uses to stand down over the UI.
+-- [verified in game Lua 0.40.6: core/vehicleTriggers.lua refreshPlayerContextState; unverified in game]
+function M.mouseOverUi()
+  local ok, over = callAny("getCEFFocusMouse")
+  return ok and over == true
+end
+
 -- Officers: figures in the seats and the walking figure -----------------------------------------------
 
 M.OFFICER_COLOR = { r = 38, g = 50, b = 92 } -- uniform navy, 0..255 per channel
@@ -1732,6 +1782,8 @@ M.CAPABILITIES = {
   "settings.getValue",
   -- third-person cursor aim
   "scenetree.findObject", "Point2I", "core_camera.timeSinceLastRotation", "core_camera.getLastCameraMovementType",
+  "getCEFFocusMouse", "ui_imgui.GetBackgroundDrawList1", "ui_imgui.ImDrawList_AddRectFilled",
+  "ui_imgui.ImDrawList_AddCircleFilled", "ui_imgui.ImDrawList_AddLine", "ui_imgui.GetMousePos",
 }
 
 function M.capabilities()
