@@ -43,7 +43,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar", "pog_chase_profile",
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing", "pog_chase_contain",
   "pog_chase_blockade", "pog_chase_pit", "pog_chase_force", "pog_chase_marksman", "pog_chase_firepos",
-  "pog_chase_gunfight", "pog_chase_dismount", "pog_chase_straggler",
+  "pog_chase_gunfight", "pog_chase_dismount", "pog_chase_straggler", "pog_chase_arrest",
   "pog_chase_ctx", "pog_chase_fleet", "pog_chase_drive", "pog_chase_team", "pog_chase_shots", "pog_chase_report",
   "pog_chase_recorder" }
 
@@ -69,8 +69,18 @@ M.SETTINGS = {
   ["chase.pitNeedsBackup"] = { type = "boolean", default = false,
     description = "On: a PIT waits for a second unit close enough to pin you (not in a long chase or after "
       .. "shots). Off (default): a lone unit PITs too." },
+  ["chase.pitBystanders"] = { type = "enum", values = { "loose", "strict", "off" }, default = "loose",
+    description = "Traffic that stops a PIT. Loose: only a car in your lane or the next one about a second "
+      .. "ahead (a push under way stops only for a car right in front or beside you). Strict: any car within "
+      .. "3 s ahead across the whole road. Off: traffic never stops a PIT." },
   ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
     description = "Backup units dispatch sends into a serious pursuit (on top of the first unit)." },
+  ["chase.supervisorCallOff"] = { type = "boolean", default = true,
+    description = "A supervisor may call off a low-level chase (1-2 stars) that stays reckless for long. "
+      .. "Off: the police never call a chase off." },
+  ["chase.arrestMaxDamage"] = { type = "number", default = 0, min = 0, max = 1000000,
+    description = "A unit with more crash damage than this (the game's damage number, logged at every "
+      .. "arrest and crash) cannot arrest you. 0: off; crashed and flipped units still cannot." },
   ["chase.containEnabled"] = { type = "boolean", default = true,
     description = "Units box in a slow or stopped car (front, rear, side, cover) instead of driving into it." },
   ["chase.boxEnabled"] = { type = "boolean", default = true,
@@ -218,6 +228,7 @@ local function resetChase()
   state.track = K().new()
   state.heat = H().new()
   state.straggle = g("pog_chase_straggler").new()
+  state.arrest = g("pog_chase_arrest").new()
   state.channel = R().newChannel()
   state.episode, state.searchWp, state.pendingAbort = nil, nil, nil
   state.tactics = T().new()
@@ -394,6 +405,7 @@ local function tickInner(dt)
         targetLightsOff = C().playerLightsOff() })
     state.lastSightReason = why
   end
+  local unitSeen, unitDist = seen, dist
   state.unitSeesPlayer = seen
   mark("look")
   local backupSeen, backupDist = Team().lookBackups(dt, pp)
@@ -404,6 +416,30 @@ local function tickInner(dt)
     seen = true
   end
   state.seen = seen
+  -- Who can arrest (pog_chase_arrest): not a crashed, flipped or wrecked car (Greyson, 2026-12-11).
+  local custody = {}
+  if u then custody[1] = { id = u.vehId, speed = up.speed, seen = unitSeen, dist = unitDist } end
+  for _, b in ipairs(state.backups) do
+    if b.pose and not b.leaving then
+      custody[#custody + 1] = { id = b.vehId, speed = b.pose.speed, seen = b.seen,
+        dist = C().dist2d(b.pose.pos, pp.pos) }
+    end
+  end
+  for _, it in ipairs(custody) do
+    it.up, it.damage = adapter().vehicleUp(it.id), adapter().vehicleDamage(it.id)
+  end
+  local ableDist, ableId, crashes = g("pog_chase_arrest").update(state.arrest, t, custody,
+    { maxDamage = cfg("chase.arrestMaxDamage") })
+  for _, e in ipairs(crashes) do
+    if e.kind == "crashed" then
+      log().info("chase", "%s crashed (%.0f -> %.0f mph, damage %s); it cannot arrest until it drives on",
+        tostring(C().callsignOf(e.id)), e.fromMps / 0.44704, (e.fromMps - e.lostMps) / 0.44704,
+        tostring(g("pog_chase_arrest").damage(state.arrest, e.id)))
+    else
+      log().info("chase", "%s drives on after its crash", tostring(C().callsignOf(e.id)))
+    end
+  end
+  state.custodyId = ableId
   local limit = speedLimitAt(pp.pos)
   Drive().updatePlayerYaw(pp)
   local speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
@@ -421,7 +457,7 @@ local function tickInner(dt)
   local verdict
   if active then
     if seen then H().observeRisk(state.heat, t, { speed = speed, limit = limit }) end
-    verdict = H().supervisor(state.heat, t)
+    verdict = H().supervisor(state.heat, t, cfg("chase.supervisorCallOff"))
   end
   if state.episode and seen then
     state.episode.maxSpeed = math.max(state.episode.maxSpeed, speed)
@@ -430,6 +466,7 @@ local function tickInner(dt)
   state.pendingAbort = nil
   local inp = {
     t = t, dt = dt, seen = seen, dist = seen and dist or nil, suspectSpeed = seen and speed or nil,
+    ableDist = seen and (ableDist or math.huge) or nil,
     suspectDir = R().compass(seen and pp.vel.x or (est.vel and est.vel.x) or 0,
       seen and pp.vel.y or (est.vel and est.vel.y) or 0),
     est = est, radar = u and bstate == "patrol" and P().radar(up, pp, { ray = C().ray }) or nil, limit = limit,
@@ -442,9 +479,9 @@ local function tickInner(dt)
     state.vehicleLabel = C().vehicleLabel(playerId)
     inp.vehicle = state.vehicleLabel
   end
-  local from = bstate
   mark("picture")
   local out = B().tick(state.brain, inp)
+  local from = out.from or bstate -- out.from: forced since the last tick (test buttons, wanted level)
   for _, name in ipairs(out.offenses) do
     H().offense(state.heat, name, t)
   end
@@ -480,6 +517,10 @@ local function tickInner(dt)
     end
   end
   if out.outcome then
+    if out.outcome.kind == "arrest" or out.outcome.kind == "surrender" then
+      log().info("chase", "%s by %s (damage %s)", out.outcome.kind, tostring(C().callsignOf(state.custodyId)),
+        tostring(g("pog_chase_arrest").damage(state.arrest, state.custodyId)))
+    end
     finishEpisode(out.outcome)
   end
   if out.state == "pursuit" then

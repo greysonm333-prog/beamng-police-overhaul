@@ -12,6 +12,7 @@
 --   t, dt,                        -- seconds (simulation clock)
 --   seen,                         -- the unit has eyes on (perception hysteresis)
 --   dist,                         -- m to the suspect (only meaningful when seen)
+--   ableDist,                     -- m from the nearest unit able to arrest (nil: use dist; math.huge: none)
 --   suspectSpeed,                 -- m/s (from the sighting; only meaningful when seen)
 --   suspectDir,                   -- compass text of the suspect's travel ("northbound")
 --   est,                          -- pog_chase_knowledge.estimate(...)
@@ -35,6 +36,7 @@
 --   offenses = { name ... },      -- for pog_chase_heat.offense
 --   outcome,                      -- nil or { kind = "ticket"|"arrest"|"surrender"|"escape"|"terminated", reason }
 --   changed,                      -- the state changed this tick
+--   from,                         -- set when it was forced since the last tick: the state before that
 --   respawn,                      -- ask main to bring the unit back near the last known position
 -- }
 --
@@ -68,7 +70,8 @@ M.DEFAULTS = {
   clearCooldownS = 15.0,       -- s after an outcome before radar enforcement resumes
   disabledRecoverS = 5.0,      -- s in disabled before asking for a respawn
   pursuitCalloutS = 15.0,      -- s between "still with it" updates
-  lostGraceS = 2.5,            -- s out of every unit's sight before a pursuit counts as lost
+  lostGraceS = 4.0,            -- s out of every unit's sight before a pursuit counts as lost (2.5 s gave 20 flips in
+                               -- his 2026-12-11 run)
 }
 
 --- A new brain. opts = { callsign, overrides = { ...DEFAULTS keys } }.
@@ -115,14 +118,23 @@ local function finish(b, out, kind, reason)
   enter(b, out, "clear", kind)
 end
 
--- Stopped-suspect timer: counts while the suspect is seen, slow and within `near` metres.
-local function stoppedTimer(b, inp, near)
-  if inp.seen and (inp.suspectSpeed or 99) <= b.cfg.stoppedSpeed and (inp.dist or 1e9) <= near then
+-- Stopped-suspect timer: counts while the suspect is seen, slow and within `near` metres of `dist`
+-- (default the nearest seeing unit).
+local function stoppedTimer(b, inp, near, dist)
+  if dist == nil then dist = inp.dist end
+  if inp.seen and (inp.suspectSpeed or 99) <= b.cfg.stoppedSpeed and (dist or 1e9) <= near then
     b.stoppedFor = b.stoppedFor + inp.dt
   else
     b.stoppedFor = 0
   end
   return b.stoppedFor
+end
+
+-- Distance of the nearest unit that can take the suspect into custody: inp.ableDist when the chase gives it
+-- (pog_chase_arrest: a crashed, flipped or wrecked unit cannot; math.huge = none can), else the nearest unit.
+local function custodyDist(inp)
+  if inp.ableDist ~= nil then return inp.ableDist end
+  return inp.dist
 end
 
 local function pursuitGap(b, inp)
@@ -192,8 +204,8 @@ function TICK.pursuit(b, inp, out)
   end
   if inp.threat then
     b.stoppedFor = 0 -- still shooting: it has not given up, however still its car stands
-  elseif stoppedTimer(b, inp, b.cfg.surrenderNearM) >= b.cfg.arrestHoldS then
-    if (inp.dist or 1e9) <= b.cfg.arrestNearM then
+  elseif stoppedTimer(b, inp, b.cfg.surrenderNearM, custodyDist(inp)) >= b.cfg.arrestHoldS then
+    if (custodyDist(inp) or 1e9) <= b.cfg.arrestNearM then
       radio(out, "arrest", fields(b, inp), 3)
       finish(b, out, "arrest", "stopped with the unit alongside")
     else
@@ -270,6 +282,10 @@ local ALERT_RESPONDS = { patrol = true, stop = true, clear = true, search = true
 function M.tick(b, inp)
   b.t = inp.t
   local out = { radio = {}, offenses = {}, state = b.state }
+  if b.forcedFrom then -- forced between ticks (test buttons, wanted level): the caller sees the change now
+    if b.forcedFrom ~= b.state then out.changed, out.from = true, b.forcedFrom end
+    b.forcedFrom = nil
+  end
   if inp.driverAbort == "stuck" and b.state ~= "disabled" and b.state ~= "patrol" and b.state ~= "clear" then
     b.resume = ACTIVE[b.state] and (b.state == "search" and "search" or "lost") or "patrol"
     radio(out, "disabled", fields(b, inp), 3)
@@ -287,7 +303,10 @@ end
 function M.force(b, state, t)
   if not M.STATES[state] then return false end
   b.t = t or b.t
-  enter(b, { radio = {}, offenses = {} }, state, "forced")
+  local from = b.state
+  local out = { radio = {}, offenses = {} }
+  enter(b, out, state, "forced")
+  if out.changed and not b.forcedFrom then b.forcedFrom = from end
   return true
 end
 

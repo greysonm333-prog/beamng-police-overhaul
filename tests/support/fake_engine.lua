@@ -250,6 +250,12 @@ function M.install(opts)
     end,
   }
   _G.map = {
+    -- Like map.objects in the game: what each car reported this frame (here only its crash damage, set a
+    -- test's `veh.damage`).
+    objects = setmetatable({}, { __index = function(_, id)
+      local v = engine.vehicles[id]
+      return v and { id = id, damage = v.damage or 0 } or nil
+    end }),
     getMap = function() return { nodes = engine.roadNodes } end,
     -- Like the game: the two nodes of the closest road edge and the distance to it. Ties (a point on a
     -- node belongs to every edge of it) go to the edge whose names sort first, so runs are repeatable.

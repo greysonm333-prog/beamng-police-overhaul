@@ -277,6 +277,21 @@
   (`pog_chase_corridor.uTurn`, kept until it points back). Off-road and out of sight, the lead races along the
   suspect's tracks to the believed position (`racing.drive` env.blind). Chase "perf:" log line every 15 s from the
   scheduler's frame window (`pog_core_scheduler.frameWindow`, status `framePerf`).
+- **Rams, call-offs, roles and arrests after Greyson's 2026-12-11 evening run (unit-tested only; run sheet
+  `docs/m3/RUN_SHEET_6.md`):** a ram on a police car is booked only when it is the suspect's fault: not when the
+  unit drives into him at more than 3 m/s, or pulls out across his path ahead of him (`pog_chase_force.rams`). The
+  supervisor calls off only 1-2 star chases, only after three checks in a row over a much higher tolerance (0.9 /
+  0.95), never at 3+ stars, and not at all with `chase.supervisorCallOff` off. Roles: the primary changes only for
+  a unit 60 m closer for 6 s, and a loss of sight under 6 s keeps every role (`pog_chase_command`); the brain waits
+  4 s (was 2.5) before "lost". Arrest and surrender need an able unit (`pog_chase_arrest`): not crashed (lost 6 m/s
+  or more at over 20 m/s2, until it has driven on at 4 m/s for 2 s), not on its side or roof, and not over
+  `chase.arrestMaxDamage` (game damage number, `pog_adapter.vehicleDamage` [unverified], 0 = off until the scale
+  is measured; logged at every crash and arrest). A forced pursuit (wanted-level button) now starts its episode, so
+  the outcome no longer says "after 0.0 s". Self-test row `chase.crashDamage`.
+  PIT traffic check loosened (Greyson: "loosen it"; two pushes in his run ended "bystanders" at 85-90 mph):
+  `chase.pitBystanders` "loose" (default) counts only a car within 5 m to the side (his lane or the next) and
+  about 1 s ahead (at least 12 m); a push under way stops only for one within 4 m and 0.5 s (at least 8 m).
+  "strict" is the old rule (3 s ahead across 24 m), "off" ignores traffic.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

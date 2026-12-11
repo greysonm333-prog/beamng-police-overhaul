@@ -39,7 +39,12 @@ M.LEVELS = { 1, 4, 10, 18, 30 }
 
 -- What each level is worth against risk: the supervisor terminates when smoothed risk is
 -- above this for the current level. Risk is 0..1 (see riskSample).
-M.RISK_TOLERANCE = { [0] = 0.0, [1] = 0.35, [2] = 0.55, [3] = 0.7, [4] = 0.85, [5] = 1.01 }
+-- Greyson 2026-12-11: "supervisor calls off low-level chases that get too risky. remove this or make it much more
+-- lenient". Before: 0.35 / 0.55 / 0.7 / 0.85 for levels 1-4 at one check. Now only levels 1-2 can be called off,
+-- only near the top of the scale (flat out alone is 0.6, through traffic 0.8: never enough), and only after
+-- CALLOFF_STRIKES checks in a row over it. Setting chase.supervisorCallOff off: never.
+M.RISK_TOLERANCE = { [0] = 0.9, [1] = 0.9, [2] = 0.95, [3] = 1.01, [4] = 1.01, [5] = 1.01 }
+M.CALLOFF_STRIKES = 3           -- checks in a row over the tolerance (15 s) before the call-off
 
 M.SUPERVISOR_PERIOD_S = 5.0     -- s between supervisor checks (design doc)
 M.RISK_SMOOTHING_S = 6.0        -- s time constant of the risk average
@@ -141,8 +146,9 @@ end
 
 --- Supervisor check. Call every tick during a pursuit; it only decides every
 -- SUPERVISOR_PERIOD_S. Returns nil between checks, else { terminate, reason, risk, level,
--- tolerance, violent }. A violent record (heat.violent) never terminates.
-function M.supervisor(heat, t)
+-- tolerance, violent, strikes }. A violent record (heat.violent) never terminates; enabled = false
+-- (setting chase.supervisorCallOff) never does either.
+function M.supervisor(heat, t, enabled)
   if heat.nextCheck == nil then
     heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
     return nil
@@ -152,11 +158,14 @@ function M.supervisor(heat, t)
   end
   heat.nextCheck = t + M.SUPERVISOR_PERIOD_S
   local lvl = M.level(heat)
-  local tolerance = M.RISK_TOLERANCE[lvl] or 1
-  local verdict = { terminate = heat.risk > tolerance and not heat.violent, risk = heat.risk, level = lvl,
-    tolerance = tolerance, violent = heat.violent }
+  local tolerance = M.RISK_TOLERANCE[lvl] or 1.01
+  local over = heat.risk > tolerance and not heat.violent and enabled ~= false
+  heat.strikes = over and (heat.strikes or 0) + 1 or 0
+  local verdict = { terminate = heat.strikes >= M.CALLOFF_STRIKES, risk = heat.risk, level = lvl,
+    tolerance = tolerance, violent = heat.violent, strikes = heat.strikes }
   if verdict.terminate then
-    verdict.reason = string.format("risk %.2f over %.2f allowed at level %d", heat.risk, tolerance, lvl)
+    verdict.reason = string.format("risk %.2f over %.2f allowed at level %d for %.0f s", heat.risk, tolerance, lvl,
+      heat.strikes * M.SUPERVISOR_PERIOD_S)
     heat.terminated = true
   end
   return verdict
@@ -166,6 +175,7 @@ end
 -- and the supervisor clock.
 function M.newEpisode(heat)
   heat.risk, heat.riskT, heat.lastNearMiss, heat.nextCheck, heat.terminated = 0, nil, nil, nil, false
+  heat.strikes = 0
 end
 
 --- Labels of the booked offenses, oldest first (for the scorecard).

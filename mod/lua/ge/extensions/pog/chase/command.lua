@@ -29,9 +29,12 @@ local M = {}
 M.ROLES = { primary = true, secondary = true, cutoff = true, respond = true, post = true, search = true }
 
 M.DEFAULTS = {
+  -- (In-game run 2026-12-11, 25 min of chases: the primary changed every 1-3 s, and every change re-ordered the chain
+  -- behind it; 524 role lines. Before: 0.6 / 40 m / 2 s.)
   primarySwitchRatio = 0.6,  -- another unit must be this much closer (fraction of the primary's distance) ...
-  primarySwitchMinM = 40.0,  -- ... while the primary is farther than this ...
-  primarySwitchHoldS = 2.0,  -- ... for this long before it becomes the primary
+  primarySwitchMinM = 60.0,  -- ... while the primary is farther than this ...
+  primarySwitchHoldS = 6.0,  -- ... for this long before it becomes the primary
+  lostHoldS = 6.0,           -- s out of sight during which everyone keeps the pursuit role (a corner, a crest)
   -- In-game run 2026-12-11: 156 role changes in 73 s with five units; every change sent the car on a new route
   -- (and often to the game's AI, which turned it round). Roles now stick unless something real changed.
   cutoffHoldS = 5.0,         -- s a cutoff keeps its node before it is reconsidered
@@ -48,12 +51,14 @@ function M.new(overrides)
   for k, v in pairs(overrides or {}) do
     if M.DEFAULTS[k] ~= nil and type(v) == "number" then cfg[k] = v end
   end
-  return { cfg = cfg, roles = {}, primaryId = nil, challenger = nil, challengeSince = nil, state = nil }
+  return { cfg = cfg, roles = {}, primaryId = nil, challenger = nil, challengeSince = nil, state = nil,
+    pursuitRoles = {}, stateSince = nil, fromState = nil }
 end
 
 --- Forget all assignments (a new pursuit).
 function M.reset(cmd)
   cmd.roles, cmd.primaryId, cmd.challenger, cmd.challengeSince, cmd.state = {}, nil, nil, nil, nil
+  cmd.pursuitRoles, cmd.stateSince, cmd.fromState = {}, nil, nil
 end
 
 local ACTIVE = { pursuit = true, lost = true, search = true }
@@ -103,10 +108,11 @@ local function farFromAll(c, opt, taken)
   return true
 end
 
--- Pursuit: primary, then cutoffs on free routes, the rest follow in a chain behind the primary.
+-- Pursuit: primary, then cutoffs on free routes, the rest follow in a chain behind the primary. Works from the
+-- last pursuit roles (kept through a loss of sight, so the chain comes back as it was).
 local function assignPursuit(cmd, inp, list)
   local c, t = cmd.cfg, inp.t
-  local roles, prev = {}, cmd.roles
+  local roles, prev = {}, cmd.pursuitRoles
   local primary = choosePrimary(cmd, list, t)
   roles[primary] = { role = "primary" }
   local takenRoutes, takenNodes = {}, {}
@@ -172,12 +178,19 @@ local function assignPursuit(cmd, inp, list)
       end
     end
   end
+  cmd.pursuitRoles = roles
   return roles
 end
 
--- Lost: the closest unit responds to the believed position, the others cut off the routes out of it.
+-- Lost: the closest unit responds to the believed position, the others cut off the routes out of it. For the
+-- first lostHoldS everyone keeps the pursuit role: most losses of sight are a corner or a crest.
 local function assignLost(cmd, inp, list)
-  local roles = assignPursuit(cmd, inp, list)
+  local pursuit = assignPursuit(cmd, inp, list)
+  if cmd.fromState == "pursuit" and inp.t - (cmd.stateSince or inp.t) < cmd.cfg.lostHoldS then
+    return pursuit
+  end
+  local roles = {}
+  for id, r in pairs(pursuit) do roles[id] = r end
   for id, r in pairs(roles) do
     if r.role == "primary" then
       roles[id] = { role = "respond" }
@@ -230,13 +243,16 @@ function M.assign(cmd, inp)
     M.reset(cmd)
     return {}, {}
   end
+  if cmd.state ~= inp.state then
+    cmd.stateSince, cmd.fromState = inp.t, cmd.state
+    if inp.state == "search" then
+      cmd.roles = {} -- fresh posts for a new search
+    end
+  end
   local list = sortedByDist(inp.units or {})
   if #list == 0 then
     cmd.roles, cmd.state = {}, inp.state
     return {}, {}
-  end
-  if cmd.state ~= inp.state and inp.state == "search" then
-    cmd.roles = {} -- fresh posts for a new search
   end
   local roles
   if inp.state == "pursuit" then
