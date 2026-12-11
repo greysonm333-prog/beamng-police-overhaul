@@ -20,7 +20,7 @@
 -- Console:
 --   pog_police_heli.launch(10)     -- test: bring it now (ETA in seconds), chase or no chase
 --   pog_police_heli.dismiss()      -- send it home
---   pog_police_heli.megaphone()    -- test: one loudspeaker line now
+--   pog_police_heli.megaphone()    -- test: one loudspeaker line now (a sound check if none is in the air)
 --   pog_police_heli.pogStatus()
 
 local M = {}
@@ -99,6 +99,12 @@ local LIGHT_COLOR = "1 0.97 0.92 1" -- xenon white, slightly warm
 local LIGHT_FLARE, LIGHT_FLARE_SCALE = "BNG_LightFlare_1", 3
 local LIGHT_SHADOW_TEX = 1024
 local LIGHT_LAG_S = 0.35            -- s: the operator's hand follows the car this fast
+-- The operator aims where the car will be: its position (sampled at 10 Hz, carried forward every frame) plus its
+-- velocity times the hand's lag (a first-order follow trails a steady car by speed x lag) and a little more, so
+-- the car sits just behind the middle of the spot. Without it the spot trailed by 12 m at 75 mph and the car
+-- drove at its front edge (Greyson, in game 2026-12-10).
+local LIGHT_LEAD_S = 0.1
+local LIGHT_LIVE_M = 20             -- m: the crew's eyes are on the car itself (not a last sighting) within this
 local LIGHT_ON_WITHIN_M = 700       -- m from the car: the light comes on as it arrives
 local NAV_LUMENS, NAV_RANGE_M, NAV_FLARE_SCALE = 400, 10, 1
 local STROBE_PERIOD_S, STROBE_ON_S = 1.1, 0.09
@@ -110,6 +116,9 @@ local NAV_LIGHTS = {                -- model space
 
 -- Sound: our own distance model for the non-positional playback (gain = ref / distance, capped at 1).
 local ROTOR_REF_M = 130             -- m at which the rotor plays at full volume
+local ROTOR_FADE_IN_S = 4           -- s: the rotor swells in after the helicopter appears ...
+local ROTOR_FADE_OUT_S = 6          -- s: ... and fades away as it leaves; it is not removed before it is quiet
+local ROTOR_FADE_QUIET = 0.02
 local PA_REF_M = 150
 local CABIN_GAIN = 0.7              -- inside the car with the windows up
 local VOLUME_HZ = 10
@@ -169,7 +178,7 @@ end
 -- Rotor sound. "chunks": the loop is a sound file that overlaps itself exactly when it is started again every
 -- chunkPeriodS (playOnce on a file is how vanilla plays .ogg paths); its volume follows the distance.
 -- "emitter": one looping 3D emitter that the engine attenuates itself.
-local function updateRotorSound(dt, pos)
+local function updateRotorSound(dt, pos, fade)
   local mode = cfg("heli.rotorSound")
   local snd = state.sound
   if snd and snd.mode ~= mode then
@@ -193,7 +202,7 @@ local function updateRotorSound(dt, pos)
     return
   end
   snd.t = snd.t + dt
-  local gain = listenerGain(pos, ROTOR_REF_M)
+  local gain = listenerGain(pos, ROTOR_REF_M) * (fade or 1)
   if snd.t >= snd.nextChunk then
     local id, err = adapter().playSoundFile(Sound.dir .. Sound.rotorChunk, gain, 1)
     if id ~= nil then
@@ -219,12 +228,21 @@ local function updateRotorSound(dt, pos)
   end
 end
 
+-- One loudspeaker line. With no helicopter in the air (the POG Cops test button) it plays at full volume as a
+-- sound check. Every line is logged, so a run's log shows whether the sound started.
 local function playMegaphone(line)
   local text = Crew.LINES[line]
-  if not text or not state.heli then return false end
-  local gain = listenerGain(state.heli.pos, PA_REF_M)
-  local _, err = adapter().playSoundFile(Sound.dir .. "heli_pa_" .. line .. ".ogg", gain, 1)
-  if err then log().warn("heli", "loudspeaker sound failed: %s", tostring(err)) end
+  if not text then return false, "unknown line " .. tostring(line) end
+  local gain = state.heli and listenerGain(state.heli.pos, PA_REF_M) or cfg("heli.volume")
+  local file = Sound.dir .. "heli_pa_" .. line .. ".ogg"
+  -- playSoundFile returns sourceId, length on success and nil, err on failure: the second value is not an error
+  local id, lenOrErr = adapter().playSoundFile(file, gain, 1)
+  if id == nil then
+    log().warn("heli", "loudspeaker sound failed: %s (%s)", tostring(lenOrErr), file)
+  else
+    log().info("heli", "loudspeaker: %s (volume %.2f, %.1f s, source %s%s)", line, gain, tonumber(lenOrErr) or 0,
+      tostring(id), state.heli and "" or ", sound check without a helicopter")
+  end
   adapter().uiMessage(string.format("%s loudspeaker: \"%s\"", Crew.CALLSIGN, text), SUBTITLE_S, "pogHeli")
   state.ctx.events.emit("heli.megaphone", { line = line, text = text })
   state.megaphoneCalls = (state.megaphoneCalls or 0) + 1
@@ -365,6 +383,7 @@ local function spawn(pp)
   heli.vel.x, heli.vel.y = dx / l * SPAWN_SPEED_MPS, dy / l * SPAWN_SPEED_MPS
   heli.yaw = Flight.yawOf(dx, dy)
   state.heli, state.rotorAngle, state.tailAngle, state.strobeT = heli, 0, 0, 0
+  state.rotorFade = 0
   state.aim = { x = pp.pos.x, y = pp.pos.y, z = pp.pos.z }
   log().info("heli", "helicopter in the air %.0f m out, bearing %.0f deg from the car", l,
     math.deg(math.atan2(at.y - pp.pos.y, at.x - pp.pos.x)) % 360)
@@ -414,11 +433,18 @@ local function place(dt)
       a.setPropFields(p.light, lightFields(on))
     end
     local lightPos = add3(heli.pos, Flight.rotate(q, Model.lightPod))
-    if look then
+    local target = look
+    local pp = state.player
+    if look and pp and Flight.dist2(look, pp.pos) <= LIGHT_LIVE_M then
+      local ahead = (state.playerAgeS or 0) + LIGHT_LAG_S + LIGHT_LEAD_S
+      target = { x = pp.pos.x + (pp.vel.x or 0) * ahead, y = pp.pos.y + (pp.vel.y or 0) * ahead,
+        z = pp.pos.z + (pp.vel.z or 0) * ahead }
+    end
+    if target then
       local k = math.min(1, dt / LIGHT_LAG_S)
-      state.aim.x = state.aim.x + (look.x - state.aim.x) * k
-      state.aim.y = state.aim.y + (look.y - state.aim.y) * k
-      state.aim.z = state.aim.z + (look.z - state.aim.z) * k
+      state.aim.x = state.aim.x + (target.x - state.aim.x) * k
+      state.aim.y = state.aim.y + (target.y - state.aim.y) * k
+      state.aim.z = state.aim.z + (target.z - state.aim.z) * k
     end
     local _, dir = Flight.lookQuat(state.aim.x - lightPos.x, state.aim.y - lightPos.y, state.aim.z - lightPos.z)
     a.aimLight(p.light, lightPos, dir)
@@ -444,6 +470,7 @@ local function fly(dt)
   dt = math.min(dt or 0, 0.1)
   if dt <= 0 then return end
   local pp = state.player
+  state.playerAgeS = (state.playerAgeS or 0) + dt
   local st
   local mode = state.flyMode
   if mode == "leave" then
@@ -464,7 +491,9 @@ local function fly(dt)
     state.crew = newCrew()
     return
   end
-  updateRotorSound(dt, heli.pos)
+  local fadeS = mode == "leave" and -ROTOR_FADE_OUT_S or ROTOR_FADE_IN_S
+  state.rotorFade = math.max(0, math.min(1, (state.rotorFade or 1) + dt / fadeS))
+  updateRotorSound(dt, heli.pos, state.rotorFade)
 end
 
 -- 10 Hz: what the crew sees and decides.
@@ -488,7 +517,7 @@ local function crewTick(dt)
       dir = g("pog_chase_radio").compass(pose.vel.x, pose.vel.y),
       mph = g("pog_chase_radio").mph(speed) }
   end
-  state.player = player
+  state.player, state.playerAgeS = player, 0
   state.night = a.isNight() == true -- unknown (nil) counts as day, like real crews: the light is for the dark
   local heli = state.heli
   local sees = false
@@ -506,7 +535,7 @@ local function crewTick(dt)
     t = now(), dt = dt or 1 / CREW_HZ, wanted = wanted, sees = sees,
     groundSees = wanted ~= nil and wanted.seen == true, player = player or { pos = { x = 0, y = 0, z = 0 } },
     heliPos = heli and heli.pos or nil, spawned = heli ~= nil,
-    outOfView = heli ~= nil and gone(heli.pos),
+    outOfView = heli ~= nil and (state.rotorFade or 0) <= ROTOR_FADE_QUIET and gone(heli.pos),
   })
   state.sees = sees
   for _, e in ipairs(out.events) do
@@ -602,7 +631,7 @@ end
 
 --- Test: one loudspeaker line now (a given line key of pog_lib/heli_crew.LINES, or the next in turn).
 function M.megaphone(line)
-  if not state.ctx or not state.heli then return false, "no helicopter in the air" end
+  if not state.ctx then return false, "helicopter not started" end
   if not Crew.LINES[line or ""] then
     state.testLine = (state.testLine or 0) % #Crew.MOVING_LINES + 1
     line = Crew.MOVING_LINES[state.testLine]

@@ -110,7 +110,7 @@
     "tire_R_19x10": "tire_R_265_35_19_sport_plus",
     "wheel_F_5": "etk_wheel_04a_19x10_F",
     "wheel_R_5": "etk_wheel_04a_19x10_R",
-    "soundscape_siren": "soundscape_siren_10",
+    "soundscape_siren": "soundscape_siren_20",
     "etkc_flashers": "etkc_flashers"
   },
   "vars": {

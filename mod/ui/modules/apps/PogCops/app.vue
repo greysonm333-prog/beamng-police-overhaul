@@ -16,6 +16,8 @@ const TOOLS_REFRESH_MS = 2000
 const TOOLS_REQUEST = "if pog_ui_devtools then pog_ui_devtools.toolsRequest() end"
 const POLL_MS = 500
 const STALE_MS = 3000
+const MAX_STARS = 5
+const TIER_NAMES = { patrol: "patrol 0-2*", fast: "3*", pursuit: "4-5*" }
 const PUSH = "if pog_chase_main then pog_chase_main.pushTestUi() end"
 const AGGRESSION_STEP = 0.05
 const MAX_BACKUPS = 3
@@ -66,13 +68,14 @@ export default defineComponent({
   setup() {
     const link = connect()
     const st = reactive({ d: null, at: 0, now: Date.now(), note: "", tools: null, toolsAt: 0,
-      folded: { driving: false, force: true, heli: true } })
+      folded: { driving: false, force: true, heli: true, fleet: true } })
     let timer = null
 
     function lua(code) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
       try { link.engineLua(code) } catch (e) { st.note = "call failed: " + (e && e.message ? e.message : e) }
     }
+    function chase(call) { lua("if pog_chase_main then pog_chase_main." + call + " end"); lua(PUSH) }
     function toolsRequest() { st.toolsAt = Date.now(); lua(TOOLS_REQUEST) }
     function runTool(id) {
       lua("if pog_ui_devtools then pog_ui_devtools.run(" + JSON.stringify(id) + ") end")
@@ -183,6 +186,27 @@ export default defineComponent({
         if (tags.length) out.push(h("div", { style: S.small }, tags.join(" | ")))
       }
       toolButtons(out)
+      if (d && d.running && typeof d.level === "number") {
+        const lv = d.level
+        out.push(stepper("Wanted stars (test)", lv, lv + " / " + MAX_STARS,
+          () => chase("setStars(" + Math.max(0, lv - 1) + ")"),
+          () => chase("setStars(" + Math.min(MAX_STARS, lv + 1) + ")")))
+      }
+      if (d && d.running && d.spawnError) out.push(h("div", { style: S.small }, "Last spawn failed: " + d.spawnError))
+      if (d && d.running && d.fleet && d.fleet.length) {
+        // one row per pool car: Behind = add one to the chase, Solo = one-on-one with it
+        section(out, "fleet", "Pool cars (parked / total)", d.fleet.map((f) => {
+          const call = JSON.stringify(f.car)
+          return h("div", { style: S.unit }, [
+            h("span", (TIER_NAMES[f.tier] || f.tier || "any") + "  " + f.car + "  " + f.parked + "/" + f.total),
+            h("span", [
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("spawnBehind(" + call + ")") },
+                "Behind"),
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("solo(" + call + ")") }, "Solo"),
+            ]),
+          ])
+        }))
+      }
       const s = d && d.settings
       if (s) {
         const agg = Number(s.aggression) || 0
@@ -221,7 +245,8 @@ export default defineComponent({
         out.push(h("div", { style: S.head }, "Units"))
         for (const u of d.units) {
           out.push(h("div", { style: S.unit }, [
-            h("span", u.callsign + "  " + u.role),
+            h("span", u.callsign + "  " + u.role +
+              (u.car ? "  " + (TIER_NAMES[u.tier] || u.tier || "") + " " + u.car : "")),
             h("span", (u.dist != null ? u.dist + " m  " : "") + (u.mph != null ? u.mph + " mph  " : "") +
               (LIGHTS[u.lights] || "")),
           ]))

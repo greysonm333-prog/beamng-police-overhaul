@@ -695,3 +695,16 @@ player's car (volume by distance). Now:
   frames). Now spikes 6-16 cm, `MAX_TAN` 0.06, 60 ms and at least `MIN_FRAMES` (3) drawn frames, and every
   triangle is drawn from both faces (whether the game culls back faces of these triangles is unverified).
 - Run sheet `docs/RUN_SHEET_ALL.md` section O.
+
+## Draw cost in long chases (2026-12-11, unit-tested only)
+
+From Greyson's 2026-12-11 log (258 rounds, 132 car hits, 168 world hits): `weapons.draw` went over its 0.8 ms
+budget 7,862 times, logged frames 0.8-14 ms. The over-budget count rose in shooting bursts (1500-2100 s) and stalled
+when shooting stopped; logged frame times did not trend upward over the hour, and every per-shot list is capped
+(wall/road holes 150, hits 30, debug trails 24, tracer afterglows 60, debris bits). So the cost follows how much is
+flying at once, not how many shots were fired in total. The step peak (32 ms) was the first car hit building its hit
+model (11 ms) plus first-use loading. Changes: effect triangles (tracers, then sparks, then debris) are limited to
+240 a frame (`fxTrisSkipped` counts what was left out), debris bits 320 -> 160, each draw part is timed
+(`drawTracersMs`, `drawSparksMs`, `drawDebrisMs` next to holes/debug, shown in POG Weapons > Perf), and a frame over
+3 ms logs "slow draw" with the time of each part and the counts (once per 10 s), so the next log names the culprit.
+The debug view (`weapons.debug`) costs about 2.5 ms a frame by itself; it was on at some point in that session.

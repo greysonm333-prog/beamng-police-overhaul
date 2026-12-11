@@ -29,6 +29,9 @@
   and slot-checked against the game's jbeam. Pool 9 (3/3/3), new units come from the best tier the heat allows
   (`pog_police_configs.tiersFor`); stragglers (>350 m, not closing 15 m per 10 s, 12 s, out of view) go back to the
   pool (`pog_chase_straggler`). Self-test `police.fleet`. Design `docs/fleet.md`, run sheet `docs/fleet/RUN_SHEET.md`.
+- **POG Cops fleet test tools (unit-tested only):** wanted-stars stepper (`pog_chase_main.setStars(n)`), "car
+  behind me" by tier or exact car (`spawnBehind(choice)`, joins as a pinned backup the backup count keeps),
+  `solo(choice)`, pool car list and each unit's car/tier in the app. `heat.setLevel`, `pool.slotOf`.
 - **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
   shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
   (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.
@@ -231,6 +234,12 @@
   that thread), so other causes are not ruled out. Note: with a partner aboard, rounds also come from the
   right window, and in realistic mode a driver does not fire while driving.
 
+- **Cops wait, then roll their windows down before firing (2026-12-11, Greyson's run notes; unit-tested only):**
+  after the ladder clears them for heat or rams they wait `chase.openFireDelayS` (4 s +/- 1) before the first
+  shot; no wait when he shot first. Each seated officer rolls his window down first (pane opened in
+  `pog_ballistics.setWindow`, glass faded over 1.5 s; the game has no roll-down animation); up again when guns
+  are holstered or the car returns to the pool. Log lines "cleared to fire (...)" and "unit N driver window down".
+
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
   third-person crosshair is drawn by the game every frame at the pointer (`pog_lib/crosshair`,
@@ -379,6 +388,18 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Helicopter, first in-game run 2026-12-10 evening (log read 2026-12-11): the self-test row `heli.engine` PASSED in
+  game three times (model, rotors, searchlight and a sound were created, moved and removed). It launched 11 times
+  but reached him only once and was removed 5 s later by "remove all cops", so the loudspeaker never spoke. Fixed
+  (unit-tested only): a disabled lead car no longer calls it off and relaunches it with a new ETA, a chase must
+  stay over 6 s before it goes home, and a loudspeaker line that played was logged as "loudspeaker sound failed:
+  <length>" (the sound's length taken for an error). Every line is now logged ("loudspeaker: pullOver ..."), and
+  the POG Cops "Loudspeaker (test)" button plays a line even with no helicopter in the air.
+- Helicopter, Greyson's feedback 2026-12-11 ("GREAT work"): the searchlight trailed him at highway speed (he
+  was at the front edge of the spot). Now it aims at where the car will be (position carried forward every frame,
+  plus speed x the operator's lag and 0.1 s more): about 5 m ahead of the car's centre at 78 mph instead of 13 m
+  behind (unit test). The rotor fades in over 4 s after it appears and out over 6 s as it leaves; a leaving
+  helicopter is only removed once quiet. Unit-tested only.
 - Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`

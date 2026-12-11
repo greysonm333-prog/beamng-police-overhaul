@@ -446,6 +446,23 @@ M.BUILTIN = {
       if ok == false then return ok, why end
       return chaseCall("offense", "ramPolice")
     end },
+  { id = "cops.squad", group = "cops", label = "4 cops behind me", danger = true,
+    hint = "Four police cars in line behind you, wanted at once (tests the rolling box and boxing in).",
+    run = function()
+      local c = g("pog_chase_main")
+      if not c or type(c.soloSquad) ~= "function" then return false, "needs the cop driving update (soloSquad)" end
+      return chaseCall("soloSquad", 4)
+    end },
+  { id = "cops.behindPatrol", group = "cops", label = "Patrol car behind me",
+    hint = "One more police car right behind you from the patrol tier; it stays in the chase whatever the "
+      .. "backup count (press several times to test the rolling box).",
+    run = function() return chaseCall("spawnBehind", "patrol") end },
+  { id = "cops.behindFast", group = "cops", label = "3-star car behind me",
+    hint = "One more police car right behind you from the 3-star tier (stays in the chase).",
+    run = function() return chaseCall("spawnBehind", "fast") end },
+  { id = "cops.behindPursuit", group = "cops", label = "4-5 star car behind me",
+    hint = "One more police car right behind you from the 4-5 star tier (stays in the chase).",
+    run = function() return chaseCall("spawnBehind", "pursuit") end },
   { id = "cops.reset", group = "cops", label = "Reset chase",
     hint = "Clears your record; the unit goes back to patrol.",
     run = function() return chaseCall("reset") end },

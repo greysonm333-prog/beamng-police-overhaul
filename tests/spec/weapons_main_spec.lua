@@ -856,6 +856,41 @@ describe("weapons main: debris off car hits", function()
     expect(tris()).toBe(0)
   end)
 
+  it("draws at most a fixed number of effect triangles a frame, however many hits (long chases, 2026-12-11)", function()
+    local cam = rawget(_G, "pog_adapter").camera()
+    for _ = 1, 40 do main.fire({ origin = cam.pos, dir = cam.fwd, weapon = "rifle", spreadDeg = 0 }) end
+    frames(3)
+    for _, r in ipairs(requestsTo(car)) do
+      main.onVehicleResult({ id = r.id, vehId = car, ok = true, stopped = true, ms = 0.3, holes = {}, effects = {},
+        crossings = { { pos = { x = 0.2, y = 8, z = 0.8 }, normal = { x = 0, y = -1, z = 0 }, kind = "steel",
+          result = "stop", speedIn = 900, speedOut = 0, absorbed = 1500 } } })
+    end
+    engine.draws = {}
+    frames(1)
+    expect(tris() <= main.FX_TRI_BUDGET).toBeTruthy()
+    expect(tris() > 0).toBeTruthy()
+    expect(main.pogStatus().stats.fxTrisSkipped > 0).toBeTruthy()
+  end)
+
+  it("times each part of the drawing and logs a slow frame with the breakdown", function()
+    for _ = 1, 10 do hitCar() end
+    local realClock = os.clock
+    local t = 0
+    -- every clock read costs 2 ms: a very slow frame
+    os.clock = function() t = t + 0.002; return t end -- luacheck: ignore 122
+    frames(1)
+    os.clock = realClock -- luacheck: ignore 122
+    local st = main.pogStatus().stats
+    expect(st.drawDebrisMs > 0).toBeTruthy()
+    expect(st.drawTracersMs ~= nil).toBeTruthy()
+    local found
+    for _, l in ipairs(core.log.recent()) do
+      if l.message:find("slow draw", 1, true) then found = l.message end
+    end
+    expect(found).toBeTruthy()
+    expect(found:find("debris", 1, true) ~= nil).toBeTruthy()
+  end)
+
   it("adds the exit burst when the round leaves the car again", function()
     hitCar()
     local entryOnly = main.pogStatus().debris

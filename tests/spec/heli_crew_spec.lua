@@ -205,15 +205,30 @@ describe("heli crew", function()
     run(crew, 171, 200, { wanted = wanted(5), player = player(), spawned = false })
     expect(crew.phase).toBe("idle")
     -- chase ends, a new one starts: it launches again
-    run(crew, 200, 201, { wanted = wanted(0, "patrol"), player = player() })
-    run(crew, 201, 202, { wanted = wanted(4), player = player() })
+    run(crew, 200, 200 + C.DEFAULTS.endGraceS + 0.5, { wanted = wanted(0, "patrol"), player = player() })
+    run(crew, 207, 208, { wanted = wanted(4), player = player() })
     expect(crew.phase).toBe("launched")
+  end)
+
+  it("keeps coming while the lead car is disabled and through a short gap in the chase", function()
+    local crew = C.new(nil, seq({ 0.5 }))
+    C.tick(crew, { t = 0, dt = 0.1, wanted = wanted(4), player = player() })
+    run(crew, 0, 5, { wanted = wanted(4, "disabled"), player = player() })
+    expect(crew.phase).toBe("launched")
+    local events = run(crew, 5, 9, { wanted = wanted(4, "patrol"), player = player() })
+    expect(crew.phase).toBe("launched")
+    for _, e in ipairs(events) do expect(e.key == "heliCancel").toBe(false) end
+    -- no new launch either: the same helicopter keeps its ETA
+    run(crew, 9, crew.spawnT + 0.1, { wanted = wanted(4), player = player() })
+    expect(crew.phase).toBe("inbound")
   end)
 
   it("is called off before take-off when the chase ends, and goes home after it", function()
     local crew = C.new(nil, seq({ 0.5 }))
     C.tick(crew, { t = 0, dt = 0.1, wanted = wanted(4), player = player() })
-    local out = C.tick(crew, { t = 5, dt = 0.1, wanted = wanted(0, "clear"), player = player() })
+    C.tick(crew, { t = 3, dt = 0.1, wanted = wanted(0, "clear"), player = player() })
+    expect(crew.phase).toBe("launched") -- a moment without a chase (test buttons, new lead car) is not the end
+    local out = C.tick(crew, { t = 7, dt = 0.1, wanted = wanted(0, "clear"), player = player() })
     expect(crew.phase).toBe("idle")
     expect(out.events[1].key).toBe("heliCancel")
     crew = onStationCrew()

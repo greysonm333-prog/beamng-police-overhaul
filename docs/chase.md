@@ -307,6 +307,13 @@ the paragraph above: when officers may fire, how well they aim, and where they f
 | drawn | heat level 3 or more, shots on the record, or a unit was rammed, while a chase or stop is on | lead unit: "felony stop. Guns out, hold your fire." (low priority) |
 | free | the police perceived shots in the last 20 s (as before); **one hard ram** on a unit (20 mph or more into it) or **two rams in a minute**, for 25 s after the last (`chase.forceOnRam`); heat level `chase.weaponsFreeLevel` (5; 6 = never) in a live chase | dispatch: "... is ramming units / is a danger to the public. Cleared to fire." Shots need no clearance |
 
+Cleared for heat or rams, they wait `chase.openFireDelayS` (4 s, plus or minus 1; 0 = no wait) before the first
+shot, so the call is a warning (Greyson 2026-12-11: shots came the very second he reached the level). When he
+shot first there is no wait, and shooting during the wait ends it. Each seated officer who is cleared and has the
+suspect in his sights rolls his window down first (also during the wait): `pog_ballistics.setWindow` opens the
+pane (the player's rounds pass it too) and the glass fades out over `WINDOW_ROLL_S` 1.5 s (the game has no
+roll-down animation; the same `setMeshAlpha` fade as the player's own windows). He fires once it is down. Guns
+holstered or the car back to the pool: windows up, glass back.
 Stepping down from free takes 3 s ("hold your fire"). An arrest starts the ladder over. Rams are measured, not
 guessed: the bodies' gap seen from above and the suspect's speed toward the unit just before contact; a unit
 driving into the suspect, a PIT, a box or a blockade slot is not a ram. Each ram books `ramPolice` (10 points,
@@ -425,7 +432,7 @@ Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switc
 `chase.pitEnabled`, `chase.pitNeedsBackup` (off), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
-`chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.forceOnRam` (on),
+`chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.openFireDelayS` (4), `chase.forceOnRam` (on),
 `chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
 
 ## Unverified in game
