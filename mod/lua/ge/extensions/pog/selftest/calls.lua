@@ -357,6 +357,20 @@ probe { fns = { "viewportSize" }, run = function(_, rec, a)
   end
 end }
 
+-- false is the resting state (nothing typed into), so calling it changes nothing while the self-test runs
+probe { fns = { "setTyping" }, run = function(_, rec, a)
+  if not a.has("setCEFTyping") then
+    rec("setTyping", M.FAIL, "setCEFTyping is missing (text boxes in the HUD apps never get the keyboard)")
+    return
+  end
+  local ok, err = a.setTyping(false)
+  if ok then
+    rec("setTyping", M.PASS, "setCEFTyping(false) accepted")
+  else
+    rec("setTyping", M.FAIL, "setCEFTyping(false) failed: " .. tostring(err))
+  end
+end }
+
 probe { fns = { "mouseOverUi", "cursor", "mouseHit" }, run = function(_, rec, a)
   if a.has("getCEFFocusMouse") then
     rec("mouseOverUi", M.PASS, "mouse over a HUD app = " .. tostring(a.mouseOverUi()))
