@@ -168,6 +168,27 @@ describe("driveTo", function()
       expect(commands[#commands].gap).toBe(racing.LEAD_GAP_M)
     end)
   end)
+  describe("out of sight (blind)", function()
+    it("races to the believed position without a target or a gap, then takes up the chase when seen", function()
+      local looked = {}
+      _G.pog_adapter.closestRoad = function(pos) looked[#looked + 1] = pos return "n1", "n2" end
+      local rs, u = racing.new(), unit()
+      local believed = { pos = { x = 300, y = 40, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 10, y = 0 } }
+      local e = env(0, { blind = true, lead = true })
+      expect(racing.drive(rs, u, POSE, believed, e)).toBe(true)
+      expect(commands[1].goal).toBe("tracks")
+      expect(commands[1].targetId).toBeNil()
+      expect(commands[1].gap).toBeNil()
+      local believedRoad = false -- the believed position's road, looked up at build time
+      for _, pos in ipairs(looked) do if pos.x == 300 then believedRoad = true end end
+      expect(believedRoad).toBe(true)
+      e = env(1, { lead = true, playerRoad = { n1 = "n1", n2 = "n2", dist = 0 } })
+      racing.drive(rs, u, POSE, believed, e)
+      expect(commands[#commands].targetId).toBe(1)
+      expect(commands[#commands].gap).toBe(racing.LEAD_GAP_M)
+    end)
+  end)
+
   -- the stand-ins must not leak into the specs that run after this one (one Lua state for all)
   for _, n in ipairs({ "pog_adapter", "pog_chase_roads", "pog_chase_corridor", "pog_police_drivers",
     "pog_core_log" }) do rawset(_G, n, nil) end

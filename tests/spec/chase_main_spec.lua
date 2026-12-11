@@ -1817,6 +1817,31 @@ describe("race driver in a pursuit", function()
     expect(chase.pogStatus().race.kind).toBe("road")
   end)
 
+  it("follows an off-road suspect's tracks after losing sight of it, instead of driving to the nearest road",
+    function()
+    local cop, p = chaseFrom(30, 10, 1, { ["chase.pitEnabled"] = false, ["chase.boxEnabled"] = false })
+    local P = _G.pog_chase_perception
+    local look = P.look
+    local sees = true
+    P.look = function(eye, dt, ...) local _, r, d = look(eye, dt, ...) eye.seen = sees return sees, r, d end
+    -- The suspect turns off the road north and drives away across the fields; the unit follows, in sight.
+    for i = 1, 10 do
+      p.pos, p.dir, p.vel = { x = 130 + 5 * i, y = 6 * i, z = 0 }, { x = 0.64, y = 0.77, z = 0 },
+        { x = 6.4, y = 7.7, z = 0 }
+      cop.pos = { x = 100 + 4 * i, y = 2 * i, z = 0 }
+      step(0.5)
+    end
+    expect(chase.pogStatus().state).toBe("pursuit")
+    sees = false
+    step(4) -- past the grace: lost
+    expect(chase.pogStatus().state).toBe("lost")
+    P.look = look
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="race"')
+    expect(cmd:find("gap=", 1, true)).toBeNil()
+    expect(chase.pogStatus().race.kind).toBe("trail")
+  end)
+
   it("hands over to the game's AI for a while when the race driver gives up", function()
     chaseFrom(20, 15, 1, { ["chase.pitEnabled"] = false })
     step(0.6)

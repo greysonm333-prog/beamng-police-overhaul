@@ -707,9 +707,19 @@ end
 -- Race driver: a racing unit drives a corridor on its own racing line (pog_chase_racing builds and sends
 -- it). Returns true when unit u is racing after the suspect, false when it must be driven another way
 -- (no corridor: the way starts behind it, no road, the driver gave up; then the game's AI drives).
-local function raceDrive(u, up, pp, lead, intercept)
+-- blind: out of sight, it races to where the police believe the suspect is (pog_chase_knowledge), not to pp.
+local function raceDrive(u, up, pp, lead, intercept, blind)
   if not cfg("chase.raceDriver") or not Rc() or not (state.index and state.index.done) then
     return false
+  end
+  if blind then
+    local est = K().estimate(state.track, now())
+    if not (est.pos and est.vel) then return false end
+    local v = math.sqrt(est.vel.x ^ 2 + est.vel.y ^ 2)
+    local dx, dy = est.pos.x - up.pos.x, est.pos.y - up.pos.y
+    local dl = math.max(1e-6, math.sqrt(dx * dx + dy * dy))
+    pp = { pos = est.pos, vel = { x = est.vel.x, y = est.vel.y, z = 0 }, speed = v,
+      dir = v > 0.5 and { x = est.vel.x / v, y = est.vel.y / v, z = 0 } or { x = dx / dl, y = dy / dl, z = 0 } }
   end
   local police = {}
   if state.unit then police[#police + 1] = state.unit.vehId end
@@ -717,7 +727,8 @@ local function raceDrive(u, up, pp, lead, intercept)
   for _, w in ipairs(state.wrecks) do police[#police + 1] = w.vehId end
   return Rc().drive(state.racing, u, up, pp, {
     t = now(), index = state.index, playerId = state.playerId, playerRoad = state.playerRoad,
-    path = predictAhead(pp, up).path, police = police, lead = lead, intercept = intercept,
+    path = not blind and predictAhead(pp, up).path or nil, police = police, lead = lead, intercept = intercept,
+    blind = blind,
     standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
     aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
     command = commandUnit,
@@ -867,6 +878,10 @@ local function applyDriver(d, unitPose, playerPose)
     local r = state.roles[u.vehId]
     if r and (r.role == "cutoff" or r.role == "post") then
       driveRole(u, r, unitPose, playerPose, state.tactics, state.brain.callsign, nil, d.pos)
+    elseif state.brain.state == "lost" and state.racing and state.racing.seenOffRoad
+        and raceDrive(u, unitPose, playerPose, false, false, true) then -- luacheck: ignore 542
+      -- Off the road and out of sight (in-game run 2026-12-11: the cop drove to the nearest road and gave up):
+      -- on along the suspect's tracks to where it was last seen, and the way it was going.
     elseif state.brain.state == "search" and d.pos then
       driveGoto(searchGoal(d.pos, unitPose.pos), cfg("chase.searchSpeed"))
     else
@@ -1770,6 +1785,8 @@ local function tickInner(dt)
   local bstate = state.brain.state
   if seen and state.racing and (bstate == "pursuit" or bstate == "lost") then
     Rc().recordTrail(state.racing, pp.pos, speed) -- police know the suspect's tracks only where they saw it drive
+    -- Last seen off the road: once out of sight, the lead goes on along its tracks (applyDriver), not to a road.
+    state.racing.seenOffRoad = (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM
   end
   local active = bstate == "pursuit" or bstate == "lost"
   local verdict

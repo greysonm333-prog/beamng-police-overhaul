@@ -181,7 +181,8 @@ end
 --     ahead of the suspect (pog_chase_predict.path) or nil, police = ids of every police car and wreck,
 --     lead (true: the lead unit's short gap), intercept (true: the tactic is an intercept, so an oncoming
 --     or far-away suspect is left to it), standOff (cautious response to a suspect who has been shooting:
---     a long gap), aggression, wallCheck, command = function(u, cmd) -> ok }
+--     a long gap), blind (out of sight: pp is the believed pose, its road is looked up here and the unit
+--     races there without a target or gap), aggression, wallCheck, command = function(u, cmd) -> ok }
 -- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
 -- fresh); false and a reason when the caller must drive it another way for now.
 function M.drive(rs, u, up, pp, env)
@@ -202,11 +203,17 @@ function M.drive(rs, u, up, pp, env)
   if racing and t - (r.fedAt or -math.huge) < M.FEED_S then
     -- The suspect has just left the road and this unit still has the road as its corridor: a new one now.
     -- (Half a second later a unit right behind it is past the place where it turned off.)
-    if not (r.kind == "road" and #rs.trail > 0 and Cor().leftRoad(env.index, suspect)) then
+    if env.blind or not (r.kind == "road" and #rs.trail > 0 and Cor().leftRoad(env.index, suspect)) then
       return true
     end
   end
   if not mayBuild(rs, t, racing and not u.applied.goal) then return true end
+  if env.blind then
+    -- Out of sight: pp is where the police believe the suspect is; its road is looked up here, once per corridor.
+    local b1, b2 = adapter().closestRoad(pp.pos)
+    road = b1 and { n1 = b1, n2 = b2, dist = Roads().offRoadDistance(env.index, b1, b2, pp.pos) } or nil
+    suspect.n1, suspect.n2, suspect.roadDist = road and road.n1, road and road.n2, road and road.dist
+  end
   local n1, n2 = adapter().closestRoad(up.pos)
   local speed = up.speed or 0
   local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
@@ -260,7 +267,13 @@ function M.drive(rs, u, up, pp, env)
   end
   local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
   if env.standOff then gap = env.lead and M.ARMED_LEAD_GAP_M or M.ARMED_SUPPORT_GAP_M end
-  if not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId then
+  if env.blind then
+    -- No target and no gap: it drives on to where the suspect is believed to be, and stops there.
+    if not (racing and u.applied.goal == "tracks")
+        and not env.command(u, { mode = "race", aggression = env.aggression, goal = "tracks" }) then
+      return off(u, t, M.RETRY_S, "command")
+    end
+  elseif not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId then
     if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
       return off(u, t, M.RETRY_S, "command")
     end
