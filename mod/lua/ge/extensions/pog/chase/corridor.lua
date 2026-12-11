@@ -1039,17 +1039,15 @@ end
 --- Turn round in the road: for a unit whose way starts behind it (build's "uTurn") on a road wide enough to
 -- turn in one sweep. A lead-in that moves over to the right-hand edge and slows down, a half circle to the
 -- left across the road, then the road straight back. Returns flat, meta = { kind = "uTurn", length, vEnd,
--- back = { x, y } (the direction it drives off in), radius }, or nil and "noRoad" (no road stretch), "oneWay",
--- "fast" (faster than U_TURN_MAX_SPEED), "angle" (not driving along its road) or "narrow" (a three-point turn:
--- left to the game's AI). The road is taken as straight along the unit's stretch.
+-- back = { x, y } (the direction it drives off in), radius }, or nil and "noRoad" (no road stretch),
+-- "fast" (faster than U_TURN_MAX_SPEED), "angle" (not driving along its road) or "narrow" (M.kTurnRoad: a
+-- three-point turn). The road is taken as straight along the unit's stretch. A one-way road is no reason not to:
+-- the route that starts behind the unit already accepted driving it the wrong way (WRONG_WAY_FACTOR), as police
+-- in a pursuit do (in Greyson's 2026-12-11 run "oneWay" handed 90 turn-rounds to the game's AI).
 function M.uTurn(index, u)
   local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
   if not (a and b) or a == b then
     return nil, "noRoad"
-  end
-  local l = linkBetween(a, b) or linkBetween(b, a)
-  if l and l.oneWay then
-    return nil, "oneWay"
   end
   local speed = u.speed or 0
   if speed > M.U_TURN_MAX_SPEED then
@@ -1099,6 +1097,27 @@ function M.uTurn(index, u)
   end
   local flat, length = finish(pts, math.huge)
   return flat, { kind = "uTurn", length = length, vEnd = vTurn, back = { x = -ex, y = -ey }, radius = radius }
+end
+
+--- The road for a three-point turn (pog_lib/kturn) where uTurn says "narrow": a point on the middle of the
+-- unit's road stretch, the way the unit points along it, the usable half-width (graph half-width plus
+-- U_TURN_EDGE_M of kerb and verge). Returns { ax, ay, ex, ey, halfWidth }, or nil and "noRoad", "fast" or "angle".
+function M.kTurnRoad(index, u)
+  local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
+  if not (a and b) or a == b then
+    return nil, "noRoad"
+  end
+  if (u.speed or 0) > M.U_TURN_MAX_SPEED then
+    return nil, "fast"
+  end
+  local ex, ey = unit2(b.x - a.x, b.y - a.y)
+  local hx, hy = unit2(u.dir.x, u.dir.y)
+  local along = ex * hx + ey * hy
+  if along < 0 then ex, ey, along = -ex, -ey, -along end
+  if along < cos(M.U_TURN_MAX_ANGLE) then
+    return nil, "angle"
+  end
+  return { ax = a.x, ay = a.y, ex = ex, ey = ey, halfWidth = min(a.radius or 0, b.radius or 0) + M.U_TURN_EDGE_M }
 end
 
 --- The cars the race driver must know about: those on or just beside the corridor ahead of the unit.

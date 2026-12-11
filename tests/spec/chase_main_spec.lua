@@ -1919,15 +1919,28 @@ describe("race driver in a pursuit", function()
     expect(chase.pogStatus().race.reason).toBe("headOn")
   end)
 
-  it("lets the game's AI turn the car round on a road too narrow to turn in one sweep, then races again", function()
+  it("turns the car round in a three-point turn on a road too narrow for one sweep, then races again", function()
     local cop = chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false }) -- just behind the cop, driving away
     step(0.6)
-    expect(lastCommand(unitId())).toContain('mode="aiChase"')
-    expect(chase.pogStatus().race.reason).toBe("uTurn, narrow")
-    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -8, y = 0, z = 0 } -- the AI has turned it round
-    step(3.5)
-    expect(lastCommand(unitId())).toContain('mode="race"')
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="kturn"')
+    expect(cmd).toContain("ex=1,ey=0") -- along the way it points
     expect(chase.pogStatus().race.reason).toBeNil()
+    step(2) -- still turning: no new command
+    expect(lastCommand(unitId())).toContain('mode="kturn"')
+    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -2, y = 0, z = 0 } -- round
+    drivers.onTelemetry(unitId(), { mode = "kturn", kturnResult = "done", kturnLegs = 3 })
+    step(0.3)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+  end)
+
+  it("lets the game's AI take over when the three-point turn fails", function()
+    chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false })
+    step(1.2)
+    drivers.onTelemetry(unitId(), { mode = "kturn", kturnResult = "failed", kturnWhy = "no_reverse" })
+    step(0.3)
+    expect(chase.pogStatus().race.reason).toBe("kturn, no_reverse")
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
   end)
 
   it("turns the car round in one sweep on its race driver where the road is wide, then races again", function()
@@ -2186,8 +2199,8 @@ describe("race driver in a pursuit", function()
       last = last[#last]
       expect(last).toContain("obstacles={{x=") -- the lead unit is on its road
     else
-      -- no corridor to its node: the game's AI drives it there
-      expect(b.applied.mode).toBe("aiGoto")
+      -- its node is behind it on this narrow road: a three-point turn first (else the game's AI drives it there)
+      expect(b.applied.mode == "kturn" or b.applied.mode == "aiGoto").toBe(true)
     end
   end)
 end)

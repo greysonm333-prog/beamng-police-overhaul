@@ -40,7 +40,10 @@ M.SETTINGS = {
 
 -- true: the mode needs the target's pose fed at drivers.poseHz.
 M.MODES = { idle = false, stop = false, aiTraffic = false, aiGoto = false, aiFollow = false, aiChase = false,
-  follow = true, holdBeside = true, matchSpeed = true, pit = true, boxLead = true, race = false }
+  follow = true, holdBeside = true, matchSpeed = true, pit = true, boxLead = true, race = false, kturn = false }
+
+-- A three-point turn carries its road: a point on its middle, the way the car points, the usable half-width.
+local KTURN_KEYS = { "ax", "ay", "ex", "ey", "halfWidth" }
 
 -- Modes that take a target but work without one (its pose is fed when the command names one).
 M.OPTIONAL_TARGET = { race = true }
@@ -95,7 +98,8 @@ local function send(unit)
   local c = unit.cmd
   call(unit.vehId, "command", { mode = c.mode, gap = c.gap, side = c.side, along = c.along, speedCap = c.speedCap,
     node = c.node, targetId = c.targetId, aggression = c.aggression, hot = c.hot, offset = c.offset, box = c.box,
-    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq })
+    squeeze = c.squeeze, pass = c.pass, closing = c.closing, cmdSeq = state.cmdSeq,
+    ax = c.ax, ay = c.ay, ex = c.ex, ey = c.ey, halfWidth = c.halfWidth })
 end
 
 --- Target pose packed for pog_driver.setTarget, or nil if unreadable/implausible.
@@ -248,6 +252,14 @@ function M.command(vehId, cmd)
   if (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and not (cmd.targetId and adapter().exists(cmd.targetId)) then
     return false, cmd.mode .. " needs an existing targetId"
   end
+  if cmd.mode == "kturn" then
+    for _, key in ipairs(KTURN_KEYS) do
+      local v = cmd[key]
+      if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then
+        return false, "kturn needs a finite " .. key
+      end
+    end
+  end
   if cmd.side ~= nil and cmd.side ~= "left" and cmd.side ~= "right" then
     return false, "side must be \"left\" or \"right\""
   end
@@ -269,6 +281,9 @@ function M.command(vehId, cmd)
     node = cmd.node, targetId = (cmd.mode == "aiFollow" or cmd.mode == "aiChase") and cmd.targetId or nil,
     aggression = cmd.aggression, hot = cmd.hot and true or nil, offset = cmd.offset, box = cmd.box and true or nil,
     squeeze = cmd.squeeze and true or nil, pass = cmd.pass and true or nil, closing = cmd.closing }
+  if cmd.mode == "kturn" then
+    for _, key in ipairs(KTURN_KEYS) do unit.cmd[key] = cmd[key] end
+  end
   if unit.targetId ~= cmd.targetId then
     unit.track, unit.yawRate = nil, 0
   end

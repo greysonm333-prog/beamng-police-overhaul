@@ -34,6 +34,8 @@ M.PACE_GROW_M = 15.0        -- ... when it lost this much in that time
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
 M.U_TURN_MAX_S = 12.0       -- s a U-turn in the road (pog_chase_corridor.uTurn) is kept at most ...
 M.U_TURN_DONE_COS = 0.7     -- ... or until the unit points within 45 degrees of the way back
+M.K_TURN_MAX_S = 35.0       -- s a three-point turn (pog_lib/kturn on the car) is given at most
+M.K_TURN_SETTLE_S = 0.5     -- s before the car's report about the turn counts (telemetry from before the command)
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
                             -- about 15 ft, close enough to PIT from, with room to react to a brake check
@@ -174,6 +176,41 @@ local function noteUTurn(u, r, t, meta)
   log().info("chase", "unit %d: turning round in the road (%.1f m circle)", u.vehId, meta.radius or 0)
 end
 
+-- A three-point turn where the road is too narrow for one sweep (Greyson 2026-12-11: never hand a turn-round to
+-- the game's AI). Returns true when the car was told to turn, or false and why not.
+local function startKTurn(u, r, t, env, unit)
+  local road, why = Cor().kTurnRoad(env.index, unit)
+  if not road then return false, why end
+  if not env.command(u, { mode = "kturn", ax = road.ax, ay = road.ay, ex = road.ex, ey = road.ey,
+      halfWidth = road.halfWidth }) then
+    return false, "command"
+  end
+  r.kind, r.kturnAt, r.reason, r.logged, r.fallback = "kturn", t, nil, nil, nil
+  log().info("chase", "unit %d: three-point turn (road %.1f m wide, %.0f mph)", u.vehId, 2 * road.halfWidth,
+    (unit.speed or 0) / 0.44704)
+  return true
+end
+
+-- A unit in a three-point turn: true while it turns; false when it is done (race on) or nil, reason when it
+-- failed (the game's AI takes over).
+local function kTurning(u, r, t)
+  if not (r.kind == "kturn" and u.applied.mode == "kturn") then return false end
+  local tel = drivers().telemetry(u.vehId)
+  local fresh = tel and tel.mode == "kturn" and t - r.kturnAt >= M.K_TURN_SETTLE_S
+  if fresh and tel.kturnResult == "done" then
+    log().info("chase", "unit %d: turned round in %d legs (%.1f s)", u.vehId, tel.kturnLegs or 0, t - r.kturnAt)
+    r.kind, r.fedAt = nil, nil
+    return false
+  end
+  if fresh and tel.kturnResult == "failed" then
+    return nil, "kturn, " .. tostring(tel.kturnWhy)
+  end
+  if t - r.kturnAt > M.K_TURN_MAX_S then
+    return nil, "kturn, time"
+  end
+  return true
+end
+
 --- Keep unit u racing after the suspect.
 --   u   = the chase's unit record ({ vehId, applied, ... }; this module keeps its notes in u.race)
 --   up, pp = poses of the unit and the suspect ({ pos, dir, vel, speed })
@@ -195,6 +232,9 @@ function M.drive(rs, u, up, pp, env)
   if t < (r.offUntil or -math.huge) then
     return false, r.reason
   end
+  local kt, ktWhy = kTurning(u, r, t)
+  if kt then return true end
+  if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
   local racing = u.applied.mode == "race"
   if racing and turning(r, up, t) then return true end
   local road = env.playerRoad
@@ -247,6 +287,11 @@ function M.drive(rs, u, up, pp, env)
       r.fedAt, r.kind, r.reason, r.logged, r.length, r.fallback = t, "uTurn", nil, nil, why.length, nil
       noteUTurn(u, r, t, why)
       return true
+    end
+    if why == "narrow" then
+      local started, kwhy = startKTurn(u, r, t, env, unit)
+      if started then return true end
+      why = "narrow, " .. tostring(kwhy)
     end
     meta = "uTurn, " .. tostring(why)
   end
@@ -335,6 +380,9 @@ function M.driveTo(rs, u, up, env)
   if t < (r.offUntil or -math.huge) then
     return false, r.reason
   end
+  local kt, ktWhy = kTurning(u, r, t)
+  if kt then return true end
+  if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
   local racing = u.applied.mode == "race"
   if racing and r.goal == env.node and turning(r, up, t) then return true end
   if racing and r.goal == env.node and t - (r.fedAt or -math.huge) < M.FEED_S then
@@ -357,6 +405,14 @@ function M.driveTo(rs, u, up, env)
   if not flat and meta == "uTurn" then
     local why
     flat, why = Cor().uTurn(env.index, unit)
+    if not flat and why == "narrow" then
+      local started, kwhy = startKTurn(u, r, t, env, unit)
+      if started then
+        r.goal = env.node
+        return true
+      end
+      why = "narrow, " .. tostring(kwhy)
+    end
     meta = flat and why or ("uTurn, " .. tostring(why))
   end
   if not flat then

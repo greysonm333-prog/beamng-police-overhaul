@@ -401,6 +401,42 @@ local function raceSensors(inp)
   end)
 end
 
+-- Three-point turn gears (pog_lib/kturn.pedals). [unverified: electrics.values.gearIndex (< 0 reverse) and
+-- controller.mainController.gearboxBehavior ("arcade" | "realistic"), atlas 0.40.5 vehicleController; arcade
+-- selecting reverse when the brake is held at a standstill and then swapping the pedals (the game's own AI
+-- reverses that way); controller.mainController.shiftToGearIndex(i) for other gearboxes]
+local kturnGear = { swapped = nil, pushFor = 0 }
+local KT_SWAP_TEST_S = 0.8        -- s of reverse pedal without moving back before the pedal swap is flipped
+
+local function kturnPedals(out, speed, along, dt)
+  local gear = { index = 1, arcade = true, swapped = kturnGear.swapped }
+  pcall(function()
+    local gi = electrics.values.gearIndex
+    if finite(gi) then gear.index = gi end
+  end)
+  pcall(function()
+    local beh = controller.mainController.gearboxBehavior
+    if type(beh) == "string" then gear.arcade = beh == "arcade" end
+  end)
+  local want = out.kturnWant
+  local p = C().kturnPedals(want, gear, speed)
+  if p.shift then
+    pcall(function() controller.mainController.shiftToGearIndex(p.shift) end)
+  end
+  -- Reverse with a pedal that does not move it back: the guess about the swap was wrong; try the other one.
+  if gear.index < 0 and want.dir < 0 and want.go > 0 and along > -0.2 then
+    kturnGear.pushFor = kturnGear.pushFor + dt
+    if kturnGear.pushFor >= KT_SWAP_TEST_S then
+      kturnGear.swapped = kturnGear.swapped == false -- assumed swapped (nil) -> not; not -> swapped
+      kturnGear.pushFor = 0
+    end
+  else
+    kturnGear.pushFor = 0
+  end
+  out.throttle, out.brake, out.parkingbrake = p.throttle, p.brake, p.parkingbrake
+  out.gearIndex = gear.index
+end
+
 -- Own pose: front-bumper centre, unit heading, velocity, speed. nil if unreadable.
 local function ownPose()
   local ok, pose = pcall(function()
@@ -464,6 +500,9 @@ local function sendTelemetry()
     t.pitPhase, t.pitResult = lastOut.pitPhase, lastOut.pitResult
     t.raceState, t.gap, t.remaining = lastOut.raceState, lastOut.gap, lastOut.remaining
     t.grip, t.gripScale = lastOut.grip, lastOut.gripScale
+    t.kturnPhase, t.kturnLegs, t.kturnResult = lastOut.kturnPhase, lastOut.kturnLegs, lastOut.kturnResult
+    t.kturnWhy = lastOut.kturnWhy
+    t.gearIndex = lastOut.gearIndex
   end
   local okE, echo = pcall(function() return electrics.values.steering_input end)
   if okE and finite(echo) then
@@ -512,6 +551,11 @@ local function controlStep(dt)
     raceSensors(inp)
   end
   local out = Ctl.update(ctl, inp, dt)
+  if out.kturnWant then
+    kturnPedals(out, pose.speed, pose.vx * pose.fx + pose.vy * pose.fy, dt)
+  else
+    kturnGear.swapped, kturnGear.pushFor = nil, 0
+  end
   computeMs = math.max(computeMs, (os.clock() - t0) * 1000)
   out.speed = pose.speed
   lastOut = out
