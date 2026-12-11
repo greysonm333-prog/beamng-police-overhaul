@@ -160,6 +160,8 @@ function M.driveBackups(dt, pp)
         tostring(pool() and pool().tierOf(b.vehId)), dist2d(bp.pos, pp.pos))
       state.stragglers = (state.stragglers or 0) + 1
       Fleet().releaseBackup(i)
+      state.lastBackupTry = -math.huge -- its replacement now: ahead of him on his road (pog_chase_fleet.placeAhead)
+      Fleet().requestBackup(pp)
     elseif b.leaving then
       Drive().unitHeadlights(b, night and 1 or 0)
       local gone = bp and dist2d(bp.pos, pp.pos) > BACKUP_LEAVE_HIDE_M or now() - b.leftAt > BACKUP_LEAVE_MAX_S

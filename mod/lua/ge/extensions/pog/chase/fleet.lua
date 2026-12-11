@@ -23,6 +23,11 @@ local BACKUP_FALLBACK_MIN_M, BACKUP_FALLBACK_MAX_M = 200, 350 -- m from the susp
 local WRECK_HIDE_M = 80            -- m: a shot-up unit this far away and out of view goes back to the pool ...
 local WRECK_MAX_S = 180            -- s: ... or after this long anyway (a pool car is too precious to keep)
 
+local SWAP_TRIES = 10             -- spots tried (one view ray each) per fresh car placed ahead
+local SWAP_HORIZON_S = 16         -- s of the suspect's driving predicted for the spots
+
+local Spots = require("pog_lib/swap_spots")
+
 local function g(name) return rawget(_G, name) end
 local function C() return g("pog_chase_ctx") end
 local function adapter() return g("pog_adapter") end
@@ -251,6 +256,44 @@ function M.placeSolo(pp, steps, tiers, purpose, pinned)
   return false
 end
 
+--- Put a fresh car where the suspect is about to be (pog_lib/swap_spots): ahead on his predicted road facing his way
+-- and rolling, or on a side road leaving it, standing, out of the player's view. Only with the suspect on a road
+-- (chase.swapAhead, chase.swapLeadS). Returns true if a car is on its way, or false and why.
+function M.placeAhead(pp, purpose, tiers)
+  local state = C().state
+  if not cfg("chase.swapAhead") then return false, "off" end
+  local p = pool()
+  if not p or (p.counts().parked or 0) == 0 then return false, "no parked pool car" end
+  local road = state.playerRoad
+  if not (road and road.n1 and state.index and state.index.done) or (road.dist or 0) > T().DEFAULTS.offroadEnterM then
+    return false, "suspect off the road"
+  end
+  local leadS = cfg("chase.swapLeadS")
+  local speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2)
+  local path = Pred().path(state.index, pp.pos, pp.vel, road.n1, road.n2,
+    { horizonS = math.max(SWAP_HORIZON_S, 2 * leadS), yawRate = state.playerYaw and state.playerYaw.rate or 0 })
+  local spots = Spots.candidates(state.index, path, { speed = speed, leadS = leadS })
+  if #spots == 0 then return false, "no road ahead" end
+  local why = "every spot ahead in view"
+  for i = 1, math.min(#spots, SWAP_TRIES) do
+    local s = spots[i]
+    if hiddenFromPlayer(s.pos) then
+      local slot, err = p.materialize(s.pos, s.dir, s.speed, tiers or M.tierPrefs())
+      if slot then
+        state.pending = { slot = slot, t = now(), purpose = purpose,
+          spot = { pos = s.pos, dir = s.dir, node = s.node, kind = s.kind, along = s.along } }
+        state.lastSpawnError = nil
+        state.placedAhead = (state.placedAhead or 0) + 1
+        log().info("chase", "%s: fresh car placed %.0f m ahead of the suspect (%s road, %s, %.0f m/s)", purpose,
+          s.along, s.kind == "side" and "side" or "his", tostring(s.node), s.speed)
+        return true
+      end
+      why = err or why
+    end
+  end
+  return false, why
+end
+
 function M.requestBackup(pp)
   local state = C().state
   local t = now()
@@ -269,6 +312,8 @@ function M.requestBackup(pp)
     local unitName = state.brain.callsign
     say(unitName, "backupRequest", { unit = unitName, dir = R().compass(pp.vel.x, pp.vel.y) }, 2)
   end
+  -- In a pursuit with eyes on him: ahead on his road, where it is any use (else around the predicted point).
+  if state.brain.state == "pursuit" and state.seen and M.placeAhead(pp, "backup") then return end
   local pr = state.prediction
   local ok = false
   if pr and pr.path and pr.path.length > BACKUP_MIN_M then
@@ -360,7 +405,10 @@ function M.maintainUnit(playerPose)
     local ok, purpose
     if respawn then
       purpose = "respawn"
-      ok = M.spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose)
+      -- A pursuit the police can see (a straggler swapped out, a stuck or shot-up car replaced): ahead of him.
+      local fresh = est.status == "visual" or est.status == "recent"
+      ok = state.brain.state == "pursuit" and fresh and M.placeAhead(playerPose, purpose) or false
+      ok = ok or M.spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose)
     else
       local minR = cfg("chase.spawnMinM")
       purpose = (state.relocating and "relocate") or (state.brain.state ~= "patrol" and "respawn") or "spawn"

@@ -48,6 +48,11 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_recorder" }
 
 M.SETTINGS = {
+  ["chase.swapAhead"] = { type = "boolean", default = true,
+    description = "A fresh police car (backup, or the replacement for one left far behind) joins ahead of you on "
+      .. "the road you are on, or from a side road, out of your view, instead of somewhere around you." },
+  ["chase.swapLeadS"] = { type = "number", default = 7, min = 3, max = 15,
+    description = "How far ahead a fresh police car joins, in seconds of your driving (150-450 m)." },
   ["chase.enabled"] = { type = "boolean", default = true,
     description = "Police patrol and chase you (M2). Off removes the patrol unit." },
   ["chase.pursuitAggression"] = { type = "number", default = 0.75, min = 0.3, max = 1.0,

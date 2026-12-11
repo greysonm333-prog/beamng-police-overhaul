@@ -183,6 +183,20 @@ three units within 60 m. Most-ahead unit = lead (our `boxLead`: in front, 3 m bu
 suspect goes faster than 25 m/s or off-road, a unit is lost or its driver aborts, forming takes over 30 s,
 squeezing over 45 s, or a pinned car breaks out; 30 s cooldown, 2 per pursuit.
 
+### Fresh cars ahead of the suspect (`pog_lib/swap_spots`, `fleet.placeAhead`; `chase.swapAhead`, default on; unit-tested only)
+
+Greyson 2026-12-11: make the 6 cars we have smarter at swapping in rather than adding more. In a pursuit with
+eyes on the suspect, a fresh car (a backup, the replacement for a straggler sent back to the pool, or a respawn
+for a stuck or shot-up unit) joins where he is about to be: on his predicted road (`pog_chase_predict.path`,
+16 s or 2x the lead) about `chase.swapLeadS` (7) seconds of his driving ahead, clamped to 150-450 m, facing his
+way and rolling at half his speed (at most 25 m/s); or on a side road leaving that stretch, 40-140 m from the
+junction, standing and facing it, so it pulls out as he passes. Spots are tried in cost order (distance from the
+ideal, side spots +60 m), at most 10, and the first out of the player's view gets the pool car. A straggler's
+replacement is asked for the same tick it leaves (no backup cooldown). Falls back to the old placement (around
+the predicted point, or 200-350 m from him) when he is off the road, nothing ahead is hidden, the pool has no
+parked car, or the setting is off. Log line `fresh car placed N m ahead of the suspect (his|side road, node,
+m/s)`; status `placedAhead` counts them.
+
 ### Boxing in a slow or stopped car (`contain.lua`, `blockade.lua`; `chase.containEnabled`, default on; unit-tested only)
 
 A car that stops or crawls in a pursuit (under 2.5 m/s for half a second, a unit within 60 m) is contained the way
@@ -463,10 +477,12 @@ Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switc
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.openFireDelayS` (4), `chase.forceOnRam` (on),
-`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`, `chase.recordTapes` (on), `chase.tapeKeep` (20). Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
+`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`, `chase.recordTapes` (on), `chase.tapeKeep` (20), `chase.swapAhead` (on), `chase.swapLeadS` (7 s). Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
 
 ## Unverified in game
 
+- Fresh cars ahead: a pool car materialized rolling at half his speed on his road (the start speed, whether
+  the race driver picks it up without a lurch), and whether 150-450 m ahead feels right in a real chase.
 - Chase recorder: `input.throttle/brake/steering` and `electrics.values.gearIndex` asked from the player's car
   (`adapter.requestDriverInputs`), `jsonWriteFile(path, data, false)` (compact), the frame a long tape takes.
 - Boxing in: everything. In particular `boxLead` round a standing car (pull-out room, the angle it ends at),

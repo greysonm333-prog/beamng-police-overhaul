@@ -1,6 +1,11 @@
 # PROGRESS
 
 ## Done
+- **Smarter swaps for the 6 cars (2026-12-11, Greyson's ask, unit-tested only):** in a pursuit with eyes on him,
+  a fresh car (backup, a straggler's replacement, a respawn) joins ahead of the suspect on his predicted road,
+  ~7 s of his driving ahead (150-450 m), facing his way and rolling, or from a side road leaving it, out of view
+  (`pog_lib/swap_spots`, `pog_chase_fleet.placeAhead`). A straggler's replacement is asked for at once. Settings
+  `chase.swapAhead`, `chase.swapLeadS`; log "fresh car placed N m ahead"; status `placedAhead`. `docs/chase.md`.
 - **Chase recorder (2026-12-11, Greyson's ask, unit-tested only):** every chase is saved as a tape
   (`pog_chase_recorder`, format `pog_lib/chase_tape`) to `settings/pog/chase/tapes/chase_NN.json`: 5 Hz player
   pose + throttle/brake/steering/gear, every police car's pose, driver outputs, role, mode, tactic, lights, the

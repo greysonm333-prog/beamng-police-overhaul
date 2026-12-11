@@ -134,6 +134,7 @@ function M.status()
   s.indexReady = state.index and state.index.done or false
   s.spawns, s.respawns, s.relocations = state.spawns, state.respawns, state.relocations
   s.stragglers = state.stragglers or 0
+  s.placedAhead = state.placedAhead or 0 -- fresh cars put ahead of the suspect on his road (pog_chase_fleet)
   local rec = g("pog_chase_recorder")
   s.tapes = rec and rec.status() or nil
   s.lastSpawnError, s.lastAbortReason, s.spawnFails = state.lastSpawnError, state.lastAbortReason, state.spawnFails
