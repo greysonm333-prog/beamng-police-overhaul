@@ -1654,7 +1654,8 @@ end
 
 --- Hide a model (obj.hidden, as spawnModel leaves it); moveModel shows it again. Kept hidden rather than deleted,
 -- a model's shape stays loaded: deleting the last one frees it and the next one imports the .dae again (about
--- 80 ms each time the helicopter came, his 2026-12-11 log). [verified in game Lua 0.40.6: ui/arrowGPS.lua hidden]
+-- 80 ms each time the helicopter came, his 2026-12-11 log). [verified in game Lua 0.40.6 (ui/arrowGPS.lua
+-- obj.hidden); unverified in game]
 function M.hideModel(handle)
   local object = propObject(handle)
   if object == nil then return false, "no model " .. tostring(handle) end
