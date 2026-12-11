@@ -570,6 +570,11 @@ describe("pro pursuit tactics", function()
     expect(cmd).toContain('side=')
     step(2)
     expect(messages("attempting a PIT")).toBe(1)
+    -- the unit's nose touches the suspect's rear quarter (the suspect at x = 112): the contact is logged
+    local cop, pl = engine.vehicle(unitId()), engine.vehicle(player)
+    cop.pos = { x = pl.pos.x - 1.5 - 2.5, y = 1.2, z = 0 }
+    step(0.2)
+    cop.pos = { x = 100, y = 0, z = 0 }
     drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun",
       gapError = 0.4, lateralError = -0.2 })
     step(0.3)
@@ -588,6 +593,13 @@ describe("pro pursuit tactics", function()
     expect(told).toBe(1)
     step(3)
     expect(messages("PIT successful")).toBe(1)
+    local contact = 0
+    for _, e in ipairs(core.log.recent()) do
+      if e.message:find("PIT contact: unit 34 mph, suspect 34 mph, nose 0 deg in", 1, true) then
+        contact = contact + 1
+      end
+    end
+    expect(contact).toBe(1)
   end)
 
   it("a lone unit PITs without waiting for backup by default", function()
@@ -1919,15 +1931,28 @@ describe("race driver in a pursuit", function()
     expect(chase.pogStatus().race.reason).toBe("headOn")
   end)
 
-  it("lets the game's AI turn the car round on a road too narrow to turn in one sweep, then races again", function()
+  it("turns the car round in a three-point turn on a road too narrow for one sweep, then races again", function()
     local cop = chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false }) -- just behind the cop, driving away
     step(0.6)
-    expect(lastCommand(unitId())).toContain('mode="aiChase"')
-    expect(chase.pogStatus().race.reason).toBe("uTurn, narrow")
-    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -8, y = 0, z = 0 } -- the AI has turned it round
-    step(3.5)
-    expect(lastCommand(unitId())).toContain('mode="race"')
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="kturn"')
+    expect(cmd).toContain("ex=1,ey=0") -- along the way it points
     expect(chase.pogStatus().race.reason).toBeNil()
+    step(2) -- still turning: no new command
+    expect(lastCommand(unitId())).toContain('mode="kturn"')
+    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -2, y = 0, z = 0 } -- round
+    drivers.onTelemetry(unitId(), { mode = "kturn", kturnResult = "done", kturnLegs = 3 })
+    step(0.3)
+    expect(lastCommand(unitId())).toContain('mode="race"')
+  end)
+
+  it("lets the game's AI take over when the three-point turn fails", function()
+    chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false })
+    step(1.2)
+    drivers.onTelemetry(unitId(), { mode = "kturn", kturnResult = "failed", kturnWhy = "no_reverse" })
+    step(0.3)
+    expect(chase.pogStatus().race.reason).toBe("kturn, no_reverse")
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
   end)
 
   it("turns the car round in one sweep on its race driver where the road is wide, then races again", function()
@@ -2037,6 +2062,62 @@ describe("race driver in a pursuit", function()
     end
     return n
   end
+
+  -- Greyson 2026-12-11: catch-up mode far behind, and "medium rubber banding with setting to adjust ingame".
+  it("drives a far-behind unit in catch-up mode with the rubber band's help, and neither close behind", function()
+    chaseFrom(150, 20)
+    step(0.6)
+    expect(lastCommand(unitId())).toContain("catchUp=true")
+    local list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.4") -- 150 m: nearly all of the medium setting's 0.50
+    expect(logged("rubber band on (150 m behind")).toBe(1)
+    expect(chase.pogStatus().race.boost > 0.4).toBe(true)
+    chaseFrom(20, 15)
+    step(0.6)
+    expect(lastCommand(unitId()):find("catchUp", 1, true)).toBeNil()
+    list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.00")
+  end)
+
+  it("gives no rubber band with the setting at 0", function()
+    chaseFrom(150, 20, 1, { ["chase.rubberBand"] = 0 })
+    step(0.6)
+    local list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.00")
+    expect(logged("rubber band on")).toBe(0)
+  end)
+
+  -- Greyson 2026-12-11: "sample the ground with a few cheap rays along your tracks ... to avoid ditches and
+  -- steep drops". A ditch runs along the left of the tracks, from 2 m out.
+  local function offRoadPastDitch(config)
+    local _, p = chaseFrom(20, 15, 1, config)
+    engine.groundAt = function(x, y)
+      local beside = (x - 120) * -0.64 + y * 0.77 -- m left of the line the player drives
+      return beside > 2 and -2 or 0
+    end
+    step(0.6)
+    for i = 1, 30 do
+      p.pos = { x = 120 + i * 3, y = i * 2.5, z = 0.5 }
+      p.vel, p.dir = { x = 12, y = 10, z = 0 }, { x = 0.77, y = 0.64, z = 0 }
+      step(0.2)
+    end
+    expect(chase.pogStatus().race.kind).toBe("trail")
+    local list = corridors(unitId())
+    return list[#list]
+  end
+
+  it("keeps off a ditch beside the suspect's tracks, found with rays down to the ground", function()
+    local last = offRoadPastDitch()
+    expect(last).toContain(",1.5,3,") -- half its room on the ditch side, all of it on the other
+    expect(logged("steep ground beside the suspect's tracks")).toBe(1)
+    expect(chase.pogStatus().race.groundRays > 0).toBe(true)
+  end)
+
+  it("does not look at the ground with the ground check off", function()
+    local last = offRoadPastDitch({ ["chase.raceGroundCheck"] = false })
+    expect(last:find(",1.5,3,", 1, true)).toBeNil()
+    expect(logged("steep ground beside the suspect's tracks")).toBe(0)
+  end)
 
   it("follows the suspect's tracks when the road graph has no way to it, and says so once", function()
     noWayByRoad()
@@ -2186,8 +2267,8 @@ describe("race driver in a pursuit", function()
       last = last[#last]
       expect(last).toContain("obstacles={{x=") -- the lead unit is on its road
     else
-      -- no corridor to its node: the game's AI drives it there
-      expect(b.applied.mode).toBe("aiGoto")
+      -- its node is behind it on this narrow road: a three-point turn first (else the game's AI drives it there)
+      expect(b.applied.mode == "kturn" or b.applied.mode == "aiGoto").toBe(true)
     end
   end)
 end)

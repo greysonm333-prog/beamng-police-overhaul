@@ -60,7 +60,8 @@ local function now() return state.ctx.scheduler.time() end
 -- Settings this tape was made with (the ones that change how the police drive and decide).
 local SETTING_KEYS = { "chase.raceDriver", "chase.pursuitAggression", "chase.pressMode", "chase.pitEnabled",
   "chase.pitNeedsBackup", "chase.boxEnabled", "chase.containEnabled", "chase.maxBackups", "chase.armedResponse",
-  "chase.policeShoot", "chase.raceWallCheck", "drivers.maxSpeed", "drivers.raceMaxSpeed" }
+  "chase.policeShoot", "chase.raceWallCheck", "chase.raceGroundCheck",
+  "chase.rubberBand", "drivers.maxSpeed", "drivers.raceMaxSpeed" }
 
 local function settingsNow()
   local out = {}

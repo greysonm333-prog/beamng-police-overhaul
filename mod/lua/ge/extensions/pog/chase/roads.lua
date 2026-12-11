@@ -44,7 +44,7 @@ local function copyNode(index, name, node)
     for other, edge in pairs(node.links) do
       edge = type(edge) == "table" and edge or {}
       links[#links + 1] = { to = other, speedLimit = num(edge.speedLimit), drivability = num(edge.drivability),
-        oneWay = edge.oneWay == true, inNode = edge.inNode }
+        oneWay = edge.oneWay == true, inNode = edge.inNode, lanes = type(edge.lanes) == "string" and edge.lanes or nil }
       index.edges = index.edges + 1
     end
   end
@@ -72,14 +72,26 @@ function mirrorLinks(index)
       local other = index.byName[l.to]
       if other and other ~= n and not has[other.name][n.name] then
         other.links[#other.links + 1] = { to = n.name, speedLimit = l.speedLimit, drivability = l.drivability,
-          oneWay = l.oneWay, inNode = l.inNode }
+          oneWay = l.oneWay, inNode = l.inNode, lanes = l.lanes }
         has[other.name][n.name] = true
         mirrored = mirrored + 1
       end
     end
   end
-  for _, n in ipairs(index.list) do sides = sides + #n.links end
+  local oneWay, bothLanes = 0, 0
+  for _, n in ipairs(index.list) do
+    sides = sides + #n.links
+    for _, l in ipairs(n.links) do
+      if l.oneWay then
+        oneWay = oneWay + 1
+        if l.lanes and l.lanes:find("+", 1, true) and l.lanes:find("-", 1, true) then bothLanes = bothLanes + 1 end
+      end
+    end
+  end
   index.mirrored, index.edges = mirrored, math.floor(sides / 2 + 0.5)
+  -- For the log: how many roads the map marks one-way, and how many of those still have lanes both ways
+  -- (edge.lanes: '+' a lane from inNode to outNode, '-' one back). Each road is counted on both of its sides.
+  index.oneWay, index.oneWayBothLanes = math.floor(oneWay / 2 + 0.5), math.floor(bothLanes / 2 + 0.5)
 end
 
 --- Copy up to `max` (default STEP_NODES) more nodes. Returns true when the index is complete.

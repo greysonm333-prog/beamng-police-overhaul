@@ -34,6 +34,10 @@ M.PACE_GROW_M = 15.0        -- ... when it lost this much in that time
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
 M.U_TURN_MAX_S = 12.0       -- s a U-turn in the road (pog_chase_corridor.uTurn) is kept at most ...
 M.U_TURN_DONE_COS = 0.7     -- ... or until the unit points within 45 degrees of the way back
+M.CATCH_UP_ON_M = 80.0      -- m behind the suspect from which a unit drives in catch-up mode (all of its grip) ...
+M.CATCH_UP_OFF_M = 50.0     -- ... until it is this close again
+M.K_TURN_MAX_S = 35.0       -- s a three-point turn (pog_lib/kturn on the car) is given at most
+M.K_TURN_SETTLE_S = 0.5     -- s before the car's report about the turn counts (telemetry from before the command)
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
                             -- about 15 ft, close enough to PIT from, with room to react to a brake check
@@ -52,6 +56,14 @@ M.TRAIL_SPACING_M = 6.0     -- m between crumbs of the suspect's tracks
 M.CLEAR_HEIGHT_M = 0.5      -- m above the ground for the ray that checks the way across to the tracks
 M.TRAIL_MAX = 120           -- crumbs kept (720 m)
 M.WALL_HEADING_BINS = 8     -- a node's walls are remembered per direction of travel, in 1/8 turns
+M.GROUND_RAYS_PER_BUILD = 60 -- downward rays one corridor over the suspect's tracks may cast (7 us each); ground
+                            -- already sampled is remembered per 1 m cell, so most corridors cast few or none
+M.GROUND_ABOVE_M = 3.0      -- m above the height it starts from that a ground ray starts ...
+M.GROUND_DEPTH_M = 10.0     -- ... and how far down it looks (no ground within it: a drop)
+M.GROUND_CELLS_MAX = 20000  -- 1 m cells of ground remembered before the memory starts over
+M.GROUND_LOG_S = 10.0       -- s between two "steep ground" lines for one unit
+
+local RB = require("pog_lib/rubber_band")
 
 local function g(name) return rawget(_G, name) end
 local function adapter() return g("pog_adapter") end
@@ -65,9 +77,10 @@ local function dist2d(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
 
---- State for one level: { trail, walls, wallsProbed, cars }.
+--- State for one level: { trail, walls, wallsProbed, cars, ground (cell -> height or false), groundCells,
+-- groundRays }.
 function M.new()
-  return { trail = {}, walls = {}, wallsProbed = 0, cars = nil }
+  return { trail = {}, walls = {}, wallsProbed = 0, cars = nil, ground = {}, groundCells = 0, groundRays = 0 }
 end
 
 --- A new chase: the last suspect's tracks are no use (walls stay: the world has not changed).
@@ -101,6 +114,35 @@ local function wallRoom(rs, node, tx, ty)
     rs.wallsProbed = rs.wallsProbed + 1
   end
   return w[1], w[2]
+end
+
+-- The ground height at (x, y) for pog_chase_corridor.groundRoom: remembered per 1 m cell, at most `budget.left`
+-- new rays (nil once they are spent: not sampled). False where a ray found no ground.
+local function groundAt(rs, budget, x, y, z)
+  local key = math.floor(x) * 131072 + math.floor(y) -- exact in a double for any map (|y| < 65536 m)
+  local h = rs.ground[key]
+  if h ~= nil then return h end
+  if budget.left <= 0 then return nil end
+  budget.left = budget.left - 1
+  rs.groundRays = rs.groundRays + 1
+  h = adapter().groundZ({ x = x, y = y, z = z or 0 }, M.GROUND_ABOVE_M, M.GROUND_DEPTH_M) or false
+  if rs.groundCells >= M.GROUND_CELLS_MAX then
+    rs.ground, rs.groundCells = {}, 0
+  end
+  rs.ground[key] = h
+  rs.groundCells = rs.groundCells + 1
+  return h
+end
+
+-- Ditches, drops and steep banks beside the suspect's tracks narrow the room the race driver may use there.
+local function checkGround(rs, u, r, flat, reach, t)
+  local budget = { left = M.GROUND_RAYS_PER_BUILD }
+  local narrowed = Cor().groundRoom(flat, function(x, y, z) return groundAt(rs, budget, x, y, z) end, reach)
+  if narrowed > 0 and t - (r.groundLoggedAt or -math.huge) >= M.GROUND_LOG_S then
+    r.groundLoggedAt = t
+    log().info("chase", "unit %d: steep ground beside the suspect's tracks at %d points ahead (ditch, drop or"
+      .. " bank); it keeps off it", u.vehId, narrowed)
+  end
 end
 
 -- Every car near the chase that a racing unit may meet: police units and wrecks (env.police), traffic.
@@ -174,6 +216,41 @@ local function noteUTurn(u, r, t, meta)
   log().info("chase", "unit %d: turning round in the road (%.1f m circle)", u.vehId, meta.radius or 0)
 end
 
+-- A three-point turn where the road is too narrow for one sweep (Greyson 2026-12-11: never hand a turn-round to
+-- the game's AI). Returns true when the car was told to turn, or false and why not.
+local function startKTurn(u, r, t, env, unit)
+  local road, why = Cor().kTurnRoad(env.index, unit)
+  if not road then return false, why end
+  if not env.command(u, { mode = "kturn", ax = road.ax, ay = road.ay, ex = road.ex, ey = road.ey,
+      halfWidth = road.halfWidth }) then
+    return false, "command"
+  end
+  r.kind, r.kturnAt, r.reason, r.logged, r.fallback = "kturn", t, nil, nil, nil
+  log().info("chase", "unit %d: three-point turn (road %.1f m wide, %.0f mph)", u.vehId, 2 * road.halfWidth,
+    (unit.speed or 0) / 0.44704)
+  return true
+end
+
+-- A unit in a three-point turn: true while it turns; false when it is done (race on) or nil, reason when it
+-- failed (the game's AI takes over).
+local function kTurning(u, r, t)
+  if not (r.kind == "kturn" and u.applied.mode == "kturn") then return false end
+  local tel = drivers().telemetry(u.vehId)
+  local fresh = tel and tel.mode == "kturn" and t - r.kturnAt >= M.K_TURN_SETTLE_S
+  if fresh and tel.kturnResult == "done" then
+    log().info("chase", "unit %d: turned round in %d legs (%.1f s)", u.vehId, tel.kturnLegs or 0, t - r.kturnAt)
+    r.kind, r.fedAt = nil, nil
+    return false
+  end
+  if fresh and tel.kturnResult == "failed" then
+    return nil, "kturn, " .. tostring(tel.kturnWhy)
+  end
+  if t - r.kturnAt > M.K_TURN_MAX_S then
+    return nil, "kturn, time"
+  end
+  return true
+end
+
 --- Keep unit u racing after the suspect.
 --   u   = the chase's unit record ({ vehId, applied, ... }; this module keeps its notes in u.race)
 --   up, pp = poses of the unit and the suspect ({ pos, dir, vel, speed })
@@ -182,7 +259,8 @@ end
 --     lead (true: the lead unit's short gap), intercept (true: the tactic is an intercept, so an oncoming
 --     or far-away suspect is left to it), standOff (cautious response to a suspect who has been shooting:
 --     a long gap), blind (out of sight: pp is the believed pose, its road is looked up here and the unit
---     races there without a target or gap), aggression, wallCheck, command = function(u, cmd) -> ok }
+--     races there without a target or gap), aggression, wallCheck, groundCheck (ditches beside the tracks),
+--     rubberBand (0..1: hidden help far behind, pog_lib/rubber_band), command = function(u, cmd) -> ok }
 -- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
 -- fresh); false and a reason when the caller must drive it another way for now.
 function M.drive(rs, u, up, pp, env)
@@ -195,6 +273,9 @@ function M.drive(rs, u, up, pp, env)
   if t < (r.offUntil or -math.huge) then
     return false, r.reason
   end
+  local kt, ktWhy = kTurning(u, r, t)
+  if kt then return true end
+  if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
   local racing = u.applied.mode == "race"
   if racing and turning(r, up, t) then return true end
   local road = env.playerRoad
@@ -248,10 +329,18 @@ function M.drive(rs, u, up, pp, env)
       noteUTurn(u, r, t, why)
       return true
     end
+    if why == "narrow" then
+      local started, kwhy = startKTurn(u, r, t, env, unit)
+      if started then return true end
+      why = "narrow, " .. tostring(kwhy)
+    end
     meta = "uTurn, " .. tostring(why)
   end
   if not flat then
     return off(u, t, M.RETRY_S, meta, function() return whereabouts(rs, up, pp, n1, n2, road) end)
+  end
+  if meta.kind == "trail" and env.groundCheck then
+    checkGround(rs, u, r, flat, horizon + M.BACK_M, t)
   end
   if meta.fallback and r.fallback ~= meta.fallback then
     log().info("chase", "unit %d: no way by road (%s); following the suspect's tracks (%s)", u.vehId,
@@ -265,6 +354,7 @@ function M.drive(rs, u, up, pp, env)
   if env.intercept and (meta.headOn or (meta.toSuspect or 0) > M.MAX_CHASE_M) then
     return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
   end
+  local boost = 0
   local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
   if env.standOff then gap = env.lead and M.ARMED_LEAD_GAP_M or M.ARMED_SUPPORT_GAP_M end
   if env.blind then
@@ -273,22 +363,38 @@ function M.drive(rs, u, up, pp, env)
         and not env.command(u, { mode = "race", aggression = env.aggression, goal = "tracks" }) then
       return off(u, t, M.RETRY_S, "command")
     end
-  elseif not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId then
-    if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
-      return off(u, t, M.RETRY_S, "command")
+  else
+    -- Far behind: catch-up mode (no stand-off: a cautious unit keeps its distance on purpose).
+    local far = dist2d(up.pos, pp.pos)
+    boost = not env.standOff and RB.boost(far, env.rubberBand) or 0
+    if (boost > 0) ~= ((r.boost or 0) > 0) then
+      log().info("chase", "unit %d: rubber band %s (%.0f m behind, %.0f%% of the setting's %.0f%%)", u.vehId,
+        boost > 0 and "on" or "off", far, 100 * boost / math.max(1e-9, env.rubberBand or 0),
+        100 * (env.rubberBand or 0))
+    end
+    local catchUp = not env.standOff and far > (u.applied.catchUp and M.CATCH_UP_OFF_M or M.CATCH_UP_ON_M)
+    if catchUp ~= (u.applied.catchUp == true) and racing then
+      log().info("chase", "unit %d: catch-up mode %s (%.0f m behind)", u.vehId, catchUp and "on" or "off", far)
+    end
+    if not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId
+        or catchUp ~= (u.applied.catchUp == true) then
+      if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression,
+          catchUp = catchUp or nil }) then
+        return off(u, t, M.RETRY_S, "command")
+      end
     end
   end
   local cars = {}
   for _, car in ipairs(carsAround(rs, pp, env)) do
     if car.id ~= u.vehId then cars[#cars + 1] = car end
   end
-  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd,
+  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd, boost = boost,
     obstacles = Cor().obstacles(flat, cars, up.pos) })
   if not ok then
     return off(u, t, M.RETRY_S, why)
   end
   r.fedAt, r.kind, r.reason, r.logged, r.length = t, meta.kind, nil, nil, meta.length
-  r.fallback = meta.fallback
+  r.fallback, r.boost = meta.fallback, boost
   r.corridors = (r.corridors or 0) + 1
   return true
 end
@@ -335,6 +441,9 @@ function M.driveTo(rs, u, up, env)
   if t < (r.offUntil or -math.huge) then
     return false, r.reason
   end
+  local kt, ktWhy = kTurning(u, r, t)
+  if kt then return true end
+  if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
   local racing = u.applied.mode == "race"
   if racing and r.goal == env.node and turning(r, up, t) then return true end
   if racing and r.goal == env.node and t - (r.fedAt or -math.huge) < M.FEED_S then
@@ -357,6 +466,14 @@ function M.driveTo(rs, u, up, env)
   if not flat and meta == "uTurn" then
     local why
     flat, why = Cor().uTurn(env.index, unit)
+    if not flat and why == "narrow" then
+      local started, kwhy = startKTurn(u, r, t, env, unit)
+      if started then
+        r.goal = env.node
+        return true
+      end
+      why = "narrow, " .. tostring(kwhy)
+    end
     meta = flat and why or ("uTurn, " .. tostring(why))
   end
   if not flat then
@@ -439,12 +556,13 @@ function M.pace(u, t, gapM, speed, suspectSpeed, tel)
 end
 
 --- For status pages: { kind, reason, fallback (why the tracks stand in for a road route), corridors, length,
--- wallsProbed, trail } of a unit (may be nil).
+-- wallsProbed, trail, groundRays, boost (rubber band 0..1) } of a unit (may be nil).
 function M.status(rs, u)
   local r = u and u.race
   return { kind = r and r.kind, reason = r and r.reason, fallback = r and r.fallback,
     corridors = r and r.corridors or 0,
-    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail }
+    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail, groundRays = rs.groundRays,
+    boost = r and r.boost or 0 }
 end
 
 return M

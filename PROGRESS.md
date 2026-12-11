@@ -307,6 +307,21 @@
   `chase.pitBystanders` "loose" (default) counts only a car within 5 m to the side (his lane or the next) and
   about 1 s ahead (at least 12 m); a push under way stops only for one within 4 m and 0.5 s (at least 8 m).
   "strict" is the old rule (3 s ahead across 24 m), "off" ignores traffic.
+- **Turn-rounds, PIT data, learned grip, catch-up, off-road ground after Greyson's 2026-12-11 evening list
+  (unit-tested / simulated only; run sheet `docs/m3/RUN_SHEET_7.md`):** `corridor.uTurn` no longer refuses
+  one-way roads (the router takes them the wrong way when the suspect is behind; 90 "uTurn, oneWay" hand-overs in
+  his log); "road index ready" counts one-way roads and those with lanes both ways. Narrow roads: own three-point
+  turn (`pog_lib/kturn`, driver mode `kturn`, gear via `controller.mainController.shiftToGearIndex`
+  [unverified]; arcade pedal swap guessed and corrected) instead of the game's AI. `pit.contactTrack` logs every
+  PIT contact ("PIT contact: ..."). `race_driver` keeps its learned grip scale across stints and raises it toward
+  measured cornering; command `catchUp` (util 1.0, full brake share) when a unit is over 80 m behind (off at
+  50 m). Off-road: `corridor.groundRoom` narrows the trail corridor beside ditches, drops and steep banks from
+  downward rays (`adapter.groundZ`, cached per 1 m cell, 60 new rays per build), setting `chase.raceGroundCheck`.
+  Rubber band (Greyson's pick, medium): `pog_lib/rubber_band`; a race-driver unit with sight more than 60 m
+  behind (full by 160 m) gets corridor `boost` = setting `chase.rubberBand` (integer 0-100, slider, default 50)
+  x ramp; the car is pushed forward on the throttle (up to 2 m/s2 at 100) and down (0.3 g at 100) with
+  `thrusters.applyAccel` [unverified] every frame, and the race driver plans on `gripGain`. Settings rows may
+  now be sliders (`slider = true` with min and max).
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

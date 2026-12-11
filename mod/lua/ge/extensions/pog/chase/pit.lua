@@ -256,6 +256,66 @@ end
 
 local MPS_TO_MPH = 2.23694
 
+-- Contact log -------------------------------------------------------------------------------------
+-- Greyson 2026-12-11: "log the contact speed and angle of every attempt and tune from real spins, not
+-- simulation". At the first touch of a PIT: speeds, the angle of the unit's nose to the suspect, how fast it
+-- pushes sideways, where on the suspect's side; then how the suspect turned over the next CONTACT_WATCH_S.
+
+M.CONTACT_TOUCH_M = 0.35   -- m: the unit's nose this close to the suspect's side counts as touching
+M.CONTACT_WATCH_S = 2.5    -- s the suspect is watched after the touch
+
+function M.contactNew()
+  return { rec = nil, last = nil, count = 0 }
+end
+
+local function headingOf(d) return math.atan2(d.y, d.x) end
+local function wrapPi(a) return (a + math.pi) % (2 * math.pi) - math.pi end
+
+--- Feed every chase tick while a PIT runs and for a while after.
+--   inp = { t, active (the PIT is on), unitNose = {x,y} (front bumper centre), unitDir, unitVel,
+--     suspect = { center = {x,y}, dir, vel, length, width }, suspectYawRate (rad/s) }
+-- Returns the finished record (once, CONTACT_WATCH_S after the touch) or nil.
+function M.contactTrack(cs, inp)
+  local rec = cs.rec
+  if not rec then
+    if not inp.active or not inp.suspect then return nil end
+    local sp = inp.suspect
+    local fx, fy = heading(sp)
+    local dx, dy = inp.unitNose.x - sp.center.x, inp.unitNose.y - sp.center.y
+    local s, y = dx * fx + dy * fy, -dx * fy + dy * fx -- along the suspect, left of it
+    local halfL, halfW = (sp.length or M.DEFAULT_SIZE.length) / 2, (sp.width or M.DEFAULT_SIZE.width) / 2
+    if math.abs(s) > halfL + M.CONTACT_TOUCH_M or math.abs(y) > halfW + M.CONTACT_TOUCH_M then return nil end
+    local side = y >= 0 and 1 or -1
+    local rvx, rvy = inp.unitVel.x - sp.vel.x, inp.unitVel.y - sp.vel.y
+    local into = -side * (-rvx * fy + rvy * fx) -- m/s towards the suspect's centre line
+    local rel = wrapPi(headingOf(inp.unitDir) - headingOf(sp.dir))
+    cs.rec = {
+      t = inp.t, unitSpeed = math.sqrt(inp.unitVel.x ^ 2 + inp.unitVel.y ^ 2),
+      suspectSpeed = math.sqrt(sp.vel.x ^ 2 + sp.vel.y ^ 2),
+      noseInDeg = math.deg(-side * rel), -- + = nose turned in towards the suspect
+      intoMps = into, fromRearM = s + halfL, side = side > 0 and "left" or "right",
+      h0 = headingOf(sp.dir), yawPeak = 0, turned = 0,
+    }
+    return nil
+  end
+  rec.yawPeak = math.max(rec.yawPeak, math.abs(inp.suspectYawRate or 0))
+  if inp.suspect then rec.turned = math.max(rec.turned, math.abs(wrapPi(headingOf(inp.suspect.dir) - rec.h0))) end
+  if inp.t - rec.t >= M.CONTACT_WATCH_S - 1e-9 then
+    cs.rec, cs.last, cs.count = nil, rec, cs.count + 1
+    return rec
+  end
+  return nil
+end
+
+--- One log line for a contact record.
+function M.contactLine(rec)
+  return string.format("PIT contact: unit %.0f mph, suspect %.0f mph, nose %.0f deg %s, pushing %.1f m/s "
+    .. "sideways, %.1f m from the rear bumper on the %s; then yaw up to %.0f deg/s, turned %.0f deg in %.1f s",
+    rec.unitSpeed * MPS_TO_MPH, rec.suspectSpeed * MPS_TO_MPH, math.abs(rec.noseInDeg),
+    rec.noseInDeg >= 0 and "in" or "out", rec.intoMps, rec.fromRearM, rec.side, math.deg(rec.yawPeak),
+    math.deg(rec.turned), M.CONTACT_WATCH_S)
+end
+
 --- One line for the log about how a PIT ended, for reading a run afterwards.
 --   result = pog_chase_tactics' pitEnded ("spun", "pushed", "alignTimeout", or why it was called off)
 --   tel    = the unit's driver telemetry (gapError: + = it must move forward to its place beside the rear

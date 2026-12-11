@@ -16,6 +16,7 @@
 -- so systems can declare their settings in any order.
 --
 -- Types: "boolean", "number", "integer", "string", "enum" (needs `values`).
+-- `slider = true` (number/integer with min and max) shows it as a slider in POG Control > Settings.
 -- `session = true` marks a test/debug setting that lasts until the game restarts: it is never saved, and a
 -- value for it found in the file is dropped (a run sheet's "trail" driver stayed on for a whole later test).
 -- No BeamNG dependencies (file access is injectable); unit-tested outside the game.
@@ -217,7 +218,8 @@ function M.reset(key)
   return M.set(key, spec.default)
 end
 
--- Every defined setting, in definition order: { key, value, default, type, min, max, values, description }.
+-- Every defined setting, in definition order: { key, value, default, type, min, max, values, description,
+-- slider (a number or integer with min and max that POG Control shows as a slider) }.
 function M.describe()
   local out = {}
   for _, key in ipairs(order) do
@@ -225,6 +227,7 @@ function M.describe()
     out[#out + 1] = {
       key = key, value = values[key], default = spec.default, type = spec.type,
       min = spec.min, max = spec.max, values = spec.values, description = spec.description,
+      slider = spec.slider == true and spec.min ~= nil and spec.max ~= nil or nil,
     }
   end
   return out

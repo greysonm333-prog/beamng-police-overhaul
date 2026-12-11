@@ -256,6 +256,19 @@ export default defineComponent({
         return h("input", { type: "text", style: S.input, value: r.value,
           onChange: (e) => setValue(r.key, String(e.target.value)) })
       }
+      if (r.slider) {
+        // Dragging only moves the label; the value is set when the slider is let go (one save, one event).
+        const label = h("span", { style: "min-width:34px;text-align:right;margin-left:6px;" }, String(r.value))
+        return h("span", { style: "display:flex;align-items:center;" }, [
+          h("input", { type: "range", min: r.min, max: r.max, step: r.type === "integer" ? 1 : "any", value: r.value,
+            style: "width:110px;",
+            onInput: (e) => { if (label.el) label.el.textContent = e.target.value },
+            onChange: (e) => {
+              const n = Number(e.target.value)
+              if (Number.isFinite(n)) setValue(r.key, r.type === "integer" ? Math.round(n) : n)
+            } }),
+          label])
+      }
       return h("input", { type: "number", style: S.input, value: r.value, min: r.min, max: r.max,
         step: r.type === "integer" ? 1 : "any",
         onChange: (e) => {

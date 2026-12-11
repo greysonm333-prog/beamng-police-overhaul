@@ -28,9 +28,11 @@
 --                     rate-capped, pedals unfiltered), obj:getStaticFrictionCoef() (ai.lua:5208),
 --                     wheels.wheels[i].lastSlip / .downForceRaw / .isPropulsed / .isBroken and
 --                     sensors.gz <= 0.1 = on the ground (ai.lua:538-565)
--- luacheck: read globals FILTER_PAD FILTER_AI sensors wheels
+-- luacheck: read globals FILTER_PAD FILTER_AI sensors wheels thrusters
 
 local M = {}
+
+local RB = require("pog_lib/rubber_band")
 
 local CONTROL_EXT = "pog_driver_control"
 local TELEMETRY_INTERVAL = 0.2    -- s between telemetry messages to GE (5 Hz)
@@ -362,7 +364,7 @@ function M.setCorridor(t)
   if seq <= corridorSeq then
     return false
   end
-  local ok, why = Ctl.setCorridor(ctl, t.flat, { obstacles = t.obstacles, vEnd = t.vEnd })
+  local ok, why = Ctl.setCorridor(ctl, t.flat, { obstacles = t.obstacles, vEnd = t.vEnd, boost = t.boost })
   if not ok then
     if why == "bad corridor" then
       badCorridors = badCorridors + 1
@@ -399,6 +401,76 @@ local function raceSensors(inp)
       inp.wheelSlip, inp.driveSlip = total / load, driven
     end
   end)
+end
+
+-- Three-point turn gears (pog_lib/kturn.pedals). [unverified: electrics.values.gearIndex (< 0 reverse) and
+-- controller.mainController.gearboxBehavior ("arcade" | "realistic"), atlas 0.40.5 vehicleController; arcade
+-- selecting reverse when the brake is held at a standstill and then swapping the pedals (the game's own AI
+-- reverses that way); controller.mainController.shiftToGearIndex(i) for other gearboxes]
+local kturnGear = { swapped = nil, pushFor = 0 }
+local KT_SWAP_TEST_S = 0.8        -- s of reverse pedal without moving back before the pedal swap is flipped
+
+local function kturnPedals(out, speed, along, dt)
+  local gear = { index = 1, arcade = true, swapped = kturnGear.swapped }
+  pcall(function()
+    local gi = electrics.values.gearIndex
+    if finite(gi) then gear.index = gi end
+  end)
+  pcall(function()
+    local beh = controller.mainController.gearboxBehavior
+    if type(beh) == "string" then gear.arcade = beh == "arcade" end
+  end)
+  local want = out.kturnWant
+  local p = C().kturnPedals(want, gear, speed)
+  if p.shift then
+    pcall(function() controller.mainController.shiftToGearIndex(p.shift) end)
+  end
+  -- Reverse with a pedal that does not move it back: the guess about the swap was wrong; try the other one.
+  if gear.index < 0 and want.dir < 0 and want.go > 0 and along > -0.2 then
+    kturnGear.pushFor = kturnGear.pushFor + dt
+    if kturnGear.pushFor >= KT_SWAP_TEST_S then
+      kturnGear.swapped = kturnGear.swapped == false -- assumed swapped (nil) -> not; not -> swapped
+      kturnGear.pushFor = 0
+    end
+  else
+    kturnGear.pushFor = 0
+  end
+  out.throttle, out.brake, out.parkingbrake = p.throttle, p.brake, p.parkingbrake
+  out.gearIndex = gear.index
+end
+
+-- Rubber band (pog_lib/rubber_band; Greyson's pick 2026-12-11): a far-behind cop in race mode is pushed forward
+-- while on the throttle and down into the road. [unverified: thrusters.applyAccel(accel, dt) (atlas 0.40.5
+-- vehicle/thrusters.md: an acceleration in m/s2 on the node cluster of the ref node for dt s, renewed every
+-- frame here), obj:getDirectionVectorUp]
+local boostState = { applied = 0, errors = 0 }
+
+local function rubberBand(out, pose, inp, dt)
+  local meta = ctl.mode == "race" and out.drive and ctl.race and ctl.race.meta
+  local boost = meta and meta.boost or 0
+  if boost <= 0 then
+    boostState.applied = 0
+    return
+  end
+  local ok, err = pcall(function()
+    local f, u = obj:getDirectionVector(), obj:getDirectionVectorUp()
+    local a = RB.accel(boost, { fx = f.x, fy = f.y, fz = f.z, ux = u.x, uy = u.y, uz = u.z,
+      throttle = out.throttle, brake = out.brake, airborne = inp.airborne,
+      speed = pose.vx * pose.fx + pose.vy * pose.fy, maxSpeed = ctl.race.cfg.maxSpeed })
+    if a then
+      thrusters.applyAccel(vec3(a.x, a.y, a.z), dt)
+    end
+  end)
+  if ok then
+    boostState.applied = boost
+  else
+    boostState.applied = 0
+    boostState.errors = boostState.errors + 1
+    lastError = "rubberBand"
+    if boostState.errors == 1 then
+      pcall(function() log("E", "pog.driver", "rubber band failed: " .. tostring(err)) end)
+    end
+  end
 end
 
 -- Own pose: front-bumper centre, unit heading, velocity, speed. nil if unreadable.
@@ -446,7 +518,7 @@ local function sendTelemetry()
     targetAge = targetAge < math.huge and targetAge or -1, badTargets = badTargets,
     corridorSeq = corridorSeq, badCorridors = badCorridors,
     invalidSamples = invalidSamples, engineErrors = engineErrors, lastError = lastError, aiMode = aiMode,
-    lights = lights, headlights = headlights,
+    lights = lights, headlights = headlights, boost = boostState.applied, boostErrors = boostState.errors,
   }
   if ctl then
     t.mode, t.probe, t.steerSign = ctl.mode, ctl.probe.state, ctl.inputForLeft
@@ -464,6 +536,9 @@ local function sendTelemetry()
     t.pitPhase, t.pitResult = lastOut.pitPhase, lastOut.pitResult
     t.raceState, t.gap, t.remaining = lastOut.raceState, lastOut.gap, lastOut.remaining
     t.grip, t.gripScale = lastOut.grip, lastOut.gripScale
+    t.kturnPhase, t.kturnLegs, t.kturnResult = lastOut.kturnPhase, lastOut.kturnLegs, lastOut.kturnResult
+    t.kturnWhy = lastOut.kturnWhy
+    t.gearIndex = lastOut.gearIndex
   end
   local okE, echo = pcall(function() return electrics.values.steering_input end)
   if okE and finite(echo) then
@@ -512,6 +587,12 @@ local function controlStep(dt)
     raceSensors(inp)
   end
   local out = Ctl.update(ctl, inp, dt)
+  if out.kturnWant then
+    kturnPedals(out, pose.speed, pose.vx * pose.fx + pose.vy * pose.fy, dt)
+  else
+    kturnGear.swapped, kturnGear.pushFor = nil, 0
+  end
+  rubberBand(out, pose, inp, dt)
   computeMs = math.max(computeMs, (os.clock() - t0) * 1000)
   out.speed = pose.speed
   lastOut = out

@@ -48,7 +48,7 @@ describe("road index", function()
       n2 = { pos = { x = 50, y = 0, z = 0 }, links = { n1 = { inNode = "n1", outNode = "n2", speedLimit = 30,
         drivability = 1 } } },
       n3 = { pos = { x = 100, y = 0, z = 0 }, links = { n2 = { inNode = "n2", outNode = "n3", oneWay = true,
-        drivability = 1 } } },
+        drivability = 1, lanes = "-+" } } },
     }
     local idx = R.newIndex()
     while not R.indexStep(idx, nodes, 2) do end
@@ -70,6 +70,10 @@ describe("road index", function()
     expect(forward.oneWay).toBe(true)
     expect(forward.inNode).toBe("n2")
     expect(idx.edges).toBe(2)
+    -- counted for the log: one road marked one-way, and it has lanes both ways
+    expect(idx.oneWay).toBe(1)
+    expect(idx.oneWayBothLanes).toBe(1)
+    expect(forward.lanes).toBe("-+")
   end)
 
   it("leaves a graph alone that has both sides already", function()

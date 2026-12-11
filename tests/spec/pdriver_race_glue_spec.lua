@@ -12,7 +12,7 @@ local ACCEL, BRAKE = 6.0, 9.0   -- m/s^2 at full pedal
 local car, inputs, filters, geChunks, telemetry, glue, saved, world
 
 local GLOBALS = { "obj", "input", "ai", "electrics", "extensions", "FILTER_PAD", "FILTER_AI", "log",
-  "pog_driver_control", "pog_police_drivers", "sensors", "wheels" }
+  "pog_driver_control", "pog_police_drivers", "sensors", "wheels", "thrusters", "vec3" }
 
 local function install(opts)
   opts = opts or {}
@@ -26,6 +26,7 @@ local function install(opts)
     getID = function() return car.id end,
     getPosition = function() return { x = car.x, y = car.y, z = 0 } end,
     getDirectionVector = function() return { x = math.cos(car.h), y = math.sin(car.h), z = 0 } end,
+    getDirectionVectorUp = function() return { x = 0, y = 0, z = 1 } end,
     getVelocity = function() return { x = car.v * math.cos(car.h), y = car.v * math.sin(car.h), z = 0 } end,
     queueGameEngineLua = function(_, chunk) geChunks[#geChunks + 1] = chunk end,
   }
@@ -52,6 +53,9 @@ local function install(opts)
   else
     _G.sensors, _G.wheels = nil, nil
   end
+  world.pushes = {}
+  _G.vec3 = function(x, y, z) return { x = x, y = y, z = z } end
+  _G.thrusters = { applyAccel = function(a, dt) world.pushes[#world.pushes + 1] = { a = a, dt = dt } end }
   _G.pog_driver_control = modfile("lua/vehicle/extensions/pog/driver/control.lua")
   _G.extensions = { load = function() end }
   _G.pog_police_drivers = { onTelemetry = function(id, t) telemetry[#telemetry + 1] = { id = id, t = t } end }
@@ -180,6 +184,47 @@ describe("pog_driver glue: race mode", function()
     expect(car.v < 0.5).toBe(true)
     expect(car.x + 2.5 < 150 - 2.3).toBe(true)
     expect(car.x > 100).toBe(true)
+    uninstall()
+  end)
+
+  -- Greyson 2026-12-11: "medium rubber banding with setting to adjust ingame".
+  it("pushes a far-behind car forward on the throttle and down into the road, each frame, with its corridor's boost",
+      function()
+    install({ v = 10 })
+    race()
+    local last = run(2)
+    expect(#world.pushes).toBe(0)
+    expect(last.boost).toBe(0)
+    for i = 1, 120 do
+      if i % 30 == 1 then glue.setCorridor(corridor({ boost = 0.5 })) end
+      step()
+    end
+    expect(#world.pushes > 100).toBe(true)
+    local p = world.pushes[#world.pushes]
+    expect(p.dt).toBeNear(DT, 1e-9)
+    expect(p.a.z).toBeNear(-0.5 * 0.3 * 9.81, 1e-6)
+    expect(p.a.x > 0.5).toBe(true) -- on the throttle, gaining speed down the straight
+    expect(telemetry[#telemetry].t.boost).toBe(0.5)
+    local n = #world.pushes
+    glue.setCorridor(corridor({ boost = 0 }))
+    step()
+    step()
+    expect(#world.pushes).toBe(n)
+    uninstall()
+  end)
+
+  it("drives on without the push when the game has no thrusters module", function()
+    install({ v = 10 })
+    _G.thrusters = nil
+    race()
+    for i = 1, 120 do
+      if i % 30 == 1 then glue.setCorridor(corridor({ boost = 0.5 })) end
+      step()
+    end
+    local last = telemetry[#telemetry].t
+    expect(last.boost).toBe(0)
+    expect(last.boostErrors > 0).toBe(true)
+    expect(car.v > 15).toBe(true)
     uninstall()
   end)
 

@@ -30,6 +30,7 @@
 -- its wheels slip under braking, what it manages at that moment is the grip there is.
 
 local RL = require("pog_lib/raceline")
+local RB = require("pog_lib/rubber_band")
 
 local M = {}
 
@@ -62,15 +63,21 @@ M.DEFAULTS = {
   gripSmoothing = 0.5,          -- s, low-pass on the reported friction
   utilBase = 0.55,              -- share of the grip used at aggression 0 ...
   utilSpan = 0.40,              -- ... plus this much at aggression 1
+  -- Catch-up (Greyson 2026-12-11: "a catch-up mode that drives at 100% when a cop is far behind"): the chase
+  -- sets it for a unit far behind; it then plans on all of the grip it believes in and brakes as late.
+  catchUpUtil = 1.0,
+  catchUpBrakeShare = 1.0,
   defaultAggression = 0.75,
   brakeShare = 0.9,             -- planned straight-line braking as a share of the planned cornering grip
   gripScaleMin = 0.5,           -- the learned scale never goes below this
+  wideLearnShare = 0.7,         -- running wide teaches only when the car used this share of its planned grip
+                                -- (wide at a gentle pace is the line, not the tyres)
   wideError = 0.6,              -- m outside the line in a corner that counts as running wide
   wideCurvature = 0.004,        -- 1/m: only corners tighter than this teach anything
   slideAngle = 0.14,            -- rad of body slip that counts as sliding
   absSlipping = 0.7,            -- ABS factor (see wheelSlip below) under which the brakes are at the limit
   gripLearnRate = 1.5,          -- scale lost per s at most, towards what the car manages at the limit
-  gripRecoverRate = 0.02,       -- scale won back per s without a sign of the limit
+  gripRecoverRate = 0.02,       -- scale won back per s without a sign of the limit (up to 1)
   minLearnSpeed = 6.0,          -- m/s: nothing is learned below this
 
   -- steering
@@ -220,7 +227,8 @@ function M.reset(d)
   d.corridorAge = math.huge
   d.steer, d.pedal = 0, 0
   d.grip = nil                      -- smoothed reported friction
-  d.gripScale = 1.0
+  -- d.gripScale is the car's: kept across stints (PIT, turn-rounds, game AI spells) once learned
+  d.gripScale = d.gripScale or 1.0
   d.trim, d.trimSide = 0, 0         -- integral steering trim (rad of wheel) and the corner it belongs to
   d.envALat = nil
   d.accel, d.lastSpeed = 0, nil
@@ -240,13 +248,15 @@ function M.command(d, cmd)
     pass = cmd.pass == true,
     speedCap = finite(cmd.speedCap) and cmd.speedCap > 0 and cmd.speedCap or nil,
     aggression = finite(cmd.aggression) and clamp(cmd.aggression, 0, 1) or nil,
+    catchUp = cmd.catchUp == true,
   }
   d.envALat = nil -- speeds depend on the cap and the aggression
 end
 
 --- A new corridor from the GE side. flat = { x, y, z, wl, wr, cap, ... } (6 numbers per point, cap <= 0 =
 -- none). meta = { obstacles = { { x, y, vx, vy, length, width }, ... }, vEnd = speed allowed at the
--- corridor's end (default 0: what lies beyond is unknown) }. Returns true when it was accepted.
+-- corridor's end (default 0: what lies beyond is unknown), boost = rubber-band help 0..1 (pog_lib/rubber_band:
+-- the car is pushed down into the road, so it plans on that much more grip) }. Returns true when it was accepted.
 function M.setCorridor(d, flat, meta)
   if type(flat) ~= "table" or #flat < 12 or #flat % 6 ~= 0 then
     return false
@@ -271,7 +281,8 @@ function M.setCorridor(d, flat, meta)
     end
   end
   d.pending = C
-  d.meta = { obstacles = obstacles, vEnd = finite(meta.vEnd) and max(0, meta.vEnd) or 0 }
+  d.meta = { obstacles = obstacles, vEnd = finite(meta.vEnd) and max(0, meta.vEnd) or 0,
+    boost = finite(meta.boost) and min(1, max(0, meta.boost)) or 0 }
   d.corridorAge = 0
   return true
 end
@@ -281,9 +292,10 @@ local function limits(d)
   local cfg = d.cfg
   local mu = d.grip or cfg.defaultGrip
   local util = cfg.utilBase + cfg.utilSpan * (d.cmd.aggression or cfg.defaultAggression)
-  local full = mu * RL.G * d.gripScale
+  if d.cmd.catchUp then util = math.max(util, cfg.catchUpUtil) end
+  local full = mu * RL.G * d.gripScale * RB.gripGain(d.meta and d.meta.boost)
   local aLat = util * full
-  return aLat, cfg.brakeShare * aLat, full
+  return aLat, (d.cmd.catchUp and cfg.catchUpBrakeShare or cfg.brakeShare) * aLat, full
 end
 
 local function envelope(d)
@@ -809,16 +821,17 @@ function M.update(d, inp, dt)
     local ayMeas = speed * (inp.yawRate or 0)
     local aMeas = sqrt(d.accel * d.accel + ayMeas * ayMeas)
     local outside = -e * (kHere > 0 and 1 or -1)
-    local atLimit = slip > cfg.slideAngle or brakeSlipping
-      or (abs(kHere) > cfg.wideCurvature and outside > cfg.wideError)
+    local wide = abs(kHere) > cfg.wideCurvature and outside > cfg.wideError
+      and aMeas > cfg.wideLearnShare * (d.envALat or aFull)
+    local atLimit = slip > cfg.slideAngle or brakeSlipping or wide
     if atLimit then
       local goal = clamp(aMeas / (mu * RL.G), cfg.gripScaleMin, 1)
       if goal < d.gripScale then
         d.gripScale = max(goal, d.gripScale - cfg.gripLearnRate * dt)
       end
-    elseif aMeas > aFull then
-      d.gripScale = min(1, aMeas / (mu * RL.G))
-    else
+    elseif aMeas > aFull and d.gripScale < 1 then
+      d.gripScale = min(1, aMeas / (mu * RL.G)) -- it proved at least what it believed before
+    elseif d.gripScale < 1 then
       d.gripScale = min(1, d.gripScale + cfg.gripRecoverRate * dt)
     end
   end

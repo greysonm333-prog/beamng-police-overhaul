@@ -56,6 +56,7 @@
 -- and pedal) are rate limited, so no mode change produces a step.
 
 local RD = require("pog_lib/race_driver")
+local KT = require("pog_lib/kturn")
 
 local M = {}
 
@@ -738,6 +739,9 @@ M.MODES = {
   matchSpeed = { drives = true, ai = "disabled", target = true },
   -- Racing line through the corridor from the GE side; the target (optional) only sets the gap.
   race = { drives = true, ai = "disabled", target = false, race = true },
+  -- Three-point turn on a road too narrow to turn round in one sweep (pog_lib/kturn); the road comes with the
+  -- command. The glue turns the wanted direction into pedals and gears (it reads the gearbox).
+  kturn = { drives = true, ai = "disabled", target = false },
   -- PIT: align beside the target's rear quarter, steer firmly into it, break off and drop back.
   -- `fast`: capped by raceMaxSpeed like race mode, not by maxSpeed (a PIT is taken over from the race driver
   -- at chase speed; under the slow cap the car braked as the PIT began and could not line up above 56 mph).
@@ -817,6 +821,9 @@ function M.normalizeCommand(cmd)
   if cmd.pass ~= nil then
     out.pass = cmd.pass == true
   end
+  if cmd.catchUp ~= nil then
+    out.catchUp = cmd.catchUp == true
+  end
   if out.offset and math.abs(out.offset) > 5 then
     return nil, "offset must be within 5 m"
   end
@@ -825,6 +832,17 @@ function M.normalizeCommand(cmd)
       return nil, "aiGoto needs a road node name"
     end
     out.node = cmd.node
+  end
+  if cmd.mode == "kturn" then
+    for _, key in ipairs({ "ax", "ay", "ex", "ey", "halfWidth" }) do
+      if not M.isFinite(cmd[key]) then
+        return nil, "kturn needs a finite " .. key
+      end
+      out[key] = cmd[key]
+    end
+    if out.halfWidth <= 0 or out.ex * out.ex + out.ey * out.ey < 0.25 then
+      return nil, "kturn needs a road width and direction"
+    end
   end
   if cmd.mode == "aiFollow" or cmd.mode == "aiChase" then
     if type(cmd.targetId) ~= "number" then
@@ -864,6 +882,7 @@ end
 local function raceOrders(ctl)
   local cap = ctl.cfg.raceMaxSpeed
   RD.command(ctl.race, { gap = ctl.cmd.gap, pass = ctl.cmd.pass, aggression = ctl.cmd.aggression,
+    catchUp = ctl.cmd.catchUp,
     speedCap = math.min(ctl.cmd.speedCap or cap, cap) })
 end
 
@@ -1019,6 +1038,8 @@ function M.setMode(ctl, cmd)
     ctl.trail, ctl.trailArc = M.newTrail(), nil
   end
   ctl.pit = norm.mode == "pit" and { phase = "align", t = 0, hold = 0, result = nil } or nil
+  ctl.kturn = norm.mode == "kturn" and KT.new({ ax = norm.ax, ay = norm.ay, ex = norm.ex, ey = norm.ey,
+    halfWidth = norm.halfWidth }, ctl.own) or nil
   ctl.aborted, ctl.abortReason, ctl.abortDetail = false, nil, nil
   ctl.staleTime, ctl.overspeedTime, ctl.lateralTime, ctl.stuckTime = 0, 0, 0, 0
   ctl.releasing, ctl.parked = false, false
@@ -1038,6 +1059,11 @@ function M.setMode(ctl, cmd)
     ctl.preload = true
   end
   return true
+end
+
+--- Pedals for the three-point turn from the gear the car is in (pog_lib/kturn.pedals; the glue reads the gear).
+function M.kturnPedals(want, gear, speed)
+  return KT.pedals(want, gear, speed)
 end
 
 --- Hand-off: brake to a standstill in "stop" (also out of aiTraffic, which may be
@@ -1321,6 +1347,18 @@ function M.update(ctl, inp, dt)
 
   if ctl.mode == "race" then
     return finish(ctl, raceStep(ctl, out, inp, speed, heading, dt))
+  end
+  if ctl.mode == "kturn" then
+    local v = (p.vx or 0) * p.fx + (p.vy or 0) * p.fy
+    local o = KT.step(ctl.kturn, { x = p.x, y = p.y, fx = p.fx, fy = p.fy, v = v }, dt)
+    ctl.leftCmd = M.slew(ctl.leftCmd, o.steer, cfg.steerSlewRate, dt)
+    out.leftCmd, out.steer = ctl.leftCmd, ctl.leftCmd * ctl.inputForLeft
+    out.kturnWant = { dir = o.dir, go = o.go, brake = o.brake } -- pedals: the glue (gears)
+    out.throttle, out.brake, out.parkingbrake = 0, o.brake, 0
+    out.kturnPhase, out.kturnLegs = o.phase, o.legs
+    out.kturnResult = (o.done and "done") or (o.failed and "failed") or nil
+    out.kturnWhy = o.why -- identifier: "no_drive", "no_reverse", "legs", "time"
+    return finish(ctl, out)
   end
 
   -- Target freshness.

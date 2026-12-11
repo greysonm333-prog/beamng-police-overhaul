@@ -91,6 +91,11 @@ M.DEFAULT_CAR = { length = 4.6, width = 1.9 }
 M.PROBE_HEIGHT_M = 0.8         -- m above the road: bumper height, clear of kerbs
 M.PROBE_MARGIN_M = 0.3         -- m kept from a wall the probe found
 M.PROBE_MIN_ROOM_M = 1.2       -- m: never report less (a probe that starts inside something)
+M.GROUND_DROP_SLOPE = 0.35     -- m of drop per m out from the tracks that is a ditch or a steep drop (~19 deg) ...
+M.GROUND_RISE_SLOPE = 0.6      -- ... and of rise that is a bank too steep to drive along (~31 deg)
+M.GROUND_MIN_ROOM_M = 1.0      -- m of room left on a side that falls or rises steeply right beside the tracks
+M.GROUND_ABOVE_TRACK_M = 0.5   -- m: a centre ray that stops this far above the corridor point (the suspect's car
+                               -- height there) hit a branch or a sign, not the ground: that point is skipped
 -- Turning round in the road (uTurn below; Greyson 2026-12-11: U-turns took too long, cops backed up and made
 -- three-point turns where the road was wide):
 M.U_TURN_EDGE_M = 1.0          -- m beyond the road graph's half-width a U-turn may use (kerb, verge) [unverified]
@@ -1039,17 +1044,15 @@ end
 --- Turn round in the road: for a unit whose way starts behind it (build's "uTurn") on a road wide enough to
 -- turn in one sweep. A lead-in that moves over to the right-hand edge and slows down, a half circle to the
 -- left across the road, then the road straight back. Returns flat, meta = { kind = "uTurn", length, vEnd,
--- back = { x, y } (the direction it drives off in), radius }, or nil and "noRoad" (no road stretch), "oneWay",
--- "fast" (faster than U_TURN_MAX_SPEED), "angle" (not driving along its road) or "narrow" (a three-point turn:
--- left to the game's AI). The road is taken as straight along the unit's stretch.
+-- back = { x, y } (the direction it drives off in), radius }, or nil and "noRoad" (no road stretch),
+-- "fast" (faster than U_TURN_MAX_SPEED), "angle" (not driving along its road) or "narrow" (M.kTurnRoad: a
+-- three-point turn). The road is taken as straight along the unit's stretch. A one-way road is no reason not to:
+-- the route that starts behind the unit already accepted driving it the wrong way (WRONG_WAY_FACTOR), as police
+-- in a pursuit do (in Greyson's 2026-12-11 run "oneWay" handed 90 turn-rounds to the game's AI).
 function M.uTurn(index, u)
   local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
   if not (a and b) or a == b then
     return nil, "noRoad"
-  end
-  local l = linkBetween(a, b) or linkBetween(b, a)
-  if l and l.oneWay then
-    return nil, "oneWay"
   end
   local speed = u.speed or 0
   if speed > M.U_TURN_MAX_SPEED then
@@ -1101,6 +1104,27 @@ function M.uTurn(index, u)
   return flat, { kind = "uTurn", length = length, vEnd = vTurn, back = { x = -ex, y = -ey }, radius = radius }
 end
 
+--- The road for a three-point turn (pog_lib/kturn) where uTurn says "narrow": a point on the middle of the
+-- unit's road stretch, the way the unit points along it, the usable half-width (graph half-width plus
+-- U_TURN_EDGE_M of kerb and verge). Returns { ax, ay, ex, ey, halfWidth }, or nil and "noRoad", "fast" or "angle".
+function M.kTurnRoad(index, u)
+  local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
+  if not (a and b) or a == b then
+    return nil, "noRoad"
+  end
+  if (u.speed or 0) > M.U_TURN_MAX_SPEED then
+    return nil, "fast"
+  end
+  local ex, ey = unit2(b.x - a.x, b.y - a.y)
+  local hx, hy = unit2(u.dir.x, u.dir.y)
+  local along = ex * hx + ey * hy
+  if along < 0 then ex, ey, along = -ex, -ey, -along end
+  if along < cos(M.U_TURN_MAX_ANGLE) then
+    return nil, "angle"
+  end
+  return { ax = a.x, ay = a.y, ex = ex, ey = ey, halfWidth = min(a.radius or 0, b.radius or 0) + M.U_TURN_EDGE_M }
+end
+
 --- The cars the race driver must know about: those on or just beside the corridor ahead of the unit.
 --   cars = { { x, y, vx, vy, length, width }, ... } (centres; the caller leaves out the unit itself and
 --   a suspect it is not meant to pass); opts = { reach (m ahead, default OBSTACLE_REACH_M), max }.
@@ -1149,6 +1173,60 @@ function M.probeRoom(cast, node, tx, ty)
     return node.radius
   end
   return side(1), side(-1)
+end
+
+-- Ground probe ---------------------------------------------------------------------------------------
+
+--- Ditches, steep drops and banks beside the suspect's tracks: the ground under each corridor point and at
+-- half and all of its room each side, sampled with downward rays (pog_adapter.groundZ, 7 us each). A side
+-- that drops or rises more steeply than GROUND_DROP_SLOPE / GROUND_RISE_SLOPE at its edge keeps half its room;
+-- one that does so at half its room keeps GROUND_MIN_ROOM_M. (The tracks themselves are left alone: the
+-- suspect drove there.) Changes `flat` in place, for the first `ahead` m of it; never widens a side.
+--   ground(x, y, z) -> ground height, false when the ray found nothing (a cliff edge, water), nil when not
+--   sampled (a side that is not sampled keeps its room; a point whose centre is not sampled is skipped).
+-- Returns the number of points it narrowed.
+function M.groundRoom(flat, ground, ahead)
+  local n = #flat / 6
+  local narrowed, arc = 0, 0
+  for k = 1, n do
+    local i = (k - 1) * 6 + 1
+    if k > 1 then
+      arc = arc + sqrt((flat[i] - flat[i - 6]) ^ 2 + (flat[i + 1] - flat[i - 5]) ^ 2)
+      if arc > ahead then break end
+    end
+    local a = k > 1 and i - 6 or i
+    local b = k < n and i + 6 or i
+    local tx, ty, len = unit2(flat[b] - flat[a], flat[b + 1] - flat[a + 1])
+    local x, y = flat[i], flat[i + 1]
+    local zc = len > 0 and ground(x, y, flat[i + 2]) or nil
+    if zc and zc <= flat[i + 2] + M.GROUND_ABOVE_TRACK_M then
+      local cut = false
+      for side = 0, 1 do
+        local sign = side == 0 and 1 or -1 -- left of the direction of travel, then right
+        local room = flat[i + 3 + side]
+        local function steep(d)
+          local z = ground(x - ty * d * sign, y + tx * d * sign, zc)
+          if z == nil then return false end
+          if z == false then return true end
+          return (zc - z) / d > M.GROUND_DROP_SLOPE or (z - zc) / d > M.GROUND_RISE_SLOPE
+        end
+        local keep = room
+        if room > 0 then
+          if steep(room / 2) then
+            keep = M.GROUND_MIN_ROOM_M
+          elseif steep(room) then
+            keep = room / 2
+          end
+        end
+        if keep < room then
+          flat[i + 3 + side] = keep
+          cut = true
+        end
+      end
+      if cut then narrowed = narrowed + 1 end
+    end
+  end
+  return narrowed
 end
 
 return M

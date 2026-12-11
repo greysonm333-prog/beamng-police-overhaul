@@ -110,7 +110,8 @@ function M.commandUnit(u, cmd)
     return false
   end
   u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, side = cmd.side, squeeze = cmd.squeeze,
-    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, goal = cmd.goal, t = M.now() }
+    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, goal = cmd.goal, t = M.now(),
+    catchUp = cmd.catchUp and true or nil }
   return true
 end
 

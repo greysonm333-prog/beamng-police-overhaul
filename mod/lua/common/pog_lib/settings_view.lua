@@ -79,7 +79,7 @@ end
 
 --- Rows of one group (or of every group when group is nil or "all"), in definition order.
 -- opts.search: text to find in key or description (case-insensitive); opts.changedOnly: only changed settings.
--- Each row: { key, name, type, value, default, min, max, values, description, changed }.
+-- Each row: { key, name, type, value, default, min, max, values, description, slider, changed }.
 function M.rows(described, group, opts)
   opts = opts or {}
   local out = {}
@@ -90,7 +90,8 @@ function M.rows(described, group, opts)
       local short = string.match(s.key, "^[^%.]+%.(.+)$") or s.key
       out[#out + 1] = {
         key = s.key, name = M.humanize(short), type = s.type, value = s.value, default = s.default,
-        min = s.min, max = s.max, values = s.values, description = s.description, changed = changed,
+        min = s.min, max = s.max, values = s.values, description = s.description, slider = s.slider,
+        changed = changed,
       }
     end
   end
