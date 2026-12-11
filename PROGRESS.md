@@ -52,6 +52,9 @@
 - **POG Cops fleet test tools (unit-tested only):** wanted-stars stepper (`pog_chase_main.setStars(n)`), "car
   behind me" by tier or exact car (`spawnBehind(choice)`, joins as a pinned backup the backup count keeps),
   `solo(choice)`, pool car list and each unit's car/tier in the app. `heat.setLevel`, `pool.slotOf`.
+- **Report write and crack-past (2026-12-11, unit-tested only):** the weapons report autosaves every 2 min with the
+  last 15 hits and changed settings only (`weapons.report` in the perf line was cost per 30 s run, not per frame);
+  supersonic rounds passing within 2.5 m of the player's car crack (was: camera only). Run sheet R1-R4.
 - **Pointer and shot origin (2026-12-11, unit-tested only):** the game's pointer hides while the crosshair is the
   pointer in third person (`adapter.cursorHidden`, `gun.hidePointer`); the gun hand is measured from the driver
   camera on every car (`pog_lib/driver_camera`: 0.40.6 has no `camerasInternal`, so every car used a box guess).

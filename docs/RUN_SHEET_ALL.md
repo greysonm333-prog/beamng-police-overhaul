@@ -262,3 +262,14 @@ New on 2026-12-11, unit-tested only.
 | Q4 | Debug view on, orbit from straight above. Fire a few rounds to the driver side in 4 different cars (a small car, a sedan, a pickup, a van or SUV). | In every car the red lines start level with the driver dummy's head, about half a foot outside the driver's window. |
 | Q5 | POG Control > Self-test after taking the gun out once. | Row "The gun hand starts at the driver's head" passes and names where it read it from. |
 
+## R. Crack-past sounds and the weapons report (about 5 min)
+
+New on 2026-12-11, unit-tested only.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| R1 | Orbit view. Get to 3+ stars with rifle cops shooting at you (or POG Weapons > firing squad, gun "rifle", side "around", spread 4). | A sharp crack each time a round flies past close to your car, also with the camera far behind. |
+| R2 | Same with the firing squad gun set to the Glock, then to the .40 duty pistol. | Glock 9 mm: a crack at short range at most (it is barely faster than sound). .40: no crack (slower than sound). |
+| R3 | Shoot your own gun out of the window. | No crack from your own rounds. |
+| R4 | After a long chase with shooting, send me beamng.log. | Few or no "slow report write" lines; weapons.report is no longer near the top of the perf line. |
+

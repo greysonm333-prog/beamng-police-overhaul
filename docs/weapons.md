@@ -747,3 +747,22 @@ based on location of human dummy".
 - Log: `car N: driver's head from cameras.driver at f .. r .. u .. m, driver glass ..` once per car, or a warning
   "no driver camera ... guessed". Self-test row `gun.eye` (take the gun out once first).
 
+## Report write and crack-past sounds (2026-12-11, unit-tested only)
+
+Greyson's 2026-12-11 perf log (night chase with the helicopter): `weapons.report` in the perf line's "top" climbed
+from 0.16 to 1.55 ms over 30 minutes.
+
+- **Finding:** that number is the task's average cost per run (`scheduler.stats().avgMs`), and the task runs once
+  every 30 s, so it was about 0.002 ms per frame, not an fps cost. The average climbed as more runs wrote the file
+  (31 writes, a few ms each = one short hitch every 30 s while shooting). His report.json was 33 KB: hits 16 KB,
+  settings 7 KB (every weapons setting with its description, through `uiState`).
+- **Change:** autosave every 120 s (was 30), the newest 15 hits (`REPORT_HITS`), at most 8 car hit models, and
+  only the weapons settings changed from their defaults (a `{ key = value }` map); built directly, not through
+  `uiState`. Each write is timed (`stats.reportMs`, `reportMaxMs`); a write of 5 ms or more logs
+  "slow report write" (at most every 5 minutes). Still written at level end and mod stop.
+- **Crack-past:** the crack already existed but was measured from the camera (4 m), so in orbit view rounds
+  passing right beside the car (metres from the camera) made no sound. Now a supersonic round passing within
+  2.5 m of the player's car box (`NEAR_MISS_CAR_M`, inflated-box test) cracks too, once per round, and the
+  player's own rounds never crack (shooter check, besides the 12 m travel rule). Subsonic rounds (the .40 duty
+  pistol at 300 m/s, .38) make no crack, as in real life.
+

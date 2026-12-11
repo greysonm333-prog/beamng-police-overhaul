@@ -209,6 +209,32 @@ describe("weapons main: world", function()
     expect(main.pogStatus().stats.nearMisses).toBe(0)
   end)
 
+  it("cracks when a police round passes close to the player's car, even with the camera far behind", function()
+    -- Greyson 2026-12-11: "crack-past sounds when a round misses you close by"; the camera (orbit) is 25 m
+    -- behind and to the side of the car, the round passes 1.5 m beside the car
+    local me = engine.addVehicle({ pos = { x = 0, y = 40, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    local cop = engine.addVehicle({ pos = { x = 1.5, y = 140, z = 0 }, dir = { x = 0, y = -1, z = 0 } })
+    engine.playerId = me
+    engine.camera.pos = { x = -8, y = 15, z = 3 } -- 10 m off the round's line
+    frames(60) -- the vehicle list refreshes
+    core.config.set("weapons.weapon", "rifle")
+    main.fire({ origin = { x = 2.5, y = 130, z = 1 }, dir = { x = 0, y = -1, z = 0 }, spreadDeg = 0,
+      shooterId = cop })
+    frames(30)
+    expect(main.pogStatus().stats.nearMisses).toBe(1)
+  end)
+
+  it("makes no crack for the player's own rounds, wherever they start", function()
+    local me = engine.addVehicle({ pos = { x = 0, y = 40, z = 0 }, dir = { x = 0, y = 1, z = 0 } })
+    engine.playerId = me
+    frames(60)
+    core.config.set("weapons.weapon", "rifle")
+    main.fire({ origin = { x = 2.5, y = 130, z = 1 }, dir = { x = 0, y = -1, z = 0 }, spreadDeg = 0,
+      shooterId = me, hitOwnCar = false })
+    frames(30)
+    expect(main.pogStatus().stats.nearMisses).toBe(0)
+  end)
+
   it("does not move rounds while physics is paused", function()
     engine.physicsRunning = false
     main.fireFromCamera()
@@ -496,7 +522,8 @@ describe("weapons main: ui and lifecycle", function()
     expect(r.stats.shots).toBe(1)
     expect(#r.hits).toBe(1)
     expect(r.hits[1].kind).toBe("world")
-    expect(#r.settings > 10).toBeTruthy()
+    expect(next(r.settings)).toBe(nil) -- only the weapons settings changed from their defaults
+    expect(r.stats.reportMs ~= nil).toBeTruthy()
     engine.files[main.REPORT_FILE] = nil
     main.pogLevelEnd()
     expect(engine.files[main.REPORT_FILE].stats.shots).toBe(1)
@@ -624,16 +651,34 @@ describe("weapons main: ui and lifecycle", function()
     expect(names["weapons.step"]).toBe(true)
   end)
 
-  it("autosaves the report every 30 s while there are new hits", function()
+  it("autosaves the report every 2 minutes while there are new hits", function()
     engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
     main.fireFromCamera()
     frames(60 * 31)
+    expect(engine.files[main.REPORT_FILE]).toBeNil() -- not every 30 s any more (Greyson's 2026-12-11 perf log)
+    frames(60 * 90)
     local r = engine.files[main.REPORT_FILE]
     expect(r).toBeTruthy()
     expect(r.stats.worldHits).toBe(1)
     local saved = main.pogStatus().stats.reportsSaved
-    frames(60 * 31)
+    frames(60 * 121)
     expect(main.pogStatus().stats.reportsSaved).toBe(saved) -- nothing new, no rewrite
+  end)
+
+  it("keeps the report small: the last hits only and the changed weapons settings", function()
+    engine.planes = { { p = { x = 0, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
+    core.config.set("weapons.dentScale", 5)
+    for _ = 1, main.REPORT_HITS + 5 do
+      main.fireFromCamera()
+      frames(10)
+    end
+    main.dumpReport()
+    local r = engine.files[main.REPORT_FILE]
+    expect(#r.hits).toBe(main.REPORT_HITS)
+    expect(r.settings["weapons.dentScale"]).toBe(5)
+    local n = 0
+    for _ in pairs(r.settings) do n = n + 1 end
+    expect(n).toBe(1)
   end)
 
   it("undoes everything on stop", function()
