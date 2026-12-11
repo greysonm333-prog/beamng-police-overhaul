@@ -11,6 +11,10 @@ Usage (from anywhere):
     python3 tools/make_heli.py             # writes the model, livery and materials
     python3 tools/make_heli.py --preview   # also renders docs/heli/preview_*.png (software renderer)
 
+The same airframe also flies as the TV news helicopter (atmosphere at high heat, never helps the police):
+pog_news_heli.dae is the fuselage with its two painted materials renamed (pog_news_body, pog_news_paint), so it
+takes the white news livery (pog_news_livery.*.png, a made-up station: "SKY 24 NEWS"). Rotors are shared.
+
 Writes mod/art/shapes/pog/heli/:
     pog_heli.dae              fuselage, tail, skids, searchlight pod (origin: under the mast, +Y nose, +Z up)
     pog_heli_rotor.dae        main rotor, origin at the hub, spins about +Z
@@ -50,6 +54,9 @@ METAL = "pog_heli_metal"
 PAINT_MAT = "pog_heli_paint"
 BLADE = "pog_heli_blade"
 LENS = "pog_heli_lens"
+NEWS_BODY = "pog_news_body"
+NEWS_PAINT = "pog_news_paint"
+NEWS_RENAME = {BODY: NEWS_BODY, PAINT_MAT: NEWS_PAINT}
 
 # name -> (base colour RGBA, roughness, metallic). The body's colour comes from the livery image.
 MATERIAL_DEFS = {
@@ -58,7 +65,10 @@ MATERIAL_DEFS = {
     METAL: ((0.05, 0.05, 0.055, 1.0), 0.45, 0.6),
     BLADE: ((0.028, 0.028, 0.03, 1.0), 0.6, 0.0),
     LENS: ((0.35, 0.36, 0.4, 1.0), 0.06, 0.8),
+    NEWS_BODY: ((1.0, 1.0, 1.0, 1.0), 0.32, 0.0),
+    NEWS_PAINT: ((0.85, 0.86, 0.86, 1.0), 0.34, 0.0),
 }
+LIVERY_FILE = {BODY: "pog_heli_livery", NEWS_BODY: "pog_news_livery"}
 
 # Places the Lua side needs (model space, metres).
 ROTOR_HUB = (0.0, -0.10, 1.86)
@@ -84,6 +94,9 @@ PAINT_ROUGH, GLASS_ROUGH = 88, 18    # 0..255
 GLASS = (17, 27, 39)
 WHITE = (236, 236, 232)
 GOLD = (201, 162, 39)
+NEWS_WHITE = (226, 228, 228)
+NEWS_BLUE = (18, 52, 128)
+NEWS_RED = (196, 30, 36)
 
 
 # Geometry ---------------------------------------------------------------------------------------------------
@@ -406,7 +419,7 @@ def atlas_px(view: str, p) -> tuple[float, float]:
 
 
 def tri_uv(material, a, b, c) -> list[tuple]:
-    if material != BODY:
+    if material not in LIVERY_FILE:
         return [(0.5, 0.5)] * 3
     view = view_of(norm(cross(sub(b, a), sub(c, a))))
     out = []
@@ -452,11 +465,11 @@ def star(draw, centre, radius, fill):
     draw.polygon(pts, fill=fill)
 
 
-def livery() -> tuple[Image.Image, Image.Image]:
-    """The colour image and the roughness image (supersampled, then reduced)."""
+def livery(news: bool = False) -> tuple[Image.Image, Image.Image]:
+    """The colour image and the roughness image (supersampled, then reduced). news: the TV helicopter."""
     ss = 2
     size = TEX * ss
-    colour = Image.new("RGB", (size, size), PAINT)
+    colour = Image.new("RGB", (size, size), NEWS_WHITE if news else PAINT)
     rough = Image.new("L", (size, size), PAINT_ROUGH)
     dc, dr = ImageDraw.Draw(colour), ImageDraw.Draw(rough)
 
@@ -469,10 +482,24 @@ def livery() -> tuple[Image.Image, Image.Image]:
     m_per_px_z = (SIDE_Z[1] - SIDE_Z[0]) / ((VIEW_RIGHT[1] - VIEW_RIGHT[0]) * ss)
     aspect = m_per_px_z / m_per_px_y     # a side-view pixel is wider than it is tall, in metres
     for view in ("right", "left"):
+        if news:
+            # blue lower body with a red pinstripe, swept up the boom
+            band = [px(view, y, z) for y, z in ((3.2, -2.0), (3.2, -0.30), (1.2, -0.25), (-1.4, -0.14),
+                                                (-2.9, 0.10), (-8.6, 0.30), (-8.6, -2.0))]
+            dc.polygon(band, fill=NEWS_BLUE)
+            stripe = [px(view, y, z) for y, z in ((3.2, -0.22), (1.2, -0.17), (-1.4, -0.06), (-2.9, 0.18),
+                                                  (-8.6, 0.38))]
+            dc.line(stripe, fill=NEWS_RED, width=int(0.045 / m_per_px_z), joint="curve")
         for outline in window_polys().values():
             pts = [px(view, y, z) for y, z in outline]
             dc.polygon(pts, fill=GLASS)
             dr.polygon(pts, fill=GLASS_ROUGH)
+        if news:
+            draw_text(colour, "NEWS", px(view, -4.85, 0.56), 0.24 / m_per_px_z, NEWS_BLUE, aspect)
+            draw_text(colour, "SKY 24", px(view, -0.55, -0.50), 0.20 / m_per_px_z, WHITE, aspect)
+            draw_text(colour, "LIVE", px(view, -1.75, 0.50), 0.17 / m_per_px_z, NEWS_RED, aspect)
+            draw_text(colour, "N24SN", px(view, -6.75, 0.62), 0.10 / m_per_px_z, (90, 90, 90), aspect)
+            continue
         # thin gold cheat line from the nose, under the windows, up onto the boom
         line = [px(view, y, z) for y, z in ((2.72, -0.24), (1.2, -0.17), (-1.4, -0.06), (-2.9, 0.20),
                                             (-3.6, 0.24))]
@@ -490,9 +517,12 @@ def livery() -> tuple[Image.Image, Image.Image]:
         draw_text(colour, "POLICE", px(view, -0.62, -0.52), 0.19 / m_per_px_z, WHITE, aspect)
         draw_text(colour, "N911PG", px(view, -6.75, 0.45), 0.10 / m_per_px_z, (170, 170, 170), aspect)
         draw_text(colour, "1", px(view, -7.98, 1.30), 0.26 / m_per_px_z, WHITE, aspect)
-    # belly: POLICE along the cabin floor, read from below
+    # belly: POLICE (or NEWS) along the cabin floor, read from below
     m_per_px_x = (BELLY_X[1] - BELLY_X[0]) / ((VIEW_BELLY[1] - VIEW_BELLY[0]) * ss)
-    draw_text(colour, "POLICE", px("belly", -0.12, 0.0), 0.40 / m_per_px_x, WHITE, m_per_px_x / m_per_px_y)
+    if news:
+        dc.rectangle((0, VIEW_BELLY[0] * ss, size, VIEW_BELLY[1] * ss), fill=NEWS_BLUE)
+    draw_text(colour, "NEWS" if news else "POLICE", px("belly", -0.12, 0.0), 0.40 / m_per_px_x, WHITE,
+              m_per_px_x / m_per_px_y)
     colour = colour.resize((TEX, TEX), Image.LANCZOS)
     rough = rough.resize((TEX, TEX), Image.LANCZOS).filter(ImageFilter.GaussianBlur(0.6))
     return colour, rough
@@ -502,6 +532,14 @@ def livery() -> tuple[Image.Image, Image.Image]:
 
 def fmt(values) -> str:
     return " ".join(f"{v:.5f}".rstrip("0").rstrip(".") if v != 0 else "0" for v in values)
+
+
+def renamed(part: Part, rename: dict) -> Part:
+    """The same triangles with some materials renamed (the news helicopter's paint)."""
+    out = Part(part.name)
+    for material, tris in part.tris.items():
+        out.tris[rename.get(material, material)] = list(tris)
+    return out
 
 
 def collada(part: Part) -> str:
@@ -574,9 +612,9 @@ def materials() -> dict:
     out = {}
     for name, (rgba, rough, metal) in MATERIAL_DEFS.items():
         stage = {"baseColorFactor": list(rgba), "roughnessFactor": rough, "metallicFactor": metal}
-        if name == BODY:
-            stage["baseColorMap"] = GAME_DIR + "pog_heli_livery.color.png"
-            stage["roughnessMap"] = GAME_DIR + "pog_heli_livery.data.png"
+        if name in LIVERY_FILE:
+            stage["baseColorMap"] = GAME_DIR + LIVERY_FILE[name] + ".color.png"
+            stage["roughnessMap"] = GAME_DIR + LIVERY_FILE[name] + ".data.png"
             stage["roughnessFactor"] = 1
             stage["clearCoatFactor"] = 1
             stage["clearCoatRoughnessFactor"] = 0.08
@@ -599,6 +637,7 @@ def model_data_lua(parts) -> str:
         "return {",
         f'  dir = "{GAME_DIR}",',
         '  body = "pog_heli.dae", rotor = "pog_heli_rotor.dae", tailRotor = "pog_heli_tailrotor.dae",',
+        '  newsBody = "pog_news_heli.dae",',
         f"  rotorHub = {lua_vec(ROTOR_HUB)},",
         f"  tailHub = {lua_vec(TAIL_HUB)},",
         f"  lightPod = {lua_vec(LIGHT_POD)},",
@@ -665,7 +704,7 @@ def render(parts_at, colour_img, eye, target, size=(1400, 800), fov_deg=28, sky=
                 if not win.any():
                     continue
                 light = (w0 * shade[0] / z0 + w1 * shade[1] / z1 + w2 * shade[2] / z2) * depth
-                if material == BODY:
+                if material in LIVERY_FILE:
                     u = (w0 * uv[0][0] / z0 + w1 * uv[1][0] / z1 + w2 * uv[2][0] / z2) * depth
                     v = (w0 * uv[0][1] / z0 + w1 * uv[1][1] / z1 + w2 * uv[2][1] / z2) * depth
                     col = tex[np.clip(((1 - v) * TEX).astype(int), 0, TEX - 1),
@@ -679,7 +718,7 @@ def render(parts_at, colour_img, eye, target, size=(1400, 800), fov_deg=28, sky=
     return Image.fromarray((img * 255).astype("uint8"))
 
 
-def previews(parts, colour_img):
+def previews(parts, colour_img, prefix="preview", only=None):
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
     body, rotor, tail = parts
     a = math.radians(25)
@@ -695,7 +734,9 @@ def previews(parts, colour_img):
         "below": ((7, 3, -19), (0, -2.4, 0.0)),
     }
     for name, (eye, target) in views.items():
-        path = PREVIEW_DIR / f"preview_{name}.png"
+        if only and name not in only:
+            continue
+        path = PREVIEW_DIR / f"{prefix}_{name}.png"
         render(scene, colour_img, eye, target).save(path)
         print("wrote", path.relative_to(REPO))
 
@@ -708,14 +749,20 @@ def main() -> int:
     parts = [body_part(), rotor_part(), tail_rotor_part()]
     for part in parts:
         (OUT_DIR / f"{part.name}.dae").write_text(collada(part), encoding="utf-8")
+    news_body = renamed(parts[0], NEWS_RENAME)
+    (OUT_DIR / "pog_news_heli.dae").write_text(collada(news_body), encoding="utf-8")
     colour, rough = livery()
     colour.save(OUT_DIR / "pog_heli_livery.color.png", optimize=True)
     rough.save(OUT_DIR / "pog_heli_livery.data.png", optimize=True)
+    news_colour, news_rough = livery(news=True)
+    news_colour.save(OUT_DIR / "pog_news_livery.color.png", optimize=True)
+    news_rough.save(OUT_DIR / "pog_news_livery.data.png", optimize=True)
     (OUT_DIR / "main.materials.json").write_text(json.dumps(materials(), indent=2) + "\n", encoding="utf-8")
     DATA_LUA.write_text(model_data_lua(parts), encoding="utf-8")
     print("wrote", OUT_DIR.relative_to(REPO), ", ".join(f"{p.name}: {p.count()} triangles" for p in parts))
     if args.preview:
         previews(parts, colour)
+        previews([news_body, parts[1], parts[2]], news_colour, "preview_news", ("right", "front_quarter"))
     return 0
 
 

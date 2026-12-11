@@ -12,9 +12,10 @@ local M = {}
 
 -- Tab order and labels. A setting's group is the part of its key before the first dot; keys without a dot and
 -- the small core sections go to "mod". Groups not listed here come last, in the order they were defined.
-M.ORDER = { "mod", "chase", "pool", "drivers", "heli", "weapons", "gun", "dragy", "parts", "selftest" }
+M.ORDER = { "mod", "chase", "pool", "drivers", "heli", "news", "weapons", "gun", "dragy", "parts", "selftest" }
 M.LABELS = {
-  mod = "Mod", chase = "Cops", pool = "Fleet", drivers = "Driving", heli = "Helicopter", weapons = "Bullets",
+  mod = "Mod", chase = "Cops", pool = "Fleet", drivers = "Driving", heli = "Helicopter", news = "News heli",
+  weapons = "Bullets",
   gun = "Gun", dragy = "Dragy", parts = "Parts", selftest = "Self-test",
 }
 local CORE_SECTIONS = { debug = true, log = true, rng = true }

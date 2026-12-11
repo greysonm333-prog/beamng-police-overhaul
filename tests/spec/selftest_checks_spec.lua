@@ -424,6 +424,14 @@ describe("self-test: third-person cursor aim", function()
     expect(failed.status).toBe(C.FAIL)
     expect(failed.detail).toContain("model: createObject: nil")
     expect(failed.detail).toContain("light not created")
+    local with3d = {}
+    for key, value in pairs(ok) do with3d[key] = value end
+    with3d.emitter, with3d.emitterMove = true, true
+    expect(C.evalHeli(with3d).status).toBe(C.PASS)
+    expect(C.evalHeli(with3d).detail).toContain("3D rotor sound")
+    with3d.emitter = "createObject: nil"
+    expect(C.evalHeli(with3d).status).toBe(C.NOTE)
+    expect(C.evalHeli(with3d).detail).toContain("heli.rotorSound = chunks")
     expect(C.evalHeli(nil).status).toBe(C.SKIP)
     expect(C.evalHeli({ busy = true }).status).toBe(C.SKIP)
   end)
