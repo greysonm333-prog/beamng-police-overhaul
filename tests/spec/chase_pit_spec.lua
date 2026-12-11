@@ -174,6 +174,51 @@ describe("pog_chase_pit", function()
     end)
   end)
 
+  describe("contact log", function()
+    -- The suspect drives +x at 22 m/s, centre at the origin; the unit's nose is on its left rear quarter.
+    local function suspect(dirDeg)
+      local a = math.rad(dirDeg or 0)
+      return { center = { x = 0, y = 0 }, dir = { x = math.cos(a), y = math.sin(a) }, vel = { x = 22, y = 0 },
+        length = 4.6, width = 1.9 }
+    end
+
+    it("records speed, nose angle, push and place at the first touch, then how the suspect turned", function()
+      local cs = P.contactNew()
+      local a = math.rad(-10) -- nose turned 10 deg to the right, into the suspect on its right
+      local far = P.contactTrack(cs, { t = 0, active = true, unitNose = { x = -1.5, y = 3 },
+        unitDir = { x = math.cos(a), y = math.sin(a) }, unitVel = { x = 23, y = -1.5 }, suspect = suspect() })
+      expect(far).toBeNil()
+      expect(cs.rec).toBeNil() -- 2 m off its side: no touch yet
+      P.contactTrack(cs, { t = 0.1, active = true, unitNose = { x = -1.5, y = 1.1 },
+        unitDir = { x = math.cos(a), y = math.sin(a) }, unitVel = { x = 23, y = -1.5 }, suspect = suspect() })
+      local rec = cs.rec
+      expect(rec.side).toBe("left")
+      expect(rec.noseInDeg).toBeNear(10, 1e-6)
+      expect(rec.intoMps).toBeNear(1.5, 1e-6)
+      expect(rec.fromRearM).toBeNear(0.8, 1e-6)
+      expect(rec.unitSpeed).toBeNear(math.sqrt(23 ^ 2 + 1.5 ^ 2), 1e-6)
+      local done
+      for i = 1, 25 do
+        done = P.contactTrack(cs, { t = 0.1 + i * 0.1, active = i < 10, suspect = suspect(i * 6),
+          suspectYawRate = i < 12 and 1.2 or 0.4 })
+        if done then break end
+      end
+      expect(done ~= nil).toBe(true)
+      expect(math.deg(done.yawPeak)).toBeNear(math.deg(1.2), 1e-6)
+      expect(math.deg(done.turned)).toBeNear(150, 1e-6)
+      expect(cs.count).toBe(1)
+      expect(P.contactLine(done)).toBe("PIT contact: unit 52 mph, suspect 49 mph, nose 10 deg in, pushing 1.5 m/s "
+        .. "sideways, 0.8 m from the rear bumper on the left; then yaw up to 69 deg/s, turned 150 deg in 2.5 s")
+    end)
+
+    it("records nothing without a PIT on", function()
+      local cs = P.contactNew()
+      P.contactTrack(cs, { t = 0, active = false, unitNose = { x = -1.5, y = 1 }, unitDir = { x = 1, y = 0 },
+        unitVel = { x = 22, y = 0 }, suspect = suspect() })
+      expect(cs.rec).toBeNil()
+    end)
+  end)
+
   describe("report", function()
     it("says for the log how a PIT ended: speeds, and how far the unit was from its place", function()
       expect(P.report("alignTimeout", 31.3, 33.5, { gapError = 2.44, lateralError = -1.26 })).toBe(

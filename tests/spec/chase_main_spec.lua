@@ -570,6 +570,11 @@ describe("pro pursuit tactics", function()
     expect(cmd).toContain('side=')
     step(2)
     expect(messages("attempting a PIT")).toBe(1)
+    -- the unit's nose touches the suspect's rear quarter (the suspect at x = 112): the contact is logged
+    local cop, pl = engine.vehicle(unitId()), engine.vehicle(player)
+    cop.pos = { x = pl.pos.x - 1.5 - 2.5, y = 1.2, z = 0 }
+    step(0.2)
+    cop.pos = { x = 100, y = 0, z = 0 }
     drivers.onTelemetry(unitId(), { attached = true, mode = "pit", pitPhase = "clear", pitResult = "spun",
       gapError = 0.4, lateralError = -0.2 })
     step(0.3)
@@ -588,6 +593,11 @@ describe("pro pursuit tactics", function()
     expect(told).toBe(1)
     step(3)
     expect(messages("PIT successful")).toBe(1)
+    local contact = 0
+    for _, e in ipairs(core.log.recent()) do
+      if e.message:find("PIT contact: unit 34 mph, suspect 34 mph, nose 0 deg in", 1, true) then contact = contact + 1 end
+    end
+    expect(contact).toBe(1)
   end)
 
   it("a lone unit PITs without waiting for backup by default", function()

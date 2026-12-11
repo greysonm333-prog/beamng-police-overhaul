@@ -35,6 +35,7 @@ local PARK_OFFSET_M = 1.0          -- m to the left of its centre line (officer 
 local function g(name) return rawget(_G, name) end
 local function C() return g("pog_chase_ctx") end
 local function adapter() return g("pog_adapter") end
+local function pool() return g("pog_police_pool") end
 local function log() return g("pog_core_log") end
 local function K() return g("pog_chase_knowledge") end
 local function H() return g("pog_chase_heat") end
@@ -294,6 +295,33 @@ function M.chaseCommand(u)
   end
 end
 
+-- The PIT contact log (pog_chase_pit.contactTrack): fed while this unit's PIT runs and for a while after.
+function M.trackPitContact(u, tac, up, pp)
+  local state, Pit = C().state, g("pog_chase_pit")
+  local cs = state.pitContact
+  local active = tac.pit.startedAt ~= nil
+  if not cs then
+    if not active then return end
+    cs = Pit.contactNew()
+    state.pitContact = cs
+  end
+  if not (active or (cs.rec and cs.unit == u.vehId)) then return end
+  if active and not cs.rec then cs.unit = u.vehId end
+  if cs.unit ~= u.vehId then return end
+  local dims = pool() and pool().dimsOf and pool().dimsOf(u.vehId)
+  local front = dims and dims.front or Pit.DEFAULT_SIZE.length / 2
+  local box = adapter().liveBox(state.playerId)
+  local rec = Pit.contactTrack(cs, {
+    t = now(), active = active,
+    unitNose = { x = up.pos.x + up.dir.x * front, y = up.pos.y + up.dir.y * front }, unitDir = up.dir,
+    unitVel = up.vel,
+    suspect = { center = box and box.center or pp.pos, dir = pp.dir, vel = pp.vel, length = box and box.length,
+      width = box and box.width },
+    suspectYawRate = state.playerYaw and state.playerYaw.rate or 0,
+  })
+  if rec then log().info("chase", "%s", Pit.contactLine(rec)) end
+end
+
 function M.applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
   local state = C().state
   local dec = T().decide(tac, M.tacticInputs(u, tac, up, pp, pitAllowed))
@@ -306,6 +334,7 @@ function M.applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     log().info("chase", "%s %s", callsign, g("pog_chase_pit").report(dec.pitEnded, up.speed,
       math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), (drivers().telemetry(u.vehId))))
   end
+  M.trackPitContact(u, tac, up, pp)
   if dec.pitEnded == "spun" then -- the others box it in while it is still sliding (pog_chase_blockade)
     state.spunUntil = now() + g("pog_chase_pit").SPUN_PIN_S
   end

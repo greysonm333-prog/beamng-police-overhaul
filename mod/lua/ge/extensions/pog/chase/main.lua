@@ -229,6 +229,7 @@ local function resetChase()
   state.heat = H().new()
   state.straggle = g("pog_chase_straggler").new()
   state.arrest = g("pog_chase_arrest").new()
+  state.pitContact = nil
   state.channel = R().newChannel()
   state.episode, state.searchWp, state.pendingAbort = nil, nil, nil
   state.tactics = T().new()
