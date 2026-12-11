@@ -39,16 +39,4 @@ describe("parts plates", function()
     expect(plates.text(nil)).toBeNil()
   end)
 
-  it("lists the plate meshes for the flip plate and keeps them on the car", function()
-    local set = { car_licenseplate_F = true, car_licenseplate_R = true }
-    local v = { pogPlates = { flip = true }, flexbodies = {
-      [1] = { mesh = "body", partOrigin = "car_body" },
-      [2] = { mesh = "plate_r", partOrigin = "car_licenseplate_R" },
-      [3] = { mesh = "plate_f", partOrigin = "car_licenseplate_F" },
-      [5] = { mesh = "plate_f", partOrigin = "car_licenseplate_F" } } }
-    expect(plates.flipMeshes(v, set)).toEqual({ "plate_f", "plate_r" })
-    expect(v.pogPlates.meshes).toEqual({ "plate_f", "plate_r" })
-    expect(v.flexbodies[2].mesh).toBe("plate_r")
-    expect(plates.flipMeshes({ pogPlates = { hide = true }, flexbodies = {} }, set)).toBeNil()
-  end)
 end)

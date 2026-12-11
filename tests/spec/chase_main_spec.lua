@@ -239,17 +239,6 @@ describe("radar stop and pursuit", function()
     expect(messages("radar hit")).toBe(0)
   end)
 
-  it("pulls over a car whose flip plates are turned away", function()
-    start()
-    _G.pog_parts_main = { loadout = function() return { kit = true, plate = "flip" } end }
-    _G.pog_parts_flip = { platesHidden = function() return true end }
-    step(3)
-    stage(25, 12)
-    step(1)
-    _G.pog_parts_main, _G.pog_parts_flip = nil, nil
-    expect(chase.pogStatus().state).toBe("stop")
-  end)
-
   it("no plates stop: nothing without the parts kit, with plates on, or with chase.noPlateStops off", function()
     start()
     step(3)

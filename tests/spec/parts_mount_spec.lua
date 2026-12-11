@@ -334,7 +334,7 @@ describe("parts mount: holds still", function()
     end
   end)
 
-  it("sits still, and moves less than a centimetre on a hard bumpy road, at any slider setting", function()
+  it("sits still, and moves only a few centimetres on a hard bumpy road, at any slider setting", function()
     for _, spec in ipairs(SETTINGS) do
       local v = vehicle(spec)
       mount.apply(v)
@@ -343,9 +343,27 @@ describe("parts mount: holds still", function()
       local road = sim.run({ nodes = nodes, beams = beams, seconds = 2, carMotion = sim.bumpyRoad(0.01, 3) })
       local hard = sim.run({ nodes = nodes, beams = beams, seconds = 2, carMotion = sim.bumpyRoad(0.02, 8) })
       expect(still.exploded or road.exploded or hard.exploded).toBe(false)
-      expect(still.maxDrift < 0.002).toBe(true)
-      expect(road.maxDrift < 0.005).toBe(true)
-      expect(hard.maxDrift < 0.01).toBe(true)
+      expect(still.maxDrift < 0.002).toBe(true)  -- no sag
+      expect(road.maxDrift < 0.02).toBe(true)
+      expect(hard.maxDrift < 0.05).toBe(true)
+    end
+  end)
+
+  it("bounces lightly over a bump and is still again quickly (Greyson 2026-12-11)", function()
+    for _, case in ipairs({
+      { spec = { kind = "gapcam" }, min = 0.003, max = 0.02, quietBy = 0.4 },
+      { spec = { kind = "gapcam", length = 2.6, tilt = 10 }, min = 0.005, max = 0.03, quietBy = 0.5 },
+      { spec = { kind = "gapcam", length = 1.6, tilt = 0, yaw = -90 }, min = 0.005, max = 0.06, quietBy = 1.0 },
+    }) do
+      local v = vehicle(case.spec)
+      mount.apply(v)
+      local nodes, beams = simSpec(v)
+      local r = sim.run({ nodes = nodes, beams = beams, seconds = 3, settleSeconds = 0.5,
+        carMotion = sim.bump(0.05, 0.6, 0.15), watch = "pog_gc_t", quiet = 0.002 })
+      expect(r.exploded).toBe(false)
+      local tip = r.drift.pog_gc_t
+      expect(tip >= case.min and tip <= case.max).toBe(true)
+      expect((r.lastLoud or 0.6) - 0.6 <= case.quietBy).toBe(true)
     end
   end)
 

@@ -51,6 +51,8 @@ Fit everything at once so the car only respawns once. Go to **Parts > POG**:
 | B4 [L2] | Look at the plates. Then press Ctrl+R. | Both plates read QUIET, and still do after the reload. |
 | B5 [gap G6-G8] | Press C to cycle cameras to the "pog_gapcam" view. Look around with the mouse, including straight down at the mount. | Wide view from the camera on the pole, looking forward over the car. The pole is NOT hidden any more but you shouldn't see it: the view sits on the pole's own line, so it runs straight away from you (at most a thin line into the mount when it flexes). No sharp cut edge anywhere. The mount stays visible on the roof. The mouse turns it the same way as the driver view. In orbit the camera head is back, with a small ball where the pole meets it. |
 | B5b | Open **Tuning > POG gap camera** and move **Camera field of view** (60 to 150 degrees, default 115). Apply, then go back to the gap cam view. Also try the zoom keys / mouse wheel in that view. | The view is narrower or wider to match the slider. Zoom changes it live and shows the FOV message. |
+| B5d | Drive over a speed bump or kerb at 20-30 mph and watch the pole in orbit view, then in the gap cam view. | The pole and camera bounce very lightly (a few millimetres on the default pole, a bit more on a long one) and settle within a fraction of a second. No swinging, no drooping. |
+| B5e | Fit **Plate cover: Smoked**, then **Dark smoked**, on a QUIET plate and on the stock plate. | The tint covers the whole plate evenly, edge to edge, centred; nothing sticks out. (Flip plates are gone from the menu.) |
 | B5c | Look closely at the mount on 4 cars (e.g. the ones from your 2026-12-11 screenshots, a Sunburst, a D-Series and a Roamer). | All three suction cups sit on the roof/glass, not inside it, and the mount tilts with the roof. If one floats or still sinks, note the car and roughly how many cm; **Mount height offset** now fine-tunes from 0. |
 | B10 [gap G2] | Open **Tuning** and move the sliders under "POG gap camera". Apply after each. | The mount, pole and camera move with the sliders. The gap camera view follows the pole tip. |
 | B11 [gap G4] | Drive to 100 mph over some bumps and brake hard. | The pole holds still (a small quiver at the tip at most); nothing shakes loose or flies off. |
@@ -119,10 +121,10 @@ pog_chase_main.reset()            -- forget the chase; backup goes home
 | F3 [parts P4] | In POG Control, turn the mod off and press Ctrl+R. Then turn it on and press Ctrl+R again. | Off: the POG slot is gone and the car loads normally. On: the slot is back. |
 | F4 [M3 10] | In the console, run `pog_core_main.dumpStatus()`, then in POG Weapons press **Save report**. | Writes the result files. |
 
-## G. POG lights, flip plates, run-flats, police radio (about 15 min)
+## G. POG lights, run-flats, police radio (about 15 min)
 
 Fit in **Parts > POG**: Blackout switch, Strobes "all round", Tyres "Run-flat tyres". In **Options > Controls > Gameplay** bind
-**POG lights: blackout switch**, **POG lights: strobes** and **POG plates: flip**.
+**POG lights: blackout switch** and **POG lights: strobes**.
 
 | # | Do | Expect |
 | --- | --- | --- |
@@ -131,8 +133,6 @@ Fit in **Parts > POG**: Blackout switch, Strobes "all round", Tyres "Run-flat ty
 | S2 | Press the strobes key. | Brake and reverse lights flash 3 times left, 3 times right, over and over; headlights flash too ("all round"). With the blackout on they stay dark. |
 | S3 | Take the Blackout switch item off, then press its key. | A message says no blackout switch is fitted; the lights stay as they are. |
 | S4 | At night with the blackout on, let a patrol car come up behind you. | It notices you only within about 70 m instead of about 140 m. |
-| L4 | License plates: "Flip plates". Bind **POG plates: flip** (Options > Controls > Gameplay) and press it. | Both plates fade out in about a third of a second; press again and they come back. No respawn, the car keeps rolling. Note any car where nothing happens (message "no plate found"). |
-| L5 | Flip the plates away and drive past a patrol unit at legal speed. | It pulls you over for no plates, like "No plates" does. |
 | T1 | Parts > POG > Tyres: "Run-flat tyres". Shoot one of your own tyres (or drive over a police spike strip if one is around). | A message "Run-flat holding the .. tyre: about 10 miles left". The tyre looks soft but the car drives fine. Without run-flats the same tyre goes flat. |
 | T2 | Keep driving on it for a few minutes at different speeds. | Handles a bit soft on that corner, no shaking. After about 10 miles (5 at over 80 mph) "Run-flat .. tyre is done" and it goes flat. |
 | T3 | Ctrl+R. | All tyres full again; T1 works again. |

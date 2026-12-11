@@ -94,9 +94,7 @@ M.ITEMS = {
       { id = "blackout", label = "QUIET plates: Lone Star blackout, dark grey on black",
         jbeam = { pogPlates = { text = "QUIET", design = "blackout" } } },
       { id = "legacy", label = "QUIET plates: Lone Star, yellow on black",
-        jbeam = { pogPlates = { text = "QUIET", design = "legacy" } } },
-      { id = "flip", label = "Flip plates (key: POG plates: flip; flipped counts as no plates)",
-        jbeam = { pogPlates = { flip = true } } } } },
+        jbeam = { pogPlates = { text = "QUIET", design = "legacy" } } } } },
   -- Plate cover: a smoked cover painted over whatever plate the car shows (pog_lib/plate_design).
   { key = "platecover", slot = "pog_platecover", label = "Plate cover", default = "none",
     choices = { { id = "none", label = "No plate cover" },

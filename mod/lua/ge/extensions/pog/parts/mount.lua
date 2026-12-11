@@ -40,9 +40,13 @@ M.BEAM = {
   -- when that part of the car is crushed, not from the item's own weight
   attach = { beamSpring = 150000, beamDamp = 50, beamDeform = 5000, beamStrength = 8000 },
   -- pole tip to the car: invisible stays. A pole held only at its 30 cm foot bends with (foot/length)^2
-  -- of its springs and nearly no damping, so the tip swung for seconds after every bump (spec "holds
-  -- still"); a real carbon pole is stiff in bending, which beams along a thin pole cannot copy.
-  brace = { beamSpring = 80000, beamDamp = 60, beamDeform = 4000, beamStrength = 6000 },
+  -- of its springs and nearly no damping, so the tip swung for seconds after every bump; with stiff stays
+  -- (80 kN/m) it never moved at all. Greyson (2026-12-11) wants a VERY light bounce over bumps, so the
+  -- stays are soft but well damped: in the solver stand-in a sharp 5 cm bump moves the tip of the
+  -- default 1.6 m pole about 5 mm and it is still again within 0.2 s (2.6 m pole: about 1 cm; a level
+  -- pole turned to the side, the softest setting: about 4 cm, still within 0.7 s). Softer stays with
+  -- little damping swung for seconds on turned poles. Spec "bounces lightly".
+  brace = { beamSpring = 1500, beamDamp = 40, beamDeform = 4000, beamStrength = 6000 },
 }
 
 -- Parts that move, open or fall off on their own (doors, hood, trunk, hatch, mirrors, bumpers, lights,
