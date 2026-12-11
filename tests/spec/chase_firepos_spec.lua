@@ -72,7 +72,7 @@ describe("firepos: who has a shot from a moving car", function()
     local shot = Fp.shot("driver", car(), at(2, 5), action)
     expect(shot.stance).toBe("driving")
     expect(shot.factor).toBe(Fp.STANCE.driving)
-    expect(shot.muzzle.y > 1).toBe(true)
+    expect(shot.muzzle.y).toBeNear(1.0 + Fp.ARM_OUT_M, 1e-9) -- at his window, not out in the air
     expect(Fp.shot("driver", car(), at(30, 2), action)).toBeNil()   -- ahead: he is driving
     expect(Fp.shot("driver", car(), at(2, -5), action)).toBeNil()   -- the partner's side
   end)
@@ -85,13 +85,14 @@ describe("firepos: who has a shot from a moving car", function()
 end)
 
 describe("firepos: who has a shot from a stopped car", function()
-  it("both stand in their open doors and cover ahead, their own side and across the hood", function()
+  it("both fire from their own windows and cover ahead, their own side and across the hood", function()
     for seat, side in pairs(Fp.SEATS) do
       local ahead = Fp.shot(seat, car(), at(20, 0), {})
       expect(ahead.stance).toBe("door")
       -- the driver's door is on the left (+y), the partner's on the right (-y)
-      expect(ahead.muzzle.y * -side > 1).toBe(true)
-      expect(ahead.muzzle.x).toBeNear(Fp.DOOR_FWD_M, 1e-9)
+      expect(ahead.muzzle.y * -side).toBeNear(1.0 + Fp.ARM_OUT_M, 1e-9)
+      expect(ahead.muzzle.x).toBeNear(Fp.SEAT_FWD_M, 1e-9) -- at the seat, as when moving
+      expect(ahead.muzzle.z).toBeNear(0.8 + Fp.WINDOW_UP_M, 1e-9)
       expect(Fp.shot(seat, car(), at(3, -side * 10), {}) ~= nil).toBe(true)         -- own side
       expect(Fp.shot(seat, car(), at(10, side * 4), {}) ~= nil).toBe(true)          -- a little across the hood
       expect(Fp.shot(seat, car(), at(0, side * 10), {})).toBeNil()                  -- across the roof

@@ -320,8 +320,10 @@ local function fire(gf, env, tick, c, d)
     member.calledAt = env.t
     local key = (tick.force.reason == "shots" or tick.force.reason == nil) and "returningFire" or "openingFire"
     if env.say then env.say(callsign, key, { unit = callsign }, 4) end
-    log().info("chase", "%s (%s, %s) firing the %s at %.0f m, spread x%.1f", callsign, c.seat, c.shot.stance,
-      d.weapon, c.dist, k)
+    local ahead, right = Fp().locate(c.e.car, c.shot.muzzle)
+    log().info("chase", "%s (%s, %s) firing the %s at %.0f m, spread x%.1f; muzzle %.1f m ahead, %.1f m right, "
+      .. "%.1f m up of the car's centre (car %.1f x %.1f m)", callsign, c.seat, c.shot.stance, d.weapon, c.dist,
+      k, ahead, right, c.shot.muzzle.z - (c.e.car.center.z or 0), c.e.car.length, c.e.car.width)
   end
   gf.shots = gf.shots + 1
   return true

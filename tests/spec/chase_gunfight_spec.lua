@@ -186,8 +186,8 @@ describe("gunfight: the ladder", function()
       expect(f.tag).toBe("police:Adam-12")
       expect(f.spreadScale >= 1).toBe(true)
       expect(f.weapon == "pistol" or f.weapon == "pistol40").toBe(true)
-      expect(f.origin.x).toBeNear(100 + _G.pog_chase_firepos.DOOR_FWD_M, 1e-6)
-      if f.origin.y > 1 then left = left + 1 elseif f.origin.y < -1 then right = right + 1 end
+      expect(f.origin.x).toBeNear(100 + _G.pog_chase_firepos.SEAT_FWD_M, 1e-6)
+      if f.origin.y > 0.5 then left = left + 1 elseif f.origin.y < -0.5 then right = right + 1 end
       expect(f.dir.x > 0).toBe(true)
     end
     expect(left > 0 and right > 0).toBe(true) -- the driver's door and the partner's
@@ -391,7 +391,7 @@ describe("gunfight: from a moving car", function()
   it("the partner fires from his window; the driver drives", function()
     rolling("realistic", -1)
     expect(#fired > 0).toBe(true)
-    for _, f in ipairs(fired) do expect(f.origin.y < -1).toBe(true) end
+    for _, f in ipairs(fired) do expect(f.origin.y < -0.5).toBe(true) end
     local st = Gf.crewStatus(gf, cop)
     expect(st.passenger.last.stance).toBe("window")
     expect(st.driver.shots).toBe(0)

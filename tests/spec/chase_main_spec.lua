@@ -1105,7 +1105,7 @@ describe("police shoot back", function()
     expect(messages("Guns out, hold your fire")).toBe(1)
   end)
 
-  it("returns fire after the suspect shoots: pairs from the open doors, tagged, one radio call each", function()
+  it("returns fire after the suspect shoots: pairs from their windows, tagged, one radio call each", function()
     armed()
     shoot()
     step(3)
@@ -1114,7 +1114,7 @@ describe("police shoot back", function()
     expect(fired[1].tag).toContain("police:")
     expect(fired[1].spreadScale >= 2).toBe(true)
     expect(fired[1].weapon == "pistol" or fired[1].weapon == "pistol40").toBe(true)
-    expect(math.abs(fired[1].origin.y) > 1).toBe(true) -- beside the car, not from its middle
+    expect(math.abs(fired[1].origin.y) > 0.5).toBe(true) -- at a side window, not from its middle
     expect(chase.wanted().force).toBe("free")
     expect(chase.wanted().forceReason).toBe("shots")
     step(8)
