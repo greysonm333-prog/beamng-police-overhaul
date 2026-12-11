@@ -569,12 +569,14 @@ probe { fns = { "spawnLight", "setPropFields", "aimLight" }, run = function(env,
       function(h) return a.aimLight(h, hiddenPos(env), v3(0, 0, -1)) end } })
 end }
 
-probe { fns = { "spawnSoundEmitter", "moveSoundEmitter" }, run = function(env, rec, a)
+probe { fns = { "spawnSoundEmitter", "moveSoundEmitter", "setSoundEmitterVolume" }, run = function(env, rec, a)
   return propLife(rec, a, { what = "a looping sound file emitter", createFn = "spawnSoundEmitter",
     create = function() return a.spawnSoundEmitter(HeliSound.dir .. HeliSound.rotorLoop, { pos = hiddenPos(env),
       volume = M.QUIET, maxDistance = 1, referenceDistance = 0.5 }, "pog_selftest_sound") end,
-    changeFns = { "moveSoundEmitter" }, changeText = { "moved" },
-    change = { function(h) return a.moveSoundEmitter(h, hiddenPos(env, 5)) end } })
+    changeFns = { "moveSoundEmitter", "setSoundEmitterVolume" },
+    changeText = { "moved", "volume field set (whether a playing emitter hears it is for the run sheet)" },
+    change = { function(h) return a.moveSoundEmitter(h, hiddenPos(env, 5)) end,
+      function(h) return a.setSoundEmitterVolume(h, M.QUIET / 2) end } })
 end }
 
 probe { fns = { "loadMaterials" }, run = function(env, rec)

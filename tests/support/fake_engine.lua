@@ -23,7 +23,7 @@ local GLOBALS = {
   "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
   "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse",
-  "Sim", "loadJsonMaterialsFile",
+  "Sim", "loadJsonMaterialsFile", "MatrixF",
 }
 
 local saved
@@ -355,12 +355,16 @@ function M.install(opts)
   _G.Sim = { getUniqueName = function(base)
     engine.uniqueNames = (engine.uniqueNames or 0) + 1
     return base .. engine.uniqueNames
-  end }
+  end,
+    -- the C++ class behind a scene object (core/audioForest.lua:195); the fake objects already are that
+    upcast = function(o) o.upcasts = (o.upcasts or 0) + 1; return o end }
+  _G.MatrixF = function(identity) return { identity = identity == true } end
   _G.createObject = function(class)
     engine.nextObjectId = engine.nextObjectId + 1
     local o = { class = class, fields = {}, deleted = false, id = engine.nextObjectId, moves = 0 }
     function o.getId() return o.id end
-    function o.setPosition(_, p) o.pos = p end
+    function o.setPosition(_, p) o.pos = p; o.positions = (o.positions or 0) + 1 end
+    function o.setTransform(_, m) o.transform = m end
     function o.setPosRot(_, x, y, z, qx, qy, qz, qw)
       o.pos, o.rot, o.moves = { x = x, y = y, z = z }, { x = qx, y = qy, z = qz, w = qw }, o.moves + 1
     end
