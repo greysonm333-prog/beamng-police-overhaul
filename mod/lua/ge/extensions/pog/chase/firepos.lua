@@ -29,7 +29,10 @@ local M = {}
 M.SEATS = { driver = -1, passenger = 1 }   -- side of the car: -1 left, +1 right (left-hand drive)
 M.STANCE = { cover = 0.8, door = 0.9, window = 1.0, lean = 1.5, driving = 1.6 } -- spread factors
 M.SEAT_FWD_M = 0.15        -- m ahead of the car's centre: the front seats' windows
-M.ARM_OUT_M = 0.25         -- m beyond the car's side: the gun out of the window
+M.ARM_OUT_M = -0.1         -- m from the car's widest point (its mirrors): the gun at the window opening.
+                           -- In game the rounds started in the air beside the car (0.25 m past the mirrors,
+                           -- 0.45 m and a metre ahead when stopped): police rounds pass the own car anyway
+M.LEAN_OUT_M = 0.25        -- m beyond the car's widest point: the partner leaning out to fire ahead
 M.WINDOW_UP_M = 0.35       -- m above the car's centre (window height)
 M.DOOR_FWD_M = 0.9         -- m ahead of the centre: standing in the open door, at the hinge
 M.DOOR_OUT_M = 0.45        -- m beyond the car's side
@@ -41,7 +44,7 @@ M.REAR_LIMIT_DEG = 150     -- an officer cannot turn further back than this from
 M.LEAN_DEG = 25            -- closer to straight ahead than this, the partner leans out of the window
 M.DRIVER_MIN_DEG = 25      -- a driving officer cannot fire closer to straight ahead than this
 M.HOOD_CROSS_DEG = 40      -- standing in the door: this far past the nose across the hood
-M.OWN_SHRINK_M = 0.15      -- the own-car test uses a slightly smaller body (mirrors, rounded corners)
+M.OWN_SHRINK_M = 0.2       -- the own-car test uses a slightly smaller body (mirrors, rounded corners)
 M.AHEAD_HALF_M = 0.5       -- a suspect within this of the car's centre line (plus half its width) is
                            -- "straight ahead": no far side to take cover on
 M.ROUTE_CLEAR_M = 0.55     -- m an officer on foot keeps from the car's body when he walks round it
@@ -168,7 +171,9 @@ function M.shot(seat, car, target, opts)
   if off > M.REAR_LIMIT_DEG then return nil, "no angle" end
   if not opts.moving then
     if own < -M.HOOD_CROSS_DEG then return nil, "no angle" end
-    return { muzzle = at(car, M.DOOR_FWD_M, side * (car.width / 2 + M.DOOR_OUT_M), M.DOOR_UP_M),
+    -- stopped, he braces on his door, but he is still in his seat: the round leaves his window
+    -- (standing in the open door is M.cover's, for an officer who has stepped out)
+    return { muzzle = at(car, M.SEAT_FWD_M, side * (car.width / 2 + M.ARM_OUT_M), M.WINDOW_UP_M),
       stance = "door", factor = M.STANCE.door, bearing = bearing }
   end
   local stance
@@ -178,7 +183,8 @@ function M.shot(seat, car, target, opts)
   else
     stance = own < M.LEAN_DEG and "lean" or "window"
   end
-  local muzzle = at(car, M.SEAT_FWD_M, side * (car.width / 2 + M.ARM_OUT_M), M.WINDOW_UP_M)
+  local muzzle = at(car, M.SEAT_FWD_M, side * (car.width / 2 + (stance == "lean" and M.LEAN_OUT_M or M.ARM_OUT_M)),
+    M.WINDOW_UP_M)
   -- out of a window: the car's own body must not be in the way
   local body = { center = car.center, dir = car.dir, length = car.length - 2 * M.OWN_SHRINK_M,
     width = car.width - 2 * M.OWN_SHRINK_M }

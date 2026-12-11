@@ -333,7 +333,7 @@ shot, two in three once settled; a box-in at 8 m cannot miss.
 |---|---|---|
 | car driving, `realistic` | only the partner, out of the right window, at a car on his side up to 150° back; nearly straight ahead he leans out | window 1.0, lean 1.5 |
 | car driving, `action` | also the driver, one hand out of his window, to his own side | driving 1.6 |
-| car stopped | both from their open doors: ahead, their own side, 40° across the hood | door 0.9 |
+| car stopped | both from their own windows, braced: ahead, their own side, 40° across the hood | door 0.9 |
 | on foot (test) | from behind the engine block on the side away from the suspect, over the hood | cover 0.8 |
 
 The muzzle is where the officer is (window, door, cover), not the car's middle, and the car's own body blocks
