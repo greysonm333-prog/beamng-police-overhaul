@@ -167,7 +167,7 @@ describe("parts mount: gap camera", function()
     local k, t = v.nodes.pog_gc_k, v.nodes.pog_gc_t
     expect(k.posX).toBeNear(0.1, 1e-9)
     expect(k.posY).toBeNear(0.30 + 0.05 + mount.GAPCAM.knuckleBack, 1e-9)
-    expect(k.posZ).toBeNear(1.40 - 0.04 + mount.GAPCAM.knuckleUp, 1e-9)
+    expect(k.posZ).toBeNear(1.40 + mount.GAPCAM.skin - 0.04 + mount.GAPCAM.knuckleUp, 1e-9) -- flat roof
     expect(t.posY - k.posY).toBeNear(2.0 * math.cos(math.rad(30)), 1e-9)
     expect(t.posZ - k.posZ).toBeNear(2.0 * math.sin(math.rad(30)), 1e-9)
     local pole, head = v.flexbodies[3], v.flexbodies[4]
@@ -176,6 +176,36 @@ describe("parts mount: gap camera", function()
     expect(pole.pos.y).toBeNear(k.posY, 1e-9)
     expect(head.pos.z).toBeNear(t.posZ, 1e-9)
     expect(v.flexbodies[1].pos).toBeNil() -- the car's own flexbodies are untouched
+  end)
+
+  it("sits every cup on the roof, not in it, and pitches the mount with the roof", function()
+    -- roof that rises 6 cm towards the front between the rear glass top and the front cup
+    local v = vehicle()
+    for _, x in ipairs({ -0.7, 0, 0.7 }) do
+      local s = x < 0 and "l" or (x > 0 and "r" or "c")
+      v.nodes["rm" .. s] = { name = "rm" .. s, posX = x, posY = 0.0, posZ = 1.46, nodeWeight = 2 }
+      v.nodes["rf" .. s].posZ = 1.50
+    end
+    local report = mount.apply(v)
+    local list = mount.bodyNodes(mount.carNodes(v.nodes))
+    for _, c in ipairs({ "pog_gc_c1", "pog_gc_c2", "pog_gc_c3" }) do
+      local n = v.nodes[c]
+      local surface = mount.surfaceZ(list, n.posX, n.posY)
+      expect(n.posZ >= surface + mount.GAPCAM.skin - 1e-6).toBe(true)
+      expect(n.posZ <= surface + mount.GAPCAM.skin + 0.03).toBe(true) -- on it, not floating
+    end
+    expect(report.mounts.gapcam.pitch < 0).toBe(true)            -- front up
+    expect(v.flexbodies[2].rot.x).toBeNear(report.mounts.gapcam.pitch, 1e-9)
+    -- the cup triangle in the nodes matches the pitched mesh: front cup frontCup ahead of the pair
+    local c1, c3 = v.nodes.pog_gc_c1, v.nodes.pog_gc_c3
+    local dy, dz = c3.posY - c1.posY, c3.posZ - c1.posZ
+    expect(math.sqrt(dy * dy + dz * dz)).toBeNear(mount.GAPCAM.frontCup, 1e-9)
+  end)
+
+  it("reads the roof height from the top layer only, not the floor below", function()
+    local list = mount.carNodes(sedanNodes())
+    expect(mount.surfaceZ(list, 0, 0.30)).toBeNear(1.40, 1e-9)
+    expect(mount.surfaceZ(list, 5, 5)).toBeNil()
   end)
 
   it("turns the pole with yaw the same way for nodes and mesh", function()
