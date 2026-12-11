@@ -171,6 +171,8 @@ function M.build(input)
     pit = M.flat(input.chase and input.chase.pit),
     race = M.flat(input.chase and input.chase.race),
     contain = M.flat(input.chase and input.chase.contain),
+    -- the chase's own 15 s frame window (cop driving thread: fps, worstMs, slowFrames, ourAvgMs, memMB, ...)
+    framePerf = M.flat(input.chase and input.chase.framePerf),
     heli = M.flat(input.heli),
     weapons = weaponsDigest(input.weapons),
     pool = type(pool) == "table" and { counts = pool.counts, wanted = pool.wanted, building = pool.building } or nil,

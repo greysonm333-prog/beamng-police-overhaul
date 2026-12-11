@@ -209,6 +209,7 @@ export default defineComponent({
       list(d.failures && Object.keys(d.failures).map((k) => k + ": " + d.failures[k])).forEach((f) =>
         out.push(h("div", { style: S.error }, f)))
       section(out, "perf", "performance", perfLines(d.perf))
+      section(out, "framePerf", "chase frame window (15 s)", flatLines(d.framePerf))
       section(out, "chase", "chase", chaseLines(d.chase))
       section(out, "units", "police cars", unitLines(d.units))
       section(out, "pit", "PIT", flatLines(d.pit))

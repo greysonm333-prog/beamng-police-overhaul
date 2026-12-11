@@ -12,6 +12,7 @@ local function chase()
     history = { { from = "patrol", to = "stop" }, { from = "stop", to = "pursuit", why = "fled" } },
     radio = { { speaker = "Adam-12", text = "in pursuit" } },
     pit = { allowed = false, why = "too fast", maxSpeed = 40.123, nested = { x = 1 } },
+    framePerf = { fps = 41.26, slowFrames = 3 },
     race = { on = true }, contain = { active = false },
     prediction = { interceptNode = "n1", interceptReachable = true },
   }
@@ -36,6 +37,7 @@ describe("debug digest", function()
     expect(d.chase.history[2]).toBe("stop -> pursuit (fled)")
     expect(d.chase.radio[1]).toBe("Adam-12: in pursuit")
     expect(d.chase.intercept).toBe("reachable")
+    expect(d.framePerf).toEqual({ { k = "fps", v = 41.26 }, { k = "slowFrames", v = 3 } })
     expect(#d.units).toBe(2)
     expect(d.units[1].role).toBe("primary")
     expect(d.units[1].dist).toBe(25)
