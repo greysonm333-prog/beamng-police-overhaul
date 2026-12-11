@@ -1274,5 +1274,90 @@ describe("player gun: game-drawn cursor crosshair, HUD apps, on foot (Greyson's 
     ui = gun.uiState()
     expect(ui.mode).toBe("tp")
     expect(ui.onFoot).toBe(true)
+    _G.gameplay_walk = nil
+  end)
+end)
+
+describe("player gun: seat-swap prompt in outside views (Greyson's 2026-12-10 run)", function()
+  local AWAY = 500
+  before_each(function() _G.gameplay_walk = nil end)
+  local function addTriggers(id)
+    local veh = engine.vehicles[id]
+    veh.triggers = {
+      [0] = { cid = 0, name = "door_FL" }, [7] = { cid = 7, name = "enterSeat_FL" },
+      [8] = { cid = 8, name = "enterSeat_FR" }, [9] = { cid = 9, name = "enterSeat_RL" },
+      [10] = { cid = 10, name = "enterSeat_RR" },
+    }
+    veh.triggerObjs = {}
+    for cid in pairs(veh.triggers) do veh.triggerObjs[cid] = { translationOffset = vec3(0, 0, 0) } end
+    return veh.triggerObjs
+  end
+  local function orbit()
+    look({ x = 0, y = -10, z = 2 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+  end
+  local function firstPerson()
+    look({ x = 0, y = 0, z = 1 }, { x = 0, y = 1, z = 0 }, true)
+    engine.camera.name = "driver"
+  end
+
+  it("moves only the seat triggers out of reach in orbit and puts them back in first person", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    gun.checkSeatPrompt()
+    for _, cid in ipairs({ 7, 8, 9, 10 }) do expect(t[cid].translationOffset.z).toBe(-AWAY) end
+    expect(t[0].translationOffset.z).toBe(0) -- the door handle stays
+    gun.checkSeatPrompt() -- repeating does not push them further
+    expect(t[7].translationOffset.z).toBe(-AWAY)
+    firstPerson()
+    gun.checkSeatPrompt()
+    for _, cid in ipairs({ 7, 8, 9, 10 }) do expect(t[cid].translationOffset.z).toBe(0) end
+  end)
+
+  it("sets them again after a car reset gave the boxes back", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    gun.checkSeatPrompt()
+    t[8].translationOffset = vec3(0, 0, 0) -- the game rebuilt the trigger
+    gun.checkSeatPrompt()
+    expect(t[8].translationOffset.z).toBe(-AWAY)
+  end)
+
+  it("leaves the prompt alone on foot and with the setting on, and restores when the mod stops", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(0)
+    _G.gameplay_walk = nil
+    core.config.set("gun.orbitSeatPrompt", true)
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(0)
+    core.config.set("gun.orbitSeatPrompt", false)
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(-AWAY)
+    gun.pogLevelEnd()
+    expect(t[7].translationOffset.z).toBe(0)
+  end)
+
+  it("takes the prompt off other cars nearby too, not far away ones (Greyson 2026-12-11 screenshot)", function()
+    local nearCar = core_vehicles.spawnNewVehicle("sedan", { pos = { x = 6, y = 4, z = 0 }, rot = { x = 0, y = 1 } })
+    local far = core_vehicles.spawnNewVehicle("sedan", { pos = { x = 300, y = 0, z = 0 }, rot = { x = 0, y = 1 } })
+    local tNear, tFar = addTriggers(nearCar:getID()), addTriggers(far:getID())
+    orbit()
+    gun.checkSeatPrompt()
+    expect(tNear[8].translationOffset.z).toBe(-AWAY)
+    expect(tNear[0].translationOffset.z).toBe(0)
+    expect(tFar[8].translationOffset.z).toBe(0)
+    _G.gameplay_walk = { isWalking = function() return true end } -- on foot he walks up to cars to get in
+    gun.checkSeatPrompt()
+    _G.gameplay_walk = nil
+    expect(tNear[8].translationOffset.z).toBe(0)
+  end)
+
+  it("does nothing on a car without trigger data", function()
+    orbit()
+    gun.checkSeatPrompt()
+    expect(gun.isRunning()).toBeTruthy()
   end)
 end)

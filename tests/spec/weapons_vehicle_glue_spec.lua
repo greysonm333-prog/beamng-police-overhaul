@@ -201,19 +201,19 @@ describe("pog_ballistics (vehicle glue)", function()
     expect(vm.deflated[1]).toBe(0)
   end)
 
-  it("lets a side window stand five pistol rounds and shatters it through beamstate with the sixth", function()
-    for i = 1, 5 do ext.hit(req(v3(99.7 + i * 0.1, -2, 1.3))) end
+  it("lets a side window stand two pistol rounds and shatters it through beamstate with the third", function()
+    for i = 1, 2 do ext.hit(req(v3(99.7 + i * 0.1, -2, 1.3))) end
     expect(#vm.groups).toBe(0)
     expect(vm.lastSound).toContain("impact_glass")
-    local fifth = lastReply()
-    expect(fifth.crossings[1].glassDamage > 0.8).toBeTruthy()
-    expect(fifth.crossings[1].shattered).toBe(nil)
+    local second = lastReply()
+    expect(second.crossings[1].glassDamage > 0.6).toBeTruthy()
+    expect(second.crossings[1].shattered).toBe(nil)
     ext.hit(req(v3(100.3, -2, 1.3)))
-    local sixth = lastReply()
+    local third = lastReply()
     uninstall()
     expect(vm.groups[1]).toBe("door_glass")
     expect(vm.lastSound).toContain("glassbreaksound")
-    expect(sixth.crossings[1].shattered).toBe(true)
+    expect(third.crossings[1].shattered).toBe(true)
   end)
 
   it("takes the rounds a side window stands from the sideGlassMinHits setting", function()
@@ -224,14 +224,13 @@ describe("pog_ballistics (vehicle glue)", function()
 
   it("spiderwebs a beam-built window with the windshield material, then breaks it the vanilla way", function()
     ext.hit(req(v3(103.5, -2, 1.3)))
-    ext.hit(req(v3(103.55, -2, 1.3)))
-    expect(vm.materials[7]).toBe(nil) -- the first two rounds only leave their holes
+    expect(vm.materials[7]).toBe(nil) -- the first round only leaves its hole
     ext.hit(req(v3(103.6, -2, 1.3)))
     expect(vm.materials[7]).toBe("car_windshield_dmg")
     expect(#vm.deformGroups).toBe(0)
     expect(#vm.groups).toBe(0)
-    for i = 4, 6 do ext.hit(req(v3(103.3 + i * 0.05, -2, 1.3))) end
-    ext.hit(req(v3(103.7, -2, 1.3))) -- a seventh round flies through the open frame
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    ext.hit(req(v3(103.7, -2, 1.3))) -- a fourth round flies through the open frame
     uninstall()
     expect(vm.deformGroups[1]).toBe("doorglass_RL_break") -- shard material
     expect(#vm.groups).toBe(1)

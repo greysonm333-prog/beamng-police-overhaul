@@ -355,7 +355,8 @@ end
 -- Hit request (pog_ballistics.hit, below):
 -- req = { id, origin, dir, length, mass, diameter, speed, vehPos (GE-time car position, for
 --         latency compensation), seed, settings = { dentScale, thicknessScale, tireLeak,
---         tireLeakTauScale, sideGlassShatterJ, sideGlassMinHits, windshieldBreakJ, smallDents, maxCrossings,
+--         tireLeakTauScale, sideGlassShatterJ, sideGlassMinHits, rearGlassMinHits, windshieldBreakJ,
+--         smallDents, maxCrossings,
 --         applyDamage } }
 local function replyError(req, err)
   local msg = tostring(err)
@@ -600,7 +601,7 @@ hitImpl = function(req)
   local opts = {
     rand = B.rng(req.seed or 1), thicknessScale = settings.thicknessScale, dentScale = settings.dentScale,
     glassDamage = glassDamage, openPanes = passPanes(), sideGlassShatterJ = settings.sideGlassShatterJ,
-    sideGlassMinHits = settings.sideGlassMinHits,
+    sideGlassMinHits = settings.sideGlassMinHits, rearGlassMinHits = settings.rearGlassMinHits,
     windshieldBreakJ = settings.windshieldBreakJ, smallDents = settings.smallDents,
     maxCrossings = settings.maxCrossings,
     isTriBroken = beamstate and beamstate.isTriangleBroken and function(cid)

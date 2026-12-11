@@ -266,9 +266,10 @@ describe("weapons main: cars", function()
     expect(r.length > 4).toBeTruthy()
     expect(r.mass > 0 and r.diameter > 0 and r.speed > 300).toBeTruthy()
     expect(r.settings.dentScale).toBe(1)
-    -- side windows stand six rounds by default (Greyson, first run): hits and energy budget go to the car
-    expect(r.settings.sideGlassMinHits).toBe(6)
-    expect(r.settings.sideGlassShatterJ).toBe(3000)
+    -- side windows stand three rounds, the rear window four (Greyson 2026-12-11): hits and energy go to the car
+    expect(r.settings.sideGlassMinHits).toBe(3)
+    expect(r.settings.rearGlassMinHits).toBe(4)
+    expect(r.settings.sideGlassShatterJ).toBe(900)
     expect(r.vehPos.y).toBe(10)
     expect(main.pogStatus().pending).toBe(1)
   end)
