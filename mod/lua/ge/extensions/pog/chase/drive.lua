@@ -282,6 +282,7 @@ function M.raceDrive(u, up, pp, lead, intercept, blind)
     blind = blind,
     standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
     aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
+    groundCheck = cfg("chase.raceGroundCheck"),
     command = commandUnit,
   })
 end

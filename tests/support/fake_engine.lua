@@ -288,12 +288,17 @@ function M.install(opts)
       return bestA, bestB, bestD
     end,
   }
-  -- Flat ground at engine.groundZ; optional walls of two kinds:
+  -- Flat ground at engine.groundZ, or engine.groundAt(x, y) -> height (nil: no ground) for rays straight down;
+  -- optional walls of two kinds:
   --   engine.planes = { { p = {x,y,z}, n = {x,y,z} } }   infinite planes (bullet tests)
   --   engine.walls  = { {x1,y1,x2,y2} }                  2D segments of unlimited height (chase sight tests)
   local function staticHit(origin, dir, maxDist)
     local best, normal = maxDist, nil
-    if dir.z < -1e-6 then
+    if engine.groundAt and dir.z < -0.999 then
+      local z = engine.groundAt(origin.x, origin.y)
+      local t = z and (origin.z - z) / -dir.z
+      if t and t >= 0 and t <= best then best, normal = t, v3(0, 0, 1) end
+    elseif dir.z < -1e-6 then
       local t = (origin.z - engine.groundZ) / -dir.z
       if t >= 0 and t <= best then best, normal = t, v3(0, 0, 1) end
     end

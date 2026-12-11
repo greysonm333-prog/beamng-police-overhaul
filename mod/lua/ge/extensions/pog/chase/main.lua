@@ -64,6 +64,9 @@ M.SETTINGS = {
       .. "around traffic, on your tracks off-road). Off: the game's AI drives them." },
   ["chase.raceWallCheck"] = { type = "boolean", default = true,
     description = "The race driver's road is checked for walls and barriers inside the road's width." },
+  ["chase.raceGroundCheck"] = { type = "boolean", default = true,
+    description = "Off-road, the ground beside your tracks is checked for ditches, steep drops and banks; "
+      .. "the race driver keeps off them." },
   ["chase.pitEnabled"] = { type = "boolean", default = true,
     description = "Units may PIT you in realistic situations (serious chase, moderate speed, straight road)." },
   ["chase.pitNeedsBackup"] = { type = "boolean", default = false,

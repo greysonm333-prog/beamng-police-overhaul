@@ -2063,6 +2063,38 @@ describe("race driver in a pursuit", function()
     return n
   end
 
+  -- Greyson 2026-12-11: "sample the ground with a few cheap rays along your tracks ... to avoid ditches and
+  -- steep drops". A ditch runs along the left of the tracks, from 2 m out.
+  local function offRoadPastDitch(config)
+    local _, p = chaseFrom(20, 15, 1, config)
+    engine.groundAt = function(x, y)
+      local beside = (x - 120) * -0.64 + y * 0.77 -- m left of the line the player drives
+      return beside > 2 and -2 or 0
+    end
+    step(0.6)
+    for i = 1, 30 do
+      p.pos = { x = 120 + i * 3, y = i * 2.5, z = 0.5 }
+      p.vel, p.dir = { x = 12, y = 10, z = 0 }, { x = 0.77, y = 0.64, z = 0 }
+      step(0.2)
+    end
+    expect(chase.pogStatus().race.kind).toBe("trail")
+    local list = corridors(unitId())
+    return list[#list]
+  end
+
+  it("keeps off a ditch beside the suspect's tracks, found with rays down to the ground", function()
+    local last = offRoadPastDitch()
+    expect(last).toContain(",1.5,3,") -- half its room on the ditch side, all of it on the other
+    expect(logged("steep ground beside the suspect's tracks")).toBe(1)
+    expect(chase.pogStatus().race.groundRays > 0).toBe(true)
+  end)
+
+  it("does not look at the ground with the ground check off", function()
+    local last = offRoadPastDitch({ ["chase.raceGroundCheck"] = false })
+    expect(last:find(",1.5,3,", 1, true)).toBeNil()
+    expect(logged("steep ground beside the suspect's tracks")).toBe(0)
+  end)
+
   it("follows the suspect's tracks when the road graph has no way to it, and says so once", function()
     noWayByRoad()
     step(2)

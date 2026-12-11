@@ -56,6 +56,12 @@ M.TRAIL_SPACING_M = 6.0     -- m between crumbs of the suspect's tracks
 M.CLEAR_HEIGHT_M = 0.5      -- m above the ground for the ray that checks the way across to the tracks
 M.TRAIL_MAX = 120           -- crumbs kept (720 m)
 M.WALL_HEADING_BINS = 8     -- a node's walls are remembered per direction of travel, in 1/8 turns
+M.GROUND_RAYS_PER_BUILD = 60 -- downward rays one corridor over the suspect's tracks may cast (7 us each); ground
+                            -- already sampled is remembered per 1 m cell, so most corridors cast few or none
+M.GROUND_ABOVE_M = 3.0      -- m above the height it starts from that a ground ray starts ...
+M.GROUND_DEPTH_M = 10.0     -- ... and how far down it looks (no ground within it: a drop)
+M.GROUND_CELLS_MAX = 20000  -- 1 m cells of ground remembered before the memory starts over
+M.GROUND_LOG_S = 10.0       -- s between two "steep ground" lines for one unit
 
 local function g(name) return rawget(_G, name) end
 local function adapter() return g("pog_adapter") end
@@ -69,9 +75,10 @@ local function dist2d(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end
 
---- State for one level: { trail, walls, wallsProbed, cars }.
+--- State for one level: { trail, walls, wallsProbed, cars, ground (cell -> height or false), groundCells,
+-- groundRays }.
 function M.new()
-  return { trail = {}, walls = {}, wallsProbed = 0, cars = nil }
+  return { trail = {}, walls = {}, wallsProbed = 0, cars = nil, ground = {}, groundCells = 0, groundRays = 0 }
 end
 
 --- A new chase: the last suspect's tracks are no use (walls stay: the world has not changed).
@@ -105,6 +112,35 @@ local function wallRoom(rs, node, tx, ty)
     rs.wallsProbed = rs.wallsProbed + 1
   end
   return w[1], w[2]
+end
+
+-- The ground height at (x, y) for pog_chase_corridor.groundRoom: remembered per 1 m cell, at most `budget.left`
+-- new rays (nil once they are spent: not sampled). False where a ray found no ground.
+local function groundAt(rs, budget, x, y, z)
+  local key = math.floor(x) * 131072 + math.floor(y) -- exact in a double for any map (|y| < 65536 m)
+  local h = rs.ground[key]
+  if h ~= nil then return h end
+  if budget.left <= 0 then return nil end
+  budget.left = budget.left - 1
+  rs.groundRays = rs.groundRays + 1
+  h = adapter().groundZ({ x = x, y = y, z = z or 0 }, M.GROUND_ABOVE_M, M.GROUND_DEPTH_M) or false
+  if rs.groundCells >= M.GROUND_CELLS_MAX then
+    rs.ground, rs.groundCells = {}, 0
+  end
+  rs.ground[key] = h
+  rs.groundCells = rs.groundCells + 1
+  return h
+end
+
+-- Ditches, drops and steep banks beside the suspect's tracks narrow the room the race driver may use there.
+local function checkGround(rs, u, r, flat, reach, t)
+  local budget = { left = M.GROUND_RAYS_PER_BUILD }
+  local narrowed = Cor().groundRoom(flat, function(x, y, z) return groundAt(rs, budget, x, y, z) end, reach)
+  if narrowed > 0 and t - (r.groundLoggedAt or -math.huge) >= M.GROUND_LOG_S then
+    r.groundLoggedAt = t
+    log().info("chase", "unit %d: steep ground beside the suspect's tracks at %d points ahead (ditch, drop or"
+      .. " bank); it keeps off it", u.vehId, narrowed)
+  end
 end
 
 -- Every car near the chase that a racing unit may meet: police units and wrecks (env.police), traffic.
@@ -221,7 +257,8 @@ end
 --     lead (true: the lead unit's short gap), intercept (true: the tactic is an intercept, so an oncoming
 --     or far-away suspect is left to it), standOff (cautious response to a suspect who has been shooting:
 --     a long gap), blind (out of sight: pp is the believed pose, its road is looked up here and the unit
---     races there without a target or gap), aggression, wallCheck, command = function(u, cmd) -> ok }
+--     races there without a target or gap), aggression, wallCheck, groundCheck (ditches beside the tracks),
+--     command = function(u, cmd) -> ok }
 -- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
 -- fresh); false and a reason when the caller must drive it another way for now.
 function M.drive(rs, u, up, pp, env)
@@ -299,6 +336,9 @@ function M.drive(rs, u, up, pp, env)
   end
   if not flat then
     return off(u, t, M.RETRY_S, meta, function() return whereabouts(rs, up, pp, n1, n2, road) end)
+  end
+  if meta.kind == "trail" and env.groundCheck then
+    checkGround(rs, u, r, flat, horizon + M.BACK_M, t)
   end
   if meta.fallback and r.fallback ~= meta.fallback then
     log().info("chase", "unit %d: no way by road (%s); following the suspect's tracks (%s)", u.vehId,
@@ -507,12 +547,12 @@ function M.pace(u, t, gapM, speed, suspectSpeed, tel)
 end
 
 --- For status pages: { kind, reason, fallback (why the tracks stand in for a road route), corridors, length,
--- wallsProbed, trail } of a unit (may be nil).
+-- wallsProbed, trail, groundRays } of a unit (may be nil).
 function M.status(rs, u)
   local r = u and u.race
   return { kind = r and r.kind, reason = r and r.reason, fallback = r and r.fallback,
     corridors = r and r.corridors or 0,
-    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail }
+    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail, groundRays = rs.groundRays }
 end
 
 return M
