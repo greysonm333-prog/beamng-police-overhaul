@@ -30,6 +30,8 @@ from pathlib import Path
 import numpy as np
 
 SR = 44100
+ROTOR_DRIVE = 3.0   # loudness stage (loud()): about -11 LUFS for the rotor at the same peak
+PA_DRIVE = 2.2
 REPO = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO / "mod" / "art" / "sound" / "pog" / "heli"
 GAME_DIR = "/art/sound/pog/heli/"
@@ -59,6 +61,12 @@ def periodic_noise(n, rng, lo, hi, tilt=0.0):
     gain *= np.clip((freqs - lo * 0.8) / max(lo * 0.2, 1e-6), 0, 1) * np.clip((hi * 1.2 - freqs) / (hi * 0.2), 0, 1)
     x = np.fft.irfft(spec * gain, n)
     return x / (np.max(np.abs(x)) + 1e-12)
+
+
+def loud(x, drive):
+    """Raise the average level at the same peak: a smooth limiter (tanh) on a full-scale signal. Greyson found the
+    helicopter too quiet in game (2026-12-11); the blade slaps were 16 dB over the average (-17.6 LUFS)."""
+    return np.tanh(x * drive) / np.tanh(drive)
 
 
 def rotor_loop():
@@ -94,7 +102,7 @@ def rotor_loop():
     x = 0.42 * thump * (0.4 + 0.6 * env_soft) + 0.95 * whop + 0.40 * slap + 0.30 * wash + 0.06 * tail \
         + 0.02 * whine
     x = np.tanh(x * 1.5) / np.tanh(1.5)
-    return x / np.max(np.abs(x)) * 0.89
+    return loud(x / np.max(np.abs(x)), ROTOR_DRIVE) * 0.89
 
 
 def chunk_of(loop):
@@ -164,7 +172,7 @@ def megaphone(voice, rng):
     fade = int(0.01 * SR)
     out[:fade] *= np.linspace(0, 1, fade)
     out[-fade:] *= np.linspace(1, 0, fade)
-    return out / np.max(np.abs(out)) * 0.92
+    return loud(out / np.max(np.abs(out)), PA_DRIVE) * 0.92
 
 
 def write_ogg(path, x, pad_s=0.0):

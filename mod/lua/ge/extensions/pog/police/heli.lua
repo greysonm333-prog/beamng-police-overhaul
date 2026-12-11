@@ -65,8 +65,8 @@ M.SETTINGS = {
     description = "Seconds you must stay hidden from the helicopter before it has lost you." },
   ["heli.fuelMin"] = { type = "number", default = 8, min = 0, max = 60,
     description = "Minutes the helicopter can stay with a chase before it goes home (0 = no limit)." },
-  ["heli.volume"] = { type = "number", default = 0.7, min = 0, max = 1.5,
-    description = "Loudness of the rotor and the loudspeaker." },
+  ["heli.volume"] = { type = "number", default = 1, min = 0, max = 2,
+    description = "Loudness of the rotor and the loudspeaker (above 1 is untested: the game may cap it)." },
   ["heli.rotorSound"] = { type = "enum", values = { "chunks", "emitter", "off" }, default = "chunks",
     description = "How the rotor sound is played. chunks: the proven way (not directional). emitter: a looping "
       .. "3D sound source at the helicopter (untested engine mode). off: silent." },
@@ -115,12 +115,14 @@ local NAV_LIGHTS = {                -- model space
 }
 
 -- Sound: our own distance model for the non-positional playback (gain = ref / distance, capped at 1).
-local ROTOR_REF_M = 130             -- m at which the rotor plays at full volume
+-- Greyson 2026-12-11: "police heli sound too quiet". The files are about 6 dB louder now, the default volume went
+-- from 0.7 to 1, and the distances below put it at full volume where it flies beside the car (about 150 m away).
+local ROTOR_REF_M = 220             -- m within which the rotor plays at full volume
 local ROTOR_FADE_IN_S = 4           -- s: the rotor swells in after the helicopter appears ...
 local ROTOR_FADE_OUT_S = 6          -- s: ... and fades away as it leaves; it is not removed before it is quiet
 local ROTOR_FADE_QUIET = 0.02
-local PA_REF_M = 150
-local CABIN_GAIN = 0.7              -- inside the car with the windows up
+local PA_REF_M = 260
+local CABIN_GAIN = 0.85             -- inside the car with the windows up
 local VOLUME_HZ = 10
 local EMITTER_REF_M, EMITTER_MAX_M = 60, 2000
 local SUBTITLE_S = 4.5

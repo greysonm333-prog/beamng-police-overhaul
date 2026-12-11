@@ -411,6 +411,10 @@
   plus speed x the operator's lag and 0.1 s more): about 5 m ahead of the car's centre at 78 mph instead of 13 m
   behind (unit test). The rotor fades in over 4 s after it appears and out over 6 s as it leaves; a leaving
   helicopter is only removed once quiet. Unit-tested only.
+- Helicopter sound, Greyson 2026-12-11 11:44 AM CT: "police heli sound too quiet". Files about 7 dB (rotor) and
+  5 dB (loudspeaker) louder at the same peak (smooth limiter in `tools/make_heli_sounds.py`), full volume within
+  220 m / 260 m instead of 130 m / 150 m, `heli.volume` default 1 (was 0.7, max now 2), first person x0.85 (was
+  x0.7). Beside the car: about 12 dB louder rotor, 8 dB louder loudspeaker. Not heard in game yet.
 - Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`

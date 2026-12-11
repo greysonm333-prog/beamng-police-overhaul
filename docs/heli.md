@@ -72,8 +72,10 @@ Nobody has looked at the model in the game or listened to the sounds in the game
 Sound is the weakest point. Vanilla never loops a sound file from a moving object, so the default
 (`heli.rotorSound = chunks`) starts a 4.1 s rotor file every 3.9 s (the file overlaps itself exactly) and sets its
 volume from the distance to the camera: it gets louder as the helicopter comes, but it has no direction. The
-loudspeaker plays the same way. `heli.rotorSound = emitter` tries a true 3D looping source; the run sheet has a
-step for it. If it works it should become the default.
+loudspeaker plays the same way. Levels (raised 2026-12-11, Greyson: too quiet): files about -10 LUFS (rotor) and
+-9 LUFS (loudspeaker) peaking near 0 dB; full volume within 220 m (rotor) and 260 m (loudspeaker), 1/distance
+beyond; x0.85 in first person; setting `heli.volume` default 1 (up to 2, untested above 1).
+`heli.rotorSound = emitter` tries a true 3D looping source; the run sheet has a step for it. If it works it should become the default.
 
 ## Code
 
