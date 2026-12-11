@@ -1,13 +1,22 @@
 {
   "name": "POG Control",
-  "description": "Police overhaul control panel: mod on/off, debug overlay, Dragy unit, status report",
+  "description": "Police overhaul hub: mod on/off, self-test and reports (Home), every setting (Settings), every test button (Tools)",
   "author": "POG",
   "version": "0.1.0",
   "directive": "pogControl",
   "domElement": "<pog-control></pog-control>",
   "vue": true,
-  "types": ["ui.apps.categories.utility"],
+  "types": [
+    "ui.apps.categories.utility"
+  ],
   "interactive": "yes",
   "preserveAspectRatio": false,
-  "css": { "top": "120px", "right": "20px", "width": "280px", "height": "260px", "min-width": "220px", "min-height": "180px" }
+  "css": {
+    "top": "120px",
+    "right": "20px",
+    "width": "330px",
+    "height": "460px",
+    "min-width": "260px",
+    "min-height": "220px"
+  }
 }

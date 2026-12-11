@@ -4,7 +4,7 @@ One police unit patrols near the player, enforces speed with its radar, makes tr
 loses the player, searches, and gives up. In a serious pursuit dispatch sends backup, units drive for an
 intercept point ahead of the suspect, track it off-road, PIT it or box it in when that is realistic.
 Everything the police act on comes from what a unit saw ("information, not omniscience").
-M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`docs/m3/RUN_SHEET.md`).
+M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`docs/archive/run-sheets/m3_1_pursuit.md`).
 
 ## Modules (`mod/lua/ge/extensions/pog/chase/`)
 
@@ -58,7 +58,7 @@ are the only POG item that gives the police a reason to stop you (tint and strob
 |---|---|
 | patrol | `aiTraffic` (vanilla traffic mode, legal speeds) |
 | pursue, traffic stop | `aiFollow`; once the car stops within 60 m, our `follow` pulls in 7 m behind it, 1 m to the left |
-| pursue, pursuit | `chase.pursuitDriver = "pro"` (default): the commander's role (below); primary and secondary drive with the **race driver** (below), the game's AI is the fallback. `"aiFollow"` / `"trail"` = M2 drivers, test only (not saved) |
+| pursue, pursuit | the commander's role (below); primary and secondary drive with the **race driver** (below), the game's AI is the fallback. (The M2 test drivers `aiFollow` / `trail` and `chase.pursuitDriver` were removed 2026-12-11.) |
 | goto | `aiGoto` to the road node nearest the position (route changes at most every 3 s) |
 | hold | `stop` |
 
@@ -141,8 +141,9 @@ trail or PIT (not stuck), vanilla AI follows for 8 s instead of the unit being w
 
 Greyson's run on 2026-12-08: every unit chased the player the same way, so they matched his speed, drove his
 exact path and crashed into each other. All units already shared one picture (`knowledge.lua`: last sighting,
-dead reckoning, uncertainty); now a commander also gives each unit a job. Used when `chase.pursuitDriver` is
-`pro`; the rolling box, parking at a stop and off-road trail still take priority.
+dead reckoning, uncertainty); now a commander also gives each unit a job (always since the M2 drivers and
+`chase.pursuitDriver` were removed 2026-12-11); the rolling box, parking at a stop and off-road trail still take
+priority.
 
 `predict.routes` gives the main predicted road (16 s ahead) plus up to 3 branch routes that leave it within
 250 m. For every unit and route, `predict.intercept` says whether the unit can reach a node on it first.
@@ -360,7 +361,7 @@ the lead car keeps pressing; alone, it makes the pass itself. Driver mode `holdB
 (`gameplay_seatOccupants.setDummyOccupant`) shows a figure in each crewed seat, in navy; they leave with the car.
 The game draws them only with its option "seat occupants" (`enableSeatOccupants`) on.
 
-*Officer steps out (test)* (`dismount.lua`, POG Cops button). The driver of the nearest stopped unit gets out
+*Officer steps out* (`dismount.lua`, POG Cops button). The driver of the nearest stopped unit gets out
 as the game's walking figure (vehicle `unicycle`, steered through its `playerController` by the vehicle
 extension `pog_walker`), jogs round the car to cover, crouches, faces the suspect and fires from there when
 cleared. His car stays put meanwhile. He goes back when the button is pressed again or the suspect drives off
@@ -410,19 +411,22 @@ most every 10 s); averages and maxima per section are in `status.json` (`chase.t
 
 ## Test tools (POG Cops app)
 
-UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`): **1 cop behind me** (`solo()`: chase
+UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`). Since 2026-12-11 its buttons are the
+`cops` and `heli` groups of the dev-tools registry (`pog_ui_devtools`, also in POG Control > Tools): add a button
+with `pog_ui_devtools.register{ id, group = "cops", label, hint, run }` instead of editing the app. **1 cop behind me** (`solo()`: chase
 reset, one sedan from the pool placed in line ~3 m behind the player's bumper at the player's speed; further back
 if a car or wall is there, else the nearest road node within 40 m; wanted level 3, no backup until `reset()`),
 **Spawn patrol** (`spawn()`), **Make me wanted** (`offense("stolen")`), **Remove all cops** (`clearCops()`: every
 car back to the pool, none placed until spawn/solo), **Reset chase**; steppers for backup units and aggression,
-PIT / box switches, lead-cop chase/follow mode, and a list of units (role, distance, mph, lights).
+PIT / box switches (folding sections Driving / Shooting / Helicopter; every other chase setting is in POG
+Control > Settings > Cops), and a list of units (role, distance, mph, lights).
 Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switches **Officers shoot**,
 **Shooter alongside**, **Officers in seats**, a stepper **Fire at heat** (level 3-5, never), and the button
-**Officer steps out (test)** (`officerStepOut()`).
+**Officer steps out** (`officerStepOut()`).
 
 ## Settings
 
-`chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
+`chase.enabled`, `chase.pursuitAggression` (0.75),
 `chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
 `chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (80 m/s),
 `chase.pitEnabled`, `chase.pitNeedsBackup` (off), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,

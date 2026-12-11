@@ -2,15 +2,17 @@
 // POG Weapons: test bench for the bullet system (pog_weapons_main).
 // Shows the "PogWeapons" event pushed 4 times a second and calls back with
 // pog_weapons_main.uiAction(action, arg) through engineLua.
-// Tabs: Fire (weapon + test fire), Tune (every weapons.* setting), Hits (last hits with
-// per-surface detail and effects), Perf (costs, counters, errors).
+// Tabs: Test (police volley, firing squad, holes, debug view, the test weapon of the key bindings, each car's
+// hit model), Tune (every weapons.* setting; saved through pog_ui_devtools.set), Hits (last hits with per-surface
+// detail and effects), Perf (costs, counters, errors). The camera / mouse test-fire buttons and the "shoot nearest
+// car" turrets were removed 2026-12-11 (Greyson's OK): the player's gun (POG Gun) covers them.
 // Render function, no <template>, same pattern as the M0-proven PogDragyProbe app.
 import { defineComponent, h, reactive, onMounted, onBeforeUnmount } from "vue"
 import { useBridge } from "@/bridge"
 
 const EVENT = "PogWeapons"
 const STALE_AFTER_MS = 2000
-const TABS = ["fire", "tune", "hits", "perf"]
+const TABS = ["test", "tune", "hits", "perf"]
 
 function decode(data) {
   if (typeof data === "string") {
@@ -78,7 +80,7 @@ export default defineComponent({
   name: "PogWeapons",
   setup() {
     const link = connect()
-    const st = reactive({ data: null, at: 0, now: Date.now(), tab: "fire", note: "" })
+    const st = reactive({ data: null, at: 0, now: Date.now(), tab: "test", note: "" })
 
     function lua(code) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
@@ -88,7 +90,11 @@ export default defineComponent({
       lua("if pog_weapons_main then pog_weapons_main.uiAction(" + lit(name) + (arg === undefined ? "" : "," + arg) +
         ") end")
     }
-    function set(key, value) { action("set", "{key=" + lit(key) + ",value=" + lit(value) + "}") }
+    // Through pog_ui_devtools.set so the change is saved (uiAction "set" did not save it); the app is live (the
+    // event comes 4 times a second), so no refresh call is needed.
+    function set(key, value) {
+      lua("if pog_ui_devtools then pog_ui_devtools.set(" + lit(key) + "," + lit(value) + ") end")
+    }
 
     function onData(raw) {
       const d = decode(raw)
@@ -151,29 +157,9 @@ export default defineComponent({
       return out
     }
 
-    function fireTab(d) {
+    function testTab(d) {
       const out = []
-      out.push(h("div", { style: S.head }, "weapon"))
-      list(d.weapons).forEach((w) => {
-        const sel = w.id === d.weapon
-        out.push(h("div", { style: S.row + "cursor:pointer;" + (sel ? "color:#fde047;" : ""),
-          onClick: () => set("weapons.weapon", w.id) }, [
-          h("span", (sel ? "> " : "") + w.label),
-          h("span", { style: S.mono }, fmt(w.speed, 0) + " m/s " + fmt(w.energy, 0) + " J" +
-            (w.pellets > 1 ? " x" + w.pellets : "") + (w.auto ? " auto" : "")),
-        ]))
-      })
-      out.push(h("div", { style: S.head }, "test fire"))
-      out.push(h("div", [
-        button("Fire (camera)", () => action("fireCamera"), S.hot),
-        button("Burst x5", () => action("burstCamera", "5"), S.hot),
-        button("Fire at mouse", () => action("fireMouse"), S.hot),
-      ]))
-      out.push(h("div", [
-        button("I shoot nearest car 2 s", () => action("shootNearest", "2")),
-        button("Nearest car shoots me 2 s", () => action("nearestShootsMe", "2")),
-        button("Stop", () => action("stopTurrets")),
-      ]))
+      out.push(h("div", { style: S.head }, "police rounds on my car"))
       out.push(h("div", [
         button("Police volley at my car (10 rifle rounds)", () => action("policeTest", "10"), S.hot),
       ]))
@@ -184,7 +170,16 @@ export default defineComponent({
           setting(d, "weapons.debug") ? S.on : ""),
         button("Inspect my car", () => action("describe")),
       ]))
-      out.push(h("div", { style: S.small }, "Key bindings: Options > Controls > Gameplay > \"POG: fire test weapon\"."))
+      out.push(h("div", { style: S.head }, "test weapon (key binding \"POG: fire test weapon\")"))
+      list(d.weapons).forEach((w) => {
+        const sel = w.id === d.weapon
+        out.push(h("div", { style: S.row + "cursor:pointer;" + (sel ? "color:#fde047;" : ""),
+          onClick: () => set("weapons.weapon", w.id) }, [
+          h("span", (sel ? "> " : "") + w.label),
+          h("span", { style: S.mono }, fmt(w.speed, 0) + " m/s " + fmt(w.energy, 0) + " J" +
+            (w.pellets > 1 ? " x" + w.pellets : "") + (w.auto ? " auto" : "")),
+        ]))
+      })
       list(d.cars).forEach((c) => {
         out.push(h("div", { style: S.head }, "car " + c.vehId + " hit model"))
         if (c.loadError) out.push(h("div", { style: S.error }, c.loadError))
@@ -205,7 +200,7 @@ export default defineComponent({
 
     function tuneTab(d) {
       const out = []
-      // the firing squad settings live on the Fire tab, next to its button
+      // the firing squad settings live on the Test tab, next to its button
       list(d.settings).filter((s) => !isSquad(s)).forEach((s) => {
         out.push(settingRow(s, s.key.replace("weapons.", "")))
         if (s.description) out.push(h("div", { style: S.small }, s.description))
@@ -280,7 +275,7 @@ export default defineComponent({
         out.push(h("div", { style: S.small }, "The bullet system is not running (is the mod on?)."))
         return h("div", { style: S.root }, out)
       }
-      const body = st.tab === "fire" ? fireTab(d) : st.tab === "tune" ? tuneTab(d) : st.tab === "hits" ? hitsTab(d)
+      const body = st.tab === "test" ? testTab(d) : st.tab === "tune" ? tuneTab(d) : st.tab === "hits" ? hitsTab(d)
         : perfTab(d)
       return h("div", { style: S.root }, out.concat(body))
     }

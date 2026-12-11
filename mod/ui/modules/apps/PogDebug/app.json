@@ -1,13 +1,22 @@
 {
   "name": "POG Debug",
-  "description": "Police overhaul debug panel: frame time, costliest systems, pool, drivers, recent warnings",
+  "description": "Police overhaul live readout: fps, memory, perf recorder, chase, police cars, PIT, helicopter, bullets, costliest systems, warnings",
   "author": "POG",
   "version": "0.1.0",
   "directive": "pogDebug",
   "domElement": "<pog-debug></pog-debug>",
   "vue": true,
-  "types": ["ui.apps.categories.utility"],
+  "types": [
+    "ui.apps.categories.utility"
+  ],
   "interactive": "yes",
   "preserveAspectRatio": false,
-  "css": { "top": "120px", "right": "20px", "width": "360px", "height": "420px", "min-width": "260px", "min-height": "200px" }
+  "css": {
+    "top": "120px",
+    "right": "20px",
+    "width": "360px",
+    "height": "420px",
+    "min-width": "260px",
+    "min-height": "200px"
+  }
 }

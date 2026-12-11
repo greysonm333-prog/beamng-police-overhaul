@@ -1,6 +1,18 @@
 # PROGRESS
 
 ## Done
+- **Apps and dev tools audit (2026-12-11, Greyson's ask, unit-tested only; untested in game):** POG Control is the
+  hub (Home / Settings / Tools): a browser for every setting (grouped tabs, search, changed marked, reset one or a
+  tab; `pog_lib/settings_view`) and every test button in one registry (`pog_ui_devtools.register`, groups shown in
+  POG Cops too). POG Debug is a live readout whenever it is open (`pog_lib/debug_digest`: fps, Lua memory, cars,
+  chase, every unit's role/driver/distance/speed, PIT, race driver, box, helicopter, bullets, costliest tasks,
+  warnings); the overlay keeps only its 3D markers. Perf recorder for the long-chase fps drop (`pog_lib/perf_log`,
+  `debug.perfLog` chase | always | off, `[perf]` lines in beamng.log, `settings/pog/perf.json`, hints on what
+  grew) and a "POG dev: mark this moment" key (`=== MARK n ===`). POG Weapons Tune changes are saved now. Cut with
+  Greyson's OK: POG Weapons camera/mouse test fire and the "nearest car" turrets, `weapons.gunSoundFiles` /
+  `weapons.impactSoundFiles`, `chase.pursuitDriver` (M2 `aiFollow` / `trail` drivers), 11 finished run sheets moved
+  to `docs/archive/run-sheets/`. Run sheet `docs/apps/RUN_SHEET.md` (U4: check typing in Search does not drive
+  the car).
 - **Police helicopter "Air-1" (2026-12-10, unit-tested only, 39 tests; PR open, not merged):** launched at heat 4
   with a radio call and an alert, ETA 35-55 s, appears out of view, follows beside the car (left-hand orbit when
   it is slow), relays the car into the police picture (`pog_chase_main.airSighting`) and on the radio, searchlight
@@ -61,7 +73,7 @@
   a penetration/ricochet model, realistic damage through vanilla paths (slow tyre leaks, glass/light break groups,
   windshield after N hits, fuel tank, radiator/oil pan, engine, tiny dents with a scale slider), node-anchored
   bullet-hole decals, POG Weapons app (Fire/Tune/Hits/Perf), key bindings, report file. Design:
-  `docs/weapons.md`; run sheet: `docs/weapons/RUN_SHEET.md`.
+  `docs/weapons.md`; run sheet: `docs/archive/run-sheets/weapons.md`.
 
 - **Run 5 retest fixes (branch `m1/run5-fixes`, unit-tested only):** follow ran 54 s in game before a 13.7 m
   "lateral" abort (likely the trail projection jumping) and a second start began 20 m off the trail. Now:
@@ -72,7 +84,7 @@
   player; eyes + moving radar; police picture (knowledge); heat/offenses/supervisor; unit brain (patrol, stop,
   pursuit, lost, search, clear, disabled; ticket/arrest/surrender/escape/terminated); simulated radio as
   toasts + PogRadio; vanilla AI goto/follow driver modes and light bar; stuck watchdog and replacement;
-  scorecards in `settings/pog/chase/history.json`. See `docs/chase.md`; run sheet `docs/m2/RUN_SHEET.md`.
+  scorecards in `settings/pog/chase/history.json`. See `docs/chase.md`; run sheet `docs/archive/run-sheets/m2.md`.
 
 - **First M2 in-game run (2026-12-07):** patrol spawn, radar stop, failure to yield, pursuit with lost/regained,
   arrest after 72 s (level 3) all worked. Bug: a stuck unit was never replaced (no spot out of view near the last
@@ -82,7 +94,7 @@
   vanilla parts editor without overwriting car files (`pog_adapter.installJbeamPartHook` wraps `jbeam/io.getPart`;
   read from the 0.40.6 game Lua). Items so far: gap camera (universal breakable mount added during jbeam loading,
   Tuning sliders, pole-tip camera view) and dash cams (front view; with the rear cam a split screen, rear render
-  fading in below the hood), plates (stock / none / QUIET) and a cosmetic drag pack. Tint and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/parts/RUN_SHEET.md`.
+  fading in below the hood), plates (stock / none / QUIET) and a cosmetic drag pack. Tint and the rest are next. The gun stays out of it (a part swap respawns the car), it goes in a HUD dropdown instead. See `docs/parts.md`; run sheet `docs/archive/run-sheets/parts.md`.
   Side fix: `adapter.vehicleSetup` read `config.parts`, which the 0.40.6 loader sets to nil after loading (only
   `partsTree` stays), so Dragy setup keys never included parts; it now flattens `partsTree` (existing Dragy bests
   are keyed under the old setup).
@@ -118,7 +130,7 @@
   (`tactics.lua`: intercept hot at aggression 0.9, race-aggression follow, off-road trail, realistic PIT with
   telemetry results, fallback to vanilla AI when our controller gives up); backup dispatched by radio and placed
   ahead (`squad.lua`), three-car rolling box (lead squeeze), pulling in behind a stopped car offset left;
-  driver modes `pit`, `boxLead`, `offset`/`box` flags. See `docs/chase.md`; run sheet `docs/m3/RUN_SHEET.md`.
+  driver modes `pit`, `boxLead`, `offset`/`box` flags. See `docs/chase.md`; run sheet `docs/archive/run-sheets/m3_1_pursuit.md`.
 
 - **Mod slimmed down (2026-12-08, unit-tested):** the M0 spikes and probe apps (about 10,000 lines) moved from
   `mod/` to `devmod/`, built as a separate developer zip (`tools/package.py --dev`); the mod zip no longer ships
@@ -277,13 +289,13 @@
   Waiting on Greyson's in-game run; the real feature gets a design doc after the numbers are in. Engine limits
   found: no runtime mesh cutting, dents only at jbeam node spacing, no vanilla body damage texture, livery has
   no dynamic normal map and covers painted panels only (glass, lights, trim need another kind of mark).
-- Greyson runs `docs/m3/RUN_SHEET.md`; tune PIT/box/aggression from the log.
+- Greyson runs `docs/archive/run-sheets/m3_1_pursuit.md`; tune PIT/box/aggression from the log.
 - **Pursuit commander (2026-12-09, unit-tested only, 1084 tests):** after Greyson's run (cops matched his speed,
   traced his path, crashed into each other; his saved `pursuitDriver = "trail"` had disabled the pro driver):
   `chase.pursuitDriver` is session-only (`spec.session`, never saved, dropped from old files); `pog_chase_command`
   gives roles (primary presses with vanilla chase mode, secondaries follow police cars in a chain, cutoffs to
   intercept nodes on other likely routes from `predict.routes`, posts on exits in a search); aggression 0.75.
-  Run sheet `docs/m3/RUN_SHEET_2.md`.
+  Run sheet `docs/archive/run-sheets/m3_2_commander.md`.
 - **Cop test tools, siren delay, silent approach (2026-12-09, unit-tested only, 1093 tests):** POG Cops app
   (one-on-one sedan behind you with no backup, spawn/remove cops, wanted, backup/aggression/PIT/box switches,
   unit list); lights/siren after 0.8-2.2 s; units sent to unseen gunfire approach dark until contact; hearing
@@ -296,7 +308,7 @@
   drives it at the grip limit (`pog_lib/raceline`, `pog_lib/race_driver`, driver mode `race`, inputs like the
   game's AI). Game AI remains the fallback (turn-rounds, no road, intercept/cutoff/post/search legs).
   `chase.raceDriver` (on) switches it. End-to-end town chase spec on a simulated tyre-limited car
-  (`tests/spec/race_chase_spec.lua`). Run sheet `docs/m3/RUN_SHEET_3.md`. Docs: `docs/chase.md` "Race driver",
+  (`tests/spec/race_chase_spec.lua`). Run sheet `docs/archive/run-sheets/m3_3_race_driver.md`. Docs: `docs/chase.md` "Race driver",
   `docs/driver.md` "Race mode".
 - **Boxing in a slow or stopped car (2026-12-09, unit-tested only, 1288 tests):** `pog_chase_contain` predicts
   whether the car will go forward or back (movement, walls, where the police are, "just backed up") and gives
@@ -332,8 +344,8 @@
   enough), and had no way to tracks that begin in a field (road to where it passes them, then a slow leg
   across). New: `pog_chase_predict.exits` tells the cutoff units which road an off-road suspect is heading for.
   Run sheet 3, runs 5 and 16.
-- Greyson runs `docs/m3/RUN_SHEET_2.md` (commander roles); tune from the log ("role:", "tactic:").
-- Greyson runs `docs/weapons/RUN_SHEET_POLISH.md` (self-test, moving accuracy, car holes, gunfire reactions,
+- Greyson runs `docs/archive/run-sheets/m3_2_commander.md` (commander roles); tune from the log ("role:", "tactic:").
+- Greyson runs `docs/archive/run-sheets/weapons_polish.md` (self-test, moving accuracy, car holes, gunfire reactions,
   shot-up units, police return fire, bystanders/911, gun picker); tune from the log. Later: felony-stop distance (units
   keep back from an armed suspect), player injury (idea 4, not picked yet).
 - Still open from his M2 notes: honking reaction / sound-based detection; stop triggers for red lights and
@@ -463,7 +475,7 @@
   surfaces (vanilla glass events), holes too big, no dents (new `smallDents`), report only at level end
   (autosave 30 s). Open: whether decals draw on cars at all (Car decal test button, run sheet step 0a).
   Decisions: tyres keep the realistic slow leak; player shooting/police integration is brainstorm only.
-  Next: Greyson's retest of `docs/weapons/RUN_SHEET.md` (step 0a first).
+  Next: Greyson's retest of `docs/archive/run-sheets/weapons.md` (step 0a first).
 - Bullet run 3 (2026-12-08, in game, PR 15 build): small dents work; decals do not draw on cars (car holes need
   another approach: livery bake or vehicle `addDecal`, open). ETK 800 doors/roof rails acted as glass and tore
   apart, windows never crazed, trunk taillights indestructible. Fixed (unit-tested only): panes from brittle glass

@@ -46,6 +46,7 @@ M.SUBSYSTEMS = {
   "pog_parts_lights",     -- blackout switch and strobes POG items (keys; vehicle extension pog_lights)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)
+  "pog_ui_devtools",      -- settings browser, test tools, live debug readout, perf recorder
 }
 
 M.UI_STATE_EVENT = "PogState"

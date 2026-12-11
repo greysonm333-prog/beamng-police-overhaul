@@ -8,7 +8,7 @@ the things eyes and ears must judge are left.
 
 ## How to run it
 
-- **POG Control** app: **Self-test > Run** (the button turns into **Stop** while it runs, about 15 s).
+- **POG Control** app, Home tab: **Self-test > Run** (the button turns into **Stop** while it runs, about 15 s).
 - Or the GE console: `pog_selftest_main.run()`; `pog_selftest_main.abort()` stops it.
 - Stand on a road with a few metres of free space to one side, traffic off. If a car is parked within 40 m it is
   used as the target; otherwise a parked police pool car is placed `selftest.targetDistance` (9 m) beside you,

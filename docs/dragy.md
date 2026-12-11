@@ -79,7 +79,7 @@ writing `pog_core_main.status()` to `settings/pog/status.json`.
 
 1. Start the game with the mod, load a map, open the UI apps menu (Add app > Utility) and add "POG Dragy" and
    "POG Control". Check Control shows the version, "On", level and pool counts.
-2. Control: toggle Debug overlay (PogDebug shows data), toggle Dragy unit (the meter swaps big/small units), switch
+2. Control: toggle 3D markers (Home tab; POG Debug shows numbers without them), toggle Dragy unit (the meter swaps big/small units), switch
    Mod OFF (Dragy shows "Meter is off", Control keeps working), switch it back ON. Press Save for a status report
    and check `settings/pog/status.json` / beamng.log.
 3. Meter: stand still on flat road, launch, hold to above 60 mph and past 100 mph. Check the READY, GO, RUN
