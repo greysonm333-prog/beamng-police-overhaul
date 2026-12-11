@@ -1,6 +1,6 @@
 {
   "name": "POG Weapons",
-  "description": "Bullet system test bench: fire test weapons, tune damage and penetration, see hits and costs",
+  "description": "Bullet system test bench: police volley and firing squad at your car, tune damage and penetration, see hits and costs",
   "author": "POG",
   "version": "0.1.0",
   "directive": "pogWeapons",

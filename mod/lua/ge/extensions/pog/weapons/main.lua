@@ -42,6 +42,10 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
 
 M.UI_EVENT = "PogWeapons"
 M.VEHICLE_EXTENSION = "pog_ballistics"
+-- The mod's own gunshot and impact recordings are always used (the switches back to the old placeholder sounds,
+-- weapons.gunSoundFiles and weapons.impactSoundFiles, were removed 2026-12-11 with Greyson's OK). A sound with no
+-- recording, or one the game cannot load, still falls back to the game's event.
+local USE_SOUND_FILES = true
 
 M.SETTINGS = {
   ["weapons.weapon"] = { type = "enum", values = D.WEAPON_ORDER, default = "pistol",
@@ -114,17 +118,12 @@ M.SETTINGS = {
       .. "4th round of rifle tracer ammo glows)." },
   ["weapons.shotSound"] = { type = "boolean", default = true,
     description = "Gunshot sound at the shooter's car." },
-  ["weapons.gunSoundFiles"] = { type = "boolean", default = true,
-    description = "Use the mod's own gunshot recordings (inside/outside the car); off = old placeholder crack." },
   ["weapons.shotVolume"] = { type = "number", default = 1.5, min = 0, max = 3,
     description = "Gunshot sound volume." },
   ["weapons.recoilBloom"] = { type = "boolean", default = true,
     description = "Rapid fire opens the spread (recoil); it recovers within a fraction of a second." },
   ["weapons.impactSounds"] = { type = "boolean", default = true,
     description = "Impact and ricochet sounds, quieter with distance." },
-  ["weapons.impactSoundFiles"] = { type = "boolean", default = true,
-    description = "Use the mod's own impact sounds (sheet metal from outside and from inside the car that is "
-      .. "hit, ricochet whine, tyre, concrete, near-miss snap); off = the game's crash sounds as placeholders." },
   ["weapons.nearMissSounds"] = { type = "boolean", default = true,
     description = "Supersonic crack when a round passes close to the camera." },
   ["weapons.fxVolume"] = { type = "number", default = 1, min = 0, max = 3,
@@ -363,7 +362,7 @@ function M.fire(spec)
     local vol = cfg("weapons.shotVolume")
     if vol > 0 then
       adapter().callVehicleExtensionEnsure(spec.shooterId, "pog_ballistics", "shot", D.SOUNDS.shot, vol,
-        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, cfg("weapons.gunSoundFiles") == true, spec.outsideMix,
+        D.SHOT_PITCH[w.id] or 1, w.id, spec.interior == true, USE_SOUND_FILES, spec.outsideMix,
         { x = spec.origin.x, y = spec.origin.y, z = spec.origin.z }) -- muzzle: the sound plays at the nearest corner
     end
   end
@@ -715,10 +714,10 @@ local function playSound(event, volume, pitch)
 end
 
 -- One of the mod's own impact sounds (pog_lib/impact_sound), played by the player's car at the volume the
--- caller worked out from the distance. False when it cannot be (setting off, no player car), so the caller
--- falls back to a placeholder event.
+-- caller worked out from the distance. False when it cannot be (no player car), so the caller falls back to a
+-- placeholder event.
 local function ownSound(name, volume, pitch)
-  if not cfg("weapons.impactSoundFiles") or not state.playerId then return false end
+  if not state.playerId then return false end
   local a = adapter()
   local inside = state.camPos ~= nil and a.firstPersonView(state.camPos)
   local ok = a.callVehicleExtensionEnsure(state.playerId, M.VEHICLE_EXTENSION, "impactSound", name, volume,
@@ -739,7 +738,7 @@ local function impactSound(pos, result, energyJ)
     * IS.nearGain(name, d)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
-  local n = cfg("weapons.impactSoundFiles") and IS.variants(name) or 0
+  local n = IS.variants(name)
   local ok, err
   if n > 0 then
     local file = IS.file(name, 1 + math.floor(rand() * n))
@@ -832,7 +831,7 @@ local function settingsForVehicle(b, vehId)
     -- softer damage rules when someone else's round hits the car the player drives (pog_lib/hit_tuning)
     profile = Tune.profileFor(vehId, state.playerId, b.shooterId, cfg("weapons.policeDamage")),
     -- the mod's own impact sounds; the cabin version when the camera sits in the car that is hit
-    impactFiles = cfg("weapons.impactSoundFiles") == true,
+    impactFiles = USE_SOUND_FILES,
     listenerInside = vehId == state.playerId and state.camPos ~= nil and adapter().firstPersonView(state.camPos),
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
@@ -1342,27 +1341,10 @@ end
 function M.uiAction(action, arg)
   if not state.ctx then return false end
   local a = adapter()
-  local player = a.playerVehicleId()
-  if action == "fireCamera" then M.fireFromCamera()
-  elseif action == "fireMouse" then M.fireAtMouse()
-  elseif action == "burstCamera" then
-    for i = 0, (arg or 5) - 1 do
-      state.ctx.scheduler.after(i * interval(), function() M.fireFromCamera() end, { owner = OWNER })
-    end
-  elseif action == "shootNearest" or action == "nearestShootsMe" then
-    local nearest, best = nil, math.huge
-    local pp = player and a.position(player)
-    for _, id in ipairs(a.vehicleIds()) do
-      local p = a.position(id)
-      if id ~= player and p and pp then
-        local d = B.len(B.sub(p, pp))
-        if d < best then nearest, best = id, d end
-      end
-    end
-    if not nearest or not player then return false end
-    if action == "shootNearest" then M.startTurret(player, nearest, arg or 2)
-    else M.startTurret(nearest, player, arg or 2) end
-  elseif action == "policeTest" then
+  -- (The camera / mouse test-fire buttons and the "shoot nearest car" turrets were removed 2026-12-11 with
+  -- Greyson's OK: the player's gun, the police volley and the firing squad cover them. fireFromCamera,
+  -- fireAtMouse and startTurret stay for the console and the specs.)
+  if action == "policeTest" then
     if not M.policeTest({ rounds = arg }) then return false end
   elseif action == "firingSquad" then
     if not M.firingSquad() then return false end

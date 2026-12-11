@@ -14,8 +14,8 @@ When you're done, just say "done" in the thread. The results are read from your 
 `settings/pog/status.json`, `settings/pog/selftest/report.json`, `settings/pog/chase/history.json` and
 `settings/pog/weapons/report.json`.
 
-The ids in brackets are the step numbers in the older sheets (`docs/m3/RUN_SHEET.md`,
-`docs/weapons/RUN_SHEET.md`, `docs/weapons/RUN_SHEET_POLISH.md`, `docs/parts/RUN_SHEET.md`). Those sheets have
+The ids in brackets are the step numbers in the older sheets (`docs/archive/run-sheets/m3_1_pursuit.md`,
+`docs/archive/run-sheets/weapons.md`, `docs/archive/run-sheets/weapons_polish.md`, `docs/archive/run-sheets/parts.md`). Those sheets have
 more detail if a step is unclear.
 
 ## 0. Setup (once)
@@ -24,7 +24,7 @@ more detail if a step is unclear.
    game again.
 2. Pick **Freeroam > West Coast USA** in a fast vanilla car. Use **Borderless** display mode and turn traffic **off**
    for now.
-3. In **POG Control**: check the mod is **On**, then turn **Debug overlay** on.
+3. In **POG Control**: check the mod is **On**, then turn **3D markers over police cars** on (Home tab). Open **POG Debug** too.
 4. Use **Add app** to add **POG Gun** and **POG Weapons**.
 5. In **Options > Controls > Gameplay**, bind **POG gun: next weapon** and **POG gun: previous weapon** if they
    aren't bound yet. Mouse wheel works well.
@@ -35,7 +35,7 @@ If one of these fails badly, stop there and tell me. It saves the rest of the ru
 
 | # | Do | Expect |
 | --- | --- | --- |
-| A1 [P1] | **POG Control > Self-test > Run**, standing still on a road with space beside you. | A finished report with PASS/FAIL lines, ideally no FAIL. Note any FAIL line. |
+| A1 [P1] | **POG Control > Home > Self-test > Run**, standing still on a road with space beside you. | A finished report with PASS/FAIL lines, ideally no FAIL. Note any FAIL line. |
 | A2 [parts P1] | Open **Vehicle Config > Parts**. | A **POG** slot at the top level with **POG items** inside: Gap camera, Tyres, Blackout switch, Strobes, License plates, Plate cover. |
 | A3 [gun G1, G2] | Driver camera, take the gun out, then look straight ahead. | Crosshair in the middle of the screen. It turns red with an X through the windshield, and left click does nothing. |
 
@@ -154,7 +154,7 @@ own sounds, and rounds that are not yours damage the car you drive by softer rul
 
 | # | Do this | You should see / hear |
 |---|---|---|
-| K1 | POG Control > Self-test. | The row "Impact sound files play in the target car" passes. If it fails the game could not load the new sound files; tell me. |
+| K1 | POG Control > Home > Self-test. | The row "Impact sound files play in the target car" passes. If it fails the game could not load the new sound files; tell me. |
 | K2 | Third person. Shoot the door of a parked car from a few metres. | Small flakes in that car's colour (plus a few grey and silver ones) fly off and fall, with a couple of sparks. The sound is a sharp metallic "tak-tonk", not the old crash clunk. Tell me if the flakes are too big, too small, too many or the wrong colour. |
 | K3 | Shoot along the side of a car at a very flat angle. | A spray of sparks along the panel and a falling "pyeeew" whine. |
 | K4 | Shoot a tire, a plastic bumper and the road next to you. | Tire: thud and a short hiss. Bumper: dull knock, dark bits. Road: crack and a sprinkle of grit. |
@@ -170,7 +170,7 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 
 | # | Do this | You should see / hear |
 |---|---|---|
-| L1 | POG Control > Self-test. | "Light lens cracks" and "Game shows the light as broken" pass, and the second one says the light is still on the car. |
+| L1 | POG Control > Home > Self-test. | "Light lens cracks" and "Game shows the light as broken" pass, and the second one says the light is still on the car. |
 | L2 | First person, gun out. Fire a few single shots at a parked car. | A small, sharp star-shaped flash at the gun for a split second. No big yellow triangle. Tell me if it is now too small, still too big, or the wrong colour. |
 | L3 | Shoot a headlight, a taillight and a mirror of a parked car, several rounds each. | The lens cracks and the light goes out. The headlight, the taillight and the mirror stay on the car, however many rounds you put into them. |
 | L4 | Shoot a side window of a parked car with the pistol, one round at a time, and count. | Rounds 1 and 2 leave holes. From round 3 the glass shows the spiderweb. It breaks on round 6. Same count with a rifle. Tell me if 6 is too many or too few. |
@@ -181,12 +181,12 @@ New on 2026-12-10, unit-tested only. These replace what you saw on the evening o
 | L9 | Shoot a police car's lightbar, spotlights and trunk antenna, a dozen rounds each, pistol then rifle. | Holes, lights may go out, but the lightbar, the spotlights and the antenna stay on the car. |
 | L10 | Shoot a car's door and hood with the pistol. | Holes, paint chips and small dents, but no little orange spark particle on the panel. |
 | L11 | Shoot your own car and a parked car 20 times each, any gun, watching the fps (POG Debug). | No bullet holes are drawn on cars any more, and the fps stays where it was. Paint chips, dents, glass and lights still react. |
-| L12 | Open POG Weapons, Tune tab. | No carHole... settings, no maxHolesPerCar. Fire tab has no Decal test buttons. Walls and roads still get holes. |
+| L12 | Open POG Weapons, Tune tab. | No carHole... settings, no maxHolesPerCar. Test tab (was Fire) has no Decal test buttons. Walls and roads still get holes. |
 | L13 | First person, pistol. Fire single shots down an empty road, then at a wall about 10 m away. | An orange streak flies out from just past the gun on every shot, also at the close wall (it glows for a moment where it hits). Nothing pokes back at your eye. Tell me if you want another colour, a thicker or thinner streak, or only every few rounds. |
 | L14 | Same with the rifle, firing fast, while watching the fps (POG Debug). | A streak on every round; the fps stays where it was. |
 | L15 | Let the police shoot at you (or POG Weapons > Police volley at my car), watch from first person. | You can see their rounds coming as streaks too. Say if you would rather only see your own. |
 | L16 | Driver camera, gun out. Look all the way left out of the window, then all the way right, then back. | The gun stays out the whole time. Switching to orbit still puts it away; back to driver brings it out. |
-| L17 | Sit in your car, orbit camera. POG Weapons > Fire tab > firing squad: side front, gun rifle, rounds 60, rate 0, spread 2, distance 15, shooters 5. Press **Fire squad**. | Rounds come at the nose from five points in a line 15 m ahead, landing all over the front: grille, headlights, windshield, hood. Tracers show where they come from. |
+| L17 | Sit in your car, orbit camera. POG Weapons > Test tab > firing squad: side front, gun rifle, rounds 60, rate 0, spread 2, distance 15, shooters 5. Press **Fire squad**. | Rounds come at the nose from five points in a line 15 m ahead, landing all over the front: grille, headlights, windshield, hood. Tracers show where they come from. |
 | L18 | Change side to back, then left, right and around, gun to pistol or shotgun, rate 1200, distance 40, spread 8. Fire each. | The rounds come from the side you picked (around = from every direction); higher spread and distance make more of them miss. Rate 1200 is a fast hail. **Stop squad** ends it early. |
 | L19 | Fire squad while driving slowly. | The shooters keep up with your car. |
 | L20 | Firing squad with each gun in turn, distance 15 then 100, sitting in the car (first person) and outside it (orbit). | Every shot is heard. Tell me: does the sound come from the shooters' side (left/right in your headphones), or from everywhere at once? Is the far shot quieter and more distant? Which guns sound wrong? |
@@ -200,7 +200,7 @@ Bind "POG gun: fire" to left mouse if you have not.
 
 | # | Do this | You should see / hear |
 |---|---|---|
-| M1 | POG Control > Self-test, mouse over the game. | "Third-person aim can read the mouse cursor" passes. |
+| M1 | POG Control > Home > Self-test, mouse over the game. | "Third-person aim can read the mouse cursor" passes. |
 | M2 | Parked next to a parked car, orbit camera, gun out. Move the mouse around. | The crosshair sits on the mouse pointer and follows it smoothly. The POG Gun app says "3rd person, cursor". |
 | M3 | Put the pointer on the parked car on your driver side, left click a few times. | Rounds hit where the pointer is (hit marker). Your driver window breaks on the first shot (yellow before it). |
 | M4 | Same with a car on the passenger side, beside you; then one behind you. | Passenger side: rounds go across the cabin and out of the passenger window. Behind: out of the rear glass. Straight through your own roof or hood: red, no shot. |

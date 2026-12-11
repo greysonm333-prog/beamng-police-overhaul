@@ -65,9 +65,15 @@ local function chaseDigest(c)
     radio[#radio + 1] = tostring(r.speaker) .. ": " .. tostring(r.text)
   end
   local pred = c.prediction
+  -- pogStatus().force is the gunfight status { force = { name, ... }, shots, crews, ... } (uiState's plain name is
+  -- overwritten by it); accept a plain name or { name } too
+  local force = c.force
+  if type(force) == "table" then
+    force = force.name or (type(force.force) == "table" and force.force.name) or nil
+  end
   return {
     state = c.state, level = c.level, points = round(c.points, 1), seen = c.seen, picture = c.picture,
-    force = type(c.force) == "table" and c.force.name or c.force, armed = c.armedSuspect,
+    force = force, armed = c.armedSuspect,
     callsign = c.callsign, driverMode = c.driverMode, sightReason = c.sightReason,
     solo = c.solo, held = c.held, silent = c.silentApproach, box = c.box,
     offenses = type(c.offenses) == "table" and c.offenses or nil,

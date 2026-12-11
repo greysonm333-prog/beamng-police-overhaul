@@ -211,6 +211,7 @@ end
 function M.run(id, arg)
   local t = tools[id]
   if not t then return false, "no tool " .. tostring(id) end
+  local label = textOf(t.label) or id -- before the run: a Start / Stop label flips with it
   local okCall, ok, note = pcall(t.run, arg)
   if not okCall then
     ok, note = false, "error: " .. tostring(ok)
@@ -219,7 +220,7 @@ function M.run(id, arg)
   end
   ok = ok ~= false
   note = note ~= nil and tostring(note) or nil
-  state.last = { id = id, label = textOf(t.label) or id, ok = ok, note = note, t = now() }
+  state.last = { id = id, label = label, ok = ok, note = note, t = now() }
   local l = log()
   if l then l.info("devtools", "tool %s: %s%s", id, ok and "done" or "failed", note and (" (" .. note .. ")") or "") end
   M.toolsRequest()

@@ -39,10 +39,6 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
     description = "Police patrol and chase you (M2). Off removes the patrol unit." },
-  ["chase.pursuitDriver"] = { type = "enum", values = { "pro", "aiFollow", "trail" }, default = "pro",
-    session = true,
-    description = "Who drives a pursuit: pro (intercepts ahead, race-line follow, off-road tracking, PIT), "
-      .. "vanilla AI follow only, or our trail-following controller only. Test setting: not saved." },
   ["chase.pursuitAggression"] = { type = "number", default = 0.75, min = 0.3, max = 1.0,
     description = "How hard the lead unit drives in a pursuit (0.3 normal traffic .. 1 limit of grip)." },
   ["chase.pressMode"] = { type = "enum", values = { "chase", "follow" }, default = "chase",
@@ -784,10 +780,6 @@ end
 
 -- Pursuit commander ----------------------------------------------------------------------------
 
-local function commanderOn()
-  return cfg("chase.pursuitDriver") == "pro"
-end
-
 local function nodePos(name)
   local n = name and state.index and state.index.byName[name]
   return n and { x = n.x, y = n.y, z = n.z } or nil
@@ -835,16 +827,13 @@ local function applyDriver(d, unitPose, playerPose)
     if u.applied.mode ~= "aiTraffic" then command({ mode = "aiTraffic" }) end
   elseif mode == "pursue" then
     local role = S().roleOf(state.squad, u.vehId)
-    local driver = cfg("chase.pursuitDriver")
     if role then
       boxCommand(u, role, state.boxState)
     elseif state.contained[u.vehId] then -- luacheck: ignore 542
       -- in its slot around a slow or stopped car: pog_chase_blockade drives it
     elseif updateParking(playerPose, unitPose) then
       parkCommand(u)
-    elseif driver == "trail" then
-      trailCommand(u, d.gap)
-    elseif driver == "aiFollow" or state.brain.state ~= "pursuit" then
+    elseif state.brain.state ~= "pursuit" then
       aiFollowCommand(u) -- a traffic stop is a plain follow: no intercepts, no PIT
     elseif state.roles[u.vehId] then
       driveRole(u, state.roles[u.vehId], unitPose, playerPose, state.tactics, state.brain.callsign, d.gap, d.pos)
@@ -1493,10 +1482,6 @@ local ROLE_RADIO = { cutoff = "cutoff", post = "posted" }
 
 -- Give every unit its role for this tick (pog_chase_command).
 local function updateCommand(pp, up)
-  if not commanderOn() then
-    state.roles = {}
-    return
-  end
   local bstate = state.brain.state
   local est = K().estimate(state.track, now())
   local pos, vel
@@ -1802,8 +1787,8 @@ local function tickInner(dt)
     if (out.state == "pursuit" and from ~= "lost") or responding then
       H().newEpisode(state.heat)
       state.pursuitSince = t
-      log().info("chase", "pursuit driver: %s, aggression %.2f, PIT %s, box %s, backups %d",
-        cfg("chase.pursuitDriver"), cfg("chase.pursuitAggression"), tostring(cfg("chase.pitEnabled")),
+      log().info("chase", "pursuit: aggression %.2f, PIT %s, box %s, backups %d",
+        cfg("chase.pursuitAggression"), tostring(cfg("chase.pitEnabled")),
         tostring(cfg("chase.boxEnabled")), cfg("chase.maxBackups"))
       T().reset(state.tactics)
       Cmd().reset(state.command)
@@ -2080,8 +2065,7 @@ function M.pushTestUi()
     data.solo, data.held = state.solo == true, state.held == true
     data.silent = state.lightbar ~= nil and state.lightbar.silent or false
     data.settings = { maxBackups = cfg("chase.maxBackups"), pit = cfg("chase.pitEnabled"),
-      box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode"),
-      driver = cfg("chase.pursuitDriver") }
+      box = cfg("chase.boxEnabled"), aggression = cfg("chase.pursuitAggression"), press = cfg("chase.pressMode") }
     -- Our own race driver (Fable thread, PR 30): shown in the app only where that setting exists.
     local okRace, race = pcall(cfg, "chase.raceDriver")
     if okRace then data.settings.raceDriver = race end
@@ -2156,7 +2140,7 @@ function M.pogStart(ctx)
       -- over for a while. Any other driver abort takes the unit out until it is replaced.
       local applied = state.unit.applied.mode
       local reason = tostring(p.reason)
-      local pro = cfg("chase.pursuitDriver") == "pro" and CONTROLLER_MODES[applied]
+      local pro = CONTROLLER_MODES[applied]
       if pro and state.brain.state == "pursuit" and reason:sub(1, 5) ~= "stuck" then
         log().info("chase", "%s driver gave up in %s (%s); vanilla AI follows", state.brain.callsign, applied, reason)
         if applied == "race" then

@@ -87,7 +87,7 @@ step for it. If it works it should become the default.
   the chase is in pursuit, lost or search; a search turns back into a response. `pog_chase_main.radioSay(...)` puts
   the crew's calls on the same radio channel as the units'. Templates `heli*` in `pog_chase_radio`.
 - Self-test row `heli.engine` (`pog_police_heli.probe()`); POG Cops app: helicopter status, "Helicopter now
-  (test)", "Helicopter go home", "Loudspeaker (test)", switch "Helicopter at 4 stars".
+  ", "Helicopter go home", "Loudspeaker line", switch "Helicopter at 4 stars".
 
 Settings (`heli.*`): `enabled`, `launchLevel`, `altitudeM`, `sideM`, `spotlight` (night / always / off),
 `beamDeg`, `lightPower`, `lightShadows`, `navLights`, `megaphone`, `megaphoneGapS`, `coverBreaksSight`,

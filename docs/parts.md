@@ -4,7 +4,7 @@ Every car gets a **POG** slot in the vanilla parts editor (Vehicle Config > Part
 item. Works on vanilla cars, mods built on them and custom mod cars, because no car file is touched.
 
 Status: slot + gap camera (universal mount, sliders, breakable, model) built and unit-tested (2026-12-08). **Not run in game yet**
-(`docs/parts/RUN_SHEET.md`). The gun is picked in the HUD, not here: swapping a part respawns the car and
+(`docs/archive/run-sheets/parts.md`). The gun is picked in the HUD, not here: swapping a part respawns the car and
 resets its motion (Greyson, 2026-12-08).
 
 ## How the slot gets onto every car

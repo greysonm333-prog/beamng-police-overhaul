@@ -395,7 +395,7 @@ describe("weapons main: cars", function()
     expect(shots[1][3]).toBe(1.6) -- placeholder pitch for the pistol
     expect(shots[1][4]).toBe("pistol") -- the car plays this weapon's own file
     expect(shots[1][5]).toBe(false)    -- not fired from inside the camera's car
-    expect(shots[1][6]).toBe(true)     -- weapons.gunSoundFiles default
+    expect(shots[1][6]).toBe(true)     -- the mod's own gunshot files
     core.config.set("weapons.shotSound", false)
     engine.lua[shooter] = {}
     main.fireFromVehicle(shooter, car)
@@ -930,13 +930,12 @@ describe("weapons main: impact sound files", function()
     expect(toOther[1].settings.listenerInside).toBe(false)
   end)
 
-  it("says outside when the camera is not in the car, and no files with the setting off", function()
+  it("says outside when the camera is not in the car", function()
     engine.camera.inside = false
-    core.config.set("weapons.impactSoundFiles", false)
     main.fire({ origin = { x = 0, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol", spreadDeg = 0 })
     frames(3)
     local toMine = callsTo(mine)
-    expect(toMine[1].settings.impactFiles).toBe(false)
+    expect(toMine[1].settings.impactFiles).toBe(true)
     expect(toMine[1].settings.listenerInside).toBe(false)
   end)
 
@@ -981,17 +980,5 @@ describe("weapons main: impact sound files", function()
     local snaps = 0
     for _, s in ipairs(played) do if s.name == "snap" then snaps = snaps + 1 end end
     expect(snaps).toBe(1)
-  end)
-
-  it("keeps the placeholder events with the setting off", function()
-    core.config.set("weapons.impactSoundFiles", false)
-    engine.planes = { { p = { x = -20, y = 20, z = 0 }, n = { x = 0, y = -1, z = 0 } } }
-    engine.sounds = {}
-    main.fire({ origin = { x = -20, y = -10, z = 1 }, dir = { x = 0, y = 1, z = 0 }, weapon = "pistol",
-      spreadDeg = 0 })
-    frames(10)
-    local _, played = callsTo(mine)
-    expect(#played).toBe(0)
-    expect(#engine.sounds).toBe(1)
   end)
 end)

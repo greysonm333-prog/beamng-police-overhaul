@@ -311,7 +311,8 @@ function M.evalErrors(before, after)
 end
 
 --- Did the mod's own impact sound files play in the target car (pog_lib/impact_sound)? `before` / `after`
--- are the car's self-test states (impactSounds, soundFailures), filesOn the weapons.impactSoundFiles setting.
+-- are the car's self-test states (impactSounds, soundFailures); filesOn false skips the check (the mod always
+-- uses its files since the weapons.impactSoundFiles switch was removed, so the self-test passes true).
 function M.evalImpactSounds(before, after, filesOn)
   local r = { id = "car.impactSounds", title = "Impact sound files play in the target car" }
   if not (before and after) then
@@ -319,7 +320,7 @@ function M.evalImpactSounds(before, after, filesOn)
     return r
   end
   if not filesOn then
-    r.status, r.detail = M.SKIP, "weapons.impactSoundFiles is off"
+    r.status, r.detail = M.SKIP, "impact sound files are off"
     return r
   end
   local played = (after.impactSounds or 0) - (before.impactSounds or 0)

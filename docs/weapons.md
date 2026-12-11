@@ -1,7 +1,7 @@
 # Bullet system (R&D, standalone)
 
 Status: **first in-game run 2026-12-07 found three bugs, fixed and unit-tested; not re-run in game yet.**
-Run sheet: `docs/weapons/RUN_SHEET.md`.
+Run sheet: `docs/archive/run-sheets/weapons.md`.
 
 ## First in-game run (2026-12-07)
 
@@ -244,7 +244,7 @@ reticle good but too draggy, world sparks good. Problems and what changed:
   version (dense cabin reflections, muffled tail, slight saturation) per weapon. The shooter's car plays them on
   pooled sources (`obj:createSFXSource(file, "AudioDefault3D", profile, node)`, three voices per file, +-3 % pitch);
   inside version at the driver's eye when the camera is in the shooter's car. If a source cannot be created the
-  old placeholder event plays (`weapons.gunSoundFiles` off forces it). "AudioDefault3D" is the non-looping
+  old placeholder event plays (the `weapons.gunSoundFiles` switch that forced it was removed 2026-12-11). "AudioDefault3D" is the non-looping
   description modders use in SFXProfile json; vanilla's own file sources use the looping one.
 - **Performance.** Car hole decals (invisible on cars) were still drawn each frame (~2 ms in the run-4 log): now off
   unless `weapons.carHoleDecals`.
@@ -429,8 +429,8 @@ the car that is hit plays the mod's own file on a pooled source (`obj:createSFXS
 files use): sheet metal from outside, the cabin version at the driver's head when the camera sits in that car,
 ricochet whine, plastic, tyre. Glass keeps the game's recordings; a file that cannot be loaded falls back to
 the game's event for good. World hits and the near-miss snap play through the player's car
-(`pog_ballistics.impactSound`), and fall back to the old placeholder events without a player car. Setting
-`weapons.impactSoundFiles`.
+(`pog_ballistics.impactSound`), and fall back to the old placeholder events without a player car. (The switch `weapons.impactSoundFiles` was
+removed 2026-12-11: the files are always used.)
 
 **Softer damage on the car you drive** (`pog_lib/hit_tuning`): a round that is not the player's own and hits
 the player's car gets a profile, setting `weapons.policeDamage`:
@@ -606,7 +606,7 @@ default; `gun.firstPersonOnly` brings that rule back.
 ## Firing squad test (2026-12-10, unit-tested only)
 
 Greyson asked for a bigger test than the police volley (10 rounds from one point off the left side, one row):
-`pog_weapons_main.firingSquad(opts)` / POG Weapons > Fire tab > **firing squad**. A line of shooters (2.5 m
+`pog_weapons_main.firingSquad(opts)` / POG Weapons > Test tab > **firing squad**. A line of shooters (2.5 m
 apart, taking turns) stands on one side of the car he drives, or all around it, and fires at random points over the
 face of the car each one sees (85 % of its width and height), plus extra spread. Positions are worked out at each
 shot, so a moving car is followed. Settings (also the console options): `squadSide` left/right/front/back/around

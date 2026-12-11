@@ -25,12 +25,29 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_selftest_main             one-button in-game self-test (docs/selftest.md; idle until started)
     pog_parts_main                POG slot in the vanilla parts editor (jbeam/io hook), applies the player's picks
     pog_ui_panel                  control panel state and actions for the UI apps
-    pog_debug_overlay             3D markers + stats panel, only when switched on
+    pog_debug_overlay             3D markers over police cars, only when switched on
+    pog_ui_devtools               settings browser, test-tool registry, live readout, perf recorder, marks
 vehicle VM: pog_driver            steering / throttle / brake controller in each police car
 vehicle VM: pog_ballistics        traces rounds through a car and applies damage (loaded on first hit)
 lua/common/pog_lib/                   pure modules shared by both VMs: require("pog_lib/ballistics") etc.
-UI apps (Vue): PogDragy, PogControl, PogDebug, PogWeapons
+UI apps (Vue): PogControl (hub: Home / Settings / Tools), PogDebug (live readout), PogCops (police tests),
+  PogWeapons (bullet test bench), PogGun (player gun HUD), PogDragy (performance meter)
 ```
+
+## Dev tools (`pog_ui_devtools`)
+
+- **Test buttons** live in one registry: `pog_ui_devtools.register{ id, group, label, hint, run = function(arg)
+  return ok, note end, on = function() return bool end, danger = true }`. Groups `cops` and `heli` show in POG Cops
+  and POG Control > Tools; every group shows in Tools. Add a button there, not in an app's Vue file. `label` may be
+  a function (for "Start / Stop" buttons). `run` returns `false, "why"` on failure; the apps show it.
+- **Settings** need nothing extra: anything defined with `pog_core_config.define` appears in POG Control >
+  Settings, grouped by the key's first part (`pog_lib/settings_view` maps it to a tab; add new prefixes to
+  `ORDER`/`LABELS` there).
+- **Live readout**: POG Debug shows `pog_lib/debug_digest` of each subsystem's `pogStatus()`. The PIT, race-driver,
+  box and helicopter sections list their scalar fields as they are, so new status fields appear by themselves.
+- **Perf recorder**: `debug.perfLog` (chase | always | off) writes a `[perf]` line to beamng.log every
+  `debug.perfLogSeconds` and `settings/pog/perf.json` at the end; `pog_ui_devtools.mark()` (key binding "POG dev:
+  mark this moment") writes `=== MARK n ===` with the same figures.
 
 ## Rules
 
