@@ -303,3 +303,4 @@ New on 2026-12-11 night, unit-tested only.
 |---|---|---|
 | T1 | Orbit view, gun out. Hold right mouse and move the mouse, let go, repeat a few times. | The camera swings like with the gun away. The pointer may show while right mouse is down; after release the crosshair is the pointer again. If it still does not swing: POG Control > Settings > gun.hidePointer off, and tell me if that fixes it. |
 | T2 | Fire 10 Glock shots from the car. | A case lands after about every other shot, half as loud as before. |
+| T3 | Shoot a parked car from 3-5 m (driver window), then fire the squad at your car from close (distance 4). | At each hole only a quick small sizzle and a few slow paint flakes; nothing streaks back toward you. A glancing hit at a shallow angle (a real ricochet) still throws a fast spark spray. |

@@ -30,10 +30,14 @@ M.SPARK_TRAIL_S = 0.018     -- s of flight a spark sliver shows (its length = sp
 M.SPARK_COLOURS = { { 1, 0.96, 0.8, 1 }, { 1, 0.72, 0.3, 0.95 }, { 0.9, 0.35, 0.12, 0.8 } } -- by age
 
 -- kind -> { speed m/s, life s, size m (triangle radius; larger than life so it reads from the chase camera) }
+-- Greyson 2026-12-11 night: fast sparks and chips flying back off a car hit close up looked like the round
+-- bounced off; rounds go into a car. So a round that goes in (or stops in a panel) only leaves a quick sizzle
+-- and a few slow paint flakes at the hole; the fast spark spray is kept for a real ricochet (sparkRicochet).
 M.KINDS = {
-  chip = { speed = { 1.5, 6 }, life = { 0.45, 0.9 }, size = { 0.006, 0.013 }, spread = 0.9 },
+  chip = { speed = { 0.6, 2.6 }, life = { 0.45, 0.9 }, size = { 0.006, 0.013 }, spread = 0.9 },
   shard = { speed = { 2, 7 }, life = { 0.4, 0.75 }, size = { 0.005, 0.011 }, spread = 0.8 },
-  spark = { speed = { 5, 14 }, life = { 0.14, 0.3 }, size = { 0.006, 0.006 }, spread = 0.6 },
+  spark = { speed = { 1, 3.2 }, life = { 0.06, 0.13 }, size = { 0.006, 0.006 }, spread = 1.2 },
+  sparkRicochet = { speed = { 5, 14 }, life = { 0.14, 0.3 }, size = { 0.006, 0.006 }, spread = 0.6 },
 }
 
 M.COLOURS = {
@@ -50,7 +54,7 @@ M.PLASTIC_PAINT_SHARE = 0.4                    -- painted bumpers: this share of
 
 -- Base counts for a hit that absorbs REF_J: surface kind -> result -> { chip, spark, shard }.
 local COUNTS = {
-  steel = { penetrate = { chip = 6, spark = 2 }, stop = { chip = 4, spark = 3 }, ricochet = { chip = 3, spark = 7 },
+  steel = { penetrate = { chip = 6, spark = 1 }, stop = { chip = 4, spark = 2 }, ricochet = { chip = 3, spark = 7 },
     exit = { chip = 5 } },
   plastic = { any = { chip = 4 }, exit = { chip = 3 } },
   tire = { any = { chip = 3 } },
@@ -108,7 +112,7 @@ function M.burst(c, opts)
   local carVel = opts.carVel or { x = 0, y = 0, z = 0 }
   local out = {}
   for _, kind in ipairs({ "chip", "spark", "shard" }) do
-    local spec = M.KINDS[kind]
+    local spec = (kind == "spark" and glance) and M.KINDS.sparkRicochet or M.KINDS[kind]
     local n = math.floor((counts[kind] or 0) * energy + 0.5)
     for _ = 1, n do
       -- sparks follow a ricochet's glancing path; everything else leaves the surface in a cone
