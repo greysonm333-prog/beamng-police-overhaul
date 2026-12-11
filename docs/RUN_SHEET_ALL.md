@@ -294,3 +294,12 @@ Traffic off. Headphones help for S8.
 | S9 | POG Weapons > sound > "Sound direction test", facing forward with headphones. | Three shots with a message each (ui, channel3d, emitter). Tell me which ones came from your LEFT and whether any was silent. |
 | S10 | Night (time of day after dark). Fire a few shots from your car, and fire the squad at you. | A brief warm flash of light around the muzzle on the car and road. "muzzle light at night" off: none. Tell me if fps drops while firing with it on vs off. |
 | S11 | POG Control > Self-test. | Row setAudioParam ran (no error). |
+
+## T. Right-click panning with the gun out, quieter cases (about 3 min)
+
+New on 2026-12-11 night, unit-tested only.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| T1 | Orbit view, gun out. Hold right mouse and move the mouse, let go, repeat a few times. | The camera swings like with the gun away. The pointer may show while right mouse is down; after release the crosshair is the pointer again. If it still does not swing: POG Control > Settings > gun.hidePointer off, and tell me if that fixes it. |
+| T2 | Fire 10 Glock shots from the car. | A case lands after about every other shot, half as loud as before. |

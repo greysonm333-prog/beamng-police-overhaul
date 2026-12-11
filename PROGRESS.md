@@ -1,6 +1,11 @@
 # PROGRESS
 
 ## Done
+- **Right-click panning with the gun out + quieter cases (2026-12-11 night, Greyson's playthrough, unit-tested
+  only):** the gun hid the game's pointer in orbit (PR 70) and right mouse no longer swung the camera; the pointer is
+  now shown while right mouse is down (`adapter.rightMouseDown` = ui_imgui.IsMouseDown(1) [unverified], probe added)
+  so the game can take the mouse. `gun.hidePointer` off is the fallback. Case sounds half as loud and after every
+  other shot (`CASE_VOLUME`, `CASE_EVERY` in gun.lua). Run sheet section T.
 - **Gun audio overhaul (2026-12-11, Greyson: "implement everything you said in the doc", unit-tested only; not
   heard in game):** hits sound per car part (`pog_lib/impact_sound` PART map: panel, block, radiator, tank, rim,
   tire, plastic; `_ext` outside, `_int` sitting in the hit car) with follow-ups (`followUps`: the next part a

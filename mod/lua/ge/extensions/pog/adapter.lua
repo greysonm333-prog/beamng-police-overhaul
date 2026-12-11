@@ -1488,6 +1488,16 @@ function M.cursorHidden(hide)
   return true
 end
 
+--- Is the right mouse button down? ui_imgui.IsMouseDown(1), as editor/vizHelper.lua:107 reads it. nil when imgui
+-- cannot say. [verified in game Lua 0.40.6; unverified in game: whether imgui sees the button over the 3D view]
+function M.rightMouseDown()
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return nil end
+  local ok, down = pcall(function() return im.IsMouseDown(1) end)
+  if not ok then return nil end
+  return down == true
+end
+
 --- When and how the player last turned the camera: { agoS, by } with by = "relative" (mouse) or "absolute"
 -- (pad, keys), or nil. core_camera.timeSinceLastRotation() (ms, wall clock) and getLastCameraMovementType().
 -- [verified in game Lua 0.40.6: core/cameraInput.lua, re-exported by core/camera.lua; unverified in game]
