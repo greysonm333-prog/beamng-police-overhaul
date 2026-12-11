@@ -93,6 +93,9 @@ M.SETTINGS = {
   ["chase.weaponsFreeLevel"] = { type = "integer", default = 5, min = 3, max = 6,
     description = "Heat level from which officers fire to stop your car even if you never fired "
       .. "(6 = never by heat alone)." },
+  ["chase.openFireDelayS"] = { type = "number", default = 4, min = 0, max = 10,
+    description = "Seconds (plus or minus one) the officers wait after they are cleared to fire at you for "
+      .. "your heat or your rams before the first shot. Not when you shot first." },
   ["chase.forceOnRam"] = { type = "boolean", default = true,
     description = "Ramming a police car (one hard ram, or two within a minute) clears officers to fire for a "
       .. "while." },
@@ -1440,7 +1443,8 @@ local function policeGunfight(dt, pp, up, bstate, seen)
     settings = { shoot = cfg("chase.policeShoot") and cfg("chase.gunfireReactions"),
       mode = cfg("chase.policeFireMode"), accuracy = cfg("chase.policeAccuracy"),
       team = cfg("chase.policeFireTeam"), freeLevel = cfg("chase.weaponsFreeLevel"),
-      ramForce = cfg("chase.forceOnRam"), alongside = cfg("chase.alongsideShooter") },
+      ramForce = cfg("chase.forceOnRam"), alongside = cfg("chase.alongsideShooter"),
+      fireDelay = cfg("chase.openFireDelayS") },
     command = commandUnit, say = say,
     offense = function(name) H().offense(state.heat, name, now()) end,
     rand = function() return rng:next() end,

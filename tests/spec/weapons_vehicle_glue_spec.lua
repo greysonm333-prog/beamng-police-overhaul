@@ -670,6 +670,28 @@ describe("pog_ballistics: player gun support", function()
     expect(closed.open).toBe(false)
   end)
 
+  it("a police officer sets his window down and up, and the police gunfight hears about it", function()
+    local heard = {}
+    local savedGf = rawget(_G, "pog_chase_gunfight")
+    _G.pog_chase_gunfight = { onWindow = function(r) heard[#heard + 1] = r end }
+    ext.setWindow("driver", true, 3, "police")
+    assert(loadstring(vm.toGE[#vm.toGE]))()
+    ext.setWindow("driver", true, 4, "police") -- already down: stays down (no toggle)
+    assert(loadstring(vm.toGE[#vm.toGE]))()
+    ext.hit(req(v3(103.5, -2, 1.3)))
+    local through = #lastReply().crossings
+    ext.setWindow("driver", false, 0, "police")
+    assert(loadstring(vm.toGE[#vm.toGE]))()
+    _G.pog_chase_gunfight = savedGf
+    uninstall()
+    expect(heard[1].id).toBe(3)
+    expect(heard[1].open).toBe(true)
+    expect(heard[1].meshes[1]).toBe("car_doorglass_RL")
+    expect(heard[2].open).toBe(true)
+    expect(through).toBe(0)
+    expect(heard[3].open).toBe(false)
+  end)
+
   it("picks the passenger window on the other side", function()
     ext.toggleWindow("passenger", 7)
     local r = lastReply()

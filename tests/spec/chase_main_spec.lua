@@ -1132,9 +1132,11 @@ describe("police shoot back", function()
     armed()
     for _, name in ipairs(LEVEL5) do chase.offense(name) end
     chase.force("pursuit")
-    step(3)
+    step(2)
     expect(chase.wanted().force).toBe("free")
     expect(chase.wanted().forceReason).toBe("heat")
+    expect(#fired).toBe(0) -- a moment's grace (chase.openFireDelayS) before the first shot
+    step(5)
     expect(#fired >= 2).toBe(true)
     expect(messages("is a danger to the public")).toBe(1)
     step(4) -- dispatch first, then the unit

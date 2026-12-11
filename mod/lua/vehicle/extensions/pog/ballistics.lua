@@ -854,7 +854,10 @@ findPane = function(which, p)
   return name, model.glass[name]
 end
 
-local function windowCall(which, id, fnName, act)
+-- Who hears about a window: the player's gun, or the police gunfight (a cop car rolling a window down).
+local WINDOW_REPLY = { gun = "pog_weapons_gun", police = "pog_chase_gunfight" }
+
+local function windowCall(which, id, fnName, act, replyTo)
   local reply = { id = id, vehId = obj:getID(), which = which, found = false, action = fnName }
   if ensureModel() then
     local p = refreshBase()
@@ -876,7 +879,8 @@ local function windowCall(which, id, fnName, act)
   else
     reply.error = loadError or "no model"
   end
-  sendGE(string.format("if pog_weapons_gun then pog_weapons_gun.onWindow(%s) end", B and B.encode(reply) or "{}"))
+  local target = WINDOW_REPLY[replyTo] or WINDOW_REPLY.gun
+  sendGE(string.format("if %s then %s.onWindow(%s) end", target, target, B and B.encode(reply) or "{}"))
 end
 
 --- Driver / passenger window down or up (the car decides which pane and whether it can).
@@ -886,6 +890,16 @@ function M.toggleWindow(which, id)
     openPanes[name] = (not openPanes[name]) or nil
     reply.open = openPanes[name] == true
   end)
+end
+
+--- Driver / passenger window down (open = true) or up, whatever it was (a police officer about to fire, or
+-- putting it back). replyTo: "police" | "gun" (default) gets onWindow({ id, vehId, which, found, pane, open,
+-- broken, meshes }). An open pane lets rounds through like the player's own open window.
+function M.setWindow(which, open, id, replyTo)
+  windowCall(which, id, "setWindow", function(name, _, reply)
+    openPanes[name] = open and true or nil
+    reply.open = open == true
+  end, replyTo)
 end
 
 --- Break the driver / passenger window the vanilla way (the player fires through it, closed): its glass
