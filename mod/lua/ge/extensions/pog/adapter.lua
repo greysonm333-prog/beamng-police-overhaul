@@ -1877,6 +1877,52 @@ function M.mouseOverUi()
   return ok and over == true
 end
 
+-- Seat-swap triggers of a car ("Sit here" hover, outline and click) -------------------------------------
+-- The game finds the trigger under the pointer in C++ against each trigger's box, and its Lua has no switch
+-- for one kind of trigger. Moving the four "enterSeat_<seat>" boxes far below the car takes them out of
+-- reach and leaves doors, hood, trunk and cabin switches alone.
+-- [verified in game 2026-12-11, console run on Greyson's PC: vdata.triggers rows named enterSeat_FL/FR/RL/RR,
+-- veh:getTrigger(cid).translationOffset reads vec3(0,0,0), takes vec3(0,0,-500), and the prompt is gone]
+M.SEAT_TRIGGER_AWAY_M = 500
+local seatOffsets = {} -- [vehId][trigger cid] = the offset the game gave it
+
+--- Put a car's seat-swap triggers out of reach (reachable = false) or back (true). Returns how many
+-- triggers it set, or nil and the reason. Safe to repeat: the first offset seen is the one put back.
+function M.seatTriggersReachable(id, reachable)
+  local veh = M.getVehicle(id)
+  if not veh then
+    seatOffsets[id] = nil
+    return nil, "no vehicle"
+  end
+  local ok, data = callGlobal("core_vehicle_manager.getVehicleData", id)
+  if not ok or type(data) ~= "table" or type(data.vdata) ~= "table" or type(data.vdata.triggers) ~= "table" then
+    return nil, "no trigger data"
+  end
+  local saved = seatOffsets[id] or {}
+  seatOffsets[id] = saved
+  local n = 0
+  for key, row in pairs(data.vdata.triggers) do
+    if type(row) == "table" and type(row.name) == "string" and row.name:match("^enterSeat_") then
+      local cid = row.cid or key
+      local done = pcall(function()
+        local trig = veh:getTrigger(cid)
+        if reachable then
+          if saved[cid] then trig.translationOffset = vec3(saved[cid]) end
+        else
+          local cur = trig.translationOffset
+          if not saved[cid] or cur.z > -M.SEAT_TRIGGER_AWAY_M / 2 then
+            saved[cid] = saved[cid] or { x = cur.x, y = cur.y, z = cur.z }
+            trig.translationOffset = vec3({ x = cur.x, y = cur.y, z = saved[cid].z - M.SEAT_TRIGGER_AWAY_M })
+          end
+        end
+      end)
+      if done then n = n + 1 end
+    end
+  end
+  if reachable then seatOffsets[id] = nil end
+  return n
+end
+
 -- Officers: figures in the seats and the walking figure -----------------------------------------------
 
 M.OFFICER_COLOR = { r = 38, g = 50, b = 92 } -- uniform navy, 0..255 per channel
@@ -1991,7 +2037,7 @@ M.CAPABILITIES = {
   "gameplay_police.getPursuitVars", "gameplay_police.setPursuitVars", "gameplay_traffic.getTrafficData",
   "gameplay_traffic.removeTraffic", "gameplay_traffic.unregisterSpecialVehicleProvider", "gameplay_traffic.getState",
   "guihooks.trigger", "ui_message", "jsonReadFile", "jsonWriteFile", "debugDrawer", "ColorF", "ColorI", "String",
-  "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData",
+  "extensions.hookUpdate", "os.clockhp", "core_vehicle_manager.getVehicleData", "vehicle.getTrigger",
   "be.getObjectOOBBCenterXYZ", "be.getObjectOOBBHalfExtentsXYZ", "core_environment.getLightState",
   "core_environment.getTimeOfDay",
   -- bullet system

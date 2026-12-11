@@ -10,7 +10,11 @@
 --   core    a tiny white-hot disc in the middle;
 --   tongue  seen from the side only: a thin flame along the shot, so a third-person view shows the direction.
 --
--- It lives LIFE_S (two frames at 60 fps), shrinks and cools from white-yellow to orange while it does, and is
+-- Greyson 2026-12-11: "i dont see any muzzle flash". The 2026-12-09 star was ~2 cm across in first person
+-- (MAX_TAN cap), about 9 cm from the street, and lived 32 ms: one or two frames, often none worth seeing. Now
+-- about twice the size, 60 ms and at least MIN_FRAMES drawn frames; the gun draws it from both faces.
+--
+-- It lives LIFE_S (about four frames at 70 fps), shrinks and cools from white-yellow to orange while it does, and is
 -- never wider on screen than MAX_TAN (the tangent of the angle between its centre and its longest spike), so
 -- a muzzle right next to the first-person camera cannot fill the view.
 --
@@ -22,19 +26,20 @@ local B = require("pog_lib/ballistics")
 
 local M = {}
 
-M.LIFE_S = 0.032                 -- s the flash shows
+M.LIFE_S = 0.06                  -- s the flash shows
+M.MIN_FRAMES = 3                 -- drawn frames at least, however slow the frame rate
 M.SPIKES = 7                     -- slivers around the muzzle
-M.SPIKE_LEN_M = { 0.035, 0.085 } -- m, shortest / longest sliver at scale 1
-M.SPIKE_HALF_WIDTH_M = 0.007     -- m, half the width of a sliver at its root
+M.SPIKE_LEN_M = { 0.06, 0.16 }   -- m, shortest / longest sliver at scale 1
+M.SPIKE_HALF_WIDTH_M = 0.012     -- m, half the width of a sliver at its root
 M.SPIKE_INNER = 0.55             -- length and width of the pale inner sliver relative to the outer one
 M.SPIKE_JITTER = 0.55            -- share of the even spacing a sliver's direction may wander
-M.CORE_RADIUS_M = 0.011          -- m, white-hot centre
-M.GLOW_RADIUS_M = 0.03           -- m, soft disc behind the star
+M.CORE_RADIUS_M = 0.02           -- m, white-hot centre
+M.GLOW_RADIUS_M = 0.06           -- m, soft disc behind the star
 M.DISC_SIDES = 8                 -- triangles of the core and of the glow
-M.TONGUE_LEN_M = 0.16            -- m, flame along the shot (side views)
-M.TONGUE_HALF_WIDTH_M = 0.012    -- m
+M.TONGUE_LEN_M = 0.26            -- m, flame along the shot (side views)
+M.TONGUE_HALF_WIDTH_M = 0.02     -- m
 M.TONGUE_MIN_SIDE = 0.25         -- sine of the angle between view and shot below which there is no tongue
-M.MAX_TAN = 0.032                -- widest half-angle on screen (about 1.8 deg: ~30 px of a 1080p view)
+M.MAX_TAN = 0.06                 -- widest half-angle on screen (about 3.4 deg: ~55 px of a 1080p view)
 M.SHRINK = 0.5                   -- share of its size the flash loses over its life
 M.COOL_AT = 0.5                  -- share of its life after which the cooler colours are used
 

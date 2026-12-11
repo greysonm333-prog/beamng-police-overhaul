@@ -670,3 +670,28 @@ player's car (volume by distance). Now:
   buckshot keep the ping. `tools/make_impact_sounds.py` now seeds each sound by a fixed number, so adding one
   leaves the other files alone. Nobody has listened to the new files in game yet.
 - Run sheet `docs/RUN_SHEET_ALL.md` section N.
+
+## Final weapons fixes (Greyson's 2026-12-11 test)
+
+- **Gun hand.** `drive_aim.armHand` puts the hand `HAND_OUT` (0.15 m) beyond the driver's door glass, level
+  with the eye (`HAND_FWD` 0, `HAND_DOWN` 0.05). The car's VM reports the glass in `eyeInfo` (`glassR`: the
+  driver pane's centre across the car); without it the glass is taken `GLASS_INSET` (0.25 m) inside the box
+  side. The old hand sat 0.17 m beyond the box side, which the mirrors widen, and 0.30 m ahead of the eye.
+  `drive_aim.armBox` trims the driver side of the own-car box to `HAND_CLEAR` inside the hand so the firing
+  zone stays as approved.
+- **Glass.** One round is one hit on a pane: vanilla side glass has a collision triangle on each face, so a
+  round crossing a window counted twice (the in-game self-test showed two `glass:penetrate` per round). The
+  rear window's vanilla name is "backlight", which `groupKind` read as a lamp ("light"), so it cracked on the
+  first round; it is glass now, flagged `rear`. Side windows stand `weapons.sideGlassHits` (3), the rear
+  window `weapons.rearGlassHits` (4); `weapons.sideGlassJ` is 900 so every gun reaches the per-round cap.
+- **Seat-swap prompt.** The game finds the trigger under the pointer in C++; its Lua has no per-trigger
+  switch. `adapter.seatTriggersReachable` moves each `enterSeat_*` trigger's box 500 m down through
+  `veh:getTrigger(cid).translationOffset` (Greyson ran this in the console on 2026-12-11: prompt gone, doors
+  still work) and puts the saved offset back. `gun.checkSeatPrompt` does it for every car within 40 m while
+  the camera is outside his car, at the HUD rate, re-applying after resets; first person, on foot, out of
+  range and `pogStop` restore it. Setting `gun.orbitSeatPrompt` (default off) keeps the prompt.
+  `visibleDistance` was tried first: it only controls the marker's draw distance.
+- **Muzzle flash.** The 2026-12-09 star was about 2 cm wide in first person and lived 32 ms (one or two
+  frames). Now spikes 6-16 cm, `MAX_TAN` 0.06, 60 ms and at least `MIN_FRAMES` (3) drawn frames, and every
+  triangle is drawn from both faces (whether the game culls back faces of these triangles is unverified).
+- Run sheet `docs/RUN_SHEET_ALL.md` section O.

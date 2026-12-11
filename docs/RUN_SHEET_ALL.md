@@ -225,3 +225,17 @@ New on 2026-12-11, unit-tested only.
 | N6 | Step out of the car (F) from the driver camera, gun out. Then switch the on-foot view to orbit. | The POG Gun app says "on foot, 1st person", then "on foot, 3rd person". |
 | N7 | Fire the Glock, then the AR-15, at the concrete 3 to 5 m from you at a shallow angle, then at a wall 40 m away. | Close up the ricochets are clearly quieter than before. The Glock and SMG ping; the AR, AK and other rifles give a lower, longer howl with a crack. Far away it sounds about as before. Tell me if close is now too quiet. |
 | N8 | Orbit, hold right mouse and swing. | Unchanged by this build (see my note on the delay); tell me if the delay is also there with the gun put away. |
+
+## O. Final weapons fixes from your 2026-12-11 test (about 10 min)
+
+New on 2026-12-11, unit-tested only. The seat prompt trick itself was tested by you in the console; the
+automatic version in the mod is not.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| O1 | Debug view on, orbit from straight above your car, fire a few rounds to the driver side (any car). | The red lines start level with the driver's head, about half a foot outside the driver's window, not out by the mirror. Tell me the car if it is still far out (that car may not report its window). |
+| O2 | Shoot one side window of a parked car with the Glock, counting rounds. Then the AR-15 on another side window. | Round 1: a hole. Round 2: spiderweb. Round 3: it breaks. Same count for both guns. |
+| O3 | Shoot the rear window of a parked ETK K-series, ETK 800 or Bastion, counting rounds. | It takes 4 rounds to break, and it no longer cracks like a tail light on the first round. |
+| O4 | Orbit, gun out. Hover your own car's seats, then a car parked next to you (within about 40 m). | No seat outline or "Sit here" prompt on either car. Door handles, hood, trunk and interior switches still work. |
+| O5 | Switch to the driver camera, then step out on foot. | The "Sit here" prompt is back in first person and on foot. |
+| O6 | Fire single shots in first person, then in orbit, in daylight. | A clear orange-white star at the gun on every shot, a bit bigger and longer than before but not a big triangle. Tell me if it is now too much. |

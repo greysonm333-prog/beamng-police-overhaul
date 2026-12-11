@@ -70,6 +70,8 @@ function M.install(opts)
     veh.spawnPos, veh.spawnDir = v3(pos.x, pos.y, pos.z), v3(dir.x, dir.y, 0)
     local obj = {}
     function obj.getID() return veh.id end
+    -- seat-swap and other triggers: veh.triggers[cid] = { name, translationOffset } (tests fill it in)
+    function obj.getTrigger(_, cid) return veh.triggerObjs and veh.triggerObjs[cid] or nil end
     function obj.getId() return veh.id end
     function obj.getPosition() return v3(veh.pos.x, veh.pos.y, veh.pos.z) end
     function obj.getDirectionVector() return v3(veh.dir.x, veh.dir.y, veh.dir.z) end
@@ -235,6 +237,10 @@ function M.install(opts)
       -- One vehicle data table per spawn: tests respawn a car by giving it a new vdataNodes table.
       if veh.vdataNodes and (not veh.vdata or veh.vdata.nodes ~= veh.vdataNodes) then
         veh.vdata = { nodes = veh.vdataNodes }
+      end
+      if veh.triggers then
+        veh.vdata = veh.vdata or {}
+        veh.vdata.triggers = veh.triggers
       end
       return { model = veh.model, config = {
         partConfigFilename = "vehicles/" .. veh.model .. "/" .. tostring(veh.config) .. ".pc",

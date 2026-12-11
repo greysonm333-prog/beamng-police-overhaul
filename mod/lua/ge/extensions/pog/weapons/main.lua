@@ -62,8 +62,11 @@ M.SETTINGS = {
       .. "counts for more than one of the weapons.sideGlassHits hits." },
   ["weapons.sideGlassHits"] = { type = "number", default = require("pog_lib/vehicle_hits").SIDE_GLASS_MIN_HITS,
     min = 1, max = 50,
-    description = "Rounds a side/rear window stands at least, whatever the gun (holes first, spiderweb "
+    description = "Rounds a side window stands at least, whatever the gun (holes first, spiderweb "
       .. "about half way, then it breaks). 1 = a rifle round breaks it at once, as before." },
+  ["weapons.rearGlassHits"] = { type = "number", default = require("pog_lib/vehicle_hits").REAR_GLASS_MIN_HITS,
+    min = 1, max = 50,
+    description = "Rounds the rear window stands at least, whatever the gun (tougher than a side window)." },
   ["weapons.windshieldJ"] = { type = "number", default = 2000, min = 100, max = 50000,
     description = "Total round energy (J) until a laminated windshield cracks all over (~4 pistol hits, "
       .. "2 rifle hits). It never falls out." },
@@ -834,7 +837,7 @@ local function settingsForVehicle(b, vehId)
     dentScale = cfg("weapons.dentScale"), thicknessScale = 1 / cfg("weapons.penetrationScale"),
     tireLeak = cfg("weapons.tireLeak"), tireLeakTauScale = cfg("weapons.tireLeakScale"),
     sideGlassShatterJ = cfg("weapons.sideGlassJ"), sideGlassMinHits = cfg("weapons.sideGlassHits"),
-    windshieldBreakJ = cfg("weapons.windshieldJ"),
+    rearGlassMinHits = cfg("weapons.rearGlassHits"), windshieldBreakJ = cfg("weapons.windshieldJ"),
     smallDents = cfg("weapons.smallDents"), applyDamage = cfg("weapons.applyDamage"),
   }
 end
