@@ -367,3 +367,53 @@ describe("race driver off the road", function()
     below(log.gap, 20, "gap after 40 s")
   end)
 end)
+
+-- In-game run 2026-12-11: far-off units on the game's aiGoto crashed, ended in ditches or got lost. Responders,
+-- cutoffs and posts now drive to their road node with the race driver (pog_chase_racing.driveTo).
+describe("race driver on a corridor to a road node (responding, cutting off)", function()
+  local function respond(goal, seconds)
+    local idx = town()
+    local car = Sim.new({ x = 5, y = 0, heading = 0, speed = 0 })
+    local d = RD.new()
+    RD.command(d, { aggression = 1 }) -- no gap: there is no suspect to keep one to (pog_chase_racing.driveTo)
+    local node = idx.byName[goal]
+    local log = { outside = -math.huge, refused = 0, top = 0 }
+    local t, nextFeed = 0, 0
+    for _ = 1, math.floor(seconds / DT) do
+      local inp = Sim.pose(car)
+      if t >= nextFeed then
+        nextFeed = t + 0.5
+        local n1, n2, off = closestEdge(idx, inp.x, inp.y)
+        local flat, meta = C.build(idx, {
+          unit = { pos = { x = inp.x, y = inp.y, z = 0 }, dir = { x = inp.fx, y = inp.fy }, speed = car.speed,
+            n1 = n1, n2 = n2, roadDist = math.max(0, off - HALF) },
+          goalNode = goal, horizon = math.max(120, math.min(400, car.speed ^ 2 / 16 * 1.2 + 80)), back = 8 })
+        if flat then
+          RD.setCorridor(d, flat, { vEnd = meta.vEnd or 0 })
+        elseif (inp.x - node.x) ^ 2 + (inp.y - node.y) ^ 2 > 30 ^ 2 then
+          log.refused = log.refused + 1 -- (at the node there is no way left to drive: nothing to refuse)
+          log.why = meta
+        end
+      end
+      inp.grip = 1.0
+      local out = RD.update(d, inp, DT)
+      local _, _, off = closestEdge(idx, car.x, car.y)
+      log.outside = math.max(log.outside, off + car.width / 2 - HALF)
+      log.top = math.max(log.top, car.speed)
+      Sim.step(car, out.steer, out.throttle, out.brake, DT)
+      t = t + DT
+    end
+    log.left = math.sqrt((car.x - node.x) ^ 2 + (car.y - node.y) ^ 2)
+    log.car = car
+    return log
+  end
+
+  it("drives across town through the corners to the node and stops there, on the road all the way", function()
+    local log = respond("m16", 60)
+    expect(log.refused).toBe(0)
+    below(log.outside, 0.3, "outside the road")
+    below(log.left, 15, "metres from the node at the end")
+    below(log.car.speed, 1.0, "speed at the end")
+    above(log.top, 20, "top speed on the way")
+  end)
+end)

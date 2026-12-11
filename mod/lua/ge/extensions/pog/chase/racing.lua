@@ -21,6 +21,9 @@ local M = {}
 M.dependencies = { "pog_adapter", "pog_core_log", "pog_chase_corridor", "pog_chase_roads", "pog_police_drivers" }
 
 M.FEED_S = 0.5              -- s between corridors for a racing unit
+M.GOAL_ARRIVED_M = 25.0     -- m: a unit driving to a road node this close to it has arrived
+M.BUILDS_PER_TICK = 2       -- corridors built per chase tick at most; a racing unit over it keeps its corridor a
+                            -- tick longer (his log 2026-12-11: five units re-planned in one tick, 10.4 ms)
 M.ROAD_LOOKUP_S = 0.1       -- s between lookups of the suspect's road in a pursuit (pog_chase_main; 0.5 s before:
                             -- that long a suspect that had turned off still counted as on the road)
 M.RETRY_S = 3.0             -- s with the game's AI after no corridor could be built
@@ -138,6 +141,14 @@ local function off(u, t, seconds, reason, detail)
   return false, reason
 end
 
+-- May one more corridor be built this tick? A unit that has a corridor waits when the tick's budget is spent.
+local function mayBuild(rs, t, racing)
+  if rs.buildT ~= t then rs.buildT, rs.builds = t, 0 end
+  if racing and rs.builds >= M.BUILDS_PER_TICK then return false end
+  rs.builds = rs.builds + 1
+  return true
+end
+
 -- For the log: how far the suspect and its tracks are from a unit, and the road stretches both are on.
 local function whereabouts(rs, up, pp, n1, n2, road)
   local nearest = math.huge
@@ -180,6 +191,7 @@ function M.drive(rs, u, up, pp, env)
       return true
     end
   end
+  if not mayBuild(rs, t, racing and not u.applied.goal) then return true end
   local n1, n2 = adapter().closestRoad(up.pos)
   local speed = up.speed or 0
   local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
@@ -213,7 +225,7 @@ function M.drive(rs, u, up, pp, env)
   end
   local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
   if env.standOff then gap = env.lead and M.ARMED_LEAD_GAP_M or M.ARMED_SUPPORT_GAP_M end
-  if not racing or u.applied.gap ~= gap then
+  if not racing or u.applied.gap ~= gap or u.applied.goal or u.applied.targetId ~= env.playerId then
     if not env.command(u, { mode = "race", targetId = env.playerId, gap = gap, aggression = env.aggression }) then
       return off(u, t, M.RETRY_S, "command")
     end
@@ -229,6 +241,105 @@ function M.drive(rs, u, up, pp, env)
   end
   r.fedAt, r.kind, r.reason, r.logged, r.length = t, meta.kind, nil, nil, meta.length
   r.fallback = meta.fallback
+  r.corridors = (r.corridors or 0) + 1
+  return true
+end
+
+-- Every car within CARS_RANGE_M of `center` (for units far from the chase: responders, cutoffs). Uses one
+-- list of all cars on the map, shared for CARS_S.
+local function carsNear(rs, center, env)
+  local cache = rs.allCars
+  if not (cache and env.t - cache.t < M.CARS_S) then
+    local a, list, seen = adapter(), {}, {}
+    local p = pool()
+    local function add(id, dims)
+      if seen[id] or id == env.playerId then return end
+      seen[id] = true
+      local pose = a.pose(id)
+      if pose and pose.valid then
+        list[#list + 1] = { id = id, x = pose.pos.x, y = pose.pos.y, vx = pose.vel.x, vy = pose.vel.y,
+          length = dims and dims.length, width = dims and dims.width }
+      end
+    end
+    for _, id in ipairs(env.police or {}) do add(id, p and p.dimsOf and p.dimsOf(id) or nil) end
+    for _, id in ipairs(a.trafficIds()) do
+      if not (p and p.isPoolVehicle(id)) then add(id) end
+    end
+    cache = { t = env.t, list = list }
+    rs.allCars = cache
+  end
+  local out = {}
+  for _, car in ipairs(cache.list) do
+    if (car.x - center.x) ^ 2 + (car.y - center.y) ^ 2 <= M.CARS_RANGE_M ^ 2 then out[#out + 1] = car end
+  end
+  return out
+end
+
+--- Drive a unit to a road node with the race driver (responding to the believed position, cutting off a
+-- route, holding a post): a corridor along the road route to it, re-planned every FEED_S, ending at the node.
+-- In-game run 2026-12-11 (Greyson: far-off cops "all crash or get in ditches or dont know how to get to me";
+-- they were on the game's aiGoto). Returns false (the game's AI drives) when no corridor can be built.
+--   env = { t, index, node (road node name), playerId, police, speedCap (m/s, optional), aggression, command }
+function M.driveTo(rs, u, up, env)
+  local t = env.t
+  u.race = u.race or {}
+  local r = u.race
+  if t < (r.offUntil or -math.huge) then
+    return false, r.reason
+  end
+  local racing = u.applied.mode == "race"
+  if racing and r.goal == env.node and t - (r.fedAt or -math.huge) < M.FEED_S then
+    return true
+  end
+  if r.kind == "arrived" and r.goal == env.node and u.applied.mode == "stop" then
+    local goal = env.index.byName[env.node]
+    if goal and (goal.x - up.pos.x) ^ 2 + (goal.y - up.pos.y) ^ 2 <= (2 * M.GOAL_ARRIVED_M) ^ 2 then
+      return true
+    end
+  end
+  if not mayBuild(rs, t, racing and r.goal == env.node) then return true end
+  local n1, n2 = adapter().closestRoad(up.pos)
+  local speed = up.speed or 0
+  local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
+    speed * speed / (2 * M.HORIZON_DECEL) * M.HORIZON_MARGIN + M.HORIZON_EXTRA_M))
+  local unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
+    roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil }
+  local flat, meta = Cor().build(env.index, { unit = unit, goalNode = env.node, horizon = horizon, back = M.BACK_M })
+  if not flat and meta == "uTurn" and Cor().uTurn then
+    flat, meta = Cor().uTurn(env.index, unit)
+  end
+  if not flat then
+    local goal = env.index.byName[env.node]
+    if goal and (goal.x - up.pos.x) ^ 2 + (goal.y - up.pos.y) ^ 2 <= M.GOAL_ARRIVED_M ^ 2 then
+      -- There: no way left to drive. It waits here (a cutoff blocks its node; a responder looks around).
+      if u.applied.mode ~= "stop" then env.command(u, { mode = "stop" }) end
+      r.goal, r.kind = env.node, "arrived"
+      return true
+    end
+    return off(u, t, M.RETRY_S, meta)
+  end
+  if env.speedCap and env.speedCap > 0 then
+    for i = 6, #flat, 6 do
+      if flat[i] <= 0 or flat[i] > env.speedCap then flat[i] = env.speedCap end
+    end
+  end
+  if not racing or u.applied.goal ~= env.node then
+    -- No target and no gap: the race driver stops a car that is ordered a gap and told nothing about the suspect.
+    if not env.command(u, { mode = "race", aggression = env.aggression, goal = env.node }) then
+      return off(u, t, M.RETRY_S, "command")
+    end
+  end
+  local cars = {}
+  for _, car in ipairs(carsNear(rs, up.pos, env)) do
+    if car.id ~= u.vehId then cars[#cars + 1] = car end
+  end
+  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd or 0,
+    obstacles = Cor().obstacles(flat, cars, up.pos) })
+  if not ok then
+    return off(u, t, M.RETRY_S, why)
+  end
+  r.fedAt, r.kind, r.reason, r.logged, r.length, r.goal = t, meta.kind, nil, nil, meta.length, env.node
+  r.fallback = nil
   r.corridors = (r.corridors or 0) + 1
   return true
 end

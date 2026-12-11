@@ -1927,13 +1927,17 @@ describe("race driver in a pursuit", function()
     local cop = engine.vehicle(unitId())
     cop.pos = { x = pv.pos.x - 20, y = 0, z = 0 }
     step(4)
-    if b.applied.mode == "race" then
+    if b.applied.goal then
+      -- the commander gave it a cut-off or a post: it races there too, with no gap to keep (no suspect ahead)
+      expect(b.applied.mode).toBe("race")
+      expect(lastCommand(b.vehId):find("gap=", 1, true)).toBeNil()
+    elseif b.applied.mode == "race" then
       expect(lastCommand(b.vehId)).toContain("gap=25")
       local last = corridors(b.vehId)
       last = last[#last]
       expect(last).toContain("obstacles={{x=") -- the lead unit is on its road
     else
-      -- the commander gave it a cut-off or a post: that is driven to with the game's AI
+      -- no corridor to its node: the game's AI drives it there
       expect(b.applied.mode).toBe("aiGoto")
     end
   end)

@@ -500,7 +500,7 @@ local function commandUnit(u, cmd)
     return false
   end
   u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, side = cmd.side, squeeze = cmd.squeeze,
-    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, t = now() }
+    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, goal = cmd.goal, t = now() }
   return true
 end
 
@@ -534,21 +534,44 @@ local function searchGoal(center, unitPos)
   return state.searchWp.pos
 end
 
-local function gotoUnit(u, pos, speedCap)
+-- Drive a unit to `pos` (or straight to road node `node`): with the race driver on a road corridor when it can
+-- build one (pog_chase_racing.driveTo), else with the game's aiGoto. In-game run 2026-12-11: far-off units on
+-- aiGoto crashed, ended in ditches or could not find the player.
+local function gotoUnit(u, pos, speedCap, node, aggression)
   if not pos then
     if u.applied.mode ~= "stop" then commandUnit(u, { mode = "stop" }) end
     return
   end
   local t = now()
-  if u.applied.mode == "aiGoto" and t - u.applied.t < GOTO_MIN_INTERVAL_S then
-    return
+  if not node then
+    -- the closest road node to the goal, looked up once per corridor feed
+    if u.gotoAt and Rc() and t - u.gotoAt < Rc().FEED_S and dist2d(u.gotoFor, pos) < GOTO_REACHED_M then
+      node = u.gotoNode
+    else
+      node = nodeNear(pos)
+      u.gotoAt, u.gotoFor, u.gotoNode = t, pos, node
+    end
   end
-  local node = nodeNear(pos)
   if not node then
     return
   end
+  if cfg("chase.raceDriver") and Rc() and state.index and state.index.done then
+    local up = adapter().pose(u.vehId)
+    local police = {}
+    if state.unit then police[#police + 1] = state.unit.vehId end
+    for _, b in ipairs(state.backups) do police[#police + 1] = b.vehId end
+    for _, w in ipairs(state.wrecks) do police[#police + 1] = w.vehId end
+    if up and up.valid and Rc().driveTo(state.racing, u, up, { t = t, index = state.index, node = node,
+        playerId = state.playerId, police = police, speedCap = speedCap,
+        aggression = cfg("chase.pursuitAggression"), command = commandUnit }) then
+      return
+    end
+  end
+  if u.applied.mode == "aiGoto" and t - u.applied.t < GOTO_MIN_INTERVAL_S then
+    return
+  end
   if u.applied.mode ~= "aiGoto" or node ~= u.applied.node then
-    commandUnit(u, { mode = "aiGoto", node = node, speedCap = speedCap })
+    commandUnit(u, { mode = "aiGoto", node = node, speedCap = speedCap, aggression = aggression })
   end
 end
 
@@ -808,12 +831,9 @@ local function driveRole(u, r, up, pp, tac, callsign, gap, searchPos)
       commandUnit(u, { mode = "aiFollow", targetId = leader, aggression = SECONDARY_AGGRESSION })
     end
   elseif role == "cutoff" or role == "post" then
-    if u.applied.mode ~= "aiGoto" or u.applied.node ~= r.node then
-      local cutoff = role == "cutoff"
-      local cap = cutoff and CUTOFF_SPEED_CAP or cfg("chase.responseSpeed")
-      commandUnit(u, { mode = "aiGoto", node = r.node, speedCap = cap,
-        aggression = cutoff and CUTOFF_AGGRESSION or nil })
-    end
+    local cutoff = role == "cutoff"
+    gotoUnit(u, nodePos(r.node), cutoff and CUTOFF_SPEED_CAP or cfg("chase.responseSpeed"), r.node,
+      cutoff and CUTOFF_AGGRESSION or nil)
   elseif role == "search" then
     gotoUnit(u, searchPos, cfg("chase.searchSpeed"))
   else -- respond
