@@ -63,6 +63,8 @@ M.GROUND_DEPTH_M = 10.0     -- ... and how far down it looks (no ground within i
 M.GROUND_CELLS_MAX = 20000  -- 1 m cells of ground remembered before the memory starts over
 M.GROUND_LOG_S = 10.0       -- s between two "steep ground" lines for one unit
 
+local RB = require("pog_lib/rubber_band")
+
 local function g(name) return rawget(_G, name) end
 local function adapter() return g("pog_adapter") end
 local function log() return g("pog_core_log") end
@@ -258,7 +260,7 @@ end
 --     or far-away suspect is left to it), standOff (cautious response to a suspect who has been shooting:
 --     a long gap), blind (out of sight: pp is the believed pose, its road is looked up here and the unit
 --     races there without a target or gap), aggression, wallCheck, groundCheck (ditches beside the tracks),
---     command = function(u, cmd) -> ok }
+--     rubberBand (0..1: hidden help far behind, pog_lib/rubber_band), command = function(u, cmd) -> ok }
 -- Returns true when the unit is racing (command and corridor sent, or the last corridor is still
 -- fresh); false and a reason when the caller must drive it another way for now.
 function M.drive(rs, u, up, pp, env)
@@ -352,6 +354,7 @@ function M.drive(rs, u, up, pp, env)
   if env.intercept and (meta.headOn or (meta.toSuspect or 0) > M.MAX_CHASE_M) then
     return off(u, t, M.SKIP_S, meta.headOn and "headOn" or "far")
   end
+  local boost = 0
   local gap = env.lead and M.LEAD_GAP_M or M.SUPPORT_GAP_M
   if env.standOff then gap = env.lead and M.ARMED_LEAD_GAP_M or M.ARMED_SUPPORT_GAP_M end
   if env.blind then
@@ -363,6 +366,12 @@ function M.drive(rs, u, up, pp, env)
   else
     -- Far behind: catch-up mode (no stand-off: a cautious unit keeps its distance on purpose).
     local far = dist2d(up.pos, pp.pos)
+    boost = not env.standOff and RB.boost(far, env.rubberBand) or 0
+    if (boost > 0) ~= ((r.boost or 0) > 0) then
+      log().info("chase", "unit %d: rubber band %s (%.0f m behind, %.0f%% of the setting's %.0f%%)", u.vehId,
+        boost > 0 and "on" or "off", far, 100 * boost / math.max(1e-9, env.rubberBand or 0),
+        100 * (env.rubberBand or 0))
+    end
     local catchUp = not env.standOff and far > (u.applied.catchUp and M.CATCH_UP_OFF_M or M.CATCH_UP_ON_M)
     if catchUp ~= (u.applied.catchUp == true) and racing then
       log().info("chase", "unit %d: catch-up mode %s (%.0f m behind)", u.vehId, catchUp and "on" or "off", far)
@@ -379,13 +388,13 @@ function M.drive(rs, u, up, pp, env)
   for _, car in ipairs(carsAround(rs, pp, env)) do
     if car.id ~= u.vehId then cars[#cars + 1] = car end
   end
-  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd,
+  local ok, why = drivers().setCorridor(u.vehId, flat, { vEnd = meta.vEnd, boost = boost,
     obstacles = Cor().obstacles(flat, cars, up.pos) })
   if not ok then
     return off(u, t, M.RETRY_S, why)
   end
   r.fedAt, r.kind, r.reason, r.logged, r.length = t, meta.kind, nil, nil, meta.length
-  r.fallback = meta.fallback
+  r.fallback, r.boost = meta.fallback, boost
   r.corridors = (r.corridors or 0) + 1
   return true
 end
@@ -547,12 +556,13 @@ function M.pace(u, t, gapM, speed, suspectSpeed, tel)
 end
 
 --- For status pages: { kind, reason, fallback (why the tracks stand in for a road route), corridors, length,
--- wallsProbed, trail, groundRays } of a unit (may be nil).
+-- wallsProbed, trail, groundRays, boost (rubber band 0..1) } of a unit (may be nil).
 function M.status(rs, u)
   local r = u and u.race
   return { kind = r and r.kind, reason = r and r.reason, fallback = r and r.fallback,
     corridors = r and r.corridors or 0,
-    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail, groundRays = rs.groundRays }
+    length = r and r.length, wallsProbed = rs.wallsProbed, trail = #rs.trail, groundRays = rs.groundRays,
+    boost = r and r.boost or 0 }
 end
 
 return M

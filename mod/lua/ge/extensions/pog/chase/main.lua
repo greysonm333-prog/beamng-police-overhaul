@@ -64,6 +64,9 @@ M.SETTINGS = {
       .. "around traffic, on your tracks off-road). Off: the game's AI drives them." },
   ["chase.raceWallCheck"] = { type = "boolean", default = true,
     description = "The race driver's road is checked for walls and barriers inside the road's width." },
+  ["chase.rubberBand"] = { type = "integer", default = 50, min = 0, max = 100, slider = true,
+    description = "Hidden help for a cop that has fallen far behind you (from 60 m, all of it by 160 m): a little "
+      .. "extra power on the throttle and extra grip. 0 = off (strict physics), 50 = medium, 100 = strong." },
   ["chase.raceGroundCheck"] = { type = "boolean", default = true,
     description = "Off-road, the ground beside your tracks is checked for ditches, steep drops and banks; "
       .. "the race driver keeps off them." },

@@ -47,6 +47,15 @@ describe("settings view", function()
     expect(rows[1].changed).toBe(false)
   end)
 
+  it("passes the slider flag on to the row", function()
+    local list = described()
+    list[#list + 1] = { key = "chase.rubberBand", value = 50, default = 50, type = "integer", min = 0, max = 100,
+      slider = true }
+    local rows = V.rows(list, "all", { search = "rubber" })
+    expect(rows[1].slider).toBe(true)
+    expect(V.rows(described(), "chase")[1].slider).toBeNil()
+  end)
+
   it("searches keys and descriptions across all groups, and filters changed", function()
     local rows = V.rows(described(), "all", { search = "PIT" })
     expect(#rows).toBe(2)

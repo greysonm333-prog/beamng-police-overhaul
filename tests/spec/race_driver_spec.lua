@@ -261,6 +261,19 @@ describe("race_driver", function()
       expect(catchUp > normal * 1.1).toBe(true)
     end)
 
+    it("plans on the rubber band's extra grip that comes with its corridor", function()
+      local track = Drive.track({ { "s", 100 }, { "a", 40, 90 }, { "s", 100 } }, 5)
+      local function planned(meta)
+        local d = driver({ aggression = 0.75, catchUp = true })
+        RD.setCorridor(d, Drive.window(track, 0, 250), meta)
+        RD.update(d, { x = 2.3, y = 0, fx = 1, fy = 0, vx = 20, vy = 0, speed = 20, yawRate = 0, grip = 0.9 }, 1 / 60)
+        return d.envALat
+      end
+      local plain, banded = planned(nil), planned({ boost = 0.5 })
+      expect(banded).toBeNear(plain * (1 + 0.5 * 0.3 * 0.8), 0.05)
+      expect(planned({ boost = 0 / 0 })).toBeNear(plain, 1e-9)
+    end)
+
     it("copes with steering that is 20% weaker or stronger than assumed", function()
       local track = Drive.track({ { "s", 150 }, { "a", 30, 90 }, { "s", 80 }, { "a", 30, -90 }, { "s", 150 } }, 4)
       for _, wheel in ipairs({ 0.44, 0.66 }) do

@@ -20,7 +20,11 @@ What changed after your 2026-12-11 evening list (all unit-tested or simulated, n
 - **Off-road ground:** off-road on your tracks, the cop checks the ground beside them with a few rays down (about
   7 microseconds each, remembered per metre of ground). A ditch, a steep drop or a steep bank beside your tracks
   narrows the room it may use there. **POG Control > Settings > chase.raceGroundCheck** turns it off.
-- **Rubber-banding:** not built; waiting on your pick.
+- **Rubber-banding (your pick, medium):** a cop more than 60 m behind you (all of it by 160 m) gets hidden help:
+  a forward push while it is on the throttle (medium: about 0.1 g) and a push down into the road (medium: 0.15 g
+  more load, so about 12% more grip; it plans its corners on that). Only cops on our race driver that can see
+  you, not one holding back from a suspect who has been shooting. **POG Control > Settings > chase.rubberBand**
+  slider: 0 = off (strict physics), 50 = medium (default), 100 = strong. It reads the slider live, mid-chase.
 
 ## Runs
 
@@ -31,6 +35,7 @@ What changed after your 2026-12-11 evening list (all unit-tested or simulated, n
 | 3 | PIT data | 1-2 stars, **1 cop behind me**, let it PIT you 5+ times at 30-70 mph | One "PIT contact:" line per attempt; tell me which ones spun you | 5 min |
 | 4 | Catch-up | **1 cop behind me** in the same car on a long straight, floor it until it is far back | Log "catch-up mode on (N m behind)", then "off" once it is within 50 m; it gains on you | 3 min |
 | 5 | Off-road ditch | Drive off-road along a ditch or the edge of a drop, a cop on your tracks | Log "steep ground beside the suspect's tracks"; the cop stays on your line instead of sliding in | 3 min |
+| 7 | Rubber band | Run 4 again with **chase.rubberBand** at 0, then 50, then 100 | At 0 it gains slowly or not at all; at 50 and 100 it closes in faster. Log "rubber band on (N m behind ...)". If the log says "reports engine error: rubberBand", the push call failed in game | 6 min |
 | 6 | Log header | Load the level | "road index ready: ... N one-way (M of them with lanes both ways)" | 10 s |
 
 ## Log lines read afterwards
@@ -40,4 +45,6 @@ What changed after your 2026-12-11 evening list (all unit-tested or simulated, n
 - `PIT contact: unit X mph, suspect Y mph, nose N deg in, pushing Z m/s sideways, D m from the rear bumper on the
   left; then yaw up to ... deg/s, turned ... deg in 2.5 s`.
 - `unit N: catch-up mode on/off (N m behind)`; `dropping back` lines now show the learned grip scale.
+- `unit N: rubber band on/off (N m behind, P% of the setting's S%)`; `car N reports engine error: rubberBand`
+  would mean the game refused the push.
 - `unit N: steep ground beside the suspect's tracks at K points ahead`.

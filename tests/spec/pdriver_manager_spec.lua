@@ -274,7 +274,8 @@ describe("race mode", function()
     expect(drivers.setCorridor(cop, FLAT, { vEnd = 12, obstacles = { { x = 5, y = 60, vx = 0, vy = 3, length = 4.5,
       width = 1.8 } } })).toBe(true)
     local chunk = last(cop)
-    expect(chunk).toContain("if pog_driver then pog_driver.setCorridor({seq=1,vEnd=12.0,flat={0,-30,0,3.5,3.5,0,")
+    expect(chunk).toContain("if pog_driver then pog_driver.setCorridor({seq=1,vEnd=12.0,boost=0.00,"
+      .. "flat={0,-30,0,3.5,3.5,0,")
     expect(chunk).toContain("20.12,0,3.5,3.5,22.5}")
     expect(chunk).toContain("obstacles={{x=5,y=60,vx=0,vy=3,length=4.5,width=1.8}}")
     expect(assert(loadstring("pog_driver = nil " .. chunk))).toBeTruthy()

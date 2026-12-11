@@ -2063,6 +2063,30 @@ describe("race driver in a pursuit", function()
     return n
   end
 
+  -- Greyson 2026-12-11: catch-up mode far behind, and "medium rubber banding with setting to adjust ingame".
+  it("drives a far-behind unit in catch-up mode with the rubber band's help, and neither close behind", function()
+    chaseFrom(150, 20)
+    step(0.6)
+    expect(lastCommand(unitId())).toContain("catchUp=true")
+    local list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.4") -- 150 m: nearly all of the medium setting's 0.50
+    expect(logged("rubber band on (150 m behind")).toBe(1)
+    expect(chase.pogStatus().race.boost > 0.4).toBe(true)
+    chaseFrom(20, 15)
+    step(0.6)
+    expect(lastCommand(unitId()):find("catchUp", 1, true)).toBeNil()
+    list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.00")
+  end)
+
+  it("gives no rubber band with the setting at 0", function()
+    chaseFrom(150, 20, 1, { ["chase.rubberBand"] = 0 })
+    step(0.6)
+    local list = corridors(unitId())
+    expect(list[#list]).toContain("boost=0.00")
+    expect(logged("rubber band on")).toBe(0)
+  end)
+
   -- Greyson 2026-12-11: "sample the ground with a few cheap rays along your tracks ... to avoid ditches and
   -- steep drops". A ditch runs along the left of the tracks, from 2 m out.
   local function offRoadPastDitch(config)

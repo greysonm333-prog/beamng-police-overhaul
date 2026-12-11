@@ -317,6 +317,11 @@
   measured cornering; command `catchUp` (util 1.0, full brake share) when a unit is over 80 m behind (off at
   50 m). Off-road: `corridor.groundRoom` narrows the trail corridor beside ditches, drops and steep banks from
   downward rays (`adapter.groundZ`, cached per 1 m cell, 60 new rays per build), setting `chase.raceGroundCheck`.
+  Rubber band (Greyson's pick, medium): `pog_lib/rubber_band`; a race-driver unit with sight more than 60 m
+  behind (full by 160 m) gets corridor `boost` = setting `chase.rubberBand` (integer 0-100, slider, default 50)
+  x ramp; the car is pushed forward on the throttle (up to 2 m/s2 at 100) and down (0.3 g at 100) with
+  `thrusters.applyAccel` [unverified] every frame, and the race driver plans on `gripGain`. Settings rows may
+  now be sliders (`slider = true` with min and max).
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

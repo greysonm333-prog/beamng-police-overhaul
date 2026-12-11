@@ -317,7 +317,8 @@ end
 --- Race mode: send a car the road ahead. flat = { x, y, z, roomLeft, roomRight, speedCap, ... } (6 numbers
 -- per centre point, world metres, speedCap <= 0 = none); meta = { vEnd = speed allowed at the corridor's
 -- end (m/s, default 0), obstacles = { { x, y, vx, vy, length, width }, ... } (other cars; at most
--- MAX_OBSTACLES, nearest first) }. Returns true, or false and a reason.
+-- MAX_OBSTACLES, nearest first), boost = rubber-band help 0..1 (pog_lib/rubber_band; default 0) }. Returns
+-- true, or false and a reason.
 function M.setCorridor(vehId, flat, meta)
   local unit = state.units[vehId]
   if not unit then
@@ -350,9 +351,10 @@ function M.setCorridor(vehId, flat, meta)
   unit.corridors = (unit.corridors or 0) + 1
   -- Written out by hand: the general literal spends 17 digits on every number, and this is the
   -- largest message we send (hundreds of numbers, twice a second per car).
-  local chunk = string.format("if %s then %s.setCorridor({seq=%d,vEnd=%.1f,flat={%s},obstacles={%s}}) end",
+  local boost = finite(meta.boost) and math.max(0, math.min(1, meta.boost)) or 0
+  local chunk = string.format("if %s then %s.setCorridor({seq=%d,vEnd=%.1f,boost=%.2f,flat={%s},obstacles={%s}}) end",
     M.VEHICLE_EXTENSION, M.VEHICLE_EXTENSION, unit.corridors, finite(meta.vEnd) and math.max(0, meta.vEnd) or 0,
-    table.concat(numbers, ","), table.concat(obstacles, ","))
+    boost, table.concat(numbers, ","), table.concat(obstacles, ","))
   adapter().queueLua(vehId, chunk)
   return true
 end

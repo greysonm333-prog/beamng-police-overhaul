@@ -30,6 +30,7 @@
 -- its wheels slip under braking, what it manages at that moment is the grip there is.
 
 local RL = require("pog_lib/raceline")
+local RB = require("pog_lib/rubber_band")
 
 local M = {}
 
@@ -254,7 +255,8 @@ end
 
 --- A new corridor from the GE side. flat = { x, y, z, wl, wr, cap, ... } (6 numbers per point, cap <= 0 =
 -- none). meta = { obstacles = { { x, y, vx, vy, length, width }, ... }, vEnd = speed allowed at the
--- corridor's end (default 0: what lies beyond is unknown) }. Returns true when it was accepted.
+-- corridor's end (default 0: what lies beyond is unknown), boost = rubber-band help 0..1 (pog_lib/rubber_band:
+-- the car is pushed down into the road, so it plans on that much more grip) }. Returns true when it was accepted.
 function M.setCorridor(d, flat, meta)
   if type(flat) ~= "table" or #flat < 12 or #flat % 6 ~= 0 then
     return false
@@ -279,7 +281,8 @@ function M.setCorridor(d, flat, meta)
     end
   end
   d.pending = C
-  d.meta = { obstacles = obstacles, vEnd = finite(meta.vEnd) and max(0, meta.vEnd) or 0 }
+  d.meta = { obstacles = obstacles, vEnd = finite(meta.vEnd) and max(0, meta.vEnd) or 0,
+    boost = finite(meta.boost) and min(1, max(0, meta.boost)) or 0 }
   d.corridorAge = 0
   return true
 end
@@ -290,7 +293,7 @@ local function limits(d)
   local mu = d.grip or cfg.defaultGrip
   local util = cfg.utilBase + cfg.utilSpan * (d.cmd.aggression or cfg.defaultAggression)
   if d.cmd.catchUp then util = math.max(util, cfg.catchUpUtil) end
-  local full = mu * RL.G * d.gripScale
+  local full = mu * RL.G * d.gripScale * RB.gripGain(d.meta and d.meta.boost)
   local aLat = util * full
   return aLat, (d.cmd.catchUp and cfg.catchUpBrakeShare or cfg.brakeShare) * aLat, full
 end
