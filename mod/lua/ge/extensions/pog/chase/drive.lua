@@ -206,6 +206,7 @@ function M.tacticInputs(u, tac, up, pp, pitAllowed)
       pp = pp, playerId = state.playerId, police = police, lateral = lateral, backupDist = backupDist,
       suspectYawRate = state.playerYaw and state.playerYaw.rate or 0,
       needsBackup = cfg("chase.pitNeedsBackup") == true, activeSide = started and tac.pit.side or nil,
+      bystanderMode = cfg("chase.pitBystanders"),
     })
   end
   return {

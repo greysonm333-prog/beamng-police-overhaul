@@ -11,6 +11,8 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
 ## Rules
 - Only `mod/lua/ge/extensions/pog/adapter.lua` calls the engine. Mark each call `[verified]` (measured in game)
   or `[unverified]`. Never invent API functions: check the beamng-lua-atlas (0.40.5 docs) or game Lua first.
+  Every unverified adapter function needs a probe in `selftest/calls.lua` (a spec enforces it); the self-test's
+  engine-call check (`settings/pog/selftest/engine_calls.json`) is how a marker becomes verified.
 - Periodic work via `pog_core_scheduler`, never a module's own `onUpdate`. Settings via `pog_core_config.define`.
 - Subsystems implement `pogStart/pogLevelReady/pogLevelEnd/pogStop/pogStatus`; `pogStop` undoes everything.
 - Shared pure modules live in `mod/lua/common/pog_lib/` (`require("pog_lib/x")`). Never put a module where its

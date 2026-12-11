@@ -1,6 +1,7 @@
 # Self-test (one button, in game)
 
-Status: **unit-tested only (920 tests); not run in game yet.** Every engine call it adds is marked below.
+Status: **unit-tested only; not run in game yet.** Every engine call it adds is marked below. The engine-call
+check and the car check (2026-12-11) are described at the end.
 
 The run sheets asked for 20+ manual steps per build. `pog_selftest_main` does the mechanical ones itself and
 writes pass / fail / skip with the numbers behind each verdict, so a test session starts with one click and only
@@ -76,3 +77,61 @@ and no `shooterId`, so police reactions to gunfire ignore them.
 | `obj:getGroupPressure(pg)` | `pog_ballistics.selfTestState` | already used by the slow tyre leak (worked in runs 2-4) |
 
 Settings: `selftest.targetDistance` (9 m), `selftest.usePoolCar` (on).
+
+## Engine-call check (2026-12-11)
+
+`pog_adapter` marks each engine call `[verified]` (measured in game) or `[unverified]`. Greyson asked for one run
+to turn the unverified list into facts, so the self-test now ends with **Checking engine calls**
+(`mod/lua/ge/extensions/pog/selftest/calls.lua`, `pog_selftest_calls`). It also runs alone: POG Control > Tools >
+Reports > **Check engine calls** (`pog_selftest_main.run({ only = "calls" })`, about 10 s).
+
+- Every adapter function whose comment or body says "unverified" (65 on 2026-12-11, with PR 72) is called once, the way the
+  mod uses it, and judged: **pass** = ran and the game's answer was checked (a value in range, an object found in
+  the scene by its id, a car that moved where it was sent, a car that reported back); **ran** = no error, but the
+  game gives nothing to read back (a sound at volume 0.0001, a draw under the ground); **fail** = raised,
+  missing, or an impossible answer; **skip** = the situation did not allow it (no traffic car, no pointer in
+  the window, no borrowed police car).
+- Calls that move, light or repair a car only use the police pool car the self-test borrowed (teleport, reset,
+  light bar on then `lightbarOff`, seat figure in and out, plates set again with their own design). The player's
+  car is only read. `removeFromTraffic` is tried on the walking figure, which is spawned 10 m behind you and
+  removed again (a short freeze). Props, emitters, decals and draws go 400 m under you and are removed.
+- Results: `settings/pog/selftest/engine_calls.json` (every call with its verdict and detail), `selftest calls`
+  lines in `beamng.log`, and in the self-test report the summary row `engine.unverified` plus one `engine.<fn>`
+  row per failure.
+- `tests/spec/selftest_calls_spec.lua` reads `adapter.lua` and fails when an unverified function has no probe
+  (or a reason in `M.NOT_PROBED`), so a new unverified call cannot be missed.
+- After a run: change the markers of the calls that passed to `[verified in game <date>]` (ran = "ran without
+  error in game"), and look at every fail.
+
+## Car check (2026-12-11)
+
+POG Control > Tools > Cops > **Car check** (`pog_selftest_carcheck.run()`; press again to stop). Not part of the
+self-test run (it takes about a minute per car); the self-test shows its last result as row `police.carCheck`.
+
+1. Finds the level's longest near-straight paved road on the road graph (`pog_lib/car_check`): curves gentler
+   than 800 m radius, or 350 m when that gives less than 1.5 km, at most 3.5 km, no grade over 8 %, no narrow
+   lanes or dirt. Every car runs the same road.
+2. For each distinct model/config of the police pool (or the tier list when there is no pool): spawns a fresh car
+   at the start (a short freeze), lets it settle on its brakes, then `pog_carcheck` (vehicle extension) drives it
+   at full throttle: pure-pursuit steering, lifting only for a curve it cannot take flat out, braking to a stop
+   60 m before the end. The steering direction is learned from how the car turns (flipped once if needed).
+3. Each frame its speed and distance feed a Dragy meter (same rules as the player's: 0-60 mph, 0-100 km/h, 1/4
+   mile, no rollout). Top speed = highest speed; **reached** when it stopped rising at full throttle (gain under
+   0.15 m/s² over 3 s), which also ends the run early; otherwise it is a lower bound ("+", still rising when the
+   road ran out). Runs also end on a crash (8 m/s lost in 0.5 s without braking), not moving, or 100 s.
+4. Checks the tier order: no car of a higher tier may be slower to 60 mph (0.05 s tie) or have a lower reached top
+   speed than a car of a lower tier. A lower top speed that was still rising is listed as "unsure".
+
+Needs traffic off and no chase. Results: toast, `carcheck` lines in `beamng.log` (a table of every car),
+`settings/pog/selftest/carcheck.json`. The car is never watched by the camera; the numbers are the result.
+
+| File | VM | What |
+|---|---|---|
+| `mod/lua/ge/extensions/pog/selftest/calls.lua` | GE | engine-call probes, verdicts, report |
+| `mod/lua/ge/extensions/pog/selftest/carcheck.lua` | GE | car check subsystem |
+| `mod/lua/common/pog_lib/car_check.lua` | both | pure: road search, driver, top speed, tier order |
+| `mod/lua/vehicle/extensions/pog/carcheck.lua` | vehicle | drives the car being measured, reports at 10 Hz |
+
+Engine calls of the car check: `spawnVehicle`, `deleteVehicle`, `pose`, `roadGraph`, `groundZ` (adapter); in the
+car `input.event(..., FILTER_AI)` (the race driver's inputs), `ai.setMode("disabled")`, `obj` pose getters and
+`queueGameEngineLua` (all used in game before).

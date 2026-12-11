@@ -505,6 +505,7 @@ function M.probe()
     end
     air().remove(craft)
   end
+  out.materials = air().materialsResult() -- true, the error, or nil when this level has not loaded them yet
   local sid, sErr = a.playSoundFile(Sound.dir .. Sound.rotorChunk, 0.0001, 1)
   out.sound = sid ~= nil and true or tostring(sErr)
   if sid ~= nil then

@@ -66,6 +66,9 @@ local function log(craft) return craft.ctx.log end
 --- Forget which material files were loaded (a new level needs them again).
 function M.resetMaterials() loadedMaterials = {} end
 
+--- Result of loading the helicopters' materials on this level: true, the error text, or nil (not loaded yet).
+function M.materialsResult() return loadedMaterials[Model.dir .. "main.materials.json"] end
+
 --- Build the model and its lights ahead of time (hidden, dark): the first load of a model can take a moment,
 -- and that moment belongs to the launch, not to the second it appears. Returns true or false, err.
 function M.prepare(craft)
@@ -75,7 +78,7 @@ function M.prepare(craft)
   if not loadedMaterials[matFile] then
     local ok, err = ad.loadMaterials(matFile)
     if not ok then log(craft).warn(craft.tag, "materials not loaded: %s", tostring(err)) end
-    loadedMaterials[matFile] = true
+    loadedMaterials[matFile] = ok and true or tostring(err) -- kept for the self-test's engine-call check
   end
   local body, err = ad.spawnModel(Model.dir .. (spec.body or Model.body), spec.name)
   if not body then

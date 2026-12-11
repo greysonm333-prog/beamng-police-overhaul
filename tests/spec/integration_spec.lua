@@ -32,7 +32,7 @@ local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_eve
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_ctx", "pog_chase_fleet", "pog_chase_drive", "pog_chase_team",
   "pog_chase_shots", "pog_chase_report",
   "pog_weapons_main", "pog_weapons_holes", "pog_parts_main", "pog_parts_kit", "pog_parts_mount",
-  "pog_parts_plates", "pog_parts_lights", "pog_parts_flip",
+  "pog_parts_plates", "pog_parts_lights",
   "pog_parts_tires" }
 local function boot()
   Fake.uninstall()

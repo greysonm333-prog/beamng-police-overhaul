@@ -91,7 +91,7 @@ end)
 describe("plate design: cover", function()
   local function base()
     return { name = "Level", format = {
-      ["30-15"] = { root = { name = "root", children = { { name = "plate" } } } },
+      ["30-15"] = { size = { 512, 256 }, root = { name = "root", children = { { name = "plate" } } } },
       ["52-11"] = { root = { name = "root" } },
     } }
   end
@@ -105,7 +105,12 @@ describe("plate design: cover", function()
     local box = us[2]
     expect(box.type).toBe("box")
     expect(box.color).toBe("#0a0c0f8c")
-    expect(box.style.width).toBe("100%")
+    -- sized in pixels to the whole plate from its top-left corner (a "100%" box was off-centre in game)
+    expect(box.style.left).toBe(0)
+    expect(box.style.top).toBe(0)
+    expect(box.style.width).toBe(512)
+    expect(box.style.height).toBe(256)
+    expect(eu[1].style.width).toBe("100%") -- a format without a size keeps the old fallback
     expect(box.roughness < 0.1).toBe(true)
     expect(#d.format["30-15"].root.children).toBe(1) -- the input is not changed
     expect(out.name).toBe("Level + Smoked plate cover")

@@ -1,6 +1,18 @@
 # PROGRESS
 
 ## Done
+- **Engine-call check + car check (2026-12-11, Greyson's ask, unit-tested only, 2067 tests with PR 72; not run in game):**
+  the self-test now runs every adapter function still marked unverified (65 of them; `pog_selftest_calls`, about
+  40 probes) and judges each: pass (a readback agreed), ran (no error, nothing to read back), fail, skip. Results
+  in `settings/pog/selftest/engine_calls.json`, `selftest calls` lines in beamng.log and the self-test rows
+  `engine.unverified` / `engine.<fn>`; POG Control > Tools > Reports > **Check engine calls** runs only that part.
+  `tests/spec/selftest_calls_spec.lua` fails when an unverified function has no probe. **Car check**
+  (`pog_selftest_carcheck`, Tools > Cops): finds the level's longest near-straight road, spawns each distinct pool
+  car there in turn and drives it flat out (vehicle extension `pog_carcheck`, `pog_lib/car_check`: pure pursuit,
+  lifts for curves, stops before the end), timed with the Dragy meter (0-60, 0-100 km/h, 1/4 mile) plus top speed
+  (reached when it stops rising at full throttle, else a lower bound), then checks the tier order; report
+  `settings/pog/selftest/carcheck.json`, self-test row `police.carCheck`. After his run: turn the passed calls'
+  markers into `[verified in game 2026-12-..]` from engine_calls.json. Docs: `docs/selftest.md`.
 - **Smarter swaps for the 6 cars (2026-12-11, Greyson's ask, unit-tested only):** in a pursuit with eyes on him,
   a fresh car (backup, a straggler's replacement, a respawn) joins ahead of the suspect on his predicted road,
   ~7 s of his driving ahead (150-450 m), facing his way and rolling, or from a side road leaving it, out of view
@@ -52,6 +64,9 @@
 - **POG Cops fleet test tools (unit-tested only):** wanted-stars stepper (`pog_chase_main.setStars(n)`), "car
   behind me" by tier or exact car (`spawnBehind(choice)`, joins as a pinned backup the backup count keeps),
   `solo(choice)`, pool car list and each unit's car/tier in the app. `heat.setLevel`, `pool.slotOf`.
+- **Report write and crack-past (2026-12-11, unit-tested only):** the weapons report autosaves every 2 min with the
+  last 15 hits and changed settings only (`weapons.report` in the perf line was cost per 30 s run, not per frame);
+  supersonic rounds passing within 2.5 m of the player's car crack (was: camera only). Run sheet R1-R4.
 - **Pointer and shot origin (2026-12-11, unit-tested only):** the game's pointer hides while the crosshair is the
   pointer in third person (`adapter.cursorHidden`, `gun.hidePointer`); the gun hand is measured from the driver
   camera on every car (`pog_lib/driver_camera`: 0.40.6 has no `camerasInternal`, so every car used a box guess).
@@ -130,7 +145,7 @@
   POG Radar Detector app (bars, arrow, beeps), police scanner with the POG Police Scanner app (police radio feed),
   blackout switch and strobes (keys "POG lights: ...", vehicle extension `pog_lights` writes the electrics light
   values; chase perception sees a blacked-out car at night from 70 m), models for laser jammer and Dragy box.
-  Flip plates: a key fades the plate meshes out/in live (setMeshAlpha), flipped counts as no plates.
+  Flip plates: removed 2026-12-11 (Greyson); "no plates" is the only stop reason.
   Police radio messages show only with the scanner fitted (test switch chase.radioWithoutScanner).
   Run-flat tyres hold half pressure for about 10 miles after a puncture.
   Run sheet steps R1-R6, S1-S4, L4-L5, T1-T3.
@@ -145,7 +160,7 @@
   tint did not show at all): removed window tint, beadlock wheels, drag pack, dash cams (and the split-screen
   rear view), radar detector (and its app), laser jammer, police scanner (and its app) and Dragy box. Police
   radio messages now always show (setting chase.radioToasts; the scanner gate and chase.radioWithoutScanner are
-  gone). Kept: gap cam, plates, plate cover, flip plates, strobes, blackout, run-flats. Gap cam mount rebuilt
+  gone). Kept: gap cam, plates, plate cover, strobes, blackout, run-flats (flip plates removed 2026-12-11). Gap cam mount rebuilt
   (unit-tested + spring solver stand-in, not yet in game): root cause was light nodes on stiff, lightly damped
   springs (about 2x vanilla mirror stiffness per kg) that shook apart in the 2000 Hz solver, plus ties to doors
   and hatches. Now heavier nodes, damping 50-60, a third suction cup, invisible stays from the tip, and no ties
@@ -277,6 +292,21 @@
   (`pog_chase_corridor.uTurn`, kept until it points back). Off-road and out of sight, the lead races along the
   suspect's tracks to the believed position (`racing.drive` env.blind). Chase "perf:" log line every 15 s from the
   scheduler's frame window (`pog_core_scheduler.frameWindow`, status `framePerf`).
+- **Rams, call-offs, roles and arrests after Greyson's 2026-12-11 evening run (unit-tested only; run sheet
+  `docs/m3/RUN_SHEET_6.md`):** a ram on a police car is booked only when it is the suspect's fault: not when the
+  unit drives into him at more than 3 m/s, or pulls out across his path ahead of him (`pog_chase_force.rams`). The
+  supervisor calls off only 1-2 star chases, only after three checks in a row over a much higher tolerance (0.9 /
+  0.95), never at 3+ stars, and not at all with `chase.supervisorCallOff` off. Roles: the primary changes only for
+  a unit 60 m closer for 6 s, and a loss of sight under 6 s keeps every role (`pog_chase_command`); the brain waits
+  4 s (was 2.5) before "lost". Arrest and surrender need an able unit (`pog_chase_arrest`): not crashed (lost 6 m/s
+  or more at over 20 m/s2, until it has driven on at 4 m/s for 2 s), not on its side or roof, and not over
+  `chase.arrestMaxDamage` (game damage number, `pog_adapter.vehicleDamage` [unverified], 0 = off until the scale
+  is measured; logged at every crash and arrest). A forced pursuit (wanted-level button) now starts its episode, so
+  the outcome no longer says "after 0.0 s". Self-test row `chase.crashDamage`.
+  PIT traffic check loosened (Greyson: "loosen it"; two pushes in his run ended "bystanders" at 85-90 mph):
+  `chase.pitBystanders` "loose" (default) counts only a car within 5 m to the side (his lane or the next) and
+  about 1 s ahead (at least 12 m); a push under way stops only for one within 4 m and 0.5 s (at least 8 m).
+  "strict" is the old rule (3 s ahead across 24 m), "off" ignores traffic.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

@@ -375,6 +375,28 @@ function M.evalHeli(probe)
   return r
 end
 
+--- The last car check (pog_selftest_carcheck: each cop car driven flat out and timed). It takes minutes, so the
+-- self-test does not run it; this row repeats its last result. summary = its lastSummary() or nil.
+function M.evalCarCheck(summary)
+  local r = { id = "police.carCheck", title = "The cop tiers are in speed order (car check)" }
+  if type(summary) ~= "table" then
+    r.status, r.detail = M.SKIP, "no car check yet: POG Control > Tools > Car check (about a minute per car)"
+    return r
+  end
+  local parts = { tostring(summary.line) .. (summary.time and (" (" .. summary.time .. ")") or "") }
+  for _, v in ipairs(summary.violations or {}) do parts[#parts + 1] = v end
+  for _, v in ipairs(summary.unsure or {}) do parts[#parts + 1] = "unsure: " .. v end
+  r.detail = table.concat(parts, "; ")
+  if summary.aborted then
+    r.status = M.NOTE -- stopped by hand: nothing to judge
+  elseif (summary.violations and #summary.violations > 0) or (summary.measured or 0) < (summary.cars or 0) then
+    r.status = M.FAIL
+  else
+    r.status = summary.ok and M.PASS or M.NOTE
+  end
+  return r
+end
+
 --- Does the gun know where the driver's head is (the driver camera, pog_lib/driver_camera)? The gun hand and
 -- the window choice are measured from it; without it they are guessed from the car's box and differ per car.
 -- inp = pog_weapons_gun.pogStatus(): { running, eye = { f, r, u, source, glassR } or nil, stats }.
@@ -473,6 +495,22 @@ function M.evalFleet(slots)
     r.detail = "stand-ins in use, so the game did not list our config: " .. table.concat(fallback, ", ")
   else
     r.status, r.detail = M.PASS, string.format("%d cars: %s", #tiered, table.concat(tiered, ", "))
+  end
+  return r
+end
+
+--- The game reports crash damage for the player's car (pog_adapter.vehicleDamage, map.objects[id].damage):
+-- needed for chase.arrestMaxDamage (a wrecked unit cannot arrest). inp = { hasPlayer, damage = number or nil }.
+function M.evalCrashDamage(inp)
+  local r = { id = "chase.crashDamage", title = "The game reports crash damage (wrecked cops cannot arrest)" }
+  if not inp or not inp.hasPlayer then
+    r.status, r.detail = M.SKIP, "no player car"
+  elseif type(inp.damage) ~= "number" then
+    r.status = M.FAIL
+    r.detail = "no damage number for the player's car: chase.arrestMaxDamage cannot work (crashed and flipped "
+      .. "units still cannot arrest)"
+  else
+    r.status, r.detail = M.PASS, string.format("player's car damage %.0f", inp.damage)
   end
   return r
 end

@@ -44,12 +44,16 @@ local GAPCAM_VARIABLES = {
   { "$pog_gc_dx", "range", "m", GAPCAM_CATEGORY, 0, -0.6, 0.6, "Mount side offset", "Moves the mount sideways" },
   { "$pog_gc_dy", "range", "m", GAPCAM_CATEGORY, 0.05, -0.6, 0.6, "Mount front/back offset",
     "Moves the mount back (+) down the rear glass or forward (-) onto the roof" },
-  { "$pog_gc_dz", "range", "m", GAPCAM_CATEGORY, -0.04, -0.6, 0.3, "Mount height offset",
-    "Moves the mount up or down so the suction cups sit on the glass" },
+  { "$pog_gc_dz", "range", "m", GAPCAM_CATEGORY, 0, -0.3, 0.3, "Mount height offset",
+    "Fine-tunes the mount height (the cups already follow the roof)" },
+  { "$pog_gc_fov", "range", "deg", GAPCAM_CATEGORY, 115, 60, 150, "Camera field of view",
+    "How wide the gap camera view is (mouse wheel / zoom keys change it live too)" },
 }
 
--- The gap camera view (core/cameraModes/pog_gapcam.lua) is offered only where this entry exists.
-local GAPCAM_CAMERA = { pog_gapcam = { pogGapcam = true, fov = 115, pitchDeg = 14, order = 15 } }
+-- The gap camera view (core/cameraModes/pog_gapcam.lua) is offered only where this entry exists. The
+-- loader resolves "$pog_gc_fov" here like in any other section (vanilla jbeam/variables.lua apply()
+-- walks every table of the part except "variables").
+local GAPCAM_CAMERA = { pog_gapcam = { pogGapcam = true, fov = "$pog_gc_fov", pitchDeg = 14, order = 15 } }
 
 local GAPCAM_JBEAM = {
   cameras = GAPCAM_CAMERA,
@@ -90,9 +94,7 @@ M.ITEMS = {
       { id = "blackout", label = "QUIET plates: Lone Star blackout, dark grey on black",
         jbeam = { pogPlates = { text = "QUIET", design = "blackout" } } },
       { id = "legacy", label = "QUIET plates: Lone Star, yellow on black",
-        jbeam = { pogPlates = { text = "QUIET", design = "legacy" } } },
-      { id = "flip", label = "Flip plates (key: POG plates: flip; flipped counts as no plates)",
-        jbeam = { pogPlates = { flip = true } } } } },
+        jbeam = { pogPlates = { text = "QUIET", design = "legacy" } } } } },
   -- Plate cover: a smoked cover painted over whatever plate the car shows (pog_lib/plate_design).
   { key = "platecover", slot = "pog_platecover", label = "Plate cover", default = "none",
     choices = { { id = "none", label = "No plate cover" },

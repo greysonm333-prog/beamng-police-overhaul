@@ -9,7 +9,10 @@
 -- Status of each call (from the Milestone 0 runs on BeamNG 0.40.6, see
 -- docs/spikes/RESULTS.md) is noted beside it:
 --   [verified]   measured working in M0
---   [unverified] not exercised in M0; checked by the M1 run sheet (capabilities())
+--   [unverified] not confirmed in game yet. The self-test's engine-call check (pog_selftest_calls, POG Control >
+--                Tools > Check engine calls) runs every such function and writes which passed to
+--                settings/pog/selftest/engine_calls.json; tests/spec/selftest_calls_spec.lua makes sure each one
+--                has a probe there.
 --
 -- Conventions
 --   positions/directions: { x, y, z } tables in world metres
@@ -189,7 +192,8 @@ function M.playerVehicleId()
   return (ok and veh ~= nil) and idOf(veh) or nil
 end
 
--- Ids of every vehicle in the level. [unverified: getAllVehicles, be:getObjectCount]
+-- Ids of every vehicle in the level, and which call listed them ("getAllVehicles" or "be:getObject").
+-- [unverified: getAllVehicles, be:getObjectCount]
 function M.vehicleIds()
   local ids = {}
   local ok, list = callGlobal("getAllVehicles")
@@ -200,7 +204,7 @@ function M.vehicleIds()
         ids[#ids + 1] = id
       end
     end
-    return ids
+    return ids, "getAllVehicles"
   end
   local be = global("be")
   local okCount, count = method(be, "getObjectCount")
@@ -212,8 +216,9 @@ function M.vehicleIds()
         ids[#ids + 1] = id
       end
     end
+    return ids, "be:getObject"
   end
-  return ids
+  return ids, nil
 end
 
 -- World position of the vehicle's reference point. [verified]
@@ -806,19 +811,19 @@ function M.groundZ(pos, above, depth)
 end
 
 -- Is it night in the level? core_environment.getLightState().isNight, else the time of day
--- (0 = noon, 0.5 = midnight; night between about 0.23 and 0.79). Returns true/false, or nil if
--- unknown. [unverified: atlas 0.40.5 core/environment]
+-- (0 = noon, 0.5 = midnight; night between about 0.23 and 0.79). Returns true/false and the call that
+-- answered ("getLightState" or "getTimeOfDay"), or nil if unknown. [unverified: atlas 0.40.5 core/environment]
 local NIGHT_FROM, NIGHT_TO = 0.23, 0.79
 function M.isNight()
   local ok, ls = callGlobal("core_environment.getLightState")
   if ok and type(ls) == "table" and type(ls.isNight) == "boolean" then
-    return ls.isNight
+    return ls.isNight, "getLightState"
   end
   local okT, tod = callGlobal("core_environment.getTimeOfDay")
   local t = okT and type(tod) == "table" and tonumber(tod.time)
   if t then
     t = t % 1
-    return t > NIGHT_FROM and t < NIGHT_TO
+    return t > NIGHT_FROM and t < NIGHT_TO, "getTimeOfDay"
   end
   return nil
 end
@@ -835,20 +840,20 @@ function M.camera()
   return { pos = pos, fwd = fwd, fovDeg = okV and tonumber(fov) or 60 }
 end
 
---- Camera right and up vectors (core_camera.getRight / getUp, in the 0.40.5 core/camera docs).
--- [unverified in game] Falls back to a level horizon basis built from forward.
+--- Camera right and up vectors (core_camera.getRight / getUp, in the 0.40.5 core/camera docs), and where they
+-- came from ("camera", or "fallback": a level horizon basis built from forward). [unverified in game]
 function M.cameraBasis(fwd)
   local okR, r = callGlobal("core_camera.getRight")
   local okU, u = callGlobal("core_camera.getUp")
   local right, up = okR and xyz(r), okU and xyz(u)
-  if right and up then return right, up end
+  if right and up then return right, up, "camera" end
   local f = fwd or { x = 0, y = 1, z = 0 }
   local rx, ry = f.y, -f.x
   local l = math.sqrt(rx * rx + ry * ry)
   if l < 1e-6 then rx, ry, l = 1, 0, 1 end
   right = { x = rx / l, y = ry / l, z = 0 }
   up = { x = right.y * f.z - right.z * f.y, y = right.z * f.x - right.x * f.z, z = right.x * f.y - right.y * f.x }
-  return right, up
+  return right, up, "fallback"
 end
 
 --- True if the camera position is inside the player's car (first person): core_camera.isCameraInside
@@ -1801,11 +1806,24 @@ function M.activeCameraName()
   return nil
 end
 
--- The car's up vector. [unverified: vehicle getDirectionVectorUp] Falls back to world up.
+-- The car's up vector, and true when the car answered (false: world up as the fallback).
+-- [unverified: vehicle getDirectionVectorUp]
 function M.vehicleUp(id)
   local veh = M.getVehicle(id)
   local ok, u = method(veh, "getDirectionVectorUp")
-  return (ok and xyz(u)) or { x = 0, y = 0, z = 1 }
+  local up = ok and xyz(u)
+  if up then return up, true end
+  return { x = 0, y = 0, z = 1 }, false
+end
+
+-- Crash damage of a car: the game's dissipated-energy score (vehicle beamstate.damage, reported to GE every
+-- frame in map.objects[id].damage; it is cleared on a frame with no reports, so it is read fresh each time).
+-- nil if not reported. [unverified: map.objects (map.getTrackedObjects), atlas 0.40.5 ge/map.md; the scale is
+-- not measured in game]
+function M.vehicleDamage(id)
+  local objects = global("map.objects")
+  local o = type(objects) == "table" and objects[id] or nil
+  return type(o) == "table" and type(o.damage) == "number" and o.damage or nil
 end
 
 -- CID of a named node of a car (vdata.nodes rows carry name and cid), or nil.
@@ -2137,6 +2155,12 @@ M.CAPABILITIES = {
   -- police helicopter
   "loadJsonMaterialsFile", "scenetree.findObjectById", "Sim.getUniqueName", "Sim.upcast", "MatrixF",
 }
+
+--- True if a dotted engine path (e.g. "gameplay_walk.isWalking") exists right now. Presence only: says nothing
+-- about whether the call works (the self-test's engine-call check runs the calls for that).
+function M.has(path)
+  return probe().has(path)
+end
 
 function M.capabilities()
   local out = {}

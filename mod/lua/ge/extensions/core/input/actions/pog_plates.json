@@ -1,3 +1,0 @@
-{
-"pog_plates_flip" :{"cat":"gameplay", "order": 932, "ctx": "tlua", "onDown":"if pog_parts_flip then pog_parts_flip.toggle() end", "title": "POG plates: flip", "desc": "Hides the license plates, press again to show them (needs License plates: Flip plates in Ctrl+W > POG). Hidden plates count as no plates for the police." }
-}

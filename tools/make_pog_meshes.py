@@ -118,9 +118,12 @@ def gapcam_meshes() -> list[Mesh]:
     rounded_box(mount, "pog_metal", (0.024, 0.003, 0.0), (0.012, 0.012, 0.02), 0.003, 2)  # clamp screw
 
     pole = Mesh("pog_gapcam_pole")
-    tube(pole, "pog_carbon", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.0125, 24)
+    # open tube: seen down its own axis from the gap cam view it covers nothing (blind spot, gapcam_view.lua)
+    tube(pole, "pog_carbon", (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.0125, 24, caps=False)
 
     head = Mesh("pog_gapcam_head")
+    # ball end over the pole's open tip (the pole tube has no caps); hidden with the head in the gap cam view
+    sphere(head, "pog_black_plastic", (0.0, 0.0, 0.0), 0.0145, 20, 10)
     base_h, body_h, body_w, body_d = 0.012, 0.115, 0.046, 0.03
     lathe(head, "pog_metal", (0.0, 0.0, -0.012), (0.0, 0.0, 1.0),  # 1/4 inch mount stud
           [(0.0, 0.0), (0.01, 0.0), (0.01, base_h + 0.012), (0.0, base_h + 0.012)], 20)

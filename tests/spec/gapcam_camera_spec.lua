@@ -1,10 +1,13 @@
 -- Plumbing test of the gap camera mode against fakes of the engine's camera inputs. The rotation is vanilla
 -- onboard.lua's code; these check what goes into it (signs of the look-around, the tip-down pitch), where the
--- view sits, and that the pole is hidden only while the view is active.
+-- view sits (on the pole's line, past the tip), that only the head is hidden while the view is active, and
+-- the field of view from the tuning slider.
 local load = require("modfile")
 
+local zoomInits = {}
 local function fakeZoom()
-  return { init = function() end, reset = function() end, update = function() end }
+  return { init = function(_, fov, lo, hi) zoomInits[#zoomInits + 1] = { fov, lo, hi } end,
+    reset = function() end, update = function() end }
 end
 
 -- Minimal vec3 with the methods the mode uses (names as in vanilla cameraModes).
@@ -56,8 +59,10 @@ local function uninstall()
   end
 end
 
--- Car facing +Y: ref at origin, back node 1 m behind (-Y), left node 1 m to the left (-X), tip node 7.
-local POS = { [0] = { 0, 0, 1 }, [1] = { 0, -1, 1 }, [2] = { -1, 0, 1 }, [7] = { 0, 1.8, 2.6 } }
+-- Car facing +Y: ref at origin, back node 1 m behind (-Y), left node 1 m to the left (-X), tip node 7,
+-- knuckle node 6 (the pole runs 0.6 m back and 0.8 m up: unit direction (0, 0.6, 0.8)).
+local POS = { [0] = { 0, 0, 1 }, [1] = { 0, -1, 1 }, [2] = { -1, 0, 1 }, [6] = { 0, 1.2, 1.8 },
+  [7] = { 0, 1.8, 2.6 } }
 local function fakeVeh(alphas)
   return { getId = function() return 42 end,
     getNodePositionXYZ = function(_, cid) local p = POS[cid]; return p[1], p[2], p[3] end,
@@ -75,7 +80,8 @@ describe("gap camera mode", function()
   before_each(function()
     install()
     _G.extensions = { core_vehicle_manager = { getVehicleData = function()
-      return { vdata = { nodes = { [7] = { cid = 7, name = "pog_gc_t" }, [0] = { cid = 0, name = "ref" } } } }
+      return { vdata = { nodes = { [7] = { cid = 7, name = "pog_gc_t" }, [6] = { cid = 6, name = "pog_gc_k" },
+        [0] = { cid = 0, name = "ref" } } } }
     end } }
     alphas = {}
     veh = fakeVeh(alphas)
@@ -95,14 +101,14 @@ describe("gap camera mode", function()
     uninstall()
   end)
 
-  it("sits at the lens above the pole tip and looks forward, tipped down", function()
+  it("sits on the pole's line just past the tip (its blind spot) and looks forward, tipped down", function()
     local cam = make({ pogGapcam = true, pitchDeg = 20 })
     cam:setRefNodes(0, 2, 1)
     local ok, data = frame(cam)
     expect(ok).toBe(true)
     expect(data.res.pos.x).toBeNear(100, 1e-9)
-    expect(data.res.pos.y).toBeNear(201.8, 1e-9)
-    expect(data.res.pos.z).toBeNear(2.6 + 0.10, 1e-9)
+    expect(data.res.pos.y).toBeNear(201.8 + 0.6 * 0.10, 1e-9)
+    expect(data.res.pos.z).toBeNear(2.6 + 0.8 * 0.10, 1e-9)
     expect(data.res.rot.dir.y).toBeNear(1, 1e-9)
     local yaw, pitch = yawPitch(data.res.rot)
     expect(yaw).toBeNear(0, 1e-9)
@@ -132,19 +138,32 @@ describe("gap camera mode", function()
     uninstall()
   end)
 
-  it("hides the pole and camera head while active and shows them when the view changes", function()
+  it("hides only the camera head while active (the pole stays) and shows it when the view changes", function()
     local cam = make({ pogGapcam = true })
     cam:setRefNodes(0, 2, 1)
     frame(cam)
-    expect(alphas.pog_gapcam_pole).toBe(0)
     expect(alphas.pog_gapcam_head).toBe(0)
-    expect(alphas.pog_gapcam_mount).toBeNil() -- the roof mount stays
+    expect(alphas.pog_gapcam_pole).toBeNil()
+    expect(alphas.pog_gapcam_mount).toBeNil()
     cam:onCameraChanged(false)
-    expect(alphas.pog_gapcam_pole).toBe(1)
     expect(alphas.pog_gapcam_head).toBe(1)
-    alphas.pog_gapcam_pole = nil
+    alphas.pog_gapcam_head = nil
     frame(cam)
-    expect(alphas.pog_gapcam_pole).toBe(0) -- active again: hidden again
+    expect(alphas.pog_gapcam_head).toBe(0) -- active again: hidden again
+    uninstall()
+  end)
+
+  it("takes the field of view from the tuning slider, also after a respawn changes it", function()
+    for k in pairs(zoomInits) do zoomInits[k] = nil end
+    local cam = make({ pogGapcam = true, fov = 90 })
+    expect(zoomInits[#zoomInits][1]).toBe(90)
+    cam.fov = 140 -- vanilla initCam merges the new jbeam entry, then calls this
+    cam:onVehicleCameraConfigChanged()
+    expect(zoomInits[#zoomInits][1]).toBe(140)
+    expect(zoomInits[#zoomInits][3] >= 150).toBe(true)
+    cam.fov = "$pog_gc_fov" -- unresolved: default
+    cam:onVehicleCameraConfigChanged()
+    expect(zoomInits[#zoomInits][1]).toBe(115)
     uninstall()
   end)
 

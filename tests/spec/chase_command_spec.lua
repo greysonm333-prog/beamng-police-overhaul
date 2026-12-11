@@ -107,18 +107,54 @@ describe("pog_chase_command", function()
 
     it("switches primary only when another unit is much closer for a while", function()
       local cmd = C.new()
-      C.assign(cmd, { t = 0, state = "pursuit", units = { { id = 1, dist = 60 }, { id = 2, dist = 70 } } })
+      C.assign(cmd, { t = 0, state = "pursuit", units = { { id = 1, dist = 70 }, { id = 2, dist = 80 } } })
       local roles = C.assign(cmd, { t = 1, state = "pursuit",
-        units = { { id = 1, dist = 60 }, { id = 2, dist = 50 } } })
+        units = { { id = 1, dist = 70 }, { id = 2, dist = 50 } } })
       expect(roleOf(roles, 1)).toBe("primary") -- closer, but not by enough
-      roles = C.assign(cmd, { t = 2, state = "pursuit", units = { { id = 1, dist = 80 }, { id = 2, dist = 30 } } })
+      roles = C.assign(cmd, { t = 2, state = "pursuit", units = { { id = 1, dist = 50 }, { id = 2, dist = 20 } } })
+      expect(roleOf(roles, 1)).toBe("primary") -- the primary is within 60 m: it stays whoever is closer
+      roles = C.assign(cmd, { t = 3, state = "pursuit", units = { { id = 1, dist = 90 }, { id = 2, dist = 30 } } })
       expect(roleOf(roles, 1)).toBe("primary") -- challenge starts
-      roles = C.assign(cmd, { t = 4, state = "pursuit", units = { { id = 1, dist = 80 }, { id = 2, dist = 30 } } })
+      roles = C.assign(cmd, { t = 6, state = "pursuit", units = { { id = 1, dist = 90 }, { id = 2, dist = 30 } } })
+      expect(roleOf(roles, 1)).toBe("primary") -- (in-game run 2026-12-11: the primary changed every 1-3 s)
+      roles = C.assign(cmd, { t = 3 + C.DEFAULTS.primarySwitchHoldS, state = "pursuit",
+        units = { { id = 1, dist = 90 }, { id = 2, dist = 30 } } })
       expect(roleOf(roles, 2)).toBe("primary")
       expect(roles[1].followId).toBe(2)
       -- a primary that disappears is replaced at once
-      roles = C.assign(cmd, { t = 5, state = "pursuit", units = { { id = 1, dist = 80 } } })
+      roles = C.assign(cmd, { t = 20, state = "pursuit", units = { { id = 1, dist = 80 } } })
       expect(roleOf(roles, 1)).toBe("primary")
+    end)
+  end)
+
+  -- In-game run 2026-12-11: 20 pursuit/lost flips in 25 minutes, and every one gave every unit a new role twice.
+  describe("losing sight for a moment", function()
+    local units = { { id = 1, dist = 30 }, { id = 2, dist = 60 }, { id = 3, dist = 90 } }
+
+    it("keeps everyone's pursuit role for the first seconds out of sight", function()
+      local cmd = C.new()
+      C.assign(cmd, { t = 0, state = "pursuit", units = units })
+      local roles, changed = C.assign(cmd, { t = 1, state = "lost", units = units })
+      expect(#changed).toBe(0)
+      expect(roles[1].role).toBe("primary")
+      changed = select(2, C.assign(cmd, { t = 1 + C.DEFAULTS.lostHoldS - 0.1, state = "lost", units = units }))
+      expect(#changed).toBe(0)
+      roles = C.assign(cmd, { t = 1 + C.DEFAULTS.lostHoldS + 0.1, state = "lost", units = units })
+      expect(roles[1].role).toBe("respond")
+      expect(roles[3].role).toBe("respond")
+    end)
+
+    it("comes back to the same primary and the same chain after a longer loss", function()
+      local cmd = C.new()
+      C.assign(cmd, { t = 0, state = "pursuit", units = units })
+      C.assign(cmd, { t = 1, state = "lost", units = units })
+      C.assign(cmd, { t = 20, state = "lost", units = { { id = 1, dist = 80 }, { id = 2, dist = 70 },
+        { id = 3, dist = 40 } } })
+      local roles = C.assign(cmd, { t = 21, state = "pursuit", units = { { id = 1, dist = 80 }, { id = 2, dist = 70 },
+        { id = 3, dist = 40 } } })
+      expect(roles[1].role).toBe("primary")
+      expect(roles[2].followId).toBe(1)
+      expect(roles[3].followId).toBe(2)
     end)
   end)
 

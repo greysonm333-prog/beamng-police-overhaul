@@ -16,11 +16,6 @@
 --
 --   plates.isPlatePart(part)            -- true for a plate holder part
 --   plates.apply(vehicle, platePartSet) -- { hidden = n } or nil when the car has no pogPlates.hide
---   plates.flipMeshes(vehicle, platePartSet) -- mesh names of the plates for the flip plate, or nil
---
--- Flip plate: the car keeps its plates; pog_parts_flip hides and shows their meshes live with
--- setMeshAlpha (no respawn). flipMeshes() also stores the list in vehicle.pogPlates.meshes so it
--- travels with the spawned car's data.
 
 local M = {}
 
@@ -67,23 +62,6 @@ function M.apply(vehicle, platePartSet)
     hidden = hidden + 1
   end
   return { hidden = hidden }
-end
-
-function M.flipMeshes(vehicle, platePartSet)
-  if type(vehicle) ~= "table" or type(vehicle.pogPlates) ~= "table" or vehicle.pogPlates.flip ~= true then
-    return nil
-  end
-  local list, seen = {}, {}
-  for _, row in pairs(type(vehicle.flexbodies) == "table" and vehicle.flexbodies or {}) do
-    if type(row) == "table" and type(row.mesh) == "string" and type(row.partOrigin) == "string"
-        and platePartSet[row.partOrigin] and not seen[row.mesh] then
-      seen[row.mesh] = true
-      list[#list + 1] = row.mesh
-    end
-  end
-  table.sort(list)
-  vehicle.pogPlates.meshes = list
-  return list
 end
 
 return M
