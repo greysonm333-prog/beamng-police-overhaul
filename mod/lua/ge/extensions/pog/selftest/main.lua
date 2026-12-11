@@ -127,6 +127,8 @@ local function preflightStep()
     push(run, C.evalOfficers(officersInput()))
     local poolStatus = pool() and pool().pogStatus and pool().pogStatus()
     push(run, C.evalFleet(poolStatus and poolStatus.slots))
+    push(run, C.evalCrashDamage({ hasPlayer = run.playerId ~= nil,
+      damage = run.playerId and a.vehicleDamage and a.vehicleDamage(run.playerId) or nil }))
     local okAim, cursorAim = pcall(cfg, "gun.cursorAim") -- an unknown setting raises
     push(run, C.evalCursorAim({ cursorAim = okAim and cursorAim == true, cursor = a.cursor(),
       turn = a.cameraTurn() }))

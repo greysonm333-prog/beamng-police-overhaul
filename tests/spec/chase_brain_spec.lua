@@ -122,6 +122,35 @@ describe("pursuit", function()
     expect(o.kind).toBe("surrender")
   end)
 
+  it("reports a forced state change on the next tick, so the chase starts its episode (0.0 s arrest log)", function()
+    local b = B.new()
+    B.force(b, "pursuit", 0)
+    local outs = run(b, 0.2, function() return { seen = true, dist = 40, suspectSpeed = 20 } end)
+    expect(outs[1].changed).toBe(true)
+    expect(outs[1].from).toBe("patrol")
+    expect(outs[2].changed).toBeNil()
+    expect(outs[2].from).toBeNil()
+  end)
+
+  it("takes no one into custody with only a crashed unit beside the suspect (Greyson, 2026-12-11)", function()
+    local b = B.new()
+    B.force(b, "pursuit", 0)
+    local wreckOnly = function() return { seen = true, dist = 6, ableDist = math.huge, suspectSpeed = 0 } end
+    expect(outcomeOf(run(b, 10, wreckOnly))).toBeNil()
+    local able = function() return { seen = true, dist = 6, ableDist = 10, suspectSpeed = 0 } end
+    expect(outcomeOf(run(b, 4.9, able))).toBeNil() -- the 5 s start when an able unit is close
+    expect(outcomeOf(run(b, 0.2, able)).kind).toBe("arrest")
+  end)
+
+  it("counts surrender from the nearest able unit, not the wreck next to the suspect", function()
+    local b = B.new()
+    B.force(b, "pursuit", 0)
+    local o = outcomeOf(run(b, 6, function()
+      return { seen = true, dist = 6, ableDist = 40, suspectSpeed = 0 }
+    end))
+    expect(o.kind).toBe("surrender")
+  end)
+
   it("takes nobody into custody who is still shooting; the wait starts when the threat is over", function()
     local b = B.new()
     B.force(b, "pursuit", 0)

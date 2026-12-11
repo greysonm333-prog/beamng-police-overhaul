@@ -376,6 +376,16 @@ describe("cop cars by wanted level", function()
   end)
 end)
 
+describe("self-test: crash damage readout", function()
+  it("passes with a damage number, fails without one, skips with no player car", function()
+    local r = C.evalCrashDamage({ hasPlayer = true, damage = 0 })
+    expect(r.id).toBe("chase.crashDamage")
+    expect(r.status).toBe(C.PASS)
+    expect(C.evalCrashDamage({ hasPlayer = true }).status).toBe(C.FAIL)
+    expect(C.evalCrashDamage({ hasPlayer = false }).status).toBe(C.SKIP)
+  end)
+end)
+
 describe("self-test: the gun hand starts at the driver's head", function()
   it("passes when the car told the gun where its driver camera is, fails when it answered without one", function()
     local found = { running = true, eye = { f = 0.1, r = -0.4, u = 1.1, source = "cameras.driver", glassR = 0.7 },

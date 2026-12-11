@@ -1773,6 +1773,16 @@ function M.vehicleUp(id)
   return (ok and xyz(u)) or { x = 0, y = 0, z = 1 }
 end
 
+-- Crash damage of a car: the game's dissipated-energy score (vehicle beamstate.damage, reported to GE every
+-- frame in map.objects[id].damage; it is cleared on a frame with no reports, so it is read fresh each time).
+-- nil if not reported. [unverified: map.objects (map.getTrackedObjects), atlas 0.40.5 ge/map.md; the scale is
+-- not measured in game]
+function M.vehicleDamage(id)
+  local objects = global("map.objects")
+  local o = type(objects) == "table" and objects[id] or nil
+  return type(o) == "table" and type(o.damage) == "number" and o.damage or nil
+end
+
 -- CID of a named node of a car (vdata.nodes rows carry name and cid), or nil.
 -- [unverified: core_vehicle_manager.getVehicleData(id).vdata.nodes, vanilla 0.40.6 loader]
 function M.vehicleNodeCid(id, name)

@@ -63,7 +63,8 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler",
+    "arrest" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -293,6 +294,68 @@ describe("radar stop and pursuit", function()
     local ui = false
     for _, e in ipairs(engine.uiEvents) do if e.name == "PogChaseOutcome" then ui = true end end
     expect(ui).toBe(true)
+  end)
+end)
+
+describe("arrest", function()
+  local function logged(pattern)
+    for _, e in ipairs(core.log.recent()) do
+      if tostring(e.msg or e.message or e.text or ""):find(pattern, 1, true) then return true end
+    end
+    return false
+  end
+
+  -- A pursuit with the unit 30 m behind the suspect, both at `speed`; then both come to a stop beside each
+  -- other, the unit braking at `decel` m/s2 (well beyond brakes: it hit something).
+  local function stopBeside(decel)
+    start()
+    step(3)
+    local cop, p = stage(30, 0)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    local v = 20
+    cop.vel, p.vel = { x = v, y = 0, z = 0 }, { x = v, y = 0, z = 0 }
+    step(1)
+    while v > 0 do
+      v = math.max(0, v - decel * 0.1)
+      cop.vel, p.vel = { x = v, y = 0, z = 0 }, { x = v, y = 0, z = 0 }
+      step(0.1)
+    end
+    p.pos = { x = cop.pos.x + 8, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("a unit that crashed into a pole cannot arrest the suspect stopped beside it (Greyson, 2026-12-11)",
+    function()
+      stopBeside(90)
+      step(8)
+      expect(logged("crashed (")).toBe(true)
+      expect(#outcomes()).toBe(0)
+      expect(chase.pogStatus().state).toBe("pursuit")
+    end)
+
+  it("a unit over chase.arrestMaxDamage cannot arrest; with the limit off (0) it can", function()
+    local cop = stopBeside(8)
+    engine.vehicle(cop.id).damage = 50000
+    core.config.set("chase.arrestMaxDamage", 20000)
+    step(8)
+    expect(#outcomes()).toBe(0)
+    core.config.set("chase.arrestMaxDamage", 0)
+    step(6)
+    expect(#outcomes()).toBe(1)
+    expect(logged("(damage 50000)")).toBe(true)
+  end)
+
+  it("an able unit arrests, and the forced pursuit's duration is counted from when it was forced", function()
+    stopBeside(8)
+    step(6)
+    expect(logged("crashed (")).toBe(false)
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("arrest")
+    expect(o[1].durationS > 5).toBe(true)
+    expect(logged("arrest by ")).toBe(true)
   end)
 end)
 
