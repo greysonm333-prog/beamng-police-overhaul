@@ -774,6 +774,43 @@ describe("in its wheel tracks", function()
       horizon = 200, back = 8 })
     expect(meta.kind).toBe("road")
   end)
+
+  -- Greyson, 2026-12-10: in the same car as the cop "and then just accelerate. The cop always falls super
+  -- far behind." Simulated on his highway lane (beside the map's road): past 45 m behind, the unit was
+  -- taken off the tracks and sent across to the map's road, braking to walking pace on the way.
+  it("stays on unbroken tracks however far the suspect has pulled away", function()
+    local idx = town()
+    local t = {}
+    for x = -150, 36, 6 do t[#t + 1] = { x = x, y = 7, z = 0, v = 30 } end
+    local s = suspect(40, 7, 40, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local u = unit(-120, 7.5, 1, 0, 35, "w1", "o")
+    u.roadDist = 3.5
+    local flat, meta = C.build(idx, { unit = u, suspect = s, trail = t, horizon = 300, back = 8 })
+    expect(meta.kind).toBe("trail")
+    expect(meta.inLine).toBe(true)
+    for _, p in ipairs(points(flat)) do
+      if p.x > -110 then expect(p.y).toBeNear(7, 0.01) end
+    end
+    -- not when the tracks have a hole in them (it was out of sight there): the road is all that is known
+    t = {}
+    for x = -150, 36, 6 do
+      if x < -60 or x > 0 then t[#t + 1] = { x = x, y = 7, z = 0, v = 30 } end
+    end
+    local _, holed = C.build(idx, { unit = u, suspect = s, trail = t, horizon = 300, back = 8 })
+    expect(holed.inLine).toBeNil()
+  end)
+
+  it("may arrive at the end of that corridor at the suspect's speed (the suspect is driving there)", function()
+    local idx = town()
+    local s = suspect(40, 7, 40, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local u = unit(32, 7, 1, 0, 40, "o", "e1")
+    u.roadDist = 3
+    local _, meta = C.build(idx, { unit = u, suspect = s, trail = crumbs(7), horizon = 200, back = 8 })
+    expect(meta.inLine).toBe(true)
+    expect(meta.vEnd).toBeNear(40, 1e-9)
+  end)
 end)
 
 describe("no way over the road graph", function()

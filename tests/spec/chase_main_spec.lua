@@ -438,6 +438,17 @@ describe("pro pursuit tactics", function()
     expect(lastCommand(unitId())).toContain('mode="aiFollow"')
   end)
 
+  -- Our own follow controller is capped at drivers.maxSpeed (25 m/s, 56 mph): behind a suspect that is
+  -- faster than that (a highway lane the map's road does not cover counts as off-road) it only falls back.
+  it("does not put the capped follow controller behind an off-road suspect that is faster than its cap", function()
+    local _, p = chaseFrom(20, 15)
+    p.pos = { x = 130, y = 40, z = 0 } -- 36 m off the road
+    p.vel = { x = 32, y = 0, z = 0 }
+    step(1.0)
+    expect(chase.pogStatus().tactics.mode).toBe("trail")
+    expect(lastCommand(unitId())).toContain('mode="aiChase"')
+  end)
+
   it("tracks an off-road suspect with our controller and hands over to AI when it gives up", function()
     local _, p = chaseFrom(20, 15)
     p.pos = { x = 130, y = 40, z = 0 } -- 36 m off the road

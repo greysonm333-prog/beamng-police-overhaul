@@ -343,6 +343,13 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- 2026-12-11: "the cop always falls super far behind" in the same car (Greyson, in game). His PC could not be
+  reached for the log, so the cause is from simulation and code, NOT confirmed in game: race driver never on
+  full throttle and capped at 60 m/s; on tracks beside the map's road (his highway lane) capped near 40 m/s
+  by the corridor's end and sent to the map's road 45 m behind; the 25 m/s follow controller behind a faster
+  off-road suspect. Fixed and simulated (`docs/driver.md`, "Keeping up"). Still open: time on the game's AI
+  after "no race corridor" (3 s each) and "driver gave up" (8 s); the new "dropping back" log line shows
+  which of these it is in his next run.
 - 2026-12-10, in game: Greyson heard a siren for a split second when units came to his shots on a silent
   approach. His log shows no light bar switching on for the lead unit in those moments, so it was not the
   silent-approach logic. Cause found in the code (NOT confirmed in game): a car going back to the hidden pool

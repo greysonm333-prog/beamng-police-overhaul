@@ -30,7 +30,7 @@ M.SETTINGS = {
   -- matching traffic while M1 is tested in game. Raised once the run sheet confirms it.
   ["drivers.maxSpeed"] = { type = "number", default = 25, min = 5, max = 70,
     description = "Hard cap on the speed our driver asks for, m/s." },
-  ["drivers.raceMaxSpeed"] = { type = "number", default = 60, min = 20, max = 90,
+  ["drivers.raceMaxSpeed"] = { type = "number", default = 80, min = 20, max = 90,
     description = "Hard cap on the speed of the race driver (racing line on a fed corridor), m/s." },
   ["drivers.followGap"] = { type = "number", default = 10, min = 3, max = 60,
     description = "Default follow distance, police front bumper to target rear bumper, m." },

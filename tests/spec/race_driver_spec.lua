@@ -258,10 +258,14 @@ describe("race_driver", function()
       local inp = { x = 2.3, y = 0, fx = 1, fy = 0, vx = 10, vy = 0, speed = 10, yawRate = 0, grip = 0.9 }
       local grippy
       for _ = 1, 60 do grippy = RD.update(d, inp, 1 / 60) end
-      inp.driveSlip = 3.0
+      inp.driveSlip = 1.0 -- the slip a driven tyre needs to push at all: no reason to lift
+      local driving
+      for _ = 1, 60 do driving = RD.update(d, inp, 1 / 60) end
+      inp.driveSlip = 4.0
       local spinning
       for _ = 1, 60 do spinning = RD.update(d, inp, 1 / 60) end
       above(grippy.throttle, 0.9, "throttle with grip")
+      above(driving.throttle, 0.9, "throttle with the wheels slipping 1 m/s")
       below(spinning.throttle, 0.3, "throttle with spinning wheels")
     end)
 
