@@ -10,7 +10,14 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 
 | Module | Kind | Job |
 |---|---|---|
-| `main.lua` (`pog_chase_main`) | subsystem | Senses (rays, radar), runs the brain at 10 Hz, drives the car, spawns/replaces the unit |
+| `main.lua` (`pog_chase_main`) | subsystem | The 10 Hz tick: senses (rays, radar), runs the brain, books its outputs; outcomes, radio pump, test API |
+| `ctx.lua` | shared | The chase's one state object (main's, bound at pogStart) and the small helpers the glue modules share |
+| `fleet.lua` | glue | Pool cars in and out: the unit, backups ahead of the suspect, solo tests, wrecks, keeping one unit out |
+| `drive.lua` | glue | One unit's driving: tactics, race driver, roles, box/park/trail commands, light bar, headlights, stuck |
+| `team.lua` | glue | Backups' eyes and driving, the rolling box, the commander's roles and routes, police fire |
+| `shots.lua` | glue | The player's gunfire and 911 calls as the police perceive them |
+| `report.lua` | glue | HUD state (PogChase), POG Cops push (PogCops), pogStatus |
+| `recorder.lua` | glue | Chase tapes: every chase sampled 5 times a second to `settings/pog/chase/tapes/` (format `pog_lib/chase_tape`) |
 | `brain.lua` | pure | One unit's state machine; decides driving, lights, radio, offenses, outcomes |
 | `knowledge.lua` | pure | The police picture: last sighting, dead reckoning, growing uncertainty, "lost" |
 | `perception.lua` | pure | Eyes (range, cone, line of sight, hysteresis) and moving radar |
@@ -175,6 +182,20 @@ three units within 60 m. Most-ahead unit = lead (our `boxLead`: in front, 3 m bu
 1.5 m/s slower than the suspect) -> pinned below 1 m/s -> arrest by the usual rule. Broken off when the
 suspect goes faster than 25 m/s or off-road, a unit is lost or its driver aborts, forming takes over 30 s,
 squeezing over 45 s, or a pinned car breaks out; 30 s cooldown, 2 per pursuit.
+
+### Fresh cars ahead of the suspect (`pog_lib/swap_spots`, `fleet.placeAhead`; `chase.swapAhead`, default on; unit-tested only)
+
+Greyson 2026-12-11: make the 6 cars we have smarter at swapping in rather than adding more. In a pursuit with
+eyes on the suspect, a fresh car (a backup, the replacement for a straggler sent back to the pool, or a respawn
+for a stuck or shot-up unit) joins where he is about to be: on his predicted road (`pog_chase_predict.path`,
+16 s or 2x the lead) about `chase.swapLeadS` (7) seconds of his driving ahead, clamped to 150-450 m, facing his
+way and rolling at half his speed (at most 25 m/s); or on a side road leaving that stretch, 40-140 m from the
+junction, standing and facing it, so it pulls out as he passes. Spots are tried in cost order (distance from the
+ideal, side spots +60 m), at most 10, and the first out of the player's view gets the pool car. A straggler's
+replacement is asked for the same tick it leaves (no backup cooldown). Falls back to the old placement (around
+the predicted point, or 200-350 m from him) when he is off the road, nothing ahead is hidden, the pool has no
+parked car, or the setting is off. Log line `fresh car placed N m ahead of the suspect (his|side road, node,
+m/s)`; status `placedAhead` counts them.
 
 ### Boxing in a slow or stopped car (`contain.lua`, `blockade.lua`; `chase.containEnabled`, default on; unit-tested only)
 
@@ -409,6 +430,29 @@ suspect: the police picture is kept. A switch to a car farther away clears the p
 fire, driver, ...). A tick of 4 ms or more is logged with its breakdown (`slow tick with N unit(s) out, ...`, at
 most every 10 s); averages and maxima per section are in `status.json` (`chase.tickProfile`).
 
+## Chase recorder (`recorder.lua`, `pog_lib/chase_tape`; unit-tested only)
+
+Every chase is recorded (Greyson 2026-12-11: "every bug you hit becomes a test, and it is the data a learned
+driving model would need later"). From the first traffic stop / pursuit / lost / search tick until the outcome (or
+3 s back on patrol), 5 samples a second: the player's car (pose, throttle, brake, steering, gear: asked from the
+car each sample, `adapter.requestDriverInputs`), every police car (pose, our driver's throttle/brake/steering from
+its telemetry, role, driver mode, tactic, light bar, callsign, car and tier) and the chase (state, wanted level,
+seen, picture); events (state changes, radio, gunfire, 911 calls, `MARK n` from the mark key, outcome). The tape
+(`chase_tape` format v1: number rows per frame, discrete values as changes only, the road nodes within 400 m of
+the player's path) goes to `settings/pog/chase/tapes/chase_NN.json` (compact JSON; `chase.tapeKeep` slots, 20,
+oldest overwritten; `index.json` lists them with date, length, cars, outcome). Tapes under 5 s are not written.
+POG Control > Tools > Reports **Save chase tape** writes the chase so far. Settings `chase.recordTapes` (on),
+`chase.tapeKeep`. Writing a long tape takes one frame at the end of a chase (a few MB of JSON at most).
+
+Replay: `luajit tools/replay_chase.lua <tape.json> [from_s to_s]` plays a tape through today's chase code on the
+fake engine and prints the recorded vs replayed states, role changes, outcome and notable log lines. Open loop: the
+player and the police cars move exactly as recorded (each car the replayed chase brings from the pool follows the
+next recorded police car), the decisions are made again. To keep a bug: copy the tape into
+`tests/fixtures/chases/` and assert on `require("chase_replay").run(tape)` (`r.states`, `r.roleChanges`,
+`r.outcomes`, `r.count("text")`, `r.h` for the engine) in a spec; `tests/spec/chase_replay_spec.lua` shows how.
+Limits: the fake world has no buildings (units see further than in game); cars do not react to the replayed
+decisions (a closed-loop driver run is `tests/support/sim_drive.lua`).
+
 ## Test tools (POG Cops app)
 
 UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`). Since 2026-12-11 its buttons are the
@@ -433,10 +477,14 @@ Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switc
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,
 `chase.policeAccuracy`, `chase.policeFireTeam` (2 cars), `chase.weaponsFreeLevel` (5), `chase.openFireDelayS` (4), `chase.forceOnRam` (on),
-`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`. Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
+`chase.alongsideShooter` (on), `chase.officerFigures` (on), `chase.armedResponse` (aggressive), `chase.witnesses`, `chase.noPlateStops`, `chase.recordTapes` (on), `chase.tapeKeep` (20), `chase.swapAhead` (on), `chase.swapLeadS` (7 s). Fleet: cars by wanted level, see `docs/fleet.md` (`pool.size` 9, `pool.fastCars` 3, `pool.pursuitCars` 3, `pool.fleetMode` tiered | all). Units fallen far behind go back to the pool (`pog_chase_straggler`).
 
 ## Unverified in game
 
+- Fresh cars ahead: a pool car materialized rolling at half his speed on his road (the start speed, whether
+  the race driver picks it up without a lurch), and whether 150-450 m ahead feels right in a real chase.
+- Chase recorder: `input.throttle/brake/steering` and `electrics.values.gearIndex` asked from the player's car
+  (`adapter.requestDriverInputs`), `jsonWriteFile(path, data, false)` (compact), the frame a long tape takes.
 - Boxing in: everything. In particular `boxLead` round a standing car (pull-out room, the angle it ends at),
   whether 2 m bumper gaps hold a car, `be:getObjectOOBB*` for the suspect's size, rays at 0.5 m for the rooms.
 - Race driver (everything): `FILTER_AI` inputs from our own driver, `obj:getStaticFrictionCoef`, wheel

@@ -356,6 +356,8 @@ function M.mark(note)
   log().info("mark", "=== MARK %d === %s%s | %s", state.markCount, chase, note and (" | " .. tostring(note)) or "",
     P.line(s))
   state.marks[#state.marks + 1] = { n = state.markCount, t = s.t }
+  local recorder = rawget(_G, "pog_chase_recorder") -- the mark goes into the chase tape as well
+  if recorder and recorder.mark then recorder.mark(state.markCount, note) end
   if #state.marks > 5 then table.remove(state.marks, 1) end
   adapter().uiMessage("POG: marked moment " .. state.markCount .. " in beamng.log", 3, "pogMark")
   return true, "MARK " .. state.markCount
@@ -507,6 +509,14 @@ M.BUILTIN = {
     end },
   { id = "reports.weapons", group = "reports", label = "Save weapons report",
     run = function() return call("pog_weapons_main", "dumpReport") end },
+  { id = "reports.chaseTape", group = "reports", label = "Save chase tape",
+    hint = "Writes the chase recorded so far to settings/pog/chase/tapes/ (every chase is saved by itself when it "
+      .. "ends); a tape replays in our simulator.",
+    run = function()
+      local file, why = call("pog_chase_recorder", "saveNow")
+      if file then return true, file end
+      return false, why
+    end },
 }
 
 -- Subsystem ------------------------------------------------------------------------------------------

@@ -1,6 +1,26 @@
 # PROGRESS
 
 ## Done
+- **Smarter swaps for the 6 cars (2026-12-11, Greyson's ask, unit-tested only):** in a pursuit with eyes on him,
+  a fresh car (backup, a straggler's replacement, a respawn) joins ahead of the suspect on his predicted road,
+  ~7 s of his driving ahead (150-450 m), facing his way and rolling, or from a side road leaving it, out of view
+  (`pog_lib/swap_spots`, `pog_chase_fleet.placeAhead`). A straggler's replacement is asked for at once. Settings
+  `chase.swapAhead`, `chase.swapLeadS`; log "fresh car placed N m ahead"; status `placedAhead`. `docs/chase.md`.
+- **Chase recorder (2026-12-11, Greyson's ask, unit-tested only):** every chase is saved as a tape
+  (`pog_chase_recorder`, format `pog_lib/chase_tape`) to `settings/pog/chase/tapes/chase_NN.json`: 5 Hz player
+  pose + throttle/brake/steering/gear, every police car's pose, driver outputs, role, mode, tactic, lights, the
+  chase state/level/picture, events (radio, state, gunfire, 911, marks, outcome) and the roads within 400 m of the
+  path. `tools/replay_chase.lua` and `tests/support/chase_replay.lua` replay a tape through today's chase code on
+  the fake engine (open loop) and report states, role changes, outcomes and log lines, so an in-game bug becomes a
+  spec (`tests/fixtures/chases/`). POG Control > Tools "Save chase tape"; settings `chase.recordTapes`,
+  `chase.tapeKeep`. Unverified in game: the player-input query and compact JSON writes. `docs/chase.md`.
+- **`chase/main.lua` split (2026-12-11, behaviour unchanged, all 1999 tests pass as before):** main was at Lua's
+  200-locals limit (2432 lines). Main keeps the tick, the brain's inputs and outputs, outcomes, radio pump, test API
+  and lifecycle (913 lines); its state table is the one state object, shared through `pog_chase_ctx` (bound at
+  pogStart, plus the small helpers). Glue moved to `pog_chase_fleet` (pool cars in/out), `pog_chase_drive` (one
+  unit's driving and lights), `pog_chase_team` (backups, rolling box, commander, police fire), `pog_chase_shots`
+  (player gunfire, 911) and `pog_chase_report` (HUD, POG Cops push, pogStatus). New chase logic goes in these or a
+  new module, never back into main.
 - **Apps and dev tools audit (2026-12-11, Greyson's ask, unit-tested only; untested in game):** POG Control is the
   hub (Home / Settings / Tools): a browser for every setting (grouped tabs, search, changed marked, reset one or a
   tab; `pog_lib/settings_view`) and every test button in one registry (`pog_ui_devtools.register`, groups shown in
@@ -493,8 +513,7 @@
   (simulated only), else in a touch. Why the
   game's road graph gives `noRoute` for a unit right behind the suspect is unknown (it follows the tracks
   meanwhile). Known limits: the line at a junction does not swing fully out-in-out; the gap
-  behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
-  logic goes into its own module, like `chase/racing.lua`).
+  behind a hard-braking suspect shrinks to about 3 m.
 - Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
   game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.

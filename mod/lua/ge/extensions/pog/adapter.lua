@@ -446,6 +446,20 @@ function M.lightbarOff(id, reportTo)
     .. "electrics.set_lightbar_signal(0)" .. report .. " end")
 end
 
+--- Ask a car for its driver's inputs: the game then calls `reportTo`(id, throttle, brake, steering, gear) in GE
+-- (reportTo: "pog_x.fn"; skipped if pog_x is not loaded then). Values as the car uses them this frame: throttle
+-- and brake 0..1, steering -1..1 (+ = left), gearIndex (< 0 reverse). The car must be active.
+-- [unverified in game: input.throttle / input.brake / input.steering are the filtered inputs (atlas 0.40.5
+--  vehicle/input.md), electrics.values.gearIndex (atlas vehicle/electrics.md: read there, written by the gearbox);
+--  obj:queueGameEngineLua verified M0]
+function M.requestDriverInputs(id, reportTo)
+  local ext = reportTo:match("^([%w_]+)%.")
+  local fmt = string.format("if %s then %s(%d,%%.3f,%%.3f,%%.3f,%%d) end", ext or reportTo, reportTo, id)
+  return M.queueLua(id, "local i = input or {} local e = electrics and electrics.values or {} "
+    .. "obj:queueGameEngineLua(string.format(" .. string.format("%q", fmt) .. ", tonumber(i.throttle) or 0, "
+    .. "tonumber(i.brake) or 0, tonumber(i.steering) or 0, math.floor(tonumber(e.gearIndex) or 0)))")
+end
+
 -- Tell vanilla traffic to leave this vehicle alone. [verified]
 function M.markIgnoredByTraffic(id)
   local ok, err = method(M.getVehicle(id), "setDynDataFieldbyName", "ignoreTraffic", 0, "true")
@@ -1022,9 +1036,11 @@ function M.readJson(path)
   return data
 end
 
--- [verified]
-function M.writeJson(path, data)
-  local ok, err = callGlobal("jsonWriteFile", path, data, true)
+-- [verified] (pretty-printed). compact = true writes it on one line: the same call with pretty = false
+-- [unverified in game: the third argument is `pretty`; atlas 0.40.5 common/utils.md:
+--  jsonWriteFile(filename, obj, pretty, numberPrecision, atomicWrite)]
+function M.writeJson(path, data, compact)
+  local ok, err = callGlobal("jsonWriteFile", path, data, compact ~= true)
   if not ok then
     return false, err
   end
