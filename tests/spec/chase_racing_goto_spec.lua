@@ -101,6 +101,73 @@ describe("driveTo", function()
     for i = 1, 5 do racing.driveTo(rs, units[i], POSE, env(1.1)) end
     expect(built).toBe(2 * racing.BUILDS_PER_TICK)
   end)
+  describe("turning round in the road", function()
+    local turns
+    local BACK = { pos = { x = 0, y = 12, z = 0 }, dir = { x = -1, y = 0 }, speed = 5 }
+    local MID = { pos = { x = 8, y = 6, z = 0 }, dir = { x = 0, y = 1 }, speed = 5 }
+    local function withUTurn()
+      turns = 0
+      buildResult = function() return nil, "uTurn" end
+      _G.pog_chase_corridor.uTurn = function()
+        turns = turns + 1
+        return { 0, 0, 0, 2, 2, 0, 10, 0, 0, 2, 2, 5, 10, 12, 0, 2, 2, 5, -20, 12, 0, 2, 2, 0 },
+          { kind = "uTurn", length = 60, vEnd = 5, back = { x = -1, y = 0 }, radius = 6.6 }
+      end
+    end
+
+    it("drives a U-turn on the race driver when the way to the node starts behind it", function()
+      withUTurn()
+      local rs, u = racing.new(), unit()
+      expect(racing.driveTo(rs, u, POSE, env(0))).toBe(true)
+      expect(turns).toBe(1)
+      expect(#fed).toBe(1)
+      expect(commands[1].mode).toBe("race")
+    end)
+
+    it("keeps the U-turn until the unit points the way back, without re-planning halfway round", function()
+      withUTurn()
+      local rs, u = racing.new(), unit()
+      racing.driveTo(rs, u, POSE, env(0))
+      expect(racing.driveTo(rs, u, MID, env(1))).toBe(true)
+      expect(racing.driveTo(rs, u, MID, env(2))).toBe(true)
+      expect(built).toBe(1)
+      buildResult = function()
+        return { 0, 12, 0, 4, 4, 0, -100, 12, 0, 4, 4, 0 }, { kind = "road", length = 100, vEnd = 0 }
+      end
+      racing.driveTo(rs, u, BACK, env(3))
+      expect(built).toBe(2)
+      expect(#fed).toBe(2)
+    end)
+
+    it("gives a U-turn that takes too long back to normal planning", function()
+      withUTurn()
+      local rs, u = racing.new(), unit()
+      racing.driveTo(rs, u, POSE, env(0))
+      racing.driveTo(rs, u, MID, env(racing.U_TURN_MAX_S + 0.1))
+      expect(built).toBe(2)
+    end)
+
+    it("turns a pursuing unit round without a target or a gap, then takes up the chase again", function()
+      withUTurn()
+      local rs, u = racing.new(), unit()
+      local pp = { pos = { x = -200, y = 0, z = 0 }, dir = { x = -1, y = 0 }, vel = { x = -20, y = 0 } }
+      local e = env(0, { playerRoad = { n1 = "n1", n2 = "n2", dist = 0 }, lead = true })
+      expect(racing.drive(rs, u, POSE, pp, e)).toBe(true)
+      expect(turns).toBe(1)
+      expect(commands[1].targetId).toBeNil()
+      expect(commands[1].gap).toBeNil()
+      e.t = 1
+      expect(racing.drive(rs, u, MID, pp, e)).toBe(true)
+      expect(built).toBe(1)
+      buildResult = function()
+        return { 0, 12, 0, 4, 4, 0, -100, 12, 0, 4, 4, 0 }, { kind = "road", length = 100, vEnd = 0 }
+      end
+      e.t = 2
+      expect(racing.drive(rs, u, BACK, pp, e)).toBe(true)
+      expect(commands[#commands].targetId).toBe(1)
+      expect(commands[#commands].gap).toBe(racing.LEAD_GAP_M)
+    end)
+  end)
   -- the stand-ins must not leak into the specs that run after this one (one Lua state for all)
   for _, n in ipairs({ "pog_adapter", "pog_chase_roads", "pog_chase_corridor", "pog_police_drivers",
     "pog_core_log" }) do rawset(_G, n, nil) end

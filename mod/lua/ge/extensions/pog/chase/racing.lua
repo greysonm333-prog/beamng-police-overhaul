@@ -32,6 +32,8 @@ M.PACE_S = 3.0              -- s between two looks at whether a unit is dropping
 M.PACE_MIN_GAP_M = 40.0     -- ... m behind the suspect from which it is worth a log line ...
 M.PACE_GROW_M = 15.0        -- ... when it lost this much in that time
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
+M.U_TURN_MAX_S = 12.0       -- s a U-turn in the road (pog_chase_corridor.uTurn) is kept at most ...
+M.U_TURN_DONE_COS = 0.7     -- ... or until the unit points within 45 degrees of the way back
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
                             -- about 15 ft, close enough to PIT from, with room to react to a brake check
@@ -160,6 +162,18 @@ local function whereabouts(rs, up, pp, n1, n2, road)
     nearest < math.huge and string.format("%.0f m away", nearest) or "none")
 end
 
+-- Still turning round in the road: the U-turn corridor stays (a new plan halfway round would be another U-turn
+-- from where the unit is, across the road again).
+local function turning(r, up, t)
+  return r.kind == "uTurn" and t < (r.turnUntil or -math.huge)
+    and up.dir.x * r.back.x + up.dir.y * r.back.y < M.U_TURN_DONE_COS
+end
+
+local function noteUTurn(u, r, t, meta)
+  r.back, r.turnUntil = meta.back, t + M.U_TURN_MAX_S
+  log().info("chase", "unit %d: turning round in the road (%.1f m circle)", u.vehId, meta.radius or 0)
+end
+
 --- Keep unit u racing after the suspect.
 --   u   = the chase's unit record ({ vehId, applied, ... }; this module keeps its notes in u.race)
 --   up, pp = poses of the unit and the suspect ({ pos, dir, vel, speed })
@@ -181,6 +195,7 @@ function M.drive(rs, u, up, pp, env)
     return false, r.reason
   end
   local racing = u.applied.mode == "race"
+  if racing and turning(r, up, t) then return true end
   local road = env.playerRoad
   local suspect = { pos = pp.pos, dir = pp.dir, vel = pp.vel, speed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
     n1 = road and road.n1, n2 = road and road.n2, roadDist = road and road.dist, ahead = env.path }
@@ -196,9 +211,10 @@ function M.drive(rs, u, up, pp, env)
   local speed = up.speed or 0
   local horizon = math.max(M.HORIZON_MIN_M, math.min(M.HORIZON_MAX_M,
     speed * speed / (2 * M.HORIZON_DECEL) * M.HORIZON_MARGIN + M.HORIZON_EXTRA_M))
+  local unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
+    roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil }
   local flat, meta = Cor().build(env.index, {
-    unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
-      roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil },
+    unit = unit,
     suspect = suspect,
     trail = rs.trail, horizon = horizon, back = M.BACK_M,
     closestRoad = function(pos) return adapter().closestRoad(pos) end,
@@ -208,6 +224,25 @@ function M.drive(rs, u, up, pp, env)
     end,
     room = env.wallCheck and function(node, tx, ty) return wallRoom(rs, node, tx, ty) end or nil,
   })
+  if not flat and meta == "uTurn" then
+    -- The way starts behind it: round in the road in one sweep where it is wide enough (no target and no gap
+    -- while it turns: the suspect is behind it), else the game's AI turns it.
+    local turn, why = Cor().uTurn(env.index, unit)
+    if turn then
+      if not (racing and u.applied.goal == "uTurn")
+          and not env.command(u, { mode = "race", aggression = env.aggression, goal = "uTurn" }) then
+        return off(u, t, M.RETRY_S, "command")
+      end
+      local ok, err = drivers().setCorridor(u.vehId, turn, { vEnd = why.vEnd })
+      if not ok then
+        return off(u, t, M.RETRY_S, err)
+      end
+      r.fedAt, r.kind, r.reason, r.logged, r.length, r.fallback = t, "uTurn", nil, nil, why.length, nil
+      noteUTurn(u, r, t, why)
+      return true
+    end
+    meta = "uTurn, " .. tostring(why)
+  end
   if not flat then
     return off(u, t, M.RETRY_S, meta, function() return whereabouts(rs, up, pp, n1, n2, road) end)
   end
@@ -288,6 +323,7 @@ function M.driveTo(rs, u, up, env)
     return false, r.reason
   end
   local racing = u.applied.mode == "race"
+  if racing and r.goal == env.node and turning(r, up, t) then return true end
   if racing and r.goal == env.node and t - (r.fedAt or -math.huge) < M.FEED_S then
     return true
   end
@@ -305,8 +341,10 @@ function M.driveTo(rs, u, up, env)
   local unit = { pos = up.pos, dir = up.dir, speed = speed, n1 = n1, n2 = n2,
     roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil }
   local flat, meta = Cor().build(env.index, { unit = unit, goalNode = env.node, horizon = horizon, back = M.BACK_M })
-  if not flat and meta == "uTurn" and Cor().uTurn then
-    flat, meta = Cor().uTurn(env.index, unit)
+  if not flat and meta == "uTurn" then
+    local why
+    flat, why = Cor().uTurn(env.index, unit)
+    meta = flat and why or ("uTurn, " .. tostring(why))
   end
   if not flat then
     local goal = env.index.byName[env.node]
@@ -340,6 +378,7 @@ function M.driveTo(rs, u, up, env)
   end
   r.fedAt, r.kind, r.reason, r.logged, r.length, r.goal = t, meta.kind, nil, nil, meta.length, env.node
   r.fallback = nil
+  if meta.kind == "uTurn" then noteUTurn(u, r, t, meta) end
   r.corridors = (r.corridors or 0) + 1
   return true
 end

@@ -1755,15 +1755,37 @@ describe("race driver in a pursuit", function()
     expect(chase.pogStatus().race.reason).toBe("headOn")
   end)
 
-  it("lets the game's AI turn the car round when the suspect is behind, then races again", function()
+  it("lets the game's AI turn the car round on a road too narrow to turn in one sweep, then races again", function()
     local cop = chaseFrom(-15, 8, -1, { ["chase.pitEnabled"] = false }) -- just behind the cop, driving away
     step(0.6)
     expect(lastCommand(unitId())).toContain('mode="aiChase"')
-    expect(chase.pogStatus().race.reason).toBe("uTurn")
+    expect(chase.pogStatus().race.reason).toBe("uTurn, narrow")
     cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -8, y = 0, z = 0 } -- the AI has turned it round
     step(3.5)
     expect(lastCommand(unitId())).toContain('mode="race"')
     expect(chase.pogStatus().race.reason).toBeNil()
+  end)
+
+  it("turns the car round in one sweep on its race driver where the road is wide, then races again", function()
+    local wide = road()
+    for _, n in pairs(wide) do n.radius = 8 end
+    start({ config = { ["chase.raceDriver"] = true, ["chase.pitEnabled"] = false }, roadNodes = wide })
+    step(3)
+    local cop, p = stage(-15, 10)
+    step(1)
+    chase.offense("stolen")
+    chase.force("pursuit")
+    cop.vel = { x = 8, y = 0, z = 0 }
+    p.vel, p.dir = { x = -8, y = 0, z = 0 }, { x = -1, y = 0, z = 0 }
+    step(0.6)
+    local cmd = lastCommand(unitId())
+    expect(cmd).toContain('mode="race"')
+    expect(cmd:find("gap=", 1, true)).toBeNil() -- no gap while the suspect is behind it
+    expect(chase.pogStatus().race.kind).toBe("uTurn")
+    cop.dir, cop.vel = { x = -1, y = 0, z = 0 }, { x = -8, y = 0, z = 0 } -- round
+    step(1)
+    expect(lastCommand(unitId())).toContain("gap=4.5")
+    expect(chase.pogStatus().race.kind).toBe("road")
   end)
 
   it("hands over to the game's AI for a while when the race driver gives up", function()
