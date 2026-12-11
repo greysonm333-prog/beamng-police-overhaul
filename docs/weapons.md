@@ -636,3 +636,37 @@ player's car (volume by distance). Now:
 - Hits on a car: at the corner node nearest the hit (cabin version at the driver's head when he sits in that car).
   Glass breaking keeps the game's events at the broken pane's nodes.
 - The near-miss snap still plays at the listener: it is the round passing him.
+
+## Fixes from Greyson's 2026-12-10 evening run (2026-12-11, unit-tested only)
+
+- **Laggy third-person crosshair ("looks like its at 10 fps").** Cause: the HUD page drew it; the game paints
+  that page a few frames behind and at its own rate, and without a fresh mousemove it only had the 30 Hz aim
+  event. Now the game draws it (`pog_lib/crosshair` shapes, `adapter.drawScreenShapes` on imgui's background
+  draw list) every frame at the pointer, read that same frame; imgui's own mouse position is used when it has
+  one. `gun.gameCrosshair` off, or a failed draw, hands it back to the HUD app (`PogGunAim.drawn`). The reload /
+  low-ammo text beside the crosshair is first person only for now.
+- **I-beam over HUD apps.** Cause: the page hid its arrow by a style on the body, which app elements override
+  with their own cursor. Now `adapter.mouseOverUi()` (`getCEFFocusMouse`, the game's own test) stands the gun
+  down over an app: no crosshair, no shot (`fire()` answers "over HUD"), and the page hides its arrow only while
+  the mouse is over the game itself.
+- **Passenger window, front part.** `drive_aim.WINDOW_FWD` 0.55 -> 0.90 m ahead of the driver's eye (about 40
+  degrees ahead of straight across instead of 27).
+- **Shot origin.** `drive_aim.ARM_OUT` 0.35 -> 0.17 m beyond the car's side.
+- **Centre dot** back (HUD and game-drawn), `gun.centreDot`.
+- **Edge panning:** not built, and stays out (Greyson: none with the gun out).
+- **Crosshair height:** first person = exact screen centre. Third person = the pointer. Only the fixed fallback
+  (pad / cursor aim off) sits above the centre on purpose (`gun.crosshairRaise`).
+- **"3rd person" on foot.** Cause: only the car cameras `driver` / `occupant.*` counted as first person; the
+  game's walking camera is `unicycle`. On foot that name now decides, and the app says "on foot, ...".
+- **Right-click pan delay:** nothing in the mod sits between the button and the camera (the game locks the mouse
+  in the engine and reports it through `onMouseLocked`); not changed. Open: compare with the gun put away.
+- **Seat-swap prompt in orbit:** not changed. The hover, outline and click are done in the engine for all of a
+  car's triggers at once (`be:triggerRaycastClosest`, `VehicleTrigger.enabled`); the Lua side
+  (`core/vehicleTriggers.lua`, `gameplay/seatOccupants.lua`, 0.40.6) has no per-trigger switch. Needs an
+  in-game look at what a trigger object offers before anything is built.
+- **Ricochets.** World ricochets were played at full level inside 6 m. `impact_sound.nearGain`: 0.3 of the level
+  inside 8 m, rising to all of it at 35 m; base volume 0.8 -> 0.55. New `ricochet_heavy` files (4, synthesized:
+  crack, lower clang, longer and deeper howl) for rounds from 900 J (rifles, slugs); pistols, SMGs and
+  buckshot keep the ping. `tools/make_impact_sounds.py` now seeds each sound by a fixed number, so adding one
+  leaves the other files alone. Nobody has listened to the new files in game yet.
+- Run sheet `docs/RUN_SHEET_ALL.md` section N.

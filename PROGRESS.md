@@ -188,6 +188,14 @@
     back when it drives on (`docs/driver.md`, "Swerve"; `out.swerve`; run sheet 4, run 2).
 
 ## Next
+- **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
+  third-person crosshair is drawn by the game every frame at the pointer (`pog_lib/crosshair`,
+  `adapter.drawScreenShapes`, `gun.gameCrosshair`); normal pointer and no shots over HUD apps
+  (`adapter.mouseOverUi`); centre dot back (`gun.centreDot`); passenger window reaches further forward
+  (`WINDOW_FWD` 0.90); shots start closer to the door (`ARM_OUT` 0.17); "on foot" view label; ricochets held down
+  close up and a `ricochet_heavy` sound for rifles. Not changed: right-click pan delay (not the mod's), seat-swap
+  prompt in orbit (no per-trigger switch in the game's Lua; needs an in-game probe). `docs/weapons.md` last
+  section, run sheet section N.
 - **Third-person cursor aim (2026-12-10, unit-tested only, 1776 tests):** in third person the crosshair is the
   mouse cursor and rounds go at whatever is under it, with the first-person window rules (`drive_aim.cursorRay`,
   `drive_aim.thirdPersonMode`, `adapter.cursor` / `cameraTurn`, `gun.cursorAim`); right mouse swings the camera

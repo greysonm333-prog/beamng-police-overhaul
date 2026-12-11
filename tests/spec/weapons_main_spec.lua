@@ -960,8 +960,15 @@ describe("weapons main: impact sound files", function()
     engine.sounds = {}
     main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "rifle", spreadDeg = 0 })
     frames(3)
-    expect(engine.sounds[1].event:match("/hit_ricochet_%d+%.ogg$")).toBeTruthy()
+    expect(engine.sounds[1].event:match("/hit_ricochet_heavy_%d+%.ogg$")).toBeTruthy() -- a rifle round howls
     expect(engine.sounds[1].position.z).toBeNear(0, 0.05) -- on the road
+    engine.sounds = {}
+    main.fire({ origin = { x = -20, y = 0, z = 0.5 }, dir = d, weapon = "pistol", spreadDeg = 0 })
+    frames(6)
+    expect(engine.sounds[1].event:match("/hit_ricochet_%d+%.ogg$")).toBeTruthy() -- a pistol round pings
+    -- close to the camera a ricochet is held down (Greyson 2026-12-10: "way too loud up close")
+    local IS = require("pog_lib/impact_sound")
+    expect(engine.sounds[1].volume <= 0.6 * IS.volume("ricochet") * IS.RICOCHET_NEAR_GAIN + 1e-9).toBeTruthy()
   end)
 
   it("snaps when a supersonic round passes the camera", function()

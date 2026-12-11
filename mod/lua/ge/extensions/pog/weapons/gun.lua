@@ -26,6 +26,7 @@ local D = require("pog_lib/ballistics_data")
 local DA = require("pog_lib/drive_aim")
 local MF = require("pog_lib/muzzle_flash")
 local S = require("pog_lib/gun_steadiness")
+local X = require("pog_lib/crosshair")
 
 local M = {}
 
@@ -58,6 +59,11 @@ M.SETTINGS = {
   ["gun.cursorAim"] = { type = "boolean", default = true,
     description = "Third person: aim with the mouse cursor (the crosshair follows it; hold right mouse to swing "
       .. "the camera). Off = a fixed crosshair a little above the screen centre." },
+  ["gun.gameCrosshair"] = { type = "boolean", default = true,
+    description = "Third person: the game itself draws the crosshair at the mouse pointer every frame (no lag). "
+      .. "Off = the HUD app draws it (a few frames behind the pointer)." },
+  ["gun.centreDot"] = { type = "boolean", default = true,
+    description = "Small dot in the middle of the crosshair." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -76,6 +82,7 @@ local RELOAD_VOLUME = 0.35
 local WINDOW_DEBOUNCE_S = 0.6     -- s: a second press while the car has not answered is ignored
 local EYE_RETRY_S = 2             -- s before asking a car for its driver's eye again
 local CURSOR_MOVE_FRAC = 0.002    -- of the view: a smaller cursor change between samples is not a mouse move
+local WALK_FIRST_PERSON_CAMERA = "unicycle" -- the game's on-foot camera (first person); orbit etc. = third
 
 local state = {
   ctx = nil, out = false, aimTask = nil, uiTask = nil, fadeTask = nil, triggerTask = nil, hitToken = nil,
@@ -126,6 +133,13 @@ local function view()
   local right, up = a.cameraBasis(cam.fwd)
   cam.right, cam.up = right, up
   cam.inside = a.firstPersonView(cam.pos)
+  -- on foot the game's walking camera "unicycle" is the first-person view (Greyson 2026-12-10: the HUD said
+  -- "3rd person" after stepping out in first person)
+  if a.isWalking() then
+    cam.onFoot = true
+    local name = a.activeCameraName()
+    if name then cam.inside = name == WALK_FIRST_PERSON_CAMERA end
+  end
   return cam
 end
 
@@ -193,17 +207,22 @@ end
 
 --- Third person: read the mouse cursor (kept as fractions of the view; the last known position stays when the
 -- game hides the cursor) and how the camera was last turned; return the aim mode (drive_aim.thirdPersonMode).
-local function thirdPersonAimMode()
-  local a = adapter()
+local function sampleCursor()
   local cur = state.cursor
-  local c = a.cursor()
+  local c = adapter().cursor()
   if c then
     local fx, fy = c.x / c.w, c.y / c.h
     if cur.fx == nil or math.abs(fx - cur.fx) > CURSOR_MOVE_FRAC or math.abs(fy - cur.fy) > CURSOR_MOVE_FRAC then
       cur.movedAt = now()
     end
-    cur.fx, cur.fy, cur.aspect = fx, fy, c.w / c.h
+    cur.fx, cur.fy, cur.aspect, cur.h = fx, fy, c.w / c.h, c.h
   end
+  return cur
+end
+
+local function thirdPersonAimMode()
+  local a = adapter()
+  local cur = sampleCursor()
   local turn = a.cameraTurn()
   local t = now()
   return DA.thirdPersonMode({ enabled = cfg("gun.cursorAim"), locked = state.mouseLocked, cursor = cur.fx ~= nil,
@@ -253,8 +272,12 @@ local function computeAim()
   end
   local target, dist, targetId = aimPoint(origin, dir, id)
   local aim = { inside = cam.inside, mode = mode, fovDeg = cam.fovDeg, target = target, dist = dist,
-    targetId = targetId, status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)) }
-  if mode == "cursor" then aim.cursor = { x = state.cursor.fx, y = state.cursor.fy } end
+    targetId = targetId, status = "clear", muzzle = B.add(origin, B.scale(dir, 0.05)), onFoot = cam.onFoot }
+  if mode == "cursor" then
+    aim.cursor = { x = state.cursor.fx, y = state.cursor.fy }
+    -- over a HUD app the pointer is the game's again: no crosshair, and a click there is for the app
+    aim.overUi = a.mouseOverUi() or nil
+  end
   -- On foot (vanilla walking mode) there is no window to shoot from: rounds leave from the camera in
   -- first person, from just under the top of the walker in third person.
   if a.isWalking() then
@@ -336,13 +359,51 @@ function M.aimState()
     raise = aim.mode == "centre" and cfg("gun.crosshairRaise") or 0,
     -- third person: the crosshair sits on the mouse cursor (fractions of the view), or hides while the mouse
     -- swings the camera
-    cursor = aim.cursor, hidden = aim.mode == "orbit" or nil,
+    cursor = aim.cursor, hidden = (aim.mode == "orbit" or aim.overUi) or nil, overUi = aim.overUi,
+    -- the game draws the third-person crosshair itself (state.gameDrawn); the HUD then draws none
+    drawn = (aim.mode == "cursor" and state.gameDrawn) or nil, dot = cfg("gun.centreDot"),
     spread = DA.spreadFrac(spread, aim.fovDeg), steadiness = steadiness, hits = state.hits, dist = aim.dist,
     crits = state.crits or 0, shots = state.stats.shots,
     ammo = cfg("gun.ammo") and ammoOf(w) or nil, magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     reloadS = state.reloading and w.reloadS or nil,
   }
+end
+
+--- Third person, every frame: the crosshair at the mouse pointer, drawn by the game in the same frame as the
+-- pointer (Greyson 2026-12-10: the HUD's copy looked like 10 fps). Not while the mouse swings the camera, not
+-- over a HUD app. state.gameDrawn tells the HUD whether to draw its own instead.
+local crossShapes = {}
+local function drawCursorCrosshair(t)
+  local aim = state.aim
+  if not (aim and aim.mode == "cursor") or not cfg("gun.gameCrosshair") then
+    state.gameDrawn = false
+    return
+  end
+  local a = adapter()
+  if state.mouseLocked or a.mouseOverUi() then return end
+  local cur = sampleCursor()
+  if not cur.fx then return end
+  local w = currentWeapon()
+  local spread = (weapons().currentSpread and weapons().currentSpread(playerId(), w.id) or w.spreadDeg or 0)
+    * M.steadiness()
+  local shots = state.stats.shots
+  if shots > (state.kickShots or shots) then
+    state.kick = X.kickAfterShot(X.kickAt(state.kick, t - (state.kickT or t)), shots - state.kickShots)
+    state.kickT = t
+  end
+  state.kickShots = shots
+  local hit
+  if state.hitT and t - state.hitT < X.HIT_S then hit = state.hitCrit and "crit" or "hit" end
+  local _, n = X.build({ status = state.reloading and "reload" or aim.status, dot = cfg("gun.centreDot"), hit = hit,
+    gap = X.gap(DA.spreadFrac(spread, aim.fovDeg), (cur.h or 1080) / 2, X.kickAt(state.kick, t - (state.kickT or t))),
+  }, crossShapes)
+  local ok, err = a.drawScreenShapes(crossShapes, n, { fx = cur.fx, fy = cur.fy, mouse = true })
+  state.gameDrawn = ok
+  if not ok and not state.drawWarned then
+    state.drawWarned = true
+    state.ctx.log.warn("weapons.gun", "game-drawn crosshair failed, the HUD draws it: %s", tostring(err))
+  end
 end
 
 local function aimFrame()
@@ -358,6 +419,7 @@ local function aimFrame()
     state.aim = computeAim()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
+  drawCursorCrosshair(t)
   if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt, t - (state.flashUntil - MF.LIFE_S)) end
 end
 
@@ -367,7 +429,11 @@ local function onHit(entry)
   if id == nil or entry.shooterId ~= id or entry.vehId == id then return end
   state.hits = state.hits + 1
   state.stats.hits = state.stats.hits + 1
-  if M.isCritical(entry.effects) then state.crits = (state.crits or 0) + 1 end
+  state.hitT, state.hitCrit = now(), false
+  if M.isCritical(entry.effects) then
+    state.crits = (state.crits or 0) + 1
+    state.hitCrit = true
+  end
 end
 
 --- A hit that disables something (tire, engine, radiator, oil, fuel tank): the red hit marker.
@@ -436,6 +502,7 @@ function M.fire()
     state.stats.orbitHeld = state.stats.orbitHeld + 1
     return nil, "turning camera"
   end
+  if aim.overUi then return nil, "over HUD" end
   if aim.status == "blocked" then
     state.stats.refused = state.stats.refused + 1
     return nil, "blocked"
@@ -759,6 +826,7 @@ function M.uiState()
   local aim = state.aim or {}
   return {
     running = true, out = state.out, aiming = state.out, mode = aim.inside == false and "tp" or "fp",
+    onFoot = aim.onFoot or nil,
     aimMode = aim.mode,
     weapon = w.label, weaponId = w.id, pool = D.POOLS.player, ammo = cfg("gun.ammo") and ammoOf(w) or nil,
     magazine = w.magazine,
@@ -808,6 +876,8 @@ function M.pogStart(ctx)
   end
   state.parked, state.thirdPerson = false, false
   state.cursor, state.mouseLocked = {}, false
+  state.gameDrawn, state.drawWarned, state.kick, state.kickT, state.kickShots = false, false, 0, nil, nil
+  state.hitT, state.hitCrit = nil, false
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
     M.checkCar()
     M.checkView()

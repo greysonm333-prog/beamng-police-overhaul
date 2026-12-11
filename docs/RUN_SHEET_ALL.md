@@ -210,3 +210,18 @@ Bind "POG gun: fire" to left mouse if you have not.
 | M8 | Driver camera, gun out. | First person unchanged: crosshair in the centre, the mouse turns your head. |
 | M9 | If you have a controller: turn the orbit camera with the stick. | The crosshair jumps to a fixed spot a little above the centre; moving the mouse puts it back on the pointer. |
 | M10 | Swing the camera to one side with right mouse, let go, and keep driving and shooting for 20 seconds, through a turn too. | The camera keeps the angle you set, relative to the car (Greyson 2026-12-10: it must not auto-centre). The game's orbit camera has no centring timer in its code; if the view still creeps back or tilts by itself, tell me when (after how long, at what speed) and I will pin it. Also tell me if you want the camera to pan when the pointer reaches the screen edge. |
+
+## N. Aiming and gun FX fixes from your 2026-12-10 evening run (about 10 min)
+
+New on 2026-12-11, unit-tested only.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| N1 | Orbit camera, gun out. Move the mouse fast in circles. | The crosshair is glued to the pointer, as smooth as the game itself, with a small dot in the middle. No arrow under it. If there is NO crosshair at all, tell me, then run `pog_core_main.setSetting("gun.gameCrosshair", false)` in the console to get the old one back. |
+| N2 | Move the pointer onto a POG app (POG Gun, POG Cops), then back over the road. Left click on an app button. | Over the app: the normal pointer, no crosshair, no I-beam, and the click presses the button without firing. Back over the road: the crosshair returns. |
+| N3 | Driver camera, gun out. Look right through the passenger window and sweep from the back edge of the glass to the front edge by the mirror. | A shot is allowed across the whole window, including the front part by the mirror that said "no shot" before. Through the windshield or the pillar: still red. |
+| N4 | Debug view on, orbit from above, fire a few rounds to the driver side. | The red lines start about half as far from the driver door as before. |
+| N5 | First person, gun out. | The dot is back in the middle of the crosshair, and it sits exactly in the centre of the screen. |
+| N6 | Step out of the car (F) from the driver camera, gun out. Then switch the on-foot view to orbit. | The POG Gun app says "on foot, 1st person", then "on foot, 3rd person". |
+| N7 | Fire the Glock, then the AR-15, at the concrete 3 to 5 m from you at a shallow angle, then at a wall 40 m away. | Close up the ricochets are clearly quieter than before. The Glock and SMG ping; the AR, AK and other rifles give a lower, longer howl with a crack. Far away it sounds about as before. Tell me if close is now too quiet. |
+| N8 | Orbit, hold right mouse and swing. | Unchanged by this build (see my note on the delay); tell me if the delay is also there with the gun put away. |

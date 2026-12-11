@@ -307,7 +307,7 @@ local playImpact      -- defined with the sound file code below
 local anchorNear      -- likewise: the node a sound plays at (nearest corner of the car to a point)
 local impactSoundLib  -- pog_lib/impact_sound, or nil
 
-local function feedback(res, settings)
+local function feedback(res, settings, energyJ)
   -- sound + particles at the first crossing (cheap, one per hit)
   local c = res.crossings[1]
   local hole = res.holes[1]
@@ -321,7 +321,7 @@ local function feedback(res, settings)
   -- the mod's own impact sound (GE asks for it with settings.impactFiles); glass keeps the game's recordings,
   -- and so does any hit whose file cannot be played
   local IS = settings.impactFiles and impactSoundLib() or nil
-  local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true)
+  local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true, energyJ)
   -- at the corner of the car nearest the hit (the cabin version at the driver's head when he sits in it)
   local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own), nil, anchorNear(c.pos))
     or false
@@ -620,7 +620,7 @@ hitImpl = function(req)
       local absorbed = 0
       for _, c in ipairs(res.crossings) do absorbed = absorbed + (c.absorbed or 0) end
       if beamstate and beamstate.addDamage and absorbed > 0 then guard("addDamage", beamstate.addDamage, absorbed) end
-      feedback(res, settings)
+      feedback(res, settings, 0.5 * (req.mass or 0) * (req.speed or 0) ^ 2)
     end
     reply.ok = true
     reply.stopped = res.stopped
