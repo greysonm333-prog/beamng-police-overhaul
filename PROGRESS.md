@@ -1,6 +1,13 @@
 # PROGRESS
 
 ## Done
+- **`chase/main.lua` split (2026-12-11, behaviour unchanged, all 1999 tests pass as before):** main was at Lua's
+  200-locals limit (2432 lines). Main keeps the tick, the brain's inputs and outputs, outcomes, radio pump, test API
+  and lifecycle (913 lines); its state table is the one state object, shared through `pog_chase_ctx` (bound at
+  pogStart, plus the small helpers). Glue moved to `pog_chase_fleet` (pool cars in/out), `pog_chase_drive` (one
+  unit's driving and lights), `pog_chase_team` (backups, rolling box, commander, police fire), `pog_chase_shots`
+  (player gunfire, 911) and `pog_chase_report` (HUD, POG Cops push, pogStatus). New chase logic goes in these or a
+  new module, never back into main.
 - **Apps and dev tools audit (2026-12-11, Greyson's ask, unit-tested only; untested in game):** POG Control is the
   hub (Home / Settings / Tools): a browser for every setting (grouped tabs, search, changed marked, reset one or a
   tab; `pog_lib/settings_view`) and every test button in one registry (`pog_ui_devtools.register`, groups shown in
@@ -478,8 +485,7 @@
   (simulated only), else in a touch. Why the
   game's road graph gives `noRoute` for a unit right behind the suspect is unknown (it follows the tracks
   meanwhile). Known limits: the line at a junction does not swing fully out-in-out; the gap
-  behind a hard-braking suspect shrinks to about 3 m; `chase/main.lua` is at Lua's 200-locals limit (new chase
-  logic goes into its own module, like `chase/racing.lua`).
+  behind a hard-braking suspect shrinks to about 3 m.
 - Stuck cars abort to stop and report ("stuck"); there is no recovery manoeuvre (reversing is unverified in
   game). The chase replaces a stuck unit out of view instead.
 - Display: alt-tabbing out of exclusive Fullscreen (D3D12) hung the GPU on Greyson's PC twice; use Borderless.

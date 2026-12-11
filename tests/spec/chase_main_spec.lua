@@ -63,7 +63,8 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler", "ctx", "fleet", "drive",
+    "team", "shots", "report" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")

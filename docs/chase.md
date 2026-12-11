@@ -10,7 +10,13 @@ M2 parts were run in game (2026-12-07); the M3 pursuit AI is unit-tested only (`
 
 | Module | Kind | Job |
 |---|---|---|
-| `main.lua` (`pog_chase_main`) | subsystem | Senses (rays, radar), runs the brain at 10 Hz, drives the car, spawns/replaces the unit |
+| `main.lua` (`pog_chase_main`) | subsystem | The 10 Hz tick: senses (rays, radar), runs the brain, books its outputs; outcomes, radio pump, test API |
+| `ctx.lua` | shared | The chase's one state object (main's, bound at pogStart) and the small helpers the glue modules share |
+| `fleet.lua` | glue | Pool cars in and out: the unit, backups ahead of the suspect, solo tests, wrecks, keeping one unit out |
+| `drive.lua` | glue | One unit's driving: tactics, race driver, roles, box/park/trail commands, light bar, headlights, stuck |
+| `team.lua` | glue | Backups' eyes and driving, the rolling box, the commander's roles and routes, police fire |
+| `shots.lua` | glue | The player's gunfire and 911 calls as the police perceive them |
+| `report.lua` | glue | HUD state (PogChase), POG Cops push (PogCops), pogStatus |
 | `brain.lua` | pure | One unit's state machine; decides driving, lights, radio, offenses, outcomes |
 | `knowledge.lua` | pure | The police picture: last sighting, dead reckoning, growing uncertainty, "lost" |
 | `perception.lua` | pure | Eyes (range, cone, line of sight, hysteresis) and moving radar |
