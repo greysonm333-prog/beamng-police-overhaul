@@ -22,7 +22,8 @@ Stock numbers are from the game's `info_*.json`; ours have no numbers until meas
   (`tiersFor`: 3 -> fast, patrol; 4+ -> pursuit, fast, patrol). The one-on-one test always gets a patrol car.
 - `pog_chase_straggler`: a unit in a pursuit more than 350 m from the suspect that has not closed in by 15 m over
   10 s, for 12 s, goes back to the pool once the player cannot see it. Its slot is free for a faster car and a
-  parked car costs no physics (Greyson: patrol cars "will just fall behind and lag the game").
+  parked car costs no physics (Greyson: patrol cars "will just fall behind and lag the game"). Its replacement
+  joins ahead of the suspect on his road at once (`chase.swapAhead`, see `docs/chase.md`).
 - `pool.fleet` (override) and `pool.fleetMode = all` still work and make an untiered pool.
 
 ## Building the configs
