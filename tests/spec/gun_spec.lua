@@ -340,13 +340,26 @@ describe("player gun: aim (first person)", function()
       expect(gun.fire()).toBeTruthy()
       restore()
       local spec = specs[1]
-      expect(near(spec.origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy() -- half width 1 m + arm
+      expect(near(spec.origin.x, -(1 - DA.GLASS_INSET + DA.HAND_OUT), 1e-6)).toBeTruthy() -- half width 1 m + arm
       expect(spec.hitOwnCar).toBe(false)
       expect(spec.interior).toBe(true)
       local p = landsAt(spec, -20)
       expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy() -- the crosshair point on the wall
       expect(near(gun.aimState().dist, 19.6, 1e-6)).toBeTruthy()
     end)
+
+  it("puts the gun hand half a foot outside the door glass the car reports, level with the head", function()
+    gun.setOut(true)
+    local asks = named(callsTo(car), "eyeInfo")
+    gun.onEye({ id = asks[1].args[1], vehId = car, found = true, f = 0.1, r = -0.4, u = 1.1, side = -1,
+      glassR = 0.72 })
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    local carPos = engine.vehicles[car].pos
+    expect(near(specs[1].origin.x, carPos.x - 0.72 - DA.HAND_OUT, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.y, carPos.y + 0.1, 1e-6)).toBeTruthy()
+  end)
 
   it("puts the gun hand ahead of and below the driver's eye the car reports", function()
     gun.setOut(true)
@@ -356,8 +369,8 @@ describe("player gun: aim (first person)", function()
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    expect(near(specs[1].origin.y, 0.1 + DA.ARM_FWD, 1e-6)).toBeTruthy()
-    expect(near(specs[1].origin.z, 1.1 - DA.ARM_DOWN, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.y, 0.1 + DA.HAND_FWD, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.z, 1.1 - DA.HAND_DOWN, 1e-6)).toBeTruthy()
     frames(60 * 3)
     expect(#named(callsTo(car), "eyeInfo")).toBe(0) -- asked once per car
   end)
@@ -369,7 +382,7 @@ describe("player gun: aim (first person)", function()
     gun.fire()
     restore()
     local v = engine.vehicle(car)
-    local guessZ = v.pos.z + v.height / 2 + DA.EYE_GUESS.u - DA.ARM_DOWN -- the eye guessed from the box
+    local guessZ = v.pos.z + v.height / 2 + DA.EYE_GUESS.u - DA.HAND_DOWN -- the eye guessed from the box
     expect(near(specs[1].origin.z, guessZ, 1e-6)).toBeTruthy()
   end)
 
@@ -744,7 +757,7 @@ describe("player gun: aim (third person)", function()
     expect(st.status).toBe("glass") -- not red: the arm is out of the driver window
     gun.fire()
     restore()
-    expect(near(specs[1].origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.x, -(1 - DA.GLASS_INSET + DA.HAND_OUT), 1e-6)).toBeTruthy()
     expect(aimNow().status).toBe("clear") -- the window broke on the first shot
     expect(ahead ~= car).toBeTruthy()
   end)
@@ -768,13 +781,31 @@ describe("player gun: aim (third person)", function()
     expect(select(2, gun.fire())).toBe("blocked")
   end)
 
-  it("shows the flash for two frames only (first run 2026-12-09: 60 ms was too much)", function()
+  it("shows the flash about 60 ms, from both faces, then it is gone (Greyson 2026-12-11: none seen)", function()
+    local MF = require("pog_lib/muzzle_flash")
     gun.setOut(true)
     gun.fire()
-    frames(2)
     engine.draws = {}
-    frames(1) -- 0.05 s after the shot
+    frames(1)
+    local n = triCount()
+    expect(n >= 24 and n % 2 == 0).toBeTruthy() -- every triangle twice, once per face
+    frames(math.ceil(MF.LIFE_S / DT) + 1)
+    engine.draws = {}
+    frames(1)
     expect(triCount()).toBe(0)
+  end)
+
+  it("draws the flash on at least three frames even when the game runs slowly", function()
+    local MF = require("pog_lib/muzzle_flash")
+    gun.setOut(true)
+    gun.fire()
+    local shown = 0
+    for _ = 1, 6 do
+      engine.draws = {}
+      core.scheduler.update(0.1) -- 10 fps: each frame is longer than the whole flash
+      if triCount() > 0 then shown = shown + 1 end
+    end
+    expect(shown).toBe(MF.MIN_FRAMES)
   end)
 
   it("keeps the first-person flash small on screen and facing the eye", function()
@@ -1044,7 +1075,7 @@ describe("player gun: third-person cursor aim (Greyson 2026-12-10, free-cursor d
     gun.fire()
     restore()
     local spec = specs[1]
-    expect(spec.origin.x < -1).toBeTruthy()          -- out of the driver window (left)
+    expect(spec.origin.x < -0.85).toBeTruthy()       -- out of the driver window (left)
     expect(missBy(spec, box.center) < 1.2).toBeTruthy() -- converges inside the cop car's box
     expect(spec.interior).toBe(false)
   end)
@@ -1274,5 +1305,90 @@ describe("player gun: game-drawn cursor crosshair, HUD apps, on foot (Greyson's 
     ui = gun.uiState()
     expect(ui.mode).toBe("tp")
     expect(ui.onFoot).toBe(true)
+    _G.gameplay_walk = nil
+  end)
+end)
+
+describe("player gun: seat-swap prompt in outside views (Greyson's 2026-12-10 run)", function()
+  local AWAY = 500
+  before_each(function() _G.gameplay_walk = nil end)
+  local function addTriggers(id)
+    local veh = engine.vehicles[id]
+    veh.triggers = {
+      [0] = { cid = 0, name = "door_FL" }, [7] = { cid = 7, name = "enterSeat_FL" },
+      [8] = { cid = 8, name = "enterSeat_FR" }, [9] = { cid = 9, name = "enterSeat_RL" },
+      [10] = { cid = 10, name = "enterSeat_RR" },
+    }
+    veh.triggerObjs = {}
+    for cid in pairs(veh.triggers) do veh.triggerObjs[cid] = { translationOffset = vec3(0, 0, 0) } end
+    return veh.triggerObjs
+  end
+  local function orbit()
+    look({ x = 0, y = -10, z = 2 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+  end
+  local function firstPerson()
+    look({ x = 0, y = 0, z = 1 }, { x = 0, y = 1, z = 0 }, true)
+    engine.camera.name = "driver"
+  end
+
+  it("moves only the seat triggers out of reach in orbit and puts them back in first person", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    gun.checkSeatPrompt()
+    for _, cid in ipairs({ 7, 8, 9, 10 }) do expect(t[cid].translationOffset.z).toBe(-AWAY) end
+    expect(t[0].translationOffset.z).toBe(0) -- the door handle stays
+    gun.checkSeatPrompt() -- repeating does not push them further
+    expect(t[7].translationOffset.z).toBe(-AWAY)
+    firstPerson()
+    gun.checkSeatPrompt()
+    for _, cid in ipairs({ 7, 8, 9, 10 }) do expect(t[cid].translationOffset.z).toBe(0) end
+  end)
+
+  it("sets them again after a car reset gave the boxes back", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    gun.checkSeatPrompt()
+    t[8].translationOffset = vec3(0, 0, 0) -- the game rebuilt the trigger
+    gun.checkSeatPrompt()
+    expect(t[8].translationOffset.z).toBe(-AWAY)
+  end)
+
+  it("leaves the prompt alone on foot and with the setting on, and restores when the mod stops", function()
+    local t = addTriggers(engine.playerId)
+    orbit()
+    _G.gameplay_walk = { isWalking = function() return true end }
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(0)
+    _G.gameplay_walk = nil
+    core.config.set("gun.orbitSeatPrompt", true)
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(0)
+    core.config.set("gun.orbitSeatPrompt", false)
+    gun.checkSeatPrompt()
+    expect(t[7].translationOffset.z).toBe(-AWAY)
+    gun.pogLevelEnd()
+    expect(t[7].translationOffset.z).toBe(0)
+  end)
+
+  it("takes the prompt off other cars nearby too, not far away ones (Greyson 2026-12-11 screenshot)", function()
+    local nearCar = core_vehicles.spawnNewVehicle("sedan", { pos = { x = 6, y = 4, z = 0 }, rot = { x = 0, y = 1 } })
+    local far = core_vehicles.spawnNewVehicle("sedan", { pos = { x = 300, y = 0, z = 0 }, rot = { x = 0, y = 1 } })
+    local tNear, tFar = addTriggers(nearCar:getID()), addTriggers(far:getID())
+    orbit()
+    gun.checkSeatPrompt()
+    expect(tNear[8].translationOffset.z).toBe(-AWAY)
+    expect(tNear[0].translationOffset.z).toBe(0)
+    expect(tFar[8].translationOffset.z).toBe(0)
+    _G.gameplay_walk = { isWalking = function() return true end } -- on foot he walks up to cars to get in
+    gun.checkSeatPrompt()
+    _G.gameplay_walk = nil
+    expect(tNear[8].translationOffset.z).toBe(0)
+  end)
+
+  it("does nothing on a car without trigger data", function()
+    orbit()
+    gun.checkSeatPrompt()
+    expect(gun.isRunning()).toBeTruthy()
   end)
 end)

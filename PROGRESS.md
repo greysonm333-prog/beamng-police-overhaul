@@ -203,6 +203,13 @@
     round a suspect it cannot stop behind, on a side with room and no other car, holds beside it and drops
     back when it drives on (`docs/driver.md`, "Swerve"; `out.swerve`; run sheet 4, run 2).
 
+- 2026-12-11 final weapons fixes (unit-tested only; run sheet RUN_SHEET_ALL section O): gun hand 0.15 m outside the
+  driver's door glass the car reports (eyeInfo glassR), level with the head; one hit per window per round
+  (vanilla glass has a triangle on each face, so a round counted twice); vanilla rear window "backlight" was
+  classified as a lamp lens (cracked on round 1), now glass with weapons.rearGlassHits 4, side 3, sideGlassJ 900;
+  seat-swap prompt off on every car within 40 m in outside views (enterSeat_* trigger translationOffset moved
+  500 m down, console-tested by Greyson on his car; setting gun.orbitSeatPrompt); muzzle flash about twice the
+  size, 60 ms, at least 3 frames, drawn from both faces.
 - **Police rounds start at the officer's window (2026-12-11, unit-tested only):** Greyson saw police rounds
   start "in strange places, not close to the driver window". Found in `chase/firepos.lua`: a stopped unit fired
   from a point a metre ahead of the seats, 0.45 m outside the car and above the roof line (an officer standing

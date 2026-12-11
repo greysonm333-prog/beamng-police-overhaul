@@ -44,8 +44,13 @@ M.DENT_DURATION = 0.002         -- s over which a dent impulse is applied (force
 -- the pane shows the spiderweb, at 1 it breaks the vanilla way.
 -- Laminated windshield (unchanged, "the front windshield is fine"): cracks from the first hit, ~4 pistol
 -- hits or 2 rifle hits until the whole pane turns to the vanilla cracked look (it stays in place).
-M.SIDE_GLASS_SHATTER_J = 3000
-M.SIDE_GLASS_MIN_HITS = 6       -- rounds a side window stands at least
+-- One round is one hit on a pane: vanilla side glass has a collision triangle on each face, so until
+-- 2026-12-11 a round crossing a window counted twice (the self-test showed "glass:penetrate, glass:penetrate"
+-- per round, and the "6 rounds" window broke on the 3rd). Greyson 2026-12-11: 3 rounds for a side window is
+-- right; the rear window ("backlight" in vanilla jbeam) tougher, about 4.
+M.SIDE_GLASS_SHATTER_J = 900   -- J; low enough that every gun reaches the per-round cap (3 rounds of any gun)
+M.SIDE_GLASS_MIN_HITS = 3       -- rounds a side window stands at least
+M.REAR_GLASS_MIN_HITS = 4       -- rounds the rear window stands at least
 M.SIDE_GLASS_CRACK_AT = 0.45    -- damage share from which side glass shows the spiderweb
 M.GLASS_BROKEN_EPS = 1e-6       -- six hits of 1/6 must count as 1
 M.PANE_MAX_NODES = 16           -- a pane without a glass-material node larger than this is not trusted
@@ -82,11 +87,23 @@ function M.smallDentKick(joules)
   return math.min(M.SMALL_DENT_MAX_KICK, M.SMALL_DENT_KICK * math.sqrt(joules / M.DENT_REF_J))
 end
 
+--- Is a breakGroup / deformGroup the rear window? ("backlight", "backglass", "rear_window", "rearglass" ...)
+function M.isRearGlass(name)
+  local s = lower(name)
+  return s:find("backlight", 1, true) ~= nil or s:find("backglass", 1, true) ~= nil
+    or s:find("rearglass", 1, true) ~= nil or s:find("rear_glass", 1, true) ~= nil
+    or s:find("rearwindow", 1, true) ~= nil or s:find("rear_window", 1, true) ~= nil
+end
+
 --- Kind of a breakGroup / part from its name: windshield, glass, light, mirror, fuelTank or nil.
 function M.groupKind(name)
   local s = lower(name)
   if s == "" then return nil end
   if s:find("windshield", 1, true) or s:find("windscreen", 1, true) then return "windshield" end
+  -- vanilla calls the rear window "backlight" (etkc/etk800/bastion _glass.jbeam: breakGroup "backlight",
+  -- deformGroup "backlight_break"); it held "light", so until 2026-12-11 it was taken for a lamp lens and
+  -- cracked on the first round
+  if M.isRearGlass(s) then return "glass" end
   -- before "glass": "headlightglass_L_break" is a light lens, not a window
   if s:find("light", 1, true) or s:find("lamp", 1, true) or s:find("signal", 1, true) then return "light" end
   if s:find("mirror", 1, true) then return "mirror" end
@@ -367,7 +384,7 @@ function M.build(src)
     table.sort(meshes)
     table.sort(cids)
     model.glass[g] = { kind = pane.kind, beams = pane.beams, breakGroup = pane.breakGroup, meshes = meshes,
-      mscs = mscs, nodes = cids, brittle = pane.brittle,
+      mscs = mscs, nodes = cids, brittle = pane.brittle, rear = M.isRearGlass(g) or nil,
       used = pane.hasGlassNode or pane.nodeCount <= M.PANE_MAX_NODES }
     -- Brittle side glass beams are weak (roamer_glass.jbeam: beamStrength 9100 N, deformationTriggerRatio
     -- 0.02) and run to the door's belt-line nodes: a dent kick on such a node breaks the whole window.
@@ -555,7 +572,8 @@ end
 -- round = { mass, diameter }
 -- opts = { rand, thicknessScale, isTriBroken(cid), openPanes (set of pane names rounds pass through),
 --          glassDamage (table pane -> damage 0..1+, updated),
---          sideGlassShatterJ, sideGlassMinHits, windshieldBreakJ, dentScale, smallDents, maxCrossings,
+--          sideGlassShatterJ, sideGlassMinHits, rearGlassMinHits, windshieldBreakJ, dentScale, smallDents,
+--          maxCrossings,
 --          maxRicochets }
 -- Returns { crossings, effects, holes, exit = {pos, dir, speed} | nil, stopped = bool, tested }.
 function M.trace(model, posOf, ray, round, speed, opts)
@@ -587,6 +605,7 @@ function M.trace(model, posOf, ray, round, speed, opts)
   local thickness = opts.thicknessScale or 1
   local glassDmg = opts.glassDamage or {}
   local function paneKey(tri) return tri.pane or tri.group end
+  local hitPanes = {} -- panes this round already hit (a window's two faces are one hit)
   local openPanes = opts.openPanes or {}
   local function paneGone(tri)
     -- a shattered or rolled-down side window is an open hole: rounds fly through the door's window triangles
@@ -689,12 +708,18 @@ function M.trace(model, posOf, ray, round, speed, opts)
       local key = paneKey(bestTri) or ("tri" .. tostring(bestTri.cid))
       crossing.group = key
       local before = glassDmg[key] or 0
-      if before < 1 then
+      local again = kind == "glass" and hitPanes[key]
+      hitPanes[key] = true
+      if before < 1 and not again then
         local threshold = kind == "windshield" and (opts.windshieldBreakJ or M.WINDSHIELD_BREAK_J)
           or (opts.sideGlassShatterJ or M.SIDE_GLASS_SHATTER_J)
         local share = 0.5 * round.mass * speed * speed / threshold
         if kind == "glass" then
-          share = math.min(share, 1 / math.max(1, opts.sideGlassMinHits or M.SIDE_GLASS_MIN_HITS))
+          local paneRow = bestTri.pane and model.glass and model.glass[bestTri.pane]
+          local rear = (paneRow and paneRow.rear) or M.isRearGlass(key)
+          local hits = rear and (opts.rearGlassMinHits or M.REAR_GLASS_MIN_HITS)
+            or (opts.sideGlassMinHits or M.SIDE_GLASS_MIN_HITS)
+          share = math.min(share, 1 / math.max(1, hits))
         end
         local after = before + share
         glassDmg[key] = after

@@ -9,7 +9,7 @@
 --   * The aim point is what lies under the crosshair: a ray from the camera through the crosshair that
 --     ignores your own car (castRayStatic for the world, box tests for other cars).
 --   * Where the gun is (Greyson's markup, 2026-12-09 run): the driver holds it out of the driver window at
---     arm's reach (ARM_OUT beyond the car's side, a little ahead of and below the eye). Any line from there
+--     arm's reach (HAND_OUT beyond the door glass, level with the head). Any line from there
 --     that does not run through your own car is a shot: the whole half of the world on the driver's side,
 --     forward along the car included (not just what the head sees through the window).
 --   * Targets on the passenger side: the driver points the gun across the cabin from inside (CABIN_REACH
@@ -26,9 +26,16 @@ local M = {}
 
 M.FRONT_BLOCK_DEG = 0    -- default off: optional cone around straight ahead with no shots (old rule)
 M.TP_RAISE = 0.18        -- third person: crosshair height above the screen centre, fraction of half the height
-M.ARM_OUT = 0.17         -- m: the gun hand beyond the side of the car's box (driver window, arm out; Greyson
-                         -- 2026-12-10: half the old 0.35, closer to the door)
-M.ARM_FWD = 0.30         -- m: ... ahead of the driver's eye
+-- The gun hand out of the driver window (Greyson 2026-12-11, top-down screenshots: "aligned with the dummy's
+-- head, and like half a foot outside the window"). Measured from the driver's door glass the car reports;
+-- until then from the box side, which the mirrors widen, so the hand sat ~0.45 m out and 0.3 m ahead.
+M.HAND_OUT = 0.15        -- m: the gun hand beyond the driver's door glass (half a foot)
+M.HAND_FWD = 0           -- m: ... ahead of the driver's eye (level with the head)
+M.HAND_DOWN = 0.05       -- m: ... below the driver's eye
+M.GLASS_INSET = 0.25     -- m: door glass inside the box side when the car reports none (mirrors, tumblehome)
+M.HAND_CLEAR = 0.12      -- m: the own-car test box on the driver side ends this far inside the hand (the
+                         -- zone Greyson approved 2026-12-10 stays: forward along the car still shoots)
+M.ARM_FWD = 0.30         -- m: the hand across the cabin / over the seat: ahead of the driver's eye ...
 M.ARM_DOWN = 0.12        -- m: ... below the driver's eye
 M.CABIN_REACH = 0.35     -- m: the gun hand inside the cabin toward the passenger window (across-the-car shots)
 M.EYE_GUESS = { f = 0, r = 0.38, u = 0.40 } -- m from the box centre when the car reports no driver eye
@@ -179,13 +186,35 @@ function M.eyeWorld(carPos, fr, eye, box, eyeSide)
   return B.add(box.center, M.fromLocal(fr, g.f, (eyeSide or -1) * g.r, g.u))
 end
 
---- The gun hand out of the driver window: ARM_OUT beyond the box side on the eye side, ARM_FWD ahead of and
--- ARM_DOWN below the eye.
-function M.armHand(box, fr, eyePos, eyeSide)
-  local f, _, u = M.toLocal(B.sub(eyePos, box.center), fr)
+--- The gun hand out of the driver window: HAND_OUT beyond the driver's door glass on the eye side, HAND_FWD
+-- ahead of and HAND_DOWN below the eye. glassR = the glass's distance from carPos across the car (the car's
+-- report); without it the glass is taken GLASS_INSET inside the box side.
+function M.armHand(box, fr, eyePos, eyeSide, carPos, glassR)
   local side = eyeSide or -1
-  return B.add(box.center, M.fromLocal(fr, f + M.ARM_FWD, side * (M.halfWidth(box, fr.right) + M.ARM_OUT),
-    u - M.ARM_DOWN))
+  local base, out
+  if glassR and carPos then
+    base, out = carPos, glassR + M.HAND_OUT
+  else
+    base, out = box.center, M.halfWidth(box, fr.right) - M.GLASS_INSET + M.HAND_OUT
+  end
+  local f, _, u = M.toLocal(B.sub(eyePos, base), fr)
+  return B.add(base, M.fromLocal(fr, f + M.HAND_FWD, side * out, u - M.HAND_DOWN))
+end
+
+--- The own-car box for shots from the hand out of the window: on the driver side it ends HAND_CLEAR inside
+-- the hand (the hand sits inside the mirror-wide box), elsewhere it is the box.
+function M.armBox(box, fr, hand, eyeSide)
+  local lat = M.axisAlong(box, fr.right)
+  local _, r = M.toLocal(B.sub(hand, box.center), fr)
+  local reach = math.abs(r) - M.HAND_CLEAR + M.OWN_BOX_SHRINK -- crossesBox shrinks by OWN_BOX_SHRINK
+  if reach >= box.half[lat] then return box end
+  -- move the centre toward the far side so only the driver-side face comes in
+  local cut = box.half[lat] - reach
+  local half = { box.half[1], box.half[2], box.half[3] }
+  half[lat] = box.half[lat] - cut / 2
+  local sign = B.dot(box.axes[lat], fr.right) >= 0 and 1 or -1
+  local shift = B.scale(box.axes[lat], -(eyeSide or -1) * sign * cut / 2)
+  return { center = B.add(box.center, shift), axes = box.axes, half = half }
 end
 
 --- The gun hand pointed across the cabin: CABIN_REACH from the eye toward the passenger side, ARM_FWD ahead,
@@ -222,7 +251,7 @@ end
 function M.solve(a)
   local box, fr, side = a.box, a.fr, a.eyeSide or -1
   local eyePos = M.eyeWorld(a.carPos or box.center, fr, a.eye, box, side)
-  local hand = M.armHand(box, fr, eyePos, side)
+  local hand = M.armHand(box, fr, eyePos, side, a.carPos, a.eye and a.eye.glassR)
   local windows = a.windows or {}
   local block = a.frontBlockDeg or M.FRONT_BLOCK_DEG
   if block > 0 and math.abs(M.yawDeg(B.sub(a.target, box.center), fr)) < block then
@@ -230,7 +259,8 @@ function M.solve(a)
   end
   local armDir = B.norm(B.sub(a.target, hand))
   local inward = armDir and B.dot(armDir, fr.right) * -side or 0
-  if armDir and inward <= math.sin(math.rad(M.ARM_INWARD_DEG)) and not M.crossesBox(hand, a.target, box) then
+  if armDir and inward <= math.sin(math.rad(M.ARM_INWARD_DEG))
+    and not M.crossesBox(hand, a.target, M.armBox(box, fr, hand, side)) then
     return { status = windows.driver and "glass" or "clear", which = "driver", muzzle = hand }
   end
   local tf = M.toLocal(B.sub(a.target, eyePos), fr)

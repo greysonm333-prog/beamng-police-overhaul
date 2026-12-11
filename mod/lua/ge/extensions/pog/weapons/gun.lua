@@ -49,7 +49,7 @@ M.SETTINGS = {
   ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
     description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
-    description = "Short muzzle flash at the gun (a small star burst for two frames)." },
+    description = "Short muzzle flash at the gun (a star burst for about 60 ms)." },
   ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
     description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
       .. "screen, whatever this says." },
@@ -64,6 +64,10 @@ M.SETTINGS = {
       .. "Off = the HUD app draws it (a few frames behind the pointer)." },
   ["gun.centreDot"] = { type = "boolean", default = true,
     description = "Small dot in the middle of the crosshair." },
+  ["gun.orbitSeatPrompt"] = { type = "boolean", default = false,
+    description = "Outside views of your car: keep the game's seat-swap outline and \"Sit here\" prompt. Off = "
+      .. "they are gone there (doors, hood, trunk and cabin switches still work); always there in first person "
+      .. "and on foot." },
   ["gun.brass"] = { type = "boolean", default = true,
     description = "Quiet brass landing on seats and carpet after each shot (placeholder sound)." },
   ["gun.perCar"] = { type = "boolean", default = true,
@@ -76,6 +80,7 @@ local OWNER = "weapons.gun"
 local FRAME_HZ = 240              -- scheduler runs at most once per frame: every frame
 local AIM_HZ = 30                 -- aim point, status and crosshair updates per second
 local UI_HZ = 8
+local SEAT_PROMPT_RANGE_M = 40    -- m around the player's car whose seat-swap prompts go in outside views
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot
 local BRASS_VOLUME = 0.12
 local RELOAD_VOLUME = 0.35
@@ -174,7 +179,7 @@ function M.onEye(r)
   if not state.ctx or type(r) ~= "table" then return end
   state.stats.eyeReplies = state.stats.eyeReplies + 1
   if r.vehId ~= state.eye.vehId then return end
-  if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side } end
+  if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side, glassR = r.glassR } end
 end
 
 --- Ask the player's car once which side windows it has (a car with no glass on a side shoots clear there).
@@ -339,10 +344,15 @@ local function drawFlash(f, age)
     f.moved = shown
     shown.pos = B.add(f.pos, B.scale(f.vel, age))
   end
+  -- a slow frame must not skip the flash: it shows for MF.MIN_FRAMES drawn frames however long they take
+  f.frames = (f.frames or 0) + 1
+  age = math.min(age, MF.LIFE_S * (f.frames - 1) / MF.MIN_FRAMES)
   local n = MF.build(shown, age, cam and cam.pos, flashTris)
   for i = 1, n do
     local t = flashTris[i]
+    -- both faces: whether the game culls back faces of these triangles is unverified (2026-12-11, no flash seen)
     a.drawTriSolid(t.a, t.b, t.c, t.colour)
+    a.drawTriSolid(t.a, t.c, t.b, t.colour)
   end
 end
 
@@ -420,7 +430,10 @@ local function aimFrame()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
   drawCursorCrosshair(t)
-  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt, t - (state.flashUntil - MF.LIFE_S)) end
+  local fl = state.flashAt
+  if fl and (t < state.flashUntil or (fl.frames or 0) < MF.MIN_FRAMES) then
+    drawFlash(fl, t - (state.flashUntil - MF.LIFE_S))
+  end
 end
 
 local function onHit(entry)
@@ -603,6 +616,49 @@ function M.checkView()
   elseif not tp and state.parked then
     M.setOut(true)
   end
+end
+
+--- Seat-swap prompt (Greyson 2026-12-10: "i dont want this to appear at all" in orbit view; 2026-12-11: it
+-- still showed on other cars): the seat triggers of every car within SEAT_PROMPT_RANGE_M are out of reach while
+-- the camera is outside the car he sits in, and back in first person, on foot (walking up to a car to get in),
+-- out of range and when the mod stops. Runs with the HUD refresh; a reset or repair puts the game's own boxes
+-- back, so the wanted state is set again on every pass (four property writes per car).
+function M.checkSeatPrompt()
+  if not state.ctx then return end
+  local a = adapter()
+  local id = playerId()
+  local cam = id and not a.isWalking() and a.camera() or nil
+  local hide = cam ~= nil and not cfg("gun.orbitSeatPrompt") and not a.firstPersonView(cam.pos)
+  local want = {}
+  if hide then
+    local here = a.position(id) or cam.pos
+    for _, vid in ipairs(a.vehicleIds()) do
+      local p = vid == id and here or a.position(vid)
+      if p and B.len(B.sub(p, here)) <= SEAT_PROMPT_RANGE_M then want[vid] = true end
+    end
+  end
+  local seat = state.seat
+  for vid in pairs(seat.hidden) do
+    if not want[vid] then
+      a.seatTriggersReachable(vid, true)
+      seat.hidden[vid] = nil
+    end
+  end
+  seat.count = 0
+  for vid in pairs(want) do
+    local n = a.seatTriggersReachable(vid, false)
+    if n then
+      seat.hidden[vid] = true
+      seat.count = seat.count + n
+    end
+  end
+end
+
+local function restoreSeatPrompts()
+  local seat = state.seat
+  if not seat then return end
+  for vid in pairs(seat.hidden) do adapter().seatTriggersReachable(vid, true) end
+  seat.hidden, seat.count = {}, 0
 end
 
 local function inPool(id)
@@ -878,9 +934,11 @@ function M.pogStart(ctx)
   state.cursor, state.mouseLocked = {}, false
   state.gameDrawn, state.drawWarned, state.kick, state.kickT, state.kickShots = false, false, 0, nil, nil
   state.hitT, state.hitCrit = nil, false
+  state.seat = { hidden = {}, count = 0 }
   state.uiTask = ctx.scheduler.every("weapons.gun.ui", UI_HZ, function()
     M.checkCar()
     M.checkView()
+    M.checkSeatPrompt()
     M.pushUi()
   end, { owner = OWNER })
 end
@@ -890,6 +948,7 @@ function M.pogLevelReady() end
 function M.pogLevelEnd()
   if not state.ctx then return end
   M.setOut(false)
+  restoreSeatPrompts()
   state.fades, state.reloading = {}, nil
   state.windows = { pending = {}, faded = {}, open = {}, broken = {}, known = {}, probed = {}, nextId = 0 }
 end

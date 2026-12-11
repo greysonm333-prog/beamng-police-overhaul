@@ -95,6 +95,13 @@ local function toyCar()
   end
   local roof = node(v(11.5, -0.85, 1.9))
   tris[#tris + 1] = { cid = 9000 + #tris, id1 = c3, id2 = c4, id3 = roof }
+  -- a window with a collision triangle on each face (2 cm apart), as vanilla side glass has: one round
+  -- crosses it twice (in-game self-test 2026-12-11: "glass:penetrate, glass:penetrate" per round)
+  quad(-0.86, 23.0, 24.0, 1.05, 1.5, { breakGroup = "doorglass_RL" })
+  quad(-0.84, 23.0, 24.0, 1.05, 1.5, { breakGroup = "doorglass_RL" })
+  -- the rear window as vanilla names it (etkc/etk800/bastion: breakGroup "backlight"), also two-faced
+  quad(-0.86, 26.0, 27.0, 1.05, 1.5, { breakGroup = "backlight" })
+  quad(-0.84, 26.0, 27.0, 1.05, 1.5, { breakGroup = "backlight" })
   local src = {
     nodes = nodes, beams = beams, triangles = tris, wheels = { [0] = { pressureGroup = "wheel_FL" } },
     engines = { { name = "mainEngine", blockNodes = { nodes[e1].cid, nodes[e2].cid } } },
@@ -140,7 +147,8 @@ describe("vehicle hits: model", function()
 
   it("classifies triangles", function()
     expect(model.counts.steel).toBe(9) -- door skins, the roof triangle by the windshield, ETK door, tailgate
-    expect(model.counts.glass).toBe(8) -- breakGroup window, vanilla door window, ETK door window, quarter
+    -- breakGroup window, vanilla door window, ETK door window, quarter, two-faced door window, backlight
+    expect(model.counts.glass).toBe(16)
     expect(model.counts.windshield).toBe(6)
     expect(model.counts.plastic).toBe(2)
     expect(model.counts.tire).toBe(2)
@@ -214,21 +222,21 @@ describe("vehicle hits: trace", function()
     expect(#res.holes).toBe(0)
   end)
 
-  it("only marks a side window with the first two rounds, spiderwebs it with the third", function()
+  it("only marks a side window with the first round, spiderwebs it with the second", function()
     local dmg = {}
-    for i = 1, 2 do
+    for i = 1, 1 do
       local r = trace(model, posOf, v(i * 0.1 - 0.3, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
       expect(r.crossings[1].kind).toBe("glass")
       expect(#effectsOf(r, "glassCrack")).toBe(0)
       expect(#effectsOf(r, "glassShatter")).toBe(0)
       expect(#r.holes).toBe(1) -- the bullet hole in the glass
     end
-    local r3 = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
-    expect(#effectsOf(r3, "glassCrack")).toBe(1)
-    expect(#effectsOf(r3, "glassShatter")).toBe(0)
+    local r2 = trace(model, posOf, v(0, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
+    expect(#effectsOf(r2, "glassCrack")).toBe(1)
+    expect(#effectsOf(r2, "glassShatter")).toBe(0)
   end)
 
-  it("breaks a side window with the sixth round, pistol or rifle, and leaves an open frame", function()
+  it("breaks a side window with the third round, pistol or rifle, and leaves an open frame", function()
     for _, id in ipairs({ "pistol", "rifle" }) do
       local w = D.weapon(id)
       local dmg = {}
@@ -244,11 +252,38 @@ describe("vehicle hits: trace", function()
           expect(#r.holes).toBe(0)
         end
       end
-      expect(broke).toBe(6)
+      expect(broke).toBe(3)
       -- the window is gone: the next round flies through the opening
       local after = trace(model, posOf, v(0.2, -2, 1.3), v(0, 1, 0), 1.5, { glassDamage = dmg })
       expect(#after.crossings).toBe(0)
     end
+  end)
+
+  local function roundsToBreak(x, id)
+    local w = D.weapon(id or "pistol")
+    local dmg = {}
+    for i = 1, 20 do
+      local r = H.trace(model, posOf, { origin = v(x, -2, 1.3), dir = v(0, 1, 0), length = 1.5 }, w, w.speed,
+        { rand = rand0, glassDamage = dmg })
+      if #effectsOf(r, "glassShatter") > 0 then return i, r end
+    end
+    return nil
+  end
+
+  it("counts a round through both faces of a window as one hit (Greyson 2026-12-11: broke on the 3rd of 6)", function()
+    local n = roundsToBreak(23.5)
+    expect(n).toBe(H.SIDE_GLASS_MIN_HITS)
+  end)
+
+  it("takes the vanilla rear window (\"backlight\") for glass, not a lamp, and it stands 4 rounds", function()
+    expect(H.groupKind("backlight")).toBe("glass")
+    expect(H.groupKind("backlight_break")).toBe("glass")
+    expect(H.groupKind("taillight_L")).toBe("light")
+    local n, r = roundsToBreak(26.5)
+    expect(n).toBe(4)
+    expect(H.REAR_GLASS_MIN_HITS > H.SIDE_GLASS_MIN_HITS).toBeTruthy()
+    expect(effectsOf(r, "glassShatter")[1].kind).toBe("glass")
+    expect(roundsToBreak(26.5, "rifle")).toBe(4)
   end)
 
   it("takes the number of rounds a side window stands from sideGlassMinHits", function()
