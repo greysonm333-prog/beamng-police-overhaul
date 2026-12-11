@@ -305,6 +305,7 @@ local function createProps()
     local ok, err = a.loadMaterials(Model.dir .. "main.materials.json")
     if not ok then log().warn("heli", "materials not loaded: %s", tostring(err)) end
     state.materialsLoaded = true
+    state.materialsResult = ok and true or tostring(err) -- for the self-test's engine-call check
   end
   local body, err = a.spawnModel(Model.dir .. Model.body, "pog_heli")
   if not body then
@@ -677,6 +678,7 @@ function M.probe()
     state.props = props
     removeProps()
   end
+  out.materials = state.materialsResult -- true, the error, or nil when this level has not loaded them yet
   local sid, sErr = a.playSoundFile(Sound.dir .. Sound.rotorChunk, 0.0001, 1)
   out.sound = sid ~= nil and true or tostring(sErr)
   if sid ~= nil then
@@ -711,7 +713,7 @@ end
 
 function M.pogLevelReady()
   state.levelReady = true
-  state.materialsLoaded = nil
+  state.materialsLoaded, state.materialsResult = nil, nil
 end
 
 function M.pogLevelEnd()

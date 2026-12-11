@@ -119,6 +119,7 @@ before_each(function()
   engine = Fake.install()
   core = Fake.loadCore()
   _G.pog_weapons_gun, _G.pog_police_pool, _G.pog_core_main = nil, nil, nil
+  _G.pog_selftest_calls, _G.pog_selftest_carcheck = nil, nil -- their own specs (selftest_calls, carcheck)
   _G.pog_weapons_holes = load("lua/ge/extensions/pog/weapons/holes.lua")
   weapons = load("lua/ge/extensions/pog/weapons/main.lua")
   _G.pog_weapons_main = weapons
@@ -317,6 +318,10 @@ describe("selftest: target car", function()
   end)
 
   it("borrows a police pool car, repairs it and parks it again", function()
+    -- the fake engine runs a car's queued Lua in _G: parking runs the light-bar check (alone, no other spec
+    -- has defined electrics yet)
+    local savedElectrics = rawget(_G, "electrics")
+    _G.electrics = savedElectrics or { values = {}, set_lightbar_signal = function() end }
     _G.pog_police_configs = load("lua/ge/extensions/pog/police/configs.lua")
     local pool = load("lua/ge/extensions/pog/police/pool.lua")
     _G.pog_police_pool = pool
@@ -340,6 +345,7 @@ describe("selftest: target car", function()
     expect(engine.vehicle(t.id).resets).toBe(1)
     expect(pool.counts().parked).toBe(2)
     pool.pogStop(ctx)
+    _G.electrics = savedElectrics
   end)
 
   it("does not touch the pool when selftest.usePoolCar is off", function()

@@ -9,8 +9,10 @@
 -- numbers behind it (pog_selftest_checks). What only eyes and ears can judge stays on a short list.
 --
 --   pog_selftest_main.run()      -- start (also the "Self-test" button in POG Control)
+--   pog_selftest_main.run({ only = "calls" })  -- only the engine-call check (POG Control > Tools)
 --   pog_selftest_main.abort()    -- stop early; the report is still written
---   Report: settings/pog/selftest/report.json and "selftest" lines in beamng.log.
+--   Report: settings/pog/selftest/report.json and "selftest" lines in beamng.log; the engine-call check also
+--   writes settings/pog/selftest/engine_calls.json (pog_selftest_calls).
 --
 -- A pass means the game answered as expected. It does not replace looking at it once: see M.EYES in the
 -- checks module.
@@ -20,7 +22,7 @@ local B = require("pog_lib/ballistics")
 local M = {}
 
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_core_scheduler", "pog_adapter",
-  "pog_selftest_checks" }
+  "pog_selftest_checks", "pog_selftest_calls" }
 
 M.UI_EVENT = "PogSelfTest"
 M.REPORT_FILE = "settings/pog/selftest/report.json"
@@ -34,6 +36,8 @@ M.SETTINGS = {
 
 local OWNER = "selftest"
 local TICK_HZ = 20
+local CALLS_TIMEOUT_S = 30        -- s for the engine-call check (about 40 probes, a few readbacks of 0.3-1.5 s)
+local CALLS_SETTLE_STEPS = 100    -- steps at most to settle a timed-out engine-call check
 local NEARBY_TARGET_M = 40        -- a parked car within this distance is used as the target
 local NEARBY_MAX_SPEED = 1.0      -- m/s; a moving car is not a target
 local POOL_WAIT_S = 4             -- s to wait for a pool car to appear
@@ -61,6 +65,7 @@ local state = {
 local function g(name) return rawget(_G, name) end
 local function adapter() return g("pog_adapter") end
 local function checks() return g("pog_selftest_checks") end
+local function calls() return g("pog_selftest_calls") end
 local function weapons() return g("pog_weapons_main") end
 local function pool() return g("pog_police_pool") end
 local function cfg(key) return state.ctx.config.get(key) end
@@ -133,7 +138,9 @@ local function preflightStep()
     local gunExt = rawget(_G, "pog_weapons_gun")
     push(run, C.evalGunEye(gunExt and gunExt.pogStatus and gunExt.pogStatus() or nil))
     local heli = rawget(_G, "pog_police_heli")
-    push(run, C.evalHeli(heli and heli.probe and heli.probe() or nil))
+    run.heliProbe = heli and heli.probe and heli.probe() or nil
+    push(run, C.evalHeli(run.heliProbe))
+    push(run, C.evalCarCheck(g("pog_selftest_carcheck") and g("pog_selftest_carcheck").lastSummary()))
     if not weapons() or not weapons().fire then
       push(run, result("weapons", "Bullet system is running", C.FAIL, "pog_weapons_main is not loaded"))
       run.noWeapons = true
@@ -164,7 +171,8 @@ local function targetStep()
   return { name = "Getting a target car", timeout = POOL_WAIT_S + SETTLE_TARGET_S + 1,
     enter = function(run)
       local C, a = checks(), adapter()
-      if run.noWeapons or not run.playerId then return end
+      -- the engine-call check borrows the car too (it moves and repairs it), even without the bullet system
+      if (run.noWeapons and run.only ~= "calls") or not run.playerId then return end
       local pos, dir = a.position(run.playerId), a.direction(run.playerId)
       if not (pos and dir) then return end
       run.playerPos, run.playerDir = pos, dir
@@ -398,6 +406,41 @@ local function perfStep()
   end }
 end
 
+--- Every adapter call still marked unverified, run once and judged (pog_selftest_calls).
+local function callsStep()
+  local cr
+  return { name = "Checking engine calls", timeout = CALLS_TIMEOUT_S,
+    enter = function(run)
+      if not calls() then return end
+      local t = run.target
+      cr = calls().newRun({ playerId = run.playerId, targetId = t and t.source == "pool" and t.id or nil,
+        heliProbe = run.heliProbe })
+    end,
+    poll = function() return cr == nil or calls().step(cr, now()) end,
+    leave = function(run)
+      local C, log = checks(), state.ctx.log
+      if not cr then
+        push(run, result("engine.unverified", "Engine calls marked unverified work in game", C.SKIP,
+          "pog_selftest_calls is not loaded"))
+        return
+      end
+      -- timed out: settle what is left now (readbacks that were still waiting are judged as they stand)
+      local guard = 0
+      while not cr.done and guard < CALLS_SETTLE_STEPS do
+        calls().step(cr, math.huge)
+        guard = guard + 1
+      end
+      for _, r in ipairs(calls().checkRows(cr, C)) do push(run, r) end
+      for _, line in ipairs(calls().format(cr)) do log.info(OWNER, "calls %s", line) end
+      local report = calls().report(cr, { version = state.ctx.version, level = state.ctx.levelName,
+        serial = run.serial })
+      local ok, err = adapter().writeJson(calls().REPORT_FILE, report)
+      if not ok then log.warn(OWNER, "could not write %s: %s", calls().REPORT_FILE, tostring(err)) end
+      run.calls = report.counts
+    end,
+  }
+end
+
 local function cleanupStep()
   local parkAt
   return { name = "Putting the target car back", timeout = 2,
@@ -430,7 +473,7 @@ local function finish(run, aborted)
     target = run.target and { id = run.target.id, source = run.target.source, resetOk = run.target.resetOk,
       resetError = run.target.resetError } or nil,
     plan = run.plan and run.plan.targets or nil, before = run.before, after = run.after,
-    settings = state.ctx.config.overrides(),
+    settings = state.ctx.config.overrides(), calls = run.calls, only = run.only,
   }
   state.last, state.run = report, nil
   state.ctx.scheduler.cancelOwner(OWNER)
@@ -505,22 +548,32 @@ local function onEvent(name)
   end
 end
 
---- Start a self-test. Returns true, or false and a reason.
-function M.run()
+--- Start a self-test. opts.only = "calls": only the mod check, the target car and the engine-call check.
+-- Returns true, or false and a reason.
+function M.run(opts)
   if not state.ctx then return false, "the mod is off" end
   if state.run then return false, "a self-test is already running" end
   if not state.ctx.levelName then return false, "load a level first" end
+  local carCheck = g("pog_selftest_carcheck")
+  if carCheck and carCheck.pogStatus and carCheck.pogStatus().running then
+    return false, "the car check is running"
+  end
+  local only = type(opts) == "table" and opts.only or nil
   state.runs = state.runs + 1
-  local run = { serial = state.runs, startedAt = now(), results = {}, steps = {}, index = 0, shotResults = {} }
+  local run = { serial = state.runs, startedAt = now(), results = {}, steps = {}, index = 0, shotResults = {},
+    only = only }
   queue(run, preflightStep())
   queue(run, targetStep())
-  queue(run, planStep())
-  queue(run, stateStep("before", "Reading the car before the shots"))
-  queue(run, shotsStep())
-  queue(run, stateStep("after", "Waiting for the tyre to leak, then reading the car again", READBACK_SETTLE_S))
-  queue(run, readbackStep())
-  queue(run, worldStep())
-  queue(run, perfStep())
+  if only ~= "calls" then
+    queue(run, planStep())
+    queue(run, stateStep("before", "Reading the car before the shots"))
+    queue(run, shotsStep())
+    queue(run, stateStep("after", "Waiting for the tyre to leak, then reading the car again", READBACK_SETTLE_S))
+    queue(run, readbackStep())
+    queue(run, worldStep())
+    queue(run, perfStep())
+  end
+  queue(run, callsStep())
   queue(run, cleanupStep())
   state.run = run
   local ev = state.ctx.events

@@ -1,6 +1,18 @@
 # PROGRESS
 
 ## Done
+- **Engine-call check + car check (2026-12-11, Greyson's ask, unit-tested only, 2042 tests; not run in game):**
+  the self-test now runs every adapter function still marked unverified (63 of them; `pog_selftest_calls`, about
+  40 probes) and judges each: pass (a readback agreed), ran (no error, nothing to read back), fail, skip. Results
+  in `settings/pog/selftest/engine_calls.json`, `selftest calls` lines in beamng.log and the self-test rows
+  `engine.unverified` / `engine.<fn>`; POG Control > Tools > Reports > **Check engine calls** runs only that part.
+  `tests/spec/selftest_calls_spec.lua` fails when an unverified function has no probe. **Car check**
+  (`pog_selftest_carcheck`, Tools > Cops): finds the level's longest near-straight road, spawns each distinct pool
+  car there in turn and drives it flat out (vehicle extension `pog_carcheck`, `pog_lib/car_check`: pure pursuit,
+  lifts for curves, stops before the end), timed with the Dragy meter (0-60, 0-100 km/h, 1/4 mile) plus top speed
+  (reached when it stops rising at full throttle, else a lower bound), then checks the tier order; report
+  `settings/pog/selftest/carcheck.json`, self-test row `police.carCheck`. After his run: turn the passed calls'
+  markers into `[verified in game 2026-12-..]` from engine_calls.json. Docs: `docs/selftest.md`.
 - **Apps and dev tools audit (2026-12-11, Greyson's ask, unit-tested only; untested in game):** POG Control is the
   hub (Home / Settings / Tools): a browser for every setting (grouped tabs, search, changed marked, reset one or a
   tab; `pog_lib/settings_view`) and every test button in one registry (`pog_ui_devtools.register`, groups shown in
