@@ -49,7 +49,7 @@ M.SETTINGS = {
   ["gun.movingAccuracy"] = { type = "number", default = 1, min = 0, max = 3,
     description = "How much speed and bumps open up your shots (0 = a moving car shoots like a parked one)." },
   ["gun.muzzleFlash"] = { type = "boolean", default = true,
-    description = "Short muzzle flash at the gun (a small star burst for two frames)." },
+    description = "Short muzzle flash at the gun (a star burst for about 60 ms)." },
   ["gun.muzzleFlashSize"] = { type = "number", default = 1, min = 0.2, max = 3,
     description = "Size of the muzzle flash (1 = normal). Up close it never gets larger than a small spot on "
       .. "screen, whatever this says." },
@@ -344,10 +344,15 @@ local function drawFlash(f, age)
     f.moved = shown
     shown.pos = B.add(f.pos, B.scale(f.vel, age))
   end
+  -- a slow frame must not skip the flash: it shows for MF.MIN_FRAMES drawn frames however long they take
+  f.frames = (f.frames or 0) + 1
+  age = math.min(age, MF.LIFE_S * (f.frames - 1) / MF.MIN_FRAMES)
   local n = MF.build(shown, age, cam and cam.pos, flashTris)
   for i = 1, n do
     local t = flashTris[i]
+    -- both faces: whether the game culls back faces of these triangles is unverified (2026-12-11, no flash seen)
     a.drawTriSolid(t.a, t.b, t.c, t.colour)
+    a.drawTriSolid(t.a, t.c, t.b, t.colour)
   end
 end
 
@@ -425,7 +430,10 @@ local function aimFrame()
     adapter().uiTrigger(M.AIM_EVENT, M.aimState())
   end
   drawCursorCrosshair(t)
-  if t < state.flashUntil and state.flashAt then drawFlash(state.flashAt, t - (state.flashUntil - MF.LIFE_S)) end
+  local fl = state.flashAt
+  if fl and (t < state.flashUntil or (fl.frames or 0) < MF.MIN_FRAMES) then
+    drawFlash(fl, t - (state.flashUntil - MF.LIFE_S))
+  end
 end
 
 local function onHit(entry)

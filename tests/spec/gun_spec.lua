@@ -781,13 +781,31 @@ describe("player gun: aim (third person)", function()
     expect(select(2, gun.fire())).toBe("blocked")
   end)
 
-  it("shows the flash for two frames only (first run 2026-12-09: 60 ms was too much)", function()
+  it("shows the flash about 60 ms, from both faces, then it is gone (Greyson 2026-12-11: none seen)", function()
+    local MF = require("pog_lib/muzzle_flash")
     gun.setOut(true)
     gun.fire()
-    frames(2)
     engine.draws = {}
-    frames(1) -- 0.05 s after the shot
+    frames(1)
+    local n = triCount()
+    expect(n >= 24 and n % 2 == 0).toBeTruthy() -- every triangle twice, once per face
+    frames(math.ceil(MF.LIFE_S / DT) + 1)
+    engine.draws = {}
+    frames(1)
     expect(triCount()).toBe(0)
+  end)
+
+  it("draws the flash on at least three frames even when the game runs slowly", function()
+    local MF = require("pog_lib/muzzle_flash")
+    gun.setOut(true)
+    gun.fire()
+    local shown = 0
+    for _ = 1, 6 do
+      engine.draws = {}
+      core.scheduler.update(0.1) -- 10 fps: each frame is longer than the whole flash
+      if triCount() > 0 then shown = shown + 1 end
+    end
+    expect(shown).toBe(MF.MIN_FRAMES)
   end)
 
   it("keeps the first-person flash small on screen and facing the eye", function()
