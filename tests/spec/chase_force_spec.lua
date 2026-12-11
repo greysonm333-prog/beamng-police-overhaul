@@ -161,6 +161,39 @@ describe("force ladder: rams", function()
     expect(list[1].hard).toBe(false)
   end)
 
+  -- Greyson 2026-12-11: "even if the cop crashes into me, it counts it as a ram and jumps my wanted level up".
+  it("does not blame the suspect for a unit that pulls out across its path", function()
+    local fs = Fo.new()
+    -- the unit crosses the road 6 m ahead at 8 m/s; the suspect at 25 m/s cannot stop
+    local unit = { id = 3, pos = { x = 6, y = -1 }, vel = { x = 0, y = 8 }, dir = { x = 0, y = 1 }, length = 5,
+      width = 2 }
+    local n = 0
+    for i = 0, 3 do
+      unit.pos = { x = 6, y = -1 + 0.8 * i }
+      n = n + #rams(fs, i * 0.1, car(-1 + 2.5 * i, 0, 25, 0), { unit })
+    end
+    expect(n).toBe(0)
+  end)
+
+  it("does not blame the suspect for a unit that drives head-on into it", function()
+    local fs = Fo.new()
+    local unit = { id = 4, pos = { x = 9, y = 0 }, vel = { x = -12, y = 0 }, dir = { x = -1, y = 0 }, length = 5,
+      width = 2 }
+    local n = 0
+    for i = 0, 4 do
+      unit.pos = { x = 9 - 1.2 * i, y = 0 }
+      n = n + #rams(fs, i * 0.1, car(1.2 * i, 0, 12, 0), { unit })
+    end
+    expect(n).toBe(0)
+  end)
+
+  it("still books the suspect swerving into a unit that drives straight beside it", function()
+    local fs = Fo.new()
+    local beside = { id = 5, pos = { x = 0.5, y = 2.0 }, vel = { x = 20, y = 0 }, dir = { x = 1, y = 0 }, length = 5,
+      width = 2 }
+    expect(#rams(fs, 0, car(0, 0, 20, 6), { beside })).toBe(1)
+  end)
+
   it("ignores rubbing below 7 mph and counts one long scrape once", function()
     local fs = Fo.new()
     local beside = { id = 2, pos = { x = 0, y = 2.0 }, vel = { x = 20, y = 0 }, dir = { x = 1, y = 0 }, length = 5,

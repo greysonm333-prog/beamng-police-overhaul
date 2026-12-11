@@ -68,7 +68,8 @@ M.DEFAULTS = {
   clearCooldownS = 15.0,       -- s after an outcome before radar enforcement resumes
   disabledRecoverS = 5.0,      -- s in disabled before asking for a respawn
   pursuitCalloutS = 15.0,      -- s between "still with it" updates
-  lostGraceS = 2.5,            -- s out of every unit's sight before a pursuit counts as lost
+  lostGraceS = 4.0,            -- s out of every unit's sight before a pursuit counts as lost (2.5 s gave 20 flips in
+                               -- his 2026-12-11 run)
 }
 
 --- A new brain. opts = { callsign, overrides = { ...DEFAULTS keys } }.

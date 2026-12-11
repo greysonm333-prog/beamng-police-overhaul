@@ -330,7 +330,7 @@ describe("losing the suspect", function()
     engine.walls = { { 150, -20, 150, 20 } } -- wall across the road between them
     p.pos = { x = 300, y = 0, z = 0 }
     p.vel = { x = 0, y = 0, z = 0 }
-    step(5) -- the lost-sight call waits for the routine "still with it" call to finish
+    step(6.5) -- 4 s of grace; the lost-sight call waits for the routine "still with it" call to finish
     local s = chase.pogStatus()
     expect(s.state).toBe("lost")
     expect(lastCommand(unitId())).toContain('mode="aiGoto"')
@@ -1837,7 +1837,7 @@ describe("race driver in a pursuit", function()
     end
     expect(chase.pogStatus().state).toBe("pursuit")
     sees = false
-    step(4) -- past the grace: lost
+    step(5) -- past the grace: lost
     expect(chase.pogStatus().state).toBe("lost")
     P.look = look
     local cmd = lastCommand(unitId())
@@ -2200,7 +2200,7 @@ describe("air support", function()
     p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
     cop.vel = { x = 5, y = 0, z = 0 }
     chase._state().brain.cfg.searchTimeoutS = 10
-    step(5)
+    step(6)
     expect(chase.pogStatus().state).toBe("lost")
     for _ = 1, 400 do -- 40 s of air sightings at 10 Hz: far past the 25 s after which a track is lost
       expect(chase.airSighting({ pos = p.pos, vel = p.vel, speed = 0, source = "Air-1" })).toBe(true)
