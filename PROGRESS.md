@@ -1,6 +1,13 @@
 # PROGRESS
 
 ## Done
+- **Right-click panning with the gun out + quieter cases (2026-12-11 night, Greyson's playthrough, unit-tested
+  only):** the gun hid the game's pointer in orbit (PR 70) and right mouse no longer swung the camera; the pointer is
+  now shown while right mouse is down (`adapter.rightMouseDown` = ui_imgui.IsMouseDown(1) [unverified], probe added)
+  so the game can take the mouse. `gun.hidePointer` off is the fallback. Case sounds half as loud and after every
+  other shot (`CASE_VOLUME`, `CASE_EVERY` in gun.lua). Car hit debris: a round that goes in (or stops) no longer
+  throws fast sparks back (they read as ricochets): 1-3 m/s sparks living 0.06-0.13 s, slower paint flakes; the fast
+  spray stays for real ricochets (`pog_lib/impact_fx` KINDS.sparkRicochet). Run sheet section T.
 - **Gun audio overhaul (2026-12-11, Greyson: "implement everything you said in the doc", unit-tested only; not
   heard in game):** hits sound per car part (`pog_lib/impact_sound` PART map: panel, block, radiator, tank, rim,
   tire, plastic; `_ext` outside, `_int` sitting in the hit car) with follow-ups (`followUps`: the next part a
@@ -353,6 +360,15 @@
 - **12 fps spike in the same run:** not our Lua (1.6 ms a frame, max 6.1) and not physics (sim time kept pace).
   Frame-locked 30 fps windows start each time a helicopter arrives (news heli, police heli); suspected render
   cost of the helicopters, handed to the helicopter thread to confirm.
+- HUD app dropdowns and typing (2026-12-11, Greyson: "the dropdowns dont work, and i cant type/edit values" in
+  every POG app; unit-tested + headless jsdom click/typing checks, untested in game). Causes: a native `<select>`
+  never opens in the game's off-screen browser, and text/number boxes get no keys unless the app calls the
+  engine's `setCEFTyping(true)` on focus (what the game's own `bngLinkInput` / `BngTextInput` do); also, live
+  re-renders wrote the old value back into a box while typing. Each app (PogControl, PogWeapons, PogGun) now has
+  `makeFields`: `dropdown` (button + rows, one open at a time, closes on a press outside) and `box` (keyboard via
+  new `adapter.setTyping` [unverified, self-test probe], draft kept while focused, commit on Enter/blur, Escape
+  reverts, lets go on `CEFTypingLostFocus`). The settings slider keeps its dragged value too. Run sheet
+  docs/apps/RUN_SHEET.md U4-U4c.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

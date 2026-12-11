@@ -46,6 +46,27 @@ describe("impact_fx", function()
     end
   end)
 
+  it("keeps a round going INTO the car from looking like a ricochet: slow, short sparks and chips at the hole "
+    .. "(Greyson 2026-12-11 night)", function()
+    local fastest = { chip = 0, spark = 0 }
+    local sparkLife = 0
+    for seed = 1, 30 do
+      for _, p in ipairs(FX.burst(crossing("steel"), opts({ rand = B.rng(seed) }))) do
+        fastest[p.kind] = math.max(fastest[p.kind] or 0, B.len(p.vel))
+        if p.kind == "spark" then sparkLife = math.max(sparkLife, p.life) end
+      end
+    end
+    expect(fastest.spark <= 3.5).toBeTruthy()
+    expect(fastest.chip <= 3).toBeTruthy()
+    expect(sparkLife <= 0.15).toBeTruthy()
+    -- a real ricochet still throws fast sparks
+    local rico = 0
+    for _, p in ipairs(FX.burst(crossing("steel", "ricochet"), opts({ dir = B.norm({ x = 1, y = 0.12, z = 0 }) }))) do
+      if p.kind == "spark" then rico = math.max(rico, B.len(p.vel)) end
+    end
+    expect(rico > 5).toBeTruthy()
+  end)
+
   it("colours most chips like the car's paint, the rest primer and bare metal", function()
     local paint, other = 0, 0
     for seed = 1, 20 do

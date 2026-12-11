@@ -115,3 +115,12 @@ UI events from the chase (M2): `PogChase` (2 Hz state), `PogRadio` (each transmi
 Lua pushes state with `guihooks.trigger(name, data)` (adapter `uiTrigger`); Vue apps listen with
 `bridge.events.on(name, fn)` and call back with `bridge.api.engineLua(code)`. M0 showed polls can go unanswered
 (about 11 %), so apps rely on pushed events and only poll as a fallback.
+
+Form controls in the game's UI (the off-screen browser) need care; each app has the same `makeFields` helper:
+- No native `<select>`: its list is an OS popup the game never draws, so it never opens. Use `fields.dropdown`
+  (a button plus rows drawn by the app).
+- A text or number box only gets keystrokes after the engine's `setCEFTyping(true)` (adapter `setTyping`), and
+  must hand them back with `setCEFTyping(false)` on blur; the game sends `CEFTypingLostFocus` when it takes the
+  keyboard back. Use `fields.box`, which also keeps the typed text while the app re-renders from live events
+  (Vue writes the `value` prop back on every render) and commits on Enter or blur (Escape reverts).
+- Sliders keep the dragged value in app state for the same reason (PogControl `st.slide`).

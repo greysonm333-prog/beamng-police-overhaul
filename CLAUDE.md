@@ -31,6 +31,8 @@ BeamNG gives vehicles, physics, maps; every system is ours. Owner: Greyson (expe
 - Branch per milestone (`m<N>/integration`), PR to main, Greyson merges. Commit stable work before new features.
 - Test buttons go in the `pog_ui_devtools.register{...}` registry (shown in POG Control > Tools and POG Cops), not
   in an app's Vue file; new settings appear in POG Control > Settings by themselves (`docs/architecture.md`).
+- In a Vue app never use a native `<select>` or a bare `<input>` for typing: use the app's `makeFields` helper
+  (`fields.dropdown`, `fields.box`); see `docs/architecture.md` > UI for why.
 - In game, `pog_selftest_main.run()` (or POG Control > Self-test) checks the mechanical parts by itself
   (`docs/selftest.md`); add a check there when a feature has something the game can report back.
 - Greyson tests in game with a run sheet (`docs/.../RUN_SHEET.md`); results land in his user folder

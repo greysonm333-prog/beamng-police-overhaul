@@ -357,6 +357,20 @@ probe { fns = { "viewportSize" }, run = function(_, rec, a)
   end
 end }
 
+-- false is the resting state (nothing typed into), so calling it changes nothing while the self-test runs
+probe { fns = { "setTyping" }, run = function(_, rec, a)
+  if not a.has("setCEFTyping") then
+    rec("setTyping", M.FAIL, "setCEFTyping is missing (text boxes in the HUD apps never get the keyboard)")
+    return
+  end
+  local ok, err = a.setTyping(false)
+  if ok then
+    rec("setTyping", M.PASS, "setCEFTyping(false) accepted")
+  else
+    rec("setTyping", M.FAIL, "setCEFTyping(false) failed: " .. tostring(err))
+  end
+end }
+
 probe { fns = { "mouseOverUi", "cursor", "mouseHit" }, run = function(_, rec, a)
   if a.has("getCEFFocusMouse") then
     rec("mouseOverUi", M.PASS, "mouse over a HUD app = " .. tostring(a.mouseOverUi()))
@@ -612,6 +626,13 @@ probe { fns = { "playSound2D", "playSoundAt", "playSoundFile", "soundVolume", "s
     rec("soundStop", okS and M.PASS or M.FAIL, okS and "the source was found, stopped and deleted"
       or "no source object to stop")
   end }
+
+-- The gun shows the pointer again while right mouse is down (so the game can swing the orbit camera).
+probe { fns = { "rightMouseDown" }, run = function(_, rec, a)
+  local down = a.rightMouseDown()
+  rec("rightMouseDown", down == nil and M.FAIL or M.RAN, down == nil and "imgui did not answer"
+    or ("imgui answered " .. tostring(down) .. " (whether it sees the button over the game is for the run sheet)"))
+end }
 
 -- The ear ring's muffling writes the game's own audio blur; 0 is what core_sounds itself writes every frame.
 probe { fns = { "setAudioParam" }, run = function(_, rec, a)

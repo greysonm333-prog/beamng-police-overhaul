@@ -22,7 +22,7 @@ local GLOBALS = {
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
-  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse",
+  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse", "setCEFTyping",
   "Sim", "loadJsonMaterialsFile", "MatrixF",
 }
 
@@ -461,6 +461,8 @@ function M.install(opts)
     GetBackgroundDrawList1 = function() return "bg" end,
     -- shapes drawn this run (engine.shapeDraws), and imgui's mouse (engine.imMouse; nil = none, as -FLT_MAX)
     GetMousePos = function() return engine.imMouse or { x = -3.4e38, y = -3.4e38 } end,
+    -- imgui's mouse buttons (engine.imButtons[0 left, 1 right]), as editor/vizHelper.lua reads im.IsMouseDown(1)
+    IsMouseDown = function(b) return (engine.imButtons or {})[b] == true end,
     ImDrawList_AddRectFilled = function(_, a, b, col)
       engine.shapeDraws[#engine.shapeDraws + 1] = { kind = "rect", x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y, col = col }
     end,
@@ -479,6 +481,7 @@ function M.install(opts)
   engine.screen = { w = 1920, h = 1080 }
   engine.shapeDraws, engine.imMouse, engine.cefMouse = {}, nil, false
   _G.getCEFFocusMouse = function() return engine.cefMouse end
+  _G.setCEFTyping = function(on) engine.cefTyping = on end
   _G.gameplay_police = {
     enabled = true,
     getPursuitVars = function() return engine.policeVars end,
