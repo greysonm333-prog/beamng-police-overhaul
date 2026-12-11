@@ -1585,6 +1585,55 @@ describe("test tools (POG Cops app)", function()
   end)
 end)
 
+describe("POG Cops test tools", function()
+  it("sets the stars and starts a pursuit from patrol", function()
+    start({ poolSize = 2 })
+    step(3)
+    expect(chase.setStars(4)).toBe(4)
+    step(1)
+    local s = chase.pogStatus()
+    expect(s.level).toBe(4)
+    expect(s.state ~= "patrol").toBe(true)
+    expect(chase.setStars(0)).toBe(0)
+    expect(chase.pogStatus().level).toBe(0)
+  end)
+
+  it("puts a chosen car behind the player as a backup the backup count does not send home", function()
+    start({ poolSize = 4, config = { ["chase.maxBackups"] = 0 } })
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    expect(chase.spawnBehind()).toBe(false)
+    local d = chase.pushTestUi()
+    expect(#d.fleet >= 1).toBe(true)
+    local car
+    for _, f in ipairs(d.fleet) do
+      if f.parked > 0 and not car then car = f.car end
+    end
+    expect(chase.spawnBehind(car)).toBe(true)
+    expect(chase.pogStatus().level).toBe(1)
+    local ok, why = chase.spawnBehind(car)
+    expect(ok).toBe(false)
+    expect(why).toBe("a car is already on its way")
+    step(2)
+    local P = _G.pog_chase_perception -- the units keep the player in sight, so the pursuit holds
+    local look = P.look
+    P.look = function(eye, dt, ...) local _, r, d2 = look(eye, dt, ...) eye.seen = true return true, r, d2 end
+    for i = 1, 4 do -- the player drives on east at 10 m/s (a stopped one is arrested)
+      p.pos, p.vel = { x = 200 + 5 * i, y = 0, z = 0 }, { x = 10, y = 0, z = 0 }
+      step(0.5)
+    end
+    expect(chase.pogStatus().state).toBe("pursuit")
+    P.look = look
+    local s = chase.pogStatus()
+    expect(#s.backupUnits).toBe(1)
+    expect(s.backupUnits[1].leaving).toBe(false) -- maxBackups 0 sends an ordinary backup home at once
+    d = chase.pushTestUi()
+    expect(#d.units).toBe(2)
+    expect(d.units[2].car).toBe(car)
+  end)
+end)
+
 describe("POG Cops app data", function()
   it("lists the chase, settings and every police car", function()
     start({ poolSize = 2 })

@@ -262,14 +262,22 @@ end
 -- Bring a parked car to `pos` facing `dir`, moving at `speed` m/s along it.
 -- Returns the slot number (the car appears on the next frame, then "pool.materialized"
 -- is emitted), or nil and a reason ("no parked car", "no ground under the spot", ...).
--- `tiers` (optional): tier names in order of preference (pog_police_configs.tiersFor); only a parked car of
--- one of them is used. Cars of an untiered fleet (override, mode all) count as every tier. Nil = any car.
+-- `tiers` (optional): tier names in order of preference (pog_police_configs.tiersFor), or "model/config" for
+-- one car (test); only a parked car of one of them is used. Cars of an untiered fleet (override, mode all)
+-- count as every tier. Nil = any car.
 function M.materialize(pos, dir, speed, tiers)
   local slot
   if type(tiers) == "table" then
     for _, want in ipairs(tiers) do
+      local oneCar = want:find("/", 1, true) ~= nil
       for _, s in ipairs(state.slots) do
-        if s.state == "parked" and (s.tier == nil or s.tier == want) then slot = s break end
+        local fits
+        if oneCar then fits = (s.model or "") .. "/" .. (s.config or "") == want
+        else fits = s.tier == nil or s.tier == want end
+        if s.state == "parked" and fits then
+          slot = s
+          break
+        end
       end
       if slot then break end
     end
@@ -350,6 +358,12 @@ end
 
 function M.isPoolVehicle(id)
   return state.byVeh[id] ~= nil
+end
+
+--- A pool car's { slot, model, config, tier, source }, or nil for other cars.
+function M.slotOf(id)
+  local s = state.byVeh[id]
+  return s and { slot = s.slot, model = s.model, config = s.config, tier = s.tier, source = s.source } or nil
 end
 
 --- Tier of a pool car ("patrol" | "fast" | "pursuit"), or nil for other cars and untiered fleets.

@@ -9,7 +9,7 @@ no US livery for the model), no SUVs, no Sunburst, no unmarked cars. Faster cars
 |---|---|---|---|
 | patrol | 0-2 | `bastion/police_v8_awd_A` (stock), `etk800/pog_patrol` | 844 Police + stock `etk_engine_i4_2.0_ecu_250_stage1` and `_internals_heavy` (aim: a little quicker than the Bastion's 5.4 s) |
 | fast | 3 | `bastion/pog_sportgt` | stock Sport GT (488 hp) + police equipment and Belasco livery; speed limiter off (stock Sport GT stops at 139 mph, slower than the patrol Bastion) |
-| pursuit | 4-5 | `bastion/pog_battlehawk`, `etkc/pog_kc8x` | stock Battlehawk (717 hp) + police equipment and livery (no pushbar: its bumper has no slot); stock KC8x TTSport+ (603 hp) + the KC6x highway police lightbar, siren and flashers, paint Black Diamond, no livery (only a German one exists) |
+| pursuit | 4-5 | `bastion/pog_battlehawk`, `etkc/pog_kc8x` | stock Battlehawk (717 hp) + police equipment and livery (no pushbar: its bumper has no slot); stock KC8x TTSport+ (603 hp) + the KC6x highway police lightbar and flashers, the other cops' siren (`soundscape_siren_20`), paint Black Diamond, no livery (only a German one exists) |
 
 Stock numbers are from the game's `info_*.json`; ours have no numbers until measured in game (Dragy).
 
@@ -31,6 +31,14 @@ Stock numbers are from the game's `info_*.json`; ours have no numbers until meas
 config with the stock police parts laid over it. `tools/cop_configs/jbeam_lenient.py` checks a `.pc` against the
 model's jbeam (every chosen part fits its slot); engines, bulbs and wheels live in `common.zip` and are taken
 unchanged from the stock donors.
+
+## Test tools (POG Cops)
+- `pog_chase_main.setStars(n)`: wanted level exactly n (0-5) via `heat.setLevel` (ledger entry "test"); above 0
+  starts a pursuit from patrol.
+- `spawnBehind(choice)`: a car of tier `patrol|fast|pursuit` or exact `model/config` right behind the player
+  (the one-on-one placement). With a unit out it is a backup with `pinned` set, which the backup count never
+  sends home (the chase ending still does); with no chase on the player becomes wanted at the tier's stars (>=1).
+- `solo(choice)`: one-on-one with that tier or car. App rows: `pushTestUi().fleet` and each unit's `car`/`tier`.
 
 ## Unverified in game
 - Whether the game lists our `pog_*` configs and spawns them with the right parts and paint (`defaultPaintName1`).

@@ -105,6 +105,19 @@ describe("tiers", function()
     expect(slot).toBe(1) -- no fast car left: a patrol car
   end)
 
+  it("hands out one chosen car by model/config and reports what a pool car is", function()
+    setup(5, { configs = TIERED, settings = { ["pool.fastCars"] = 1, ["pool.pursuitCars"] = 2 } })
+    frames(8)
+    local s = pool.pogStatus().slots
+    expect(pool.materialize({ x = 40, y = 40, z = 0 }, dir, 0, { "etkc/pog_kc8x" })).toBe(5)
+    local info = pool.slotOf(s[5].vehId)
+    expect(info.model .. "/" .. info.config .. " " .. info.tier).toBe("etkc/pog_kc8x pursuit")
+    expect(pool.slotOf(-1)).toBeNil()
+    local slot, why = pool.materialize({ x = 80, y = 80, z = 0 }, dir, 0, { "etkc/pog_kc8x" })
+    expect(slot).toBeNil() -- the only one is out: no other car stands in for it
+    expect(type(why)).toBe("string")
+  end)
+
   it("refuses a car of a tier it does not have parked", function()
     setup(3, { configs = TIERED, settings = { ["pool.fastCars"] = 0, ["pool.pursuitCars"] = 1 } })
     frames(6)

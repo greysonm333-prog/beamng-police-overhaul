@@ -15,4 +15,18 @@ West Coast USA, Borderless window, traffic on. Install the new zip with the game
 7. **Stragglers.** On the highway, pull away from a slow unit. When it is far behind and out of sight it should
    vanish and a faster car join. beamng.log shows "behind and losing ground; back to the pool".
 
+### Shortcut: POG Cops test tools
+
+Steps 4-6 are quicker with the POG Cops app (it lists which car each unit is, with its tier, under "Units"):
+
+- **Wanted stars (test) − / +** sets the stars at once (0-5). Going above 0 starts a pursuit.
+- **Car behind me: Patrol car / 3-star car / 4-5 star car** puts a car of that tier right behind you. With no
+  chase on, you become wanted at that tier's stars. With a cop already out, it joins as an extra unit that stays
+  in the chase whatever "Backup units" says (stack three to test the rolling box).
+- **Pool cars** lists every car in the pool (parked / total). **Behind** adds that exact car; **Solo** starts a
+  one-on-one with it. "Last spawn failed: ..." says why a car could not be placed (none parked, no road).
+
+T1. Stars to 2, then 3, then 4, with "Backup units" at 2 or more: check the backups that join match the tier.
+T2. Solo each pool car in turn on a straight and floor it: note which ones keep up.
+
 Send back: `settings/pog/selftest/report.json`, `beamng.log`, and what you saw at each step.

@@ -10,6 +10,8 @@ import { useBridge } from "@/bridge"
 const EVENT = "PogCops"
 const POLL_MS = 500
 const STALE_MS = 3000
+const MAX_STARS = 5
+const TIER_NAMES = { patrol: "patrol 0-2*", fast: "3*", pursuit: "4-5*" }
 const PUSH = "if pog_chase_main then pog_chase_main.pushTestUi() end"
 const AGGRESSION_STEP = 0.05
 const MAX_BACKUPS = 3
@@ -145,6 +147,33 @@ export default defineComponent({
         btn("Helicopter go home", "#475569", () => heli("dismiss()")),
         btn("Loudspeaker (test)", "#0f766e", () => heli("megaphone()")),
       ]))
+      if (d && d.running && typeof d.level === "number") {
+        const lv = d.level
+        out.push(stepper("Wanted stars (test)", lv, lv + " / " + MAX_STARS,
+          () => chase("setStars(" + Math.max(0, lv - 1) + ")"),
+          () => chase("setStars(" + Math.min(MAX_STARS, lv + 1) + ")")))
+        out.push(h("div", { style: S.small }, "Car behind me (joins the chase, the backup count won't send it home)"))
+        out.push(h("div", { style: S.grid }, [
+          btn("Patrol car", "#1d4ed8", () => chase("spawnBehind(\"patrol\")")),
+          btn("3-star car", "#7c3aed", () => chase("spawnBehind(\"fast\")")),
+          btn("4-5 star car", "#9f1239", () => chase("spawnBehind(\"pursuit\")")),
+        ]))
+      }
+      if (d && d.running && d.spawnError) out.push(h("div", { style: S.small }, "Last spawn failed: " + d.spawnError))
+      if (d && d.running && d.fleet && d.fleet.length) {
+        out.push(h("div", { style: S.small }, "Pool cars (parked / total): Behind = add one, Solo = 1-on-1 with it"))
+        for (const f of d.fleet) {
+          const call = JSON.stringify(f.car)
+          out.push(h("div", { style: S.unit }, [
+            h("span", (TIER_NAMES[f.tier] || f.tier || "any") + "  " + f.car + "  " + f.parked + "/" + f.total),
+            h("span", [
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("spawnBehind(" + call + ")") },
+                "Behind"),
+              h("button", { style: S.step, disabled: !f.parked, onClick: () => chase("solo(" + call + ")") }, "Solo"),
+            ]),
+          ]))
+        }
+      }
       if (d && d.heli && typeof d.heli.enabled === "boolean") {
         out.push(toggle("Helicopter at 4 stars", d.heli.enabled, "heli.enabled"))
       }
@@ -192,7 +221,8 @@ export default defineComponent({
         out.push(h("div", { style: S.small }, "Units"))
         for (const u of d.units) {
           out.push(h("div", { style: S.unit }, [
-            h("span", u.callsign + "  " + u.role),
+            h("span", u.callsign + "  " + u.role +
+              (u.car ? "  " + (TIER_NAMES[u.tier] || u.tier || "") + " " + u.car : "")),
             h("span", (u.dist != null ? u.dist + " m  " : "") + (u.mph != null ? u.mph + " mph  " : "") +
               (LIGHTS[u.lights] || "")),
           ]))
