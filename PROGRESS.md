@@ -544,6 +544,10 @@
   helicopter (engine pans, our volume model), isPlaying checked after 1.5 s, else the proven 2D chunks. Engine-call
   probe for createSoundSource / moveSoundSource / soundPlaying / deleteSoundSource. Weapons' optional "emitter"
   world-sound mode uses the same silent emitter path.
+- Helicopter launch stall (his 12-11 evening log: "heli.crew took 79 ms" / "news.crew took 79 ms" at each launch =
+  "Importing COLLADA: pog_heli.dae" etc.; the shape was imported again for every flight because the models were
+  deleted after each one). Now both helicopters build their models hidden 3-4 s after the level is ready and only
+  hide them (and switch their lights off) between flights; they are deleted at level end. Unit-tested only.
 - Helicopter fps by day (his 12-11 evening run, another thread's reading): fps dropped to a 30 fps lock within
   seconds of each helicopter arriving, Lua 1.6 ms. Suspect only. Change: the position lights (3 PointLights with
   flares per helicopter) are switched on only at night. Unmeasured; next run: compare fps with and without

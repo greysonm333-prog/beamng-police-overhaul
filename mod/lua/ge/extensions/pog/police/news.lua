@@ -44,6 +44,7 @@ local FLY_HZ = 240                  -- every frame (the scheduler runs a task at
 local CREW_BUDGET_MS, FLY_BUDGET_MS = 0.5, 0.8
 local RADIO_PRIORITY = 1            -- the lowest: chase calls go first
 local MPS_TO_MPH = 2.23694
+local PREWARM_S = 4                 -- s after the level is ready: build the model, hidden
 
 -- Flight: a camera platform, not a pursuit unit. It keeps off the car's LEFT (the police unit flies on its
 -- right), well behind, and circles a stopped car wide and slow.
@@ -88,7 +89,10 @@ end
 
 local function despawn(why)
   local wasUp = state.craft and state.craft.heli ~= nil
-  if state.craft then air().remove(state.craft) end
+  if state.craft then
+    -- kept hidden for the next story (a deleted model is imported from its .dae again: about 80 ms)
+    if why == "level end" or why == "model gone" then air().remove(state.craft) else air().park(state.craft) end
+  end
   if wasUp then
     log().info("news", "news helicopter removed (%s)", tostring(why))
     state.ctx.events.emit("news.left", { why = why })
@@ -181,7 +185,6 @@ local function crewTick(dt)
   if crew.phase == "waiting" then
     air().prepare(craft) -- build the model ahead of time (hidden), not in the second it appears
   elseif crew.phase == "idle" then
-    if craft.props and not craft.heli then air().remove(craft) end -- the story ended before it got there
     state.test = nil
   end
 end
@@ -238,6 +241,10 @@ end
 function M.pogLevelReady()
   state.levelReady = true
   air().resetMaterials()
+  -- build the model now, hidden, so its import is part of loading the level, not of a chase
+  state.ctx.scheduler.after(PREWARM_S, function()
+    if state.levelReady and not state.craft.heli and cfg("news.enabled") then air().prepare(state.craft) end
+  end, { owner = OWNER, name = "news.prewarm" })
 end
 
 function M.pogLevelEnd()

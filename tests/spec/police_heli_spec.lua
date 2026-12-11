@@ -27,6 +27,19 @@ local function objects(class)
   return list
 end
 
+-- What can be seen or heard: models not hidden, lights switched on, live sound objects.
+local function visible()
+  local n = 0
+  for _, o in ipairs(engine.objects) do
+    if not o.deleted and ((o.class == "TSStatic" and not o.hidden) or o.fields.isEnabled == "true"
+      or o.class == "SFXEmitter") then n = n + 1 end
+  end
+  for _, s in ipairs(engine.audioSources) do
+    if not s.deleted then n = n + 1 end
+  end
+  return n
+end
+
 local function body()
   for _, o in ipairs(objects("TSStatic")) do
     if o.fields.shapeName == Model.dir .. Model.body then return o end
@@ -89,8 +102,11 @@ describe("police helicopter", function()
     chase.state = { level = 3, state = "pursuit", seen = true }
     run(5)
     expect(heli.pogStatus().crew.phase).toBe("idle")
-    expect(#engine.objects).toBe(0)
     expect(#chase.radio).toBe(0)
+    -- the model was built hidden after the level loaded (its import belongs to the loading, not to a chase)
+    expect(#objects("TSStatic")).toBe(3)
+    expect(visible()).toBe(0)
+    expect(#engine.sounds).toBe(0)
   end)
 
   it("is launched at four stars with a radio call and an alert, and is not in the sky yet", function()
@@ -110,12 +126,11 @@ describe("police helicopter", function()
     for _, l in ipairs(objects("PointLight")) do expect(l.fields.isEnabled).toBe("false") end
     expect(heli.pogStatus().spawned).toBe(false)
     expect(heli.uiStatus().etaS > 0).toBe(true)
-    -- called off before it took off: everything is removed again
+    -- called off before it took off: it stays hidden, nothing to remove
     chase.state = { level = 0, state = "clear", seen = false }
-    run(0.5)
-    expect(#objects("TSStatic")).toBe(3) -- not on the first sign: the chase must stay over for a few seconds
-    run(Crew.DEFAULTS.endGraceS)
-    expect(#objects("TSStatic")).toBe(0)
+    run(Crew.DEFAULTS.endGraceS + 0.5)
+    expect(heli.pogStatus().crew.phase).toBe("idle")
+    expect(visible()).toBe(0)
     expect(chase.radio[#chase.radio].key).toBe("heliCancel")
   end)
 
@@ -271,10 +286,19 @@ describe("police helicopter", function()
     run(30)
     expect(heli.pogStatus().spawned).toBe(false) -- far off and behind the camera
     expect(heli.pogStatus().crew.phase).toBe("idle")
-    for _, class in ipairs({ "TSStatic", "SpotLight", "PointLight", "SFXEmitter" }) do
-      expect(#objects(class)).toBe(0)
-    end
-    expect(#sounds(Sound.rotorChunk)).toBe(0) -- the 3D emitter played the rotor, no 2D chunks
+    expect(visible()).toBe(0) -- hidden, dark and silent ...
+    expect(#objects("TSStatic")).toBe(3) -- ... but kept for the next flight (no new import)
+    expect(#sounds(Sound.rotorChunk)).toBe(0) -- the 3D source played the rotor, no 2D chunks
+    -- the next chase brings the same model back
+    local made = #engine.objects
+    arrive(5)
+    expect(heli.pogStatus().spawned).toBe(true)
+    expect(body().hidden).toBe(false)
+    local models = 0
+    for _, o in ipairs(engine.objects) do if o.class == "TSStatic" then models = models + 1 end end
+    expect(models).toBe(3) -- no model was created again
+    expect(#engine.objects - made <= 1).toBe(true) -- at most the rotor sound's own object
+    expect(#engine.materialFiles).toBe(1)
   end)
 
   it("plays the rotor from a 3D source that follows the helicopter's direction (default auto)", function()
