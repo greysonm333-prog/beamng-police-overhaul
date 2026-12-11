@@ -268,6 +268,10 @@
   `chase.arrestMaxDamage` (game damage number, `pog_adapter.vehicleDamage` [unverified], 0 = off until the scale
   is measured; logged at every crash and arrest). A forced pursuit (wanted-level button) now starts its episode, so
   the outcome no longer says "after 0.0 s". Self-test row `chase.crashDamage`.
+  PIT traffic check loosened (Greyson: "loosen it"; two pushes in his run ended "bystanders" at 85-90 mph):
+  `chase.pitBystanders` "loose" (default) counts only a car within 5 m to the side (his lane or the next) and
+  about 1 s ahead (at least 12 m); a push under way stops only for one within 4 m and 0.5 s (at least 8 m).
+  "strict" is the old rule (3 s ahead across 24 m), "off" ignores traffic.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the

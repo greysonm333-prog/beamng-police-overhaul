@@ -585,8 +585,8 @@ describe("pro pursuit tactics", function()
   end)
 
   it("does not PIT with a bystander's car close ahead, and calls a running PIT off for one", function()
-    chaseFrom(12, 15)
-    local car = engine.addVehicle({ pos = { x = 140, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    chaseFrom(12, 15) -- the suspect at x = 112: a car 12 m ahead in the next lane is in the way (loose zone)
+    local car = engine.addVehicle({ pos = { x = 124, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
     engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
     engine.traffic[car] = { role = { name = "standard" } }
     step(5)
@@ -598,13 +598,28 @@ describe("pro pursuit tactics", function()
     chaseFrom(12, 15)
     step(3.6)
     expect(chase.pogStatus().tactics.mode).toBe("pit")
-    car = engine.addVehicle({ pos = { x = 145, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    car = engine.addVehicle({ pos = { x = 140, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(1)
+    expect(chase.pogStatus().tactics.mode).toBe("pit") -- 28 m ahead: the push goes on (strict stopped it)
+    car = engine.addVehicle({ pos = { x = 118, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
     engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
     engine.traffic[car] = { role = { name = "standard" } }
     step(1)
     s = chase.pogStatus()
     expect(s.tactics.mode).toBe("follow")
     expect(s.tactics.pitLastResult).toBe("bystanders")
+  end)
+
+  it("PITs past traffic with chase.pitBystanders off", function()
+    chaseFrom(12, 15, nil, { ["chase.pitBystanders"] = "off" })
+    local car = engine.addVehicle({ pos = { x = 120, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(3.6)
+    expect(chase.pogStatus().tactics.mode).toBe("pit")
+    expect(chase.pogStatus().pit.bystanders).toBe(0)
   end)
 
   it("boxes the car in at once after a PIT has spun it, while it still slides", function()

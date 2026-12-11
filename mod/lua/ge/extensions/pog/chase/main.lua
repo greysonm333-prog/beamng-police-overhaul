@@ -53,6 +53,10 @@ M.SETTINGS = {
   ["chase.pitNeedsBackup"] = { type = "boolean", default = false,
     description = "On: a PIT waits for a second unit close enough to pin you (not in a long chase or after "
       .. "shots). Off (default): a lone unit PITs too." },
+  ["chase.pitBystanders"] = { type = "enum", values = { "loose", "strict", "off" }, default = "loose",
+    description = "Traffic that stops a PIT. Loose: only a car in your lane or the next one about a second "
+      .. "ahead (a push under way stops only for a car right in front or beside you). Strict: any car within "
+      .. "3 s ahead across the whole road. Off: traffic never stops a PIT." },
   ["chase.maxBackups"] = { type = "integer", default = 2, min = 0, max = 3,
     description = "Backup units dispatch sends into a serious pursuit (on top of the first unit)." },
   ["chase.supervisorCallOff"] = { type = "boolean", default = true,
@@ -668,6 +672,7 @@ local function tacticInputs(u, tac, up, pp, pitAllowed)
       pp = pp, playerId = state.playerId, police = police, lateral = lateral, backupDist = backupDist,
       suspectYawRate = state.playerYaw and state.playerYaw.rate or 0,
       needsBackup = cfg("chase.pitNeedsBackup") == true, activeSide = started and tac.pit.side or nil,
+      bystanderMode = cfg("chase.pitBystanders"),
     })
   end
   return {

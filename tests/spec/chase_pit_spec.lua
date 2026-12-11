@@ -109,6 +109,14 @@ describe("pog_chase_pit", function()
       expect(P.assess(P.new(), inp({ activeSide = "left", roomRight = 2 })).allowed).toBe(true)
       expect(P.assess(P.new(), inp({ activeSide = "right", bystanders = 1 })).why).toBe("bystanders")
     end)
+
+    it("a push under way stops only for a car in the close zone, not one further on", function()
+      local a = P.assess(P.new(), inp({ activeSide = "right", bystanders = 1, bystandersClose = 0 }))
+      expect(a.allowed).toBe(true)
+      expect(P.assess(P.new(), inp({ activeSide = "right", bystanders = 1, bystandersClose = 1 })).why)
+        .toBe("bystanders")
+      expect(P.assess(P.new(), inp({ bystanders = 1, bystandersClose = 0 })).why).toBe("bystanders")
+    end)
   end)
 
   describe("measuring", function()
@@ -149,6 +157,20 @@ describe("pog_chase_pit", function()
         { x = -8, y = -3 },    -- just behind, next lane: in the way
       })
       expect(n).toBe(2)
+    end)
+
+    it("loose counts only cars in his lane or the next one, about a second ahead (Greyson: loosen it)", function()
+      local fast = { pos = { x = 0, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 40, y = 0 } } -- 90 mph
+      local cars = {
+        { x = 100, y = 0 },  -- 2.5 s ahead in his lane: strict only
+        { x = 30, y = 7.2 }, -- two lanes over (or oncoming): strict only
+        { x = 30, y = 3.6 }, -- next lane, under a second ahead: both
+        { x = -10, y = 0 },  -- 10 m behind: strict only
+      }
+      expect(P.bystanders(fast, cars, P.ZONES.strict)).toBe(4)
+      expect(P.bystanders(fast, cars, P.ZONES.loose)).toBe(1)
+      expect(P.bystanders(fast, cars, P.ZONES.push)).toBe(0) -- 0.75 s ahead: not in the push zone (0.5 s)
+      expect(P.bystanders(fast, { { x = 15, y = 3.6 } }, P.ZONES.push)).toBe(1)
     end)
   end)
 

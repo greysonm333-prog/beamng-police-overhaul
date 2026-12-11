@@ -10,6 +10,9 @@ What changed after your 2026-12-11 evening run (all unit-tested, none run in gam
   everyone's job. Cops wait 4 s before they call you lost.
 - **Arrest:** a cop that crashed hard (a pole, a wall, a head-on), or lies on its side or roof, cannot arrest you
   or take your surrender. It can again once it drives on. The chase log says "X crashed (55 -> 0 mph, damage N)".
+- **PIT and traffic:** only a car in your lane or the next one, about a second ahead, stops a PIT now; a push
+  already under way stops only for a car right in front of or beside you. **chase.pitBystanders**: loose
+  (default), strict (the old rule), off.
 - **0.0 s outcome:** a chase started with the wanted-level buttons now counts its time from that moment.
 
 ## Runs
@@ -21,7 +24,8 @@ What changed after your 2026-12-11 evening run (all unit-tested, none run in gam
 | 3 | Wrecked cop | 1-2 cops, lead one into a pole or wall at speed (brake-check it into one), then stop next to the wreck and wait 10 s | No arrest while only the wreck is near; another cop that arrives and stops by you does arrest after 5 s | 3 min |
 | 4 | Reckless at 1 star | 1 star, drive flat out through traffic for 2+ minutes | Chase goes on. With `chase.supervisorCallOff` off it can never be called off | 3 min |
 | 5 | Roles | **4 cops behind me**, drive through corners and over crests for 2 minutes | Far fewer `role:` lines in the log than last time (524 in 35 min) | 2 min |
-| 6 | Self-test | POG Control > Self-test > Run | Row `chase.crashDamage` passes with a damage number | 20 s |
+| 6 | PIT in traffic | Traffic on, 1-2 stars, POG Cops **1 cop behind me** on a busy highway, 50-90 mph | It PITs with cars two lanes over or further ahead; the log's "PIT ended (bystanders)" only with a car right by you | 3 min |
+| 7 | Self-test | POG Control > Self-test > Run | Row `chase.crashDamage` passes with a damage number | 20 s |
 
 ## Log lines read afterwards
 
