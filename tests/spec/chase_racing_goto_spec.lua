@@ -1,6 +1,7 @@
 -- pog_chase_racing.driveTo: units far from the chase (responding, cutting off, posted) drive to a road node with
 -- the race driver. Engine glue with stand-ins for the adapter, the corridor builder and the drivers.
 local load = require("modfile")
+local REAL_CORRIDOR = load("lua/ge/extensions/pog/chase/corridor.lua")
 
 local racing, built, fed, commands, buildResult
 local NODE = { name = "n9", x = 500, y = 0 }
@@ -38,6 +39,7 @@ describe("driveTo", function()
     rawset(_G, "pog_chase_corridor", {
       build = function() built = built + 1 return buildResult() end,
       obstacles = function() return {} end,
+      turnTraffic = REAL_CORRIDOR.turnTraffic,
     })
     rawset(_G, "pog_police_drivers", {
       setCorridor = function(id, flat) fed[#fed + 1] = { id = id, flat = flat } return true end,
@@ -145,6 +147,101 @@ describe("driveTo", function()
       racing.driveTo(rs, u, POSE, env(0))
       racing.driveTo(rs, u, MID, env(racing.U_TURN_MAX_S + 0.1))
       expect(built).toBe(2)
+    end)
+
+    -- Greyson's run 2026-12-11: teammates at 30-36 m/s hit units turning round across the road (tape 384, 547).
+    describe("looking both ways first", function()
+      local cars
+      local function withTraffic()
+        cars = {}
+        _G.pog_adapter.trafficIds = function()
+          local ids = {}
+          for id in pairs(cars) do ids[#ids + 1] = id end
+          return ids
+        end
+        _G.pog_adapter.pose = function(id)
+          local c = cars[id]
+          return c and { valid = true, pos = c.pos, dir = c.dir, vel = c.vel } or nil
+        end
+      end
+
+      it("holds in its lane while a teammate comes up fast, then turns once it has passed", function()
+        withUTurn()
+        withTraffic()
+        -- A teammate 80 m behind at 34 m/s: here in ~2 s.
+        cars[12] = { pos = { x = -80, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 34, y = 0, z = 0 } }
+        local rs, u = racing.new(), unit()
+        local e = env(0, { police = { 12 } })
+        expect(racing.driveTo(rs, u, POSE, e)).toBe(true)
+        expect(turns).toBe(0)
+        expect(commands[#commands].mode).toBe("stop")
+        expect(racing.status(rs, u).kind).toBe("waitTurn")
+        -- Past it and going away: it turns.
+        cars[12] = { pos = { x = 60, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 34, y = 0, z = 0 } }
+        expect(racing.driveTo(rs, u, POSE, env(1, { police = { 12 } }))).toBe(true)
+        expect(turns).toBe(1)
+        expect(commands[#commands].mode).toBe("race")
+      end)
+
+      it("does not wait for itself, a parked car or a car going away", function()
+        withUTurn()
+        withTraffic()
+        cars[7] = { pos = { x = 0, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 10, y = 0, z = 0 } }
+        cars[20] = { pos = { x = 30, y = 3, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 0, y = 0, z = 0 } }
+        cars[21] = { pos = { x = 60, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 25, y = 0, z = 0 } }
+        local rs, u = racing.new(), unit(7)
+        expect(racing.driveTo(rs, u, POSE, env(0, { police = { 7 } }))).toBe(true)
+        expect(turns).toBe(1)
+      end)
+
+      it("looks again only every TURN_WAIT_CHECK_S while it holds", function()
+        withUTurn()
+        withTraffic()
+        cars[12] = { pos = { x = 100, y = -3, z = 0 }, dir = { x = -1, y = 0 }, vel = { x = -30, y = 0, z = 0 } }
+        local rs, u = racing.new(), unit()
+        racing.driveTo(rs, u, POSE, env(0))
+        expect(built).toBe(1)
+        racing.driveTo(rs, u, POSE, env(racing.TURN_WAIT_CHECK_S / 2))
+        expect(built).toBe(1)
+        racing.driveTo(rs, u, POSE, env(racing.TURN_WAIT_CHECK_S + 0.01))
+        expect(built).toBe(2)
+      end)
+
+      it("turns anyway after TURN_WAIT_MAX_S of traffic", function()
+        withUTurn()
+        withTraffic()
+        cars[12] = { pos = { x = 50, y = -3, z = 0 }, dir = { x = -1, y = 0 }, vel = { x = -20, y = 0, z = 0 } }
+        local rs, u = racing.new(), unit()
+        racing.driveTo(rs, u, POSE, env(0))
+        expect(turns).toBe(0)
+        racing.driveTo(rs, u, POSE, env(racing.TURN_WAIT_MAX_S - 1))
+        expect(turns).toBe(0)
+        racing.driveTo(rs, u, POSE, env(racing.TURN_WAIT_MAX_S + 0.1))
+        expect(turns).toBe(1)
+      end)
+
+      it("holds a pursuing unit too before it turns round after the suspect", function()
+        withUTurn()
+        withTraffic()
+        cars[12] = { pos = { x = -60, y = 0, z = 0 }, dir = { x = 1, y = 0 }, vel = { x = 30, y = 0, z = 0 } }
+        local rs, u = racing.new(), unit()
+        local pp = { pos = { x = -200, y = 0, z = 0 }, dir = { x = -1, y = 0 }, vel = { x = -20, y = 0 } }
+        local e = env(0, { playerRoad = { n1 = "n1", n2 = "n2", dist = 0 }, police = { 12 } })
+        expect(racing.drive(rs, u, POSE, pp, e)).toBe(true)
+        expect(turns).toBe(0)
+        expect(commands[#commands].mode).toBe("stop")
+      end)
+
+      it("gives racers the heading of every car it lists", function()
+        withTraffic()
+        cars[12] = { pos = { x = 30, y = 0, z = 0 }, dir = { x = 0, y = 1 }, vel = { x = 0, y = 5, z = 0 } }
+        local seen
+        _G.pog_chase_corridor.obstacles = function(_, list) seen = list return {} end
+        local rs, u = racing.new(), unit()
+        racing.driveTo(rs, u, POSE, env(0, { police = { 12 } }))
+        expect(seen[1].hx).toBe(0)
+        expect(seen[1].hy).toBe(1)
+      end)
     end)
 
     it("turns a pursuing unit round without a target or a gap, then takes up the chase again", function()

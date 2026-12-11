@@ -86,6 +86,11 @@ M.MIN_LENGTH_M = 15.0          -- m: a shorter corridor is no corridor
 M.OBSTACLE_MARGIN_M = 1.0      -- m beside the corridor's edge within which a car still counts
 M.OBSTACLE_BEHIND_M = 2.0      -- m behind the unit within which a car still counts
 M.OBSTACLE_REACH_M = 250.0     -- m ahead of the unit (default)
+M.OBSTACLE_SWEEP_S = 1.0       -- s of a car's sideways motion across the corridor counted as taken (it moves into it)
+M.TURN_LOOK_M = 200.0          -- m around a unit about to turn round within which moving cars are looked at ...
+M.TURN_CLEAR_S = 4.0           -- ... and one that gets this close in time stops it from starting the turn ...
+M.TURN_CLEAR_M = 10.0          -- ... (counting from this far away: the room the turn takes) ...
+M.TURN_MOVING_MPS = 2.0        -- ... unless it is slower than this (parked, crawling, stopping)
 M.MAX_OBSTACLES = 8
 M.DEFAULT_CAR = { length = 4.6, width = 1.9 }
 M.PROBE_HEIGHT_M = 0.8         -- m above the road: bumper height, clear of kerbs
@@ -379,7 +384,7 @@ end
 
 -- Closest point of the corridor's centre line to (x, y): arc position, distance, room on that side.
 local function locate(flat, x, y)
-  local bestS, bestD, bestRoom
+  local bestS, bestD, bestRoom, bestEx, bestEy
   local arc = 0
   for i = 1, #flat - 6, 6 do
     local ax, ay, bx, by = flat[i], flat[i + 1], flat[i + 6], flat[i + 7]
@@ -393,11 +398,12 @@ local function locate(flat, x, y)
         local k = left and 3 or 4
         local u = t / len
         bestS, bestD, bestRoom = arc + t, d, flat[i + k] + (flat[i + 6 + k] - flat[i + k]) * u
+        bestEx, bestEy = ex, ey
       end
       arc = arc + len
     end
   end
-  return bestS, bestD, bestRoom
+  return bestS, bestD, bestRoom, bestEx, bestEy
 end
 
 --- The speed (m/s) at which a turn of `angle` (rad) can be taken at a junction of roads `radius` m
@@ -1126,9 +1132,15 @@ function M.kTurnRoad(index, u)
 end
 
 --- The cars the race driver must know about: those on or just beside the corridor ahead of the unit.
---   cars = { { x, y, vx, vy, length, width }, ... } (centres; the caller leaves out the unit itself and
---   a suspect it is not meant to pass); opts = { reach (m ahead, default OBSTACLE_REACH_M), max }.
--- Returns at most MAX_OBSTACLES of them, nearest first, as { x, y, vx, vy, length, width }.
+--   cars = { { x, y, vx, vy, hx, hy (heading, optional), length, width }, ... } (centres; the caller leaves out
+--   the unit itself and a suspect it is not meant to pass); opts = { reach (m ahead, default
+--   OBSTACLE_REACH_M), max }.
+-- Returns at most MAX_OBSTACLES of them, nearest first, as { x, y, vx, vy, length, width } where length and
+-- width are what the car takes up along and across the corridor there: a car turned across the road (turning
+-- round, spun) is its length wide, and a car moving across it also takes the ground it sweeps in
+-- OBSTACLE_SWEEP_S (its centre moved to the middle of that). The race driver only knows how fast a car moves
+-- along its road; without this it planned to slip past a teammate turning round as if it were a parked car
+-- 1.9 m wide, and hit it (Greyson's 2026-12-11 evening run, twice).
 function M.obstacles(flat, cars, unitPos, opts)
   opts = opts or {}
   local reach = opts.reach or M.OBSTACLE_REACH_M
@@ -1138,12 +1150,23 @@ function M.obstacles(flat, cars, unitPos, opts)
   end
   local found = {}
   for _, car in ipairs(cars or {}) do
-    local s, d, room = locate(flat, car.x, car.y)
-    local width = car.width or M.DEFAULT_CAR.width
+    local s, d, room, ex, ey = locate(flat, car.x, car.y)
+    local length, width = car.length or M.DEFAULT_CAR.length, car.width or M.DEFAULT_CAR.width
+    local x, y, vx, vy = car.x, car.y, car.vx or 0, car.vy or 0
+    if ex and car.hx and car.hy then
+      local c, sn = math.abs(car.hx * ex + car.hy * ey), math.abs(car.hx * ey - car.hy * ex)
+      length, width = length * c + width * sn, length * sn + width * c
+    end
+    if ex then
+      local w = -vx * ey + vy * ex -- m/s across the corridor (to its left)
+      local sweep = w * M.OBSTACLE_SWEEP_S
+      width = width + math.abs(sweep)
+      x, y = x - ey * sweep / 2, y + ex * sweep / 2
+    end
     local along = s - sUnit
     if along > -M.OBSTACLE_BEHIND_M and along < reach and d < room + width / 2 + M.OBSTACLE_MARGIN_M then
-      found[#found + 1] = { along = along, ob = { x = car.x, y = car.y, vx = car.vx or 0, vy = car.vy or 0,
-        length = car.length or M.DEFAULT_CAR.length, width = width } }
+      found[#found + 1] = { along = along, ob = { x = x, y = y, vx = vx, vy = vy, length = length,
+        width = width } }
     end
   end
   table.sort(found, function(p, q) return p.along < q.along end)
@@ -1152,6 +1175,34 @@ function M.obstacles(flat, cars, unitPos, opts)
     out[i] = found[i].ob
   end
   return out
+end
+
+--- Look before turning round: the first moving car that would get to the unit within TURN_CLEAR_S, from
+-- behind in its lane or from ahead in the other one (a turn across the road blocks both), or one moving right
+-- beside it. unit = { pos, dir }; cars = { { id, x, y, vx, vy }, ... } (the unit itself left out).
+-- Returns that car and its time to arrive (s), or nil when the road is clear. (Greyson's 2026-12-11 evening run:
+-- units pulled across the road to turn round in front of a teammate coming up at 80 mph.)
+function M.turnTraffic(unit, cars)
+  local best, bestEta
+  for _, car in ipairs(cars or {}) do
+    local rx, ry = car.x - unit.pos.x, car.y - unit.pos.y
+    local d = sqrt(rx * rx + ry * ry)
+    local vx, vy = car.vx or 0, car.vy or 0
+    local speed = sqrt(vx * vx + vy * vy)
+    if d <= M.TURN_LOOK_M and speed >= M.TURN_MOVING_MPS then
+      local eta
+      if d <= M.TURN_CLEAR_M then
+        eta = 0
+      else
+        local closing = -(rx * vx + ry * vy) / d
+        if closing >= M.TURN_MOVING_MPS then eta = (d - M.TURN_CLEAR_M) / closing end
+      end
+      if eta and eta < M.TURN_CLEAR_S and (not bestEta or eta < bestEta) then
+        best, bestEta = car, eta
+      end
+    end
+  end
+  return best, bestEta
 end
 
 -- Wall probe ---------------------------------------------------------------------------------------

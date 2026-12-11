@@ -895,6 +895,73 @@ describe("obstacles", function()
   end)
 end)
 
+-- Greyson's 2026-12-11 evening run: a cop racing at 80 mph clipped a teammate that was turning round across the
+-- road, twice. It saw that car as 1.9 m wide and standing still: it was 5 m across and moving into its path.
+describe("obstacles: a car turned across the road", function()
+  local function straightFlat()
+    local idx = town()
+    return C.build(idx, { unit = unit(-150, 0, 1, 0, 20, "w2", "w1"),
+      suspect = suspect(250, 0, 25, 0, "e2", "e3", idx), horizon = 400, back = 8 })
+  end
+
+  it("takes up its length across the road when it stands sideways, and its width when it is in line", function()
+    local flat = straightFlat()
+    local cars = {
+      { id = 1, x = -60, y = 0, vx = 0, vy = 0, hx = 0, hy = 1, length = 5, width = 2 },  -- across the road
+      { id = 2, x = 0, y = 0, vx = 0, vy = 0, hx = 1, hy = 0, length = 5, width = 2 },    -- in line
+      { id = 3, x = 60, y = 0, vx = 0, vy = 0, hx = 0.707, hy = 0.707, length = 5, width = 2 }, -- half round
+    }
+    local obs = C.obstacles(flat, cars, { x = -150, y = 0 }, { reach = 300 })
+    expect(obs[1].width).toBeNear(5, 1e-6)
+    expect(obs[1].length).toBeNear(2, 1e-6)
+    expect(obs[2].width).toBeNear(2, 1e-6)
+    expect(obs[2].length).toBeNear(5, 1e-6)
+    expect(obs[3].width).toBeNear(0.707 * 7, 0.01)
+  end)
+
+  it("covers the ground a car crossing the road sweeps in the next second", function()
+    local flat = straightFlat()
+    local cars = { { id = 1, x = -60, y = -3, vx = 0, vy = 3, hx = 1, hy = 0, length = 5, width = 2 } }
+    local ob = C.obstacles(flat, cars, { x = -150, y = 0 }, { reach = 300 })[1]
+    expect(ob.width).toBeNear(2 + 3 * C.OBSTACLE_SWEEP_S, 1e-6)
+    expect(ob.y).toBeNear(-3 + 3 * C.OBSTACLE_SWEEP_S / 2, 1e-6) -- the middle of what it sweeps
+    expect(ob.x).toBe(-60)
+  end)
+
+  it("still sizes a car without a heading by its width", function()
+    local flat = straightFlat()
+    local ob = C.obstacles(flat, { { x = -60, y = 0, vx = 0, vy = 0 } }, { x = -150, y = 0 }, { reach = 300 })[1]
+    expect(ob.width).toBe(C.DEFAULT_CAR.width)
+  end)
+end)
+
+describe("turnTraffic: looking before turning round", function()
+  local me = { pos = { x = 0, y = 0 }, dir = { x = 1, y = 0 } }
+
+  it("waits for a car coming up behind it fast", function()
+    local car, eta = C.turnTraffic(me, { { id = 7, x = -100, y = 1, vx = 34, vy = 0 } })
+    expect(car.id).toBe(7)
+    expect(eta < 3).toBe(true)
+  end)
+
+  it("waits for a car coming the other way in the far lane", function()
+    expect(C.turnTraffic(me, { { id = 8, x = 80, y = 3.5, vx = -25, vy = 0 } }).id).toBe(8)
+  end)
+
+  it("turns when the cars around are parked, going away, far off or slow enough to stop", function()
+    expect(C.turnTraffic(me, {
+      { id = 1, x = -30, y = 4, vx = 0, vy = 0 },        -- parked
+      { id = 2, x = 40, y = 0, vx = 30, vy = 0 },         -- going away
+      { id = 3, x = -400, y = 0, vx = 40, vy = 0 },       -- far off
+      { id = 4, x = -60, y = 0, vx = 6, vy = 0 },         -- 10 s away
+    })).toBeNil()
+  end)
+
+  it("waits for a moving car right beside it", function()
+    expect(C.turnTraffic(me, { { id = 5, x = -3, y = 3, vx = 2.5, vy = 0 } }).id).toBe(5)
+  end)
+end)
+
 describe("wall probe", function()
   it("measures the room on each side of a road point with two rays", function()
     local rays = {}
