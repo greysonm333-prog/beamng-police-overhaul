@@ -32,6 +32,14 @@ config with the stock police parts laid over it. `tools/cop_configs/jbeam_lenien
 model's jbeam (every chosen part fits its slot); engines, bulbs and wheels live in `common.zip` and are taken
 unchanged from the stock donors.
 
+## Test tools (POG Cops)
+- `pog_chase_main.setStars(n)`: wanted level exactly n (0-5) via `heat.setLevel` (ledger entry "test"); above 0
+  starts a pursuit from patrol.
+- `spawnBehind(choice)`: a car of tier `patrol|fast|pursuit` or exact `model/config` right behind the player
+  (the one-on-one placement). With a unit out it is a backup with `pinned` set, which the backup count never
+  sends home (the chase ending still does); with no chase on the player becomes wanted at the tier's stars (>=1).
+- `solo(choice)`: one-on-one with that tier or car. App rows: `pushTestUi().fleet` and each unit's `car`/`tier`.
+
 ## Unverified in game
 - Whether the game lists our `pog_*` configs and spawns them with the right parts and paint (`defaultPaintName1`).
 - Whether the Belasco livery covers the Battlehawk's own hood and spoiler (its `globalSkin` may not map there).
