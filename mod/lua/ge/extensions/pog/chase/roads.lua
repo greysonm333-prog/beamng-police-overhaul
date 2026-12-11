@@ -26,6 +26,8 @@ local function num(v)
   return type(v) == "number" and v == v and math.abs(v) ~= math.huge and v or nil
 end
 
+local mirrorLinks
+
 --- A new, empty index.
 function M.newIndex()
   return { list = {}, byName = {}, cursor = nil, done = false, edges = 0 }
@@ -51,6 +53,35 @@ local function copyNode(index, name, node)
   index.byName[name] = entry
 end
 
+-- The game keeps each link on one side only: map.lua's convertToSingleSided() (0.40.6, the last step of
+-- loading the map) leaves an edge in the links of its outNode alone, under the name of its inNode. Here
+-- every node gets all of its roads: the missing side is filled in with the same road data (so a one-way
+-- road keeps its direction: `inNode`). index.edges = roads, index.mirrored = sides filled in.
+-- (Read as it stood, a road could be followed in one direction only: "noRoute" right behind a suspect.)
+function mirrorLinks(index)
+  local has = {}
+  for _, n in ipairs(index.list) do
+    local set = {}
+    for _, l in ipairs(n.links) do set[l.to] = true end
+    has[n.name] = set
+  end
+  local mirrored, sides = 0, 0
+  for _, n in ipairs(index.list) do
+    for i = 1, #n.links do -- (links added below go to other nodes, or behind i)
+      local l = n.links[i]
+      local other = index.byName[l.to]
+      if other and other ~= n and not has[other.name][n.name] then
+        other.links[#other.links + 1] = { to = n.name, speedLimit = l.speedLimit, drivability = l.drivability,
+          oneWay = l.oneWay, inNode = l.inNode }
+        has[other.name][n.name] = true
+        mirrored = mirrored + 1
+      end
+    end
+  end
+  for _, n in ipairs(index.list) do sides = sides + #n.links end
+  index.mirrored, index.edges = mirrored, math.floor(sides / 2 + 0.5)
+end
+
 --- Copy up to `max` (default STEP_NODES) more nodes. Returns true when the index is complete.
 -- `nodes` must be the same table on every call (resumes with next()).
 function M.indexStep(index, nodes, max)
@@ -72,6 +103,7 @@ function M.indexStep(index, nodes, max)
   end
   if k == nil then
     index.done, index.cursor = true, nil
+    mirrorLinks(index)
   end
   return index.done
 end

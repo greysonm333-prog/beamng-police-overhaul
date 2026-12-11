@@ -122,7 +122,7 @@ M.DEFAULTS = {
   brakeMax = 0.6,               -- pedal, position modes (M0)
   brakeDeadband = 0.03,         -- pedal demand below which neither pedal is pressed (M0)
   maxSpeed = 25.0,              -- m/s, hard cap on the speed demand (GE setting drivers.maxSpeed)
-  raceMaxSpeed = 60.0,          -- m/s, the same for race mode (GE setting drivers.raceMaxSpeed)
+  raceMaxSpeed = 80.0,          -- m/s, the same for race mode (GE setting drivers.raceMaxSpeed)
 
   -- stopping
   stopBrake = 0.6,              -- pedal while braking to a stop (stop mode, stale target, aborts) (M0)

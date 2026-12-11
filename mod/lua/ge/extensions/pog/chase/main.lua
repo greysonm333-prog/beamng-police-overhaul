@@ -733,7 +733,8 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     if wantNew and (u.applied.mode ~= "aiGoto" or t - u.applied.t >= GOTO_MIN_INTERVAL_S) then
       commandUnit(u, { mode = "aiGoto", node = dec.node, hot = true, aggression = cfg("chase.pursuitAggression") })
     end
-  elseif dec.mode == "trail" then
+  elseif dec.mode == "trail" and (pp.speed or 0) <= cfg("drivers.maxSpeed") - 3 then
+    -- (Our follow controller is capped at drivers.maxSpeed: behind a faster suspect the game's AI below.)
     trailCommand(u, gap)
   elseif dec.mode == "pit" then
     if u.applied.mode ~= "pit" or u.applied.side ~= dec.side then
@@ -1898,7 +1899,8 @@ local function indexStep()
     state.graphNodes = graph.nodes
   end
   if Roads().indexStep(state.index, state.graphNodes) then
-    log().info("chase", "road index ready: %d nodes, %d edges", #state.index.list, state.index.edges)
+    log().info("chase", "road index ready: %d nodes, %d roads between them (%d stored on one side only)",
+      #state.index.list, state.index.edges, state.index.mirrored or 0)
     state.ctx.scheduler.cancelOwner("chase.index")
   end
 end

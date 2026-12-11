@@ -91,7 +91,7 @@ M.DEFAULTS = {
   steerLimitSlack = 0.04,       -- rad added to that limit
 
   -- speed and pedals
-  maxSpeed = 60.0,              -- m/s, hard cap (GE setting drivers.raceMaxSpeed)
+  maxSpeed = 80.0,              -- m/s, hard cap (GE setting drivers.raceMaxSpeed)
   speedGain = 1.2,              -- (m/s^2) per (m/s) of speed error
   accelFull = 2.5,              -- m/s^2 of demand at which the throttle is fully open
   brakeFullDecel = 10.0,        -- m/s^2 of demand at which the brake is fully pressed
@@ -103,6 +103,16 @@ M.DEFAULTS = {
   speedPreviewTime = 0.3,       -- ... s ahead over which the planned braking is read off the envelope
   powerPerMass = 150.0,         -- W/kg, to judge how hard full throttle pushes at a speed
   driveAccelMax = 6.0,          -- m/s^2 at full throttle at low speed
+  -- Traction control leaves alone the wheel slip a tyre needs to drive at all. (With the game AI's
+  -- formula from the first m/s of slip, the simulated car never got past 93% throttle on a straight
+  -- and lost 2 m/s to the same car with the pedal on the floor. [unverified in game: the size of
+  -- wheels[i].lastSlip under full throttle])
+  tcFreeSlip = 1.0,             -- m/s of driven-wheel slip that is free, or ...
+  tcFreeShare = 0.08,           -- ... this share of the speed, whichever is more ...
+  tcFreeGrip = 0.9,             -- ... on a road with this grip or more (less below it, by the square)
+  gapAccelMax = 8.0,            -- m/s^2: the most of the suspect's speeding up that is fed forward
+  gapAccelTau = 0.15,           -- s, low-pass on that estimate
+  gapAccelOnLine = 1.0,         -- m: the unit must be this close to its line for it
   drivenLoadShare = 0.4,        -- share of the car's weight on the driven wheels (limits throttle in corners)
   minCornerThrottle = 0.1,
   cornerThrottleFrom = 0.25,    -- share of the grip used sideways from which the throttle is limited ...
@@ -601,6 +611,9 @@ function M.update(d, inp, dt)
         if d.vTPrev then
           local raw = clamp((d.vTPrev - vT) / dt, 0, cfg.gapDecelMax)
           d.aT = (d.aT or 0) + (raw - (d.aT or 0)) * min(1, dt / cfg.gapDecelTau)
+          -- ... and how hard it is speeding up (it floors it: so does the unit, at once).
+          local up = clamp((vT - d.vTPrev) / dt, 0, cfg.gapAccelMax)
+          d.aUp = (d.aUp or 0) + (up - (d.aUp or 0)) * min(1, dt / cfg.gapAccelTau)
         end
         d.vTPrev = vT
         local aT = d.aT or 0
@@ -626,7 +639,12 @@ function M.update(d, inp, dt)
         if vGap < vCmd then
           -- (Following a braking car on the speed error alone lags behind it by its braking / speedGain,
           -- for as long as it brakes: metres of gap. Its braking is fed forward.)
-          vCmd, aFF = vGap, aT > cfg.gapDecelMin and -aT or 0
+          -- So is its speeding up: on the speed error alone the unit was 1.5 m/s slower than an identical
+          -- car pulling away within a second, and an identical car never gets that back.)
+          -- (Only behind a suspect that drives along the unit's line, with the unit on that line: joining
+          -- the tracks of one that has just turned off, the extra speed made the turn metres wider.)
+          local inLine = d.tDirX * prT.tx + d.tDirY * prT.ty >= cfg.swerveAlign and abs(eLine) < cfg.gapAccelOnLine
+          vCmd, aFF = vGap, aT > cfg.gapDecelMin and -aT or (inLine and d.aUp or 0)
           forSuspect = true
         end
         -- The safety net under the late braking above: the braking it takes to match the suspect's speed
@@ -682,10 +700,10 @@ function M.update(d, inp, dt)
           end
         end
       else
-        gap, d.vTPrev, d.aT = nil, nil, nil
+        gap, d.vTPrev, d.aT, d.aUp = nil, nil, nil, nil
       end
     else
-      gap, d.vTPrev, d.aT = nil, nil, nil
+      gap, d.vTPrev, d.aT, d.aUp = nil, nil, nil, nil
     end
   elseif wantGap and d.cmd.gap then
     -- A gap was ordered but nobody says where the suspect is: do not drive blind into them.
@@ -754,7 +772,12 @@ function M.update(d, inp, dt)
     brakeMax = max(cfg.slideBrakeMin, 1 - (slip - cfg.slideAngle) / cfg.slideThrottleBand)
   end
   if finite(inp.driveSlip) and speed > 1 then
-    throttleMax = throttleMax * max(0.05, speed - inp.driveSlip * inp.driveSlip) / speed
+    -- (On a straight only: in a corner wheelspin costs grip sideways, and every m/s of it counts.)
+    local straight = max(0, 1 - ayNow / (cfg.cornerThrottleFrom * aFull))
+    -- (... and less of it on a slippery road, where the car is quick to step out.)
+    straight = straight * min(1, ((d.grip or cfg.defaultGrip) / cfg.tcFreeGrip) ^ 2)
+    local over = max(0, inp.driveSlip - straight * max(cfg.tcFreeSlip, cfg.tcFreeShare * speed))
+    throttleMax = throttleMax * max(0.05, speed - over * over) / speed
   end
   local brakeSlipping = false
   if finite(inp.wheelSlip) and speed > 1 then

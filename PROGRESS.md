@@ -343,6 +343,21 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- 2026-12-11, ROOT CAUSE of "no race corridor (noRoute / uTurn)" right behind the suspect (in his logs since
+  2026-12-10; 25 times + 14 "no way by road" in the two sessions of the evening of 12-10): the game's road
+  graph keeps every link on one side only (`map.lua` `convertToSingleSided()`, checked in game Lua 0.40.6;
+  his log: 8482 nodes with 9227 link entries, about one per road instead of two). `pog_chase_roads` read
+  them as two-sided, so every road could be followed in one direction only: routes, predicted paths,
+  cut-off points and spawn headings were all built on half a graph. Fix: the index fills in the missing
+  side (`mirrorLinks`; log "road index ready: N nodes, M roads between them (K stored on one side only)").
+  Unit-tested (the corridor test fails without it in one direction of a road, as in game); NOT run in game.
+- 2026-12-11: "the cop always falls super far behind" in the same car (Greyson, in game). His PC could not be
+  reached for the log, so the cause is from simulation and code, NOT confirmed in game: race driver never on
+  full throttle and capped at 60 m/s; on tracks beside the map's road (his highway lane) capped near 40 m/s
+  by the corridor's end and sent to the map's road 45 m behind; the 25 m/s follow controller behind a faster
+  off-road suspect. Fixed and simulated (`docs/driver.md`, "Keeping up"). Still open: time on the game's AI
+  after "no race corridor" (3 s each) and "driver gave up" (8 s); the new "dropping back" log line shows
+  which of these it is in his next run.
 - 2026-12-10, in game: Greyson heard a siren for a split second when units came to his shots on a silent
   approach. His log shows no light bar switching on for the lead unit in those moments, so it was not the
   silent-approach logic. Cause found in the code (NOT confirmed in game): a car going back to the hidden pool

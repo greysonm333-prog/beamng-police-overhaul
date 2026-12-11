@@ -774,6 +774,43 @@ describe("in its wheel tracks", function()
       horizon = 200, back = 8 })
     expect(meta.kind).toBe("road")
   end)
+
+  -- Greyson, 2026-12-10: in the same car as the cop "and then just accelerate. The cop always falls super
+  -- far behind." Simulated on his highway lane (beside the map's road): past 45 m behind, the unit was
+  -- taken off the tracks and sent across to the map's road, braking to walking pace on the way.
+  it("stays on unbroken tracks however far the suspect has pulled away", function()
+    local idx = town()
+    local t = {}
+    for x = -150, 36, 6 do t[#t + 1] = { x = x, y = 7, z = 0, v = 30 } end
+    local s = suspect(40, 7, 40, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local u = unit(-120, 7.5, 1, 0, 35, "w1", "o")
+    u.roadDist = 3.5
+    local flat, meta = C.build(idx, { unit = u, suspect = s, trail = t, horizon = 300, back = 8 })
+    expect(meta.kind).toBe("trail")
+    expect(meta.inLine).toBe(true)
+    for _, p in ipairs(points(flat)) do
+      if p.x > -110 then expect(p.y).toBeNear(7, 0.01) end
+    end
+    -- not when the tracks have a hole in them (it was out of sight there): the road is all that is known
+    t = {}
+    for x = -150, 36, 6 do
+      if x < -60 or x > 0 then t[#t + 1] = { x = x, y = 7, z = 0, v = 30 } end
+    end
+    local _, holed = C.build(idx, { unit = u, suspect = s, trail = t, horizon = 300, back = 8 })
+    expect(holed.inLine).toBeNil()
+  end)
+
+  it("may arrive at the end of that corridor at the suspect's speed (the suspect is driving there)", function()
+    local idx = town()
+    local s = suspect(40, 7, 40, 0, "o", "e1", idx)
+    s.roadDist = 3
+    local u = unit(32, 7, 1, 0, 40, "o", "e1")
+    u.roadDist = 3
+    local _, meta = C.build(idx, { unit = u, suspect = s, trail = crumbs(7), horizon = 200, back = 8 })
+    expect(meta.inLine).toBe(true)
+    expect(meta.vEnd).toBeNear(40, 1e-9)
+  end)
 end)
 
 describe("no way over the road graph", function()
@@ -878,5 +915,49 @@ describe("wall probe", function()
     local wl, wr = C.probeRoom(function() return 0.2, 5 end, { x = 0, y = 0, z = 0, radius = 5 }, 1, 0)
     expect(wl).toBe(C.PROBE_MIN_ROOM_M)
     expect(wr).toBe(C.PROBE_MIN_ROOM_M)
+  end)
+end)
+
+-- The road graph as the game hands it over: every link on one side only (map.lua convertToSingleSided,
+-- 0.40.6). In game a unit right behind the suspect on the same road got "no race corridor (noRoute)" in
+-- one direction of every road, and the game's AI drove (Greyson's logs of 2026-12-10: 25 times in two
+-- sessions, e.g. unit on DR293_13-DR293_12, suspect on DR293_11-DR293_10).
+describe("on the game's one-sided road graph", function()
+  local function highway(oneWay)
+    local nodes = {}
+    for i = 1, 8 do
+      local links = {}
+      if i > 1 then -- kept at the outNode, under the name of the inNode
+        links["h" .. (i - 1)] = { inNode = "h" .. (i - 1), outNode = "h" .. i, oneWay = oneWay, drivability = 1 }
+      end
+      nodes["h" .. i] = { pos = { x = (i - 1) * 70, y = 0, z = 0 }, radius = 5, links = links }
+    end
+    local idx = R.newIndex()
+    while not R.indexStep(idx, nodes) do end
+    return idx
+  end
+
+  for _, case in ipairs({ { "eastbound", 1 }, { "westbound", -1 } }) do
+    local name, dir = case[1], case[2]
+    it("finds the way along a two-way road " .. name, function()
+      local idx = highway(false)
+      local ux, sx = dir > 0 and 80 or 400, dir > 0 and 230 or 250
+      local function edge(x)
+        local i = math.floor(x / 70) + 1
+        return "h" .. i, "h" .. (i + 1)
+      end
+      local u1, u2 = edge(ux)
+      local s1, s2 = edge(sx)
+      local _, meta = C.build(idx, { unit = unit(ux, 0, dir, 0, 30, u1, u2),
+        suspect = suspect(sx, 0, 30 * dir, 0, s1, s2, idx), horizon = 300, back = 8 })
+      expect(meta.kind).toBe("road")
+    end)
+  end
+
+  it("finds the way along a one-way road in its direction", function()
+    local idx = highway(true)
+    local _, meta = C.build(idx, { unit = unit(80, 0, 1, 0, 30, "h2", "h3"),
+      suspect = suspect(230, 0, 30, 0, "h4", "h5", idx), horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
   end)
 end)

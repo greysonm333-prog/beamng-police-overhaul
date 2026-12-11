@@ -47,6 +47,8 @@ M.OFFROAD_UNIT_M = 15.0        -- m outside the road: the unit is off it, follow
 M.IN_LINE_EDGE_M = 1.5         -- m inside the road's edge: nearer to it than this (or beyond it) the suspect
                                -- drives where a unit's corridor along that road has no room for a car
 M.IN_LINE_REACH_M = 45.0       -- m: a unit this close behind it ...
+M.IN_LINE_TRACKS_REACH_M = 400.0 -- m: ... or this far behind it, on its unbroken tracks
+M.IN_LINE_CRUMB_GAP_M = 15.0   -- m between two crumbs (or the last one and the suspect) from which tracks are broken
 M.IN_LINE_SIDE_M = 3.0         -- ... and no further than this beside its line stays in its wheel tracks
 M.TRAIL_ROOM_M = 3.0           -- m of room each side of the suspect's tracks
 M.TRAIL_REACH_M = 60.0         -- m: tracks further than this from the unit are no use to it
@@ -630,21 +632,45 @@ end
 -- the corridor: where it drives is ground that can be driven, and the map's road may lie beyond a wall.
 -- (In game, 2026-12-10: a unit placed 8 m behind the player on a highway was sent to the map's road at
 -- full lock, into the wall, at every speed tried.)
-local function inItsTracks(index, u, s)
-  if (s.roadDist or 0) <= 0 then
-    local a, b = s.n1 and index.byName[s.n1], s.n2 and index.byName[s.n2]
-    if not a or not b then return false end
-    local ex, ey = b.x - a.x, b.y - a.y
-    local len2 = ex * ex + ey * ey
-    local t = len2 > 1e-9 and max(0, min(1, ((s.pos.x - a.x) * ex + (s.pos.y - a.y) * ey) / len2)) or 0
-    local radius = a.radius + (b.radius - a.radius) * t
-    if toSegment(s.pos, a, b) <= radius - M.IN_LINE_EDGE_M then return false end
+-- Is the unit on the suspect's tracks, with tracks that run unbroken from there to the suspect?
+local function onTracks(u, s, trail)
+  if not trail or #trail < 2 or dist(trail[#trail], s.pos) > M.IN_LINE_CRUMB_GAP_M then return false end
+  local best, bestD = nil, M.IN_LINE_SIDE_M
+  for i = #trail - 1, 1, -1 do
+    if dist(trail[i], trail[i + 1]) > M.IN_LINE_CRUMB_GAP_M then break end -- a hole: out of sight there
+    local d = toSegment(u.pos, trail[i], trail[i + 1])
+    if d <= bestD then best, bestD = i, d end
+    if dist(trail[i], s.pos) > M.IN_LINE_TRACKS_REACH_M then break end
   end
+  if not best then return false end
+  local tx, ty = unit2(trail[best + 1].x - trail[best].x, trail[best + 1].y - trail[best].y)
+  return tx * u.dir.x + ty * u.dir.y > 0
+end
+
+-- Beside the road as the map knows it, or within IN_LINE_EDGE_M of its edge? c = { pos, n1, n2, roadDist }.
+local function besideRoad(index, c)
+  if (c.roadDist or 0) > 0 then return true end
+  local a, b = c.n1 and index.byName[c.n1], c.n2 and index.byName[c.n2]
+  if not a or not b then return false end
+  local ex, ey = b.x - a.x, b.y - a.y
+  local len2 = ex * ex + ey * ey
+  local t = len2 > 1e-9 and max(0, min(1, ((c.pos.x - a.x) * ex + (c.pos.y - a.y) * ey) / len2)) or 0
+  local radius = a.radius + (b.radius - a.radius) * t
+  return toSegment(c.pos, a, b) > radius - M.IN_LINE_EDGE_M
+end
+
+local function inItsTracks(index, u, s, trail)
+  if not besideRoad(index, s) then return false end
   local dx, dy = unit2(s.dir.x, s.dir.y)
   local rx, ry = s.pos.x - u.pos.x, s.pos.y - u.pos.y
   local along, side = rx * dx + ry * dy, math.abs(rx * dy - ry * dx)
-  return along > 0 and along <= M.IN_LINE_REACH_M and side <= M.IN_LINE_SIDE_M
-    and dx * u.dir.x + dy * u.dir.y > 0
+  if along > 0 and along <= M.IN_LINE_REACH_M and side <= M.IN_LINE_SIDE_M
+      and dx * u.dir.x + dy * u.dir.y > 0 then
+    return true
+  end
+  -- Further back (the suspect has pulled away): as long as it is on the suspect's tracks. Sent over to the
+  -- map's road from there, it braked to walking pace on the way across and lost the suspect.
+  return besideRoad(index, u) and onTracks(u, s, trail)
 end
 
 --- Build a corridor for one unit.
@@ -672,12 +698,15 @@ function M.build(index, inp)
   local u, s = inp.unit, inp.suspect
   local horizon, back = inp.horizon or 200, inp.back or 8
   local toTrail = nil -- the road corridor leads to the suspect's tracks, not to the suspect
-  if s and s.pos and s.dir and inItsTracks(index, u, s) then
+  if s and s.pos and s.dir and inItsTracks(index, u, s, inp.trail) then
     local tracks = (inp.trail and #inp.trail > 0) and inp.trail
       or { { x = s.pos.x, y = s.pos.y, z = s.pos.z, v = s.speed } }
     local flat, meta = trailCorridor(u, s, tracks, horizon, back)
     if flat then
-      meta.inLine = true
+      -- The corridor ends ahead of a suspect that is driving there: the unit may arrive at its speed. (With
+      -- a standstill planned at the end, 3 s of the suspect's speed beyond it, the unit could not go faster
+      -- than about 6 x its braking: some 40 m/s, and less than the suspect from there on.)
+      meta.inLine, meta.vEnd = true, s.speed or 0
       return flat, meta
     end
   end

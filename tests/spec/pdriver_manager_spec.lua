@@ -234,7 +234,7 @@ describe("race mode", function()
 
   it("tells the car its race speed cap", function()
     drivers.attach(cop)
-    expect(lua(cop)[2]).toContain("raceMaxSpeed=60")
+    expect(lua(cop)[2]).toContain("raceMaxSpeed=80")
   end)
 
   it("passes a closing speed on to the car and refuses one that is not a number", function()
