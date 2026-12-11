@@ -1583,6 +1583,44 @@ describe("test tools (POG Cops app)", function()
   end)
 end)
 
+describe("squad test (several cops behind me)", function()
+  local SPAWN_WAIT_S = 2.5 -- longer than the chase's retry between two placements
+  it("puts four police cars in line behind the player, each further back, and no more join", function()
+    start({ poolSize = 6, config = { ["chase.maxBackups"] = 2 } })
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    expect(chase.soloSquad(4)).toBe(true)
+    chase.force("pursuit")
+    local s = chase._state()
+    for _ = 1, 40 do
+      step(0.25)
+      if #s.backups >= 3 then break end
+    end
+    expect(#s.backups).toBe(3)
+    step(SPAWN_WAIT_S)
+    local xs, active = { engine.vehicle(unitId()).pos.x }, 0
+    for _, b in ipairs(s.backups) do
+      if not b.leaving then active = active + 1 end
+      xs[#xs + 1] = engine.vehicle(b.vehId).pos.x
+    end
+    expect(active <= 3).toBe(true) -- no more join
+    table.sort(xs)
+    for i = 2, #xs do expect(xs[i] - xs[i - 1] > 4).toBe(true) end -- apart, not on top of each other
+    chase.reset()
+    expect(#chase._state().backups).toBe(0)
+  end)
+
+  it("clamps the count to 2..6", function()
+    start({ poolSize = 3 })
+    step(3)
+    expect(chase.soloSquad(40)).toBe(true)
+    expect(chase._state().soloBackups).toBe(5)
+    expect(chase.soloSquad(1)).toBe(true)
+    expect(chase._state().soloBackups).toBe(1)
+  end)
+end)
+
 describe("POG Cops app data", function()
   it("lists the chase, settings and every police car", function()
     start({ poolSize = 2 })
