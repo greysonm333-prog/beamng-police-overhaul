@@ -431,7 +431,7 @@ describe("self-test: third-person cursor aim", function()
     expect(C.evalHeli(with3d).detail).toContain("3D rotor sound")
     with3d.emitter = "createObject: nil"
     expect(C.evalHeli(with3d).status).toBe(C.NOTE)
-    expect(C.evalHeli(with3d).detail).toContain("heli.rotorSound = chunks")
+    expect(C.evalHeli(with3d).detail).toContain("without direction")
     expect(C.evalHeli(nil).status).toBe(C.SKIP)
     expect(C.evalHeli({ busy = true }).status).toBe(C.SKIP)
   end)

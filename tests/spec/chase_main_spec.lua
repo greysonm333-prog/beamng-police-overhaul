@@ -740,9 +740,34 @@ describe("backup, rolling box and pulling over", function()
     local aheadOfHim = 0
     for _, b in ipairs(s.backupUnits) do
       local car = engine.vehicle(b.vehId)
-      if car.pos.x - p.pos.x >= 100 and math.abs(car.pos.y) < 1 then aheadOfHim = aheadOfHim + 1 end
+      -- in his lane: right of the centre line (driving east, right is south; half the 4 m half-width)
+      if car.pos.x - p.pos.x >= 100 and math.abs(car.pos.y + 2) < 0.5 then aheadOfHim = aheadOfHim + 1 end
     end
     expect(aheadOfHim >= 1).toBeTruthy()
+  end)
+
+  it("lets a car placed ahead drive on ahead of him (no stop in his lane) until he catches it", function()
+    -- His 2026-12-11 evening run: a fresh car placed ahead got a cutoff, stopped in his lane and he hit it at 80 mph.
+    local _, p = wanted()
+    p.vel = { x = 25, y = 0, z = 0 }
+    step(8)
+    local lead
+    for _, r in ipairs(chase.pogStatus().roles) do
+      if r.leading then lead = r end
+    end
+    expect(lead ~= nil).toBeTruthy()
+    local car = engine.vehicle(lead.vehId)
+    local cmd = lastCommand(lead.vehId)
+    expect(cmd).toContain('mode="aiGoto"')
+    expect(cmd).toContain("speedCap=20") -- 0.8 x his 25 m/s
+    local goal = tonumber(cmd:match('node="n(%-?%d+)"'))
+    expect(goal * 50 > car.pos.x + 50).toBeTruthy() -- on along his road, beyond the car
+    expect(cmd:find('mode="stop"', 1, true)).toBeNil()
+    p.pos = { x = car.pos.x - 20, y = 0, z = 0 } -- he has caught it
+    step(1)
+    for _, r in ipairs(chase.pogStatus().roles) do
+      if r.vehId == lead.vehId then expect(r.leading).toBeNil() end
+    end
   end)
 
   it("gives every unit a role: one presses the suspect, the others cut off or follow a police car", function()
@@ -762,6 +787,8 @@ describe("backup, rolling box and pulling over", function()
       if r.role == "primary" then
         expect(cmd:find('mode="aiChase"', 1, true) ~= nil or cmd:find('mode="pit"', 1, true) ~= nil
           or cmd:find('mode="aiGoto"', 1, true) ~= nil).toBe(true)
+      elseif r.leading then
+        expect(cmd).toContain('mode="aiGoto"') -- a fresh car placed ahead drives on until he catches it
       elseif r.role == "secondary" then
         expect(cmd).toContain('mode="aiFollow"')
         expect(cmd:find("targetId=" .. player, 1, true)).toBeNil() -- follows a police car, not the suspect
@@ -1674,17 +1701,34 @@ describe("test tools (POG Cops app)", function()
     chase.clearCops()
     step(3)
     local p = engine.vehicle(player)
-    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 10, z = 0 }
-    engine.addVehicle({ pos = { x = 200, y = -8, z = 0 }, dir = { x = 0, y = 1, z = 0 } }) -- a car right behind
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 10, y = 0, z = 0 }
+    engine.addVehicle({ pos = { x = 192, y = 0, z = 0 }, dir = { x = 1, y = 0, z = 0 } }) -- a car right behind
     expect(chase.solo()).toBe(true)
     step(1)
     local id = unitId()
     expect(id ~= nil).toBe(true)
     local cp = engine.vehicle(id).pos
-    expect(math.abs(cp.x - 200) < 0.5).toBe(true)
-    expect(cp.y <= -13 + 0.5 and cp.y > -23).toBe(true) -- past the other car (8 and 10 m are taken)
+    expect(math.abs(cp.y) < 0.5).toBe(true)
+    expect(cp.x <= 200 - 13 + 0.5 and cp.x > 200 - 23).toBe(true) -- past the other car (8 and 10 m are taken)
     local v = engine.vehicle(id).vel
-    expect(math.abs(v.y - 10) < 0.5).toBe(true)
+    expect(math.abs(v.x - 10) < 0.5).toBe(true)
+  end)
+
+  it("one-on-one: never puts the car off the road or beside a moving player", function()
+    -- His 2026-12-11 evening run: one car went in line behind him off the road into a wall, one stood 5 m ahead.
+    start({ poolSize = 3 })
+    step(3)
+    chase.clearCops()
+    step(3)
+    local p = engine.vehicle(player)
+    -- crossing the road northwards at 10 m/s: straight back is off the road, the road nodes are beside him
+    p.pos, p.dir, p.vel = { x = 210, y = 0, z = 0 }, { x = 0, y = 1, z = 0 }, { x = 0, y = 10, z = 0 }
+    expect(chase.solo()).toBe(true)
+    step(1)
+    expect(unitId()).toBeNil()
+    p.vel = { x = 0, y = 0, z = 0 } -- stopped: a car beside him on the road is fine for the test button
+    step(3)
+    expect(unitId() ~= nil).toBe(true)
   end)
 
   it("one-on-one: one sedan behind the player, wanted at once, no backup however long it lasts", function()
@@ -1736,6 +1780,33 @@ describe("squad test (several cops behind me)", function()
     for i = 2, #xs do expect(xs[i] - xs[i - 1] > 4).toBe(true) end -- apart, not on top of each other
     chase.reset()
     expect(#chase._state().backups).toBe(0)
+  end)
+
+  it("brings a replacement later in that chase in out of view, not in line behind him", function()
+    -- His 2026-12-11 evening run: every refill after the squad test landed 29 m behind him at his speed.
+    start({ poolSize = 6, config = { ["chase.maxBackups"] = 2 } })
+    step(3)
+    local p = engine.vehicle(player)
+    p.pos, p.dir, p.vel = { x = 200, y = 0, z = 0 }, { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
+    expect(chase.soloSquad(2)).toBe(true)
+    chase.force("pursuit")
+    local s = chase._state()
+    for _ = 1, 40 do
+      step(0.25)
+      if #s.backups >= 1 then break end
+    end
+    expect(#s.backups).toBe(1)
+    expect(s.soloPlaced).toBe(1)
+    local first = s.backups[1].vehId
+    _G.pog_chase_fleet.releaseBackup(1)
+    for _ = 1, 40 do
+      step(0.25)
+      if #s.backups >= 1 and s.backups[1].vehId ~= first and not s.backups[1].leaving then break end
+    end
+    local b = s.backups[#s.backups]
+    local car = engine.vehicle(b.vehId)
+    expect(math.sqrt((car.pos.x - 200) ^ 2 + car.pos.y ^ 2) >= 150).toBeTruthy()
+    expect(s.soloPlaced).toBe(1)
   end)
 
   it("clamps the count to 2..6", function()

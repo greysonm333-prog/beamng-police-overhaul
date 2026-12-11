@@ -115,12 +115,15 @@ describe("news helicopter", function()
 
   it("has a rotor sound with a direction that follows it", function()
     arrive()
-    local list = objects("SFXEmitter")
-    expect(#list).toBe(1)
-    expect(list[1].fields.fileName).toBe(Sound.dir .. Sound.rotorLoop)
+    expect(#engine.audioSources).toBe(1)
+    local src = engine.audioSources[1]
+    expect(src.file).toBe(Sound.dir .. Sound.rotorLoop)
     local s = news.pogStatus()
-    expect(math.abs(list[1].pos.x - s.pos.x) < 1e-6).toBe(true)
-    expect(s.rotorSound.mode).toBe("emitter")
+    local cam = engine.camera.pos
+    -- it comes from the news helicopter's side of the camera (its left: -x)
+    expect(src.pos.x < cam.x).toBe(true)
+    expect((s.pos.x - cam.x) * (src.pos.x - cam.x) > 0).toBe(true)
+    expect(s.rotorSound.using).toBe("source")
   end)
 
   it("leaves when the chase is over, removes everything once out of view, and does not return that chase", function()

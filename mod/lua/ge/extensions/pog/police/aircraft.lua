@@ -6,17 +6,24 @@
 --   Air.prepare(craft)                     -- build the model and lights ahead of time (hidden, dark)
 --   Air.spawn(craft, at, vel, yaw, opts)   -- in the air: craft.heli is a pog_lib/heli_flight state
 --   local q = Air.place(craft, dt)         -- every frame after Flight.step: move the parts (nil: model gone)
---   Air.sound(craft, dt, leaving)          -- every frame: the rotor (3D emitter or 2D chunks), fading in and out
+--   Air.sound(craft, dt, leaving)          -- every frame: the rotor (3D source, 3D emitter or 2D chunks), fading
 --   Air.remove(craft)
 --
--- spec = { tag = "heli", name = "pog_heli", body = file, nav = function() -> bool, volume = function() -> 0..2,
---          soundMode = function() -> "emitter" | "chunks" | "off", refM = metres at full volume (chunks) }
+-- spec = { tag = "heli", name = "pog_heli", body = file, nav = function() -> bool (position lights made),
+--          lightsOn = function() -> bool (they are switched on: at night), volume = function() -> 0..2,
+--          soundMode = function() -> "auto" | "source" | "emitter" | "chunks" | "off",
+--          refM = metres within which the rotor plays at full volume }
 --
--- Rotor sound with a direction (Greyson 2026-12-11, high priority): "emitter" puts one looping 3D sound source on
--- the helicopter and moves it every frame, the way vanilla core/audioForest.lua and core/audioRibbon.lua move
--- theirs (SFXEmitter + setPosition); the engine then pans and attenuates it. Vanilla only ever gives an emitter
--- an FMOD event; ours plays our sound file (the emitter's fileName mode, documented in the engine but untested
--- in game). "chunks" is the proven fallback: no direction, our own distance volume.
+-- Rotor sound with a direction (Greyson 2026-12-11, high priority). In game (2026-12-11 evening) the first try,
+-- an SFXEmitter in its fileName mode (PR 76), was created without any error and stayed SILENT. Modes now:
+--   source   a looping 3D SFXSource made from our file (Engine.Audio.createSource with the description vehicle
+--            Lua plays .ogg loops with), moved every frame with setTransform. It is not put at the helicopter
+--            but a few metres from the camera in the helicopter's direction: the engine pans it (the direction)
+--            and our own distance model sets its volume (the engine's rolloff for that description is unknown).
+--   emitter  the SFXEmitter of PR 76 (silent in game), kept to try with a source group.
+--   chunks   the proven 2D rotor: no direction, our own distance volume.
+--   auto     (default) source; if it cannot be made, cannot be moved or the game says it is not playing after
+--            SOURCE_CHECK_S, chunks, with one line in the log saying why.
 local M = {}
 
 M.dependencies = { "pog_adapter" }
@@ -51,6 +58,11 @@ local VOLUME_HZ = 10
 -- 220 m the chunks use; nothing past EMITTER_MAX_M.
 local EMITTER_REF_M, EMITTER_MAX_M = 220, 2500
 local EMITTER_VOLUME_STEP = 0.03 -- only push a new volume to the emitter when it moved this much
+local EMITTER_GROUP = "AudioChannelEnvironment" -- a channel the engine has (an emitter left without one is silent?)
+-- 3D source: the vehicle sounds' looping 3D description (vehicle/sounds.lua:110), placed PROXY_M from the camera
+local SOURCE_DESCRIPTION = "AudioDefaultLoop3D"
+M.PROXY_M = 6                   -- m from the camera, towards the helicopter
+M.SOURCE_CHECK_S = 1.5          -- s after starting it: is the game playing it?
 
 local function add3(a, b) return { x = a.x + b.x, y = a.y + b.y, z = a.z + b.z } end
 
@@ -109,6 +121,7 @@ function M.stopSound(craft)
   if not snd then return end
   for _, src in ipairs(snd.sources) do a(craft).soundStop(src.id) end
   if snd.emitter then a(craft).deleteProp(snd.emitter) end
+  if snd.source then a(craft).deleteSoundSource(snd.source) end
   craft.sound = nil
 end
 
@@ -129,12 +142,6 @@ end
 function M.spawn(craft, at, vel, yaw, opts)
   if craft.heli then return true end
   if not M.prepare(craft) then return false end
-  for _, nav in ipairs(craft.props.nav) do
-    if not nav.def.strobe then
-      nav.on = true
-      a(craft).setPropFields(nav.handle, { isEnabled = true })
-    end
-  end
   local heli = Flight.new(at, opts)
   heli.vel.x, heli.vel.y = vel.x, vel.y
   heli.yaw = yaw
@@ -164,15 +171,16 @@ function M.place(craft, dt)
       Flight.rotate(q, { x = 0, y = -math.sin(ta), z = math.cos(ta) }))
   end
   craft.strobeT = (craft.strobeT + dt) % STROBE_PERIOD_S
+  -- the position lights only in the dark: by day a 400 lm light is not seen, and each light is drawn every frame
+  -- (Greyson's 2026-12-11 evening run: fps fell to 30 within seconds of each helicopter arriving, by day)
+  local lit = craft.spec.lightsOn == nil or craft.spec.lightsOn() == true
   for _, nav in ipairs(p.nav) do
-    ad.aimLight(nav.handle, add3(heli.pos, Flight.rotate(q, nav.def.pos)))
-    if nav.def.strobe then
-      local on = craft.strobeT < STROBE_ON_S
-      if on ~= nav.on then
-        nav.on = on
-        ad.setPropFields(nav.handle, { isEnabled = on })
-      end
+    local on = lit and (not nav.def.strobe or craft.strobeT < STROBE_ON_S)
+    if on ~= nav.on then
+      nav.on = on
+      ad.setPropFields(nav.handle, { isEnabled = on })
     end
+    if on then ad.aimLight(nav.handle, add3(heli.pos, Flight.rotate(q, nav.def.pos))) end
   end
   return q
 end
@@ -225,13 +233,14 @@ local function emitterSound(craft, snd, pos)
   local volume = craft.spec.volume()
   if not snd.emitter and not snd.failed then
     local handle, err = ad.spawnSoundEmitter(Sound.dir .. Sound.rotorLoop,
-      { pos = pos, referenceDistance = EMITTER_REF_M, maxDistance = EMITTER_MAX_M, volume = volume },
+      { pos = pos, referenceDistance = EMITTER_REF_M, maxDistance = EMITTER_MAX_M, volume = volume,
+        sourceGroup = EMITTER_GROUP },
       craft.spec.name .. "_rotor_sound")
     snd.emitter, snd.volume = handle, volume
     if not handle then
       snd.failed, snd.failures = true, snd.failures + 1
-      log(craft).warn(craft.tag, "rotor 3D sound failed: %s (setting heli.rotorSound = chunks plays it without "
-        .. "direction)", tostring(err))
+      log(craft).warn(craft.tag, "rotor 3D emitter failed: %s (heli.rotorSound = auto or chunks plays the rotor)",
+        tostring(err))
     else
       log(craft).info(craft.tag, "rotor sound: 3D emitter at the helicopter (volume %.2f)", volume)
     end
@@ -243,6 +252,50 @@ local function emitterSound(craft, snd, pos)
     ad.setSoundEmitterVolume(snd.emitter, want)
     snd.volume = want
   end
+end
+
+-- A point PROXY_M from the camera towards `pos` (the camera itself when it is right there).
+local function proxyPos(cam, pos)
+  local dx, dy, dz = pos.x - cam.pos.x, pos.y - cam.pos.y, pos.z - cam.pos.z
+  local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+  if d < 1e-3 then return { x = cam.pos.x, y = cam.pos.y, z = cam.pos.z } end
+  local k = math.min(M.PROXY_M, d) / d
+  return { x = cam.pos.x + dx * k, y = cam.pos.y + dy * k, z = cam.pos.z + dz * k }
+end
+
+-- The 3D source for this frame. Returns true, or false and why it does not work (auto then uses chunks).
+local function sourceSound(craft, snd, dt, pos)
+  local ad = a(craft)
+  snd.t = snd.t + dt
+  local gain = M.listenerGain(craft, pos, craft.spec.refM or EMITTER_REF_M) * craft.fade
+  local cam = ad.camera()
+  if not snd.source then
+    local id, err = ad.createSoundSource(Sound.dir .. Sound.rotorLoop, SOURCE_DESCRIPTION, gain)
+    if not id then return false, "could not be made (" .. tostring(err) .. ")" end
+    snd.source, snd.sourceT, snd.nextVolume = id, snd.t, snd.t + 1 / VOLUME_HZ
+    local okMove, moveErr = ad.moveSoundSource(id, cam and proxyPos(cam, pos) or pos)
+    if not okMove then return false, "could not be moved (" .. tostring(moveErr) .. ")" end
+    log(craft).info(craft.tag, "rotor sound: 3D source %s following the helicopter (volume %.2f)", tostring(id),
+      gain)
+    return true
+  end
+  if cam then ad.moveSoundSource(snd.source, proxyPos(cam, pos)) end
+  if snd.t >= snd.nextVolume then
+    snd.nextVolume = snd.t + 1 / VOLUME_HZ
+    ad.soundVolume(snd.source, gain)
+  end
+  if snd.sourcePlaying == nil and snd.t - snd.sourceT >= M.SOURCE_CHECK_S then
+    local playing = ad.soundPlaying(snd.source)
+    snd.sourcePlaying = playing == nil and "unknown" or playing
+    if playing == false then return false, "is not playing" end
+    log(craft).info(craft.tag, "rotor 3D source playing: %s", tostring(snd.sourcePlaying))
+  end
+  return true
+end
+
+local function newSound(mode)
+  return { mode = mode, using = mode == "auto" and "source" or mode, sources = {}, t = 0, nextChunk = 0,
+    nextVolume = 0, failures = 0 }
 end
 
 --- The rotor for this frame: fade in after it appears, out while `leaving`.
@@ -260,12 +313,26 @@ function M.sound(craft, dt, leaving)
   end
   if mode == "off" then return end
   if not snd then
-    snd = { mode = mode, sources = {}, t = 0, nextChunk = 0, nextVolume = 0, failures = 0 }
+    snd = newSound(mode)
     craft.sound = snd
   end
-  if mode == "emitter" then
+  if snd.using == "source" then
+    local ok, why = sourceSound(craft, snd, dt, heli.pos)
+    if not ok then
+      snd.failures = snd.failures + 1
+      if snd.source then a(craft).deleteSoundSource(snd.source) end
+      snd.source = nil
+      if mode == "auto" then
+        snd.using, snd.fellBack = "chunks", why
+        log(craft).warn(craft.tag, "rotor 3D sound %s: playing the rotor without direction instead", why)
+      else
+        snd.using, snd.fellBack = "none", why
+        log(craft).warn(craft.tag, "rotor 3D sound %s (heli.rotorSound = auto falls back to chunks)", why)
+      end
+    end
+  elseif snd.using == "emitter" then
     emitterSound(craft, snd, heli.pos)
-  else
+  elseif snd.using == "chunks" then
     chunkSound(craft, snd, dt, heli.pos)
   end
 end
@@ -328,7 +395,8 @@ end
 function M.soundStatus(craft)
   local snd = craft.sound
   if not snd then return nil end
-  return { mode = snd.mode, playing = #snd.sources, emitter = snd.emitter ~= nil, failures = snd.failures }
+  return { mode = snd.mode, using = snd.using, playing = #snd.sources, emitter = snd.emitter ~= nil,
+    source = snd.source, sourcePlaying = snd.sourcePlaying, fellBack = snd.fellBack, failures = snd.failures }
 end
 
 return M

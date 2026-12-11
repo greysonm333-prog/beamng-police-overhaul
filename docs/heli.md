@@ -69,14 +69,21 @@ Nobody has looked at the model in the game or listened to the sounds in the game
 | Rotor, loudspeaker | `Engine.Audio.playOnce('AudioGui', file, {volume, pitch})` returns `{sourceId, len}`; `findObjectById(id):setVolume(v)`, `:stop(-1)`, `:delete()` | `ui/ambientSound.lua:52`, `editor/audioEventsList.lua:26-29, 151`, `freeroam/bigMapMode.lua:1064` |
 | Rotor as a 3D loop (default since 2026-12-11) | `createObject("SFXEmitter")`, `Sim.upcast`, `setTransform(MatrixF(true))`, fields `fileName`, `isLooping`, `is3D`, `referenceDistance`, `maxDistance`, `volume`, `canSave = false`, `registerObject(unique name)`, `play()`; then `setPosition(vec3)` every frame; `scenetree.findObjectById(id):delete()` | `core/audioForest.lua:194-204, 373-378` and `core/audioRibbon.lua:93-105, 471-480` move emitters this way with FMOD events (`track`); the file mode is in the engine's field help ("with fileName, is3D and isLooping apply; referenceDistance/maxDistance apply unless useTrackDescriptionOnly") but **no vanilla code uses it** |
 
-Rotor sound with a direction (Greyson 2026-12-11, high priority). Default `heli.rotorSound = emitter`: one looping
-3D sound source (SFXEmitter) sits on the helicopter and is moved to it every frame, exactly as vanilla moves its
-forest and ribbon sounds; the engine pans it and makes it quieter with distance (full volume within 220 m, nothing
-past 2500 m). It starts at full volume (distance makes an arriving helicopter quiet) and its `volume` field is
-lowered as it leaves; if the engine ignores that change it simply stops when the helicopter is removed out of view.
-The emitter's file mode is untested in game: if the rotor is silent, the log has "rotor 3D sound failed" or the
-self-test row notes it, set `heli.rotorSound = chunks`. Chunks (the old default, proven in game): a 4.1 s rotor
-file started every 3.9 s (the file overlaps itself exactly), volume from the distance to the camera, no direction.
+Rotor sound with a direction (Greyson 2026-12-11, high priority). First try (PR 76): an SFXEmitter in its
+fileName mode on the helicopter. In game that evening it was created without any error for both helicopters and
+stayed SILENT (no rotor at all; his log, no "failed to create sound" line). Vanilla only ever gives emitters FMOD
+events, and no shipped level has an emitter, so that mode has no working example.
+Now `heli.rotorSound = auto` (default): a looping 3D SFXSource made from our file with
+`Engine.Audio.createSource("AudioDefaultLoop3D", file)` (the description vehicle Lua plays its .ogg loops with,
+vehicle/sounds.lua:110; vanilla GE moves createSource sources with `setTransform`, fuel.lua:241), moved every frame
+with a `MatrixF(true):setPosition(pos)` transform (core/vehicles.lua:2763-2765). It is placed 6 m from the camera
+in the helicopter's direction, so the engine pans it (the direction) while our own distance model sets its volume
+(the built-in rolloff of that description is unknown). 1.5 s after it starts, `isPlaying()` is asked; if the source
+cannot be made or moved, or the game says it is not playing, auto switches to the 2D chunks and logs "rotor 3D
+sound ...: playing the rotor without direction instead". `source` = 3D only (no fallback, to test), `emitter` = the
+PR 76 emitter (now with `sourceGroup = AudioChannelEnvironment` and an explicit play()), `chunks` = 2D, proven:
+a 4.1 s rotor file started every 3.9 s (it overlaps itself exactly), volume from the distance, no direction.
+Still unproven: whether a playing 3D source is really heard (isPlaying true but silent would not fall back).
 The loudspeaker always plays the 2D way. Levels (raised 2026-12-11, Greyson: too quiet): files about -10 LUFS (rotor) and
 -9 LUFS (loudspeaker) peaking near 0 dB; full volume within 220 m (rotor) and 260 m (loudspeaker), 1/distance
 beyond; x0.85 in first person; setting `heli.volume` default 1 (up to 2, untested above 1).

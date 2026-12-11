@@ -1,6 +1,11 @@
 # PROGRESS
 
 ## Done
+- **Cops no longer spawn in his way (2026-12-11 evening run, unit-tested only):** after the squad test every refill
+  had gone in line 29 m behind him at his speed (one off the road into a wall, one standing 5 m ahead of him at
+  80 mph); now only while the squad forms, in-line spots must be on the road, fallback only behind a moving player.
+  A fresh car placed ahead goes in his lane and leads (drives on ahead at 0.8x his speed) until he catches it,
+  instead of taking a cutoff and stopping in his lane (he hit one at 80 mph). Side-road spots dropped.
 - **Right-click panning with the gun out + quieter cases (2026-12-11 night, Greyson's playthrough, unit-tested
   only):** the gun hid the game's pointer in orbit (PR 70) and right mouse no longer swung the camera; the pointer is
   now shown while right mouse is down (`adapter.rightMouseDown` = ui_imgui.IsMouseDown(1) [unverified], probe added)
@@ -546,6 +551,16 @@
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Unknown: whether trees block its sight ray; how the model,
   the searchlight brightness and the synthesized voice come across in game.
+- Helicopter rotor SILENT in game 2026-12-11 evening (PR 76 SFXEmitter fileName mode: created, no error, no
+  sound; the loudspeaker played). Fix (unit-tested only): default `heli.rotorSound = auto` = a 3D SFXSource from
+  `Engine.Audio.createSource("AudioDefaultLoop3D", file)`, moved with setTransform 6 m from the camera towards the
+  helicopter (engine pans, our volume model), isPlaying checked after 1.5 s, else the proven 2D chunks. Engine-call
+  probe for createSoundSource / moveSoundSource / soundPlaying / deleteSoundSource. Weapons' optional "emitter"
+  world-sound mode uses the same silent emitter path.
+- Helicopter fps by day (his 12-11 evening run, another thread's reading): fps dropped to a 30 fps lock within
+  seconds of each helicopter arriving, Lua 1.6 ms. Suspect only. Change: the position lights (3 PointLights with
+  flares per helicopter) are switched on only at night. Unmeasured; next run: compare fps with and without
+  helicopters by day (POG Cops buttons), `news.enabled` off.
 - Helicopters, Greyson 2026-12-11 12:38 PM CT ("ADD direction to rotor sound high priority" + "a news helicopter
   at high heat that never helps the police"), unit-tested only: (1) rotor sound with a direction is now the
   default (`heli.rotorSound = emitter`): an SFXEmitter in its file mode moved onto the helicopter every frame, the

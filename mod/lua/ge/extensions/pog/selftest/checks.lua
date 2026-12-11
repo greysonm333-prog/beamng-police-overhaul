@@ -362,8 +362,8 @@ function M.evalHeli(probe)
   if #bad > 0 then
     r.status, r.detail = M.FAIL, table.concat(bad, "; ")
   elseif emitterBad then
-    r.status, r.detail = M.NOTE, string.format("the 3D rotor sound could not be %s (%s): set heli.rotorSound = "
-      .. "chunks to hear the rotor without direction", probe.emitter == true and "moved" or "created",
+    r.status, r.detail = M.NOTE, string.format("the 3D rotor sound could not be %s (%s): the rotor plays "
+      .. "without direction (heli.rotorSound auto)", probe.emitter == true and "moved" or "created",
       tostring(probe.emitter == true and probe.emitterMove or probe.emitter))
   elseif probe.soundVolume ~= true then
     r.status, r.detail = M.NOTE, "model, light and sound were created; a playing sound's volume cannot be "

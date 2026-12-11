@@ -676,6 +676,7 @@ end
 function M.reset()
   if not state.ctx then return false end
   state.solo, state.soloSpawn, state.held, state.soloTiers, state.soloBackups = nil, nil, nil, nil, nil
+  state.soloPlaced = nil
   Fleet().releaseAllBackups()
   Fleet().releaseAllWrecks()
   resetChase()

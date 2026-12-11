@@ -627,6 +627,32 @@ probe { fns = { "playSound2D", "playSoundAt", "playSoundFile", "soundVolume", "s
       or "no source object to stop")
   end }
 
+-- The helicopter rotor's 3D source (the emitter was silent in game 2026-12-11): made, moved, checked a moment
+-- later with isPlaying, deleted. A silent source answering "not playing" is what the rotor's auto mode falls back on.
+probe { fns = { "createSoundSource", "moveSoundSource", "soundPlaying", "deleteSoundSource" },
+  run = function(env, rec, a)
+    local id, err = a.createSoundSource(HeliSound.dir .. HeliSound.rotorLoop, "AudioDefaultLoop3D", M.QUIET)
+    if not id then
+      rec("createSoundSource", M.FAIL, errText(err, "no source"))
+      for _, fn in ipairs({ "moveSoundSource", "soundPlaying", "deleteSoundSource" }) do
+        rec(fn, M.SKIP, "no source")
+      end
+      return nil
+    end
+    rec("createSoundSource", M.RAN, "3D looping source " .. tostring(id) .. " made from the rotor file")
+    local okM, errM = a.moveSoundSource(id, hiddenPos(env))
+    rec("moveSoundSource", okM and M.RAN or M.FAIL, okM and "moved with setTransform" or errText(errM, "failed"))
+    return function(_, rec2, a2)
+      local playing = a2.soundPlaying(id)
+      rec2("soundPlaying", playing == true and M.PASS or (playing == nil and M.FAIL or M.RAN),
+        playing == true and "the game says the 3D source is playing"
+          or playing == false and "the game says the 3D source is NOT playing (auto mode will use the 2D rotor)"
+          or "isPlaying is missing on the source")
+      a2.deleteSoundSource(id)
+      rec2("deleteSoundSource", a2.soundPlaying(id) == false and M.PASS or M.RAN, "stopped and deleted")
+    end
+  end }
+
 -- The gun shows the pointer again while right mouse is down (so the game can swing the orbit camera).
 probe { fns = { "rightMouseDown" }, run = function(_, rec, a)
   local down = a.rightMouseDown()
