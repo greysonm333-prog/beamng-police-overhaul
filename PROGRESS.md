@@ -352,6 +352,19 @@
   x ramp; the car is pushed forward on the throttle (up to 2 m/s2 at 100) and down (0.3 g at 100) with
   `thrusters.applyAccel` [unverified] every frame, and the race driver plans on `gripGain`. Settings rows may
   now be sliders (`slider = true` with min and max).
+- **Cops crashing into teammates that turn round (Greyson's 2026-12-11 playthrough, unit-tested only; run sheet
+  `docs/m3/RUN_SHEET_8.md`):** replaying chase tape 3 showed every cop-on-cop crash was a racer at 20-36 m/s
+  hitting a teammate turning round across the road (U-turn sweep, three-point turn or the game's AI). Two root
+  causes, no extra spacing (his call): (1) the race driver saw each car as `width` wide with only its
+  along-road speed, so a car broadside (about 5 m across) looked 1.9 m wide and a pass 0.8 m off it was planned
+  into it. `corridor.obstacles` now turns the footprint by the car's heading (`hx`, `hy` from `pose.dir`) and
+  widens it by 1 s of the car's sideways motion, shifted the way it moves. (2) A unit turned round without
+  looking. `corridor.turnTraffic` finds a moving car that will be within 10 m in under 4 s (200 m look); the unit
+  stops in its lane (`r.kind = "waitTurn"`, log "waiting for car N (D m, S s away) to pass before turning
+  round"), looks again every 0.5 s and turns anyway after 10 s. Both `drive` and `driveTo`.
+- **12 fps spike in the same run:** not our Lua (1.6 ms a frame, max 6.1) and not physics (sim time kept pace).
+  Frame-locked 30 fps windows start each time a helicopter arrives (news heli, police heli); suspected render
+  cost of the helicopters, handed to the helicopter thread to confirm.
 - HUD app dropdowns and typing (2026-12-11, Greyson: "the dropdowns dont work, and i cant type/edit values" in
   every POG app; unit-tested + headless jsdom click/typing checks, untested in game). Causes: a native `<select>`
   never opens in the game's off-screen browser, and text/number boxes get no keys unless the app calls the

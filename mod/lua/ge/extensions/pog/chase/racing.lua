@@ -38,6 +38,8 @@ M.CATCH_UP_ON_M = 80.0      -- m behind the suspect from which a unit drives in 
 M.CATCH_UP_OFF_M = 50.0     -- ... until it is this close again
 M.K_TURN_MAX_S = 35.0       -- s a three-point turn (pog_lib/kturn on the car) is given at most
 M.K_TURN_SETTLE_S = 0.5     -- s before the car's report about the turn counts (telemetry from before the command)
+M.TURN_WAIT_MAX_S = 10.0    -- s a unit holds in its lane for traffic before turning round anyway
+M.TURN_WAIT_CHECK_S = 0.5   -- s between two looks for traffic while it holds
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
                             -- about 15 ft, close enough to PIT from, with room to react to a brake check
@@ -146,7 +148,7 @@ local function checkGround(rs, u, r, flat, reach, t)
 end
 
 -- Every car near the chase that a racing unit may meet: police units and wrecks (env.police), traffic.
--- Shared by all racing units for CARS_S. Entries: { id, x, y, vx, vy, length, width }.
+-- Shared by all racing units for CARS_S. Entries: { id, x, y, vx, vy, hx, hy (heading), length, width }.
 local function carsAround(rs, pp, env)
   local cache = rs.cars
   if cache and env.t - cache.t < M.CARS_S then
@@ -160,6 +162,7 @@ local function carsAround(rs, pp, env)
     local pose = a.pose(id)
     if pose and pose.valid and dist2d(pose.pos, pp.pos) <= M.CARS_RANGE_M then
       list[#list + 1] = { id = id, x = pose.pos.x, y = pose.pos.y, vx = pose.vel.x, vy = pose.vel.y,
+        hx = pose.dir and pose.dir.x, hy = pose.dir and pose.dir.y,
         length = dims and dims.length, width = dims and dims.width }
     end
   end
@@ -214,6 +217,43 @@ end
 local function noteUTurn(u, r, t, meta)
   r.back, r.turnUntil = meta.back, t + M.U_TURN_MAX_S
   log().info("chase", "unit %d: turning round in the road (%.1f m circle)", u.vehId, meta.radius or 0)
+end
+
+-- Look both ways before turning round. A unit that turns round pulls across the road; in Greyson's run of
+-- 2026-12-11 teammates at 30-36 m/s hit units doing that three times (tape 384, 547, 674). While a moving car
+-- will be within TURN_CLEAR_M of it in under TURN_CLEAR_S, the unit stops in its lane and waits, at most
+-- TURN_WAIT_MAX_S. Returns true while it holds (the caller keeps it stopped), false when it may turn now.
+local function holdForTraffic(u, r, t, env, unit, cars)
+  local others = {}
+  for _, car in ipairs(cars) do
+    if car.id ~= u.vehId then others[#others + 1] = car end
+  end
+  local car, eta = Cor().turnTraffic(unit, others)
+  if r.kind ~= "waitTurn" then r.waitSince, r.waitFor = t, nil end
+  if not car or t - r.waitSince >= M.TURN_WAIT_MAX_S then
+    if car then
+      log().info("chase", "unit %d: turning round after %.0f s although car %s is %.1f s away", u.vehId,
+        t - r.waitSince, tostring(car.id), eta)
+    end
+    r.waitSince, r.waitFor = nil, nil
+    return false
+  end
+  if u.applied.mode ~= "stop" and not env.command(u, { mode = "stop" }) then
+    r.waitSince = nil
+    return false
+  end
+  if r.waitFor ~= car.id then
+    r.waitFor = car.id
+    log().info("chase", "unit %d: waiting for car %s (%.0f m, %.1f s away) to pass before turning round",
+      u.vehId, tostring(car.id), math.sqrt((car.x - unit.pos.x) ^ 2 + (car.y - unit.pos.y) ^ 2), eta)
+  end
+  r.kind, r.fedAt, r.reason, r.fallback = "waitTurn", t, nil, nil
+  return true
+end
+
+-- Holding for traffic before turning round and looked less than TURN_WAIT_CHECK_S ago: stay stopped.
+local function waiting(u, r, t)
+  return r.kind == "waitTurn" and u.applied.mode == "stop" and t - (r.fedAt or -math.huge) < M.TURN_WAIT_CHECK_S
 end
 
 -- A three-point turn where the road is too narrow for one sweep (Greyson 2026-12-11: never hand a turn-round to
@@ -276,6 +316,7 @@ function M.drive(rs, u, up, pp, env)
   local kt, ktWhy = kTurning(u, r, t)
   if kt then return true end
   if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
+  if waiting(u, r, t) then return true end
   local racing = u.applied.mode == "race"
   if racing and turning(r, up, t) then return true end
   local road = env.playerRoad
@@ -313,6 +354,7 @@ function M.drive(rs, u, up, pp, env)
     room = env.wallCheck and function(node, tx, ty) return wallRoom(rs, node, tx, ty) end or nil,
   })
   if not flat and meta == "uTurn" then
+    if holdForTraffic(u, r, t, env, unit, carsAround(rs, pp, env)) then return true end
     -- The way starts behind it: round in the road in one sweep where it is wide enough (no target and no gap
     -- while it turns: the suspect is behind it), else the game's AI turns it.
     local turn, why = Cor().uTurn(env.index, unit)
@@ -412,6 +454,7 @@ local function carsNear(rs, center, env)
       local pose = a.pose(id)
       if pose and pose.valid then
         list[#list + 1] = { id = id, x = pose.pos.x, y = pose.pos.y, vx = pose.vel.x, vy = pose.vel.y,
+          hx = pose.dir and pose.dir.x, hy = pose.dir and pose.dir.y,
           length = dims and dims.length, width = dims and dims.width }
       end
     end
@@ -444,6 +487,7 @@ function M.driveTo(rs, u, up, env)
   local kt, ktWhy = kTurning(u, r, t)
   if kt then return true end
   if kt == nil then return off(u, t, M.RETRY_S, ktWhy) end
+  if r.goal == env.node and waiting(u, r, t) then return true end
   local racing = u.applied.mode == "race"
   if racing and r.goal == env.node and turning(r, up, t) then return true end
   if racing and r.goal == env.node and t - (r.fedAt or -math.huge) < M.FEED_S then
@@ -464,6 +508,10 @@ function M.driveTo(rs, u, up, env)
     roadDist = n1 and Roads().offRoadDistance(env.index, n1, n2, up.pos) or nil }
   local flat, meta = Cor().build(env.index, { unit = unit, goalNode = env.node, horizon = horizon, back = M.BACK_M })
   if not flat and meta == "uTurn" then
+    if holdForTraffic(u, r, t, env, unit, carsNear(rs, up.pos, env)) then
+      r.goal = env.node
+      return true
+    end
     local why
     flat, why = Cor().uTurn(env.index, unit)
     if not flat and why == "narrow" then
