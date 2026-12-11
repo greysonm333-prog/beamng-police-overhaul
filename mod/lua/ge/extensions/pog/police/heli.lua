@@ -51,8 +51,9 @@ M.SETTINGS = {
   ["heli.lightPower"] = { type = "number", default = 1, min = 0.02, max = 4,
     description = "Searchlight brightness against the real lamp (1 = 30 million candela at its 4 degree focus, "
       .. "less as the beam is widened)." },
-  ["heli.lightShadows"] = { type = "boolean", default = true,
-    description = "The searchlight casts shadows (buildings and trees block it). Off if it costs frame rate." },
+  ["heli.lightShadows"] = { type = "boolean", default = false,
+    description = "The searchlight casts shadows (buildings and trees block it). Costs a lot of frame rate: "
+      .. "in game it halved fps at night (2026-12-11)." },
   ["heli.navLights"] = { type = "boolean", default = true,
     description = "Red, green and flashing white position lights on the helicopter." },
   ["heli.megaphone"] = { type = "boolean", default = true,
@@ -93,7 +94,11 @@ local GROUND_PROBE_M = 600          -- m the helicopter looks down for ground or
 -- 4 degree spot focus, beam adjustable 4-20 degrees, about 1 km useful range.
 local LIGHT_PEAK_CD = 30e6          -- candela at LIGHT_SPOT_DEG
 local LIGHT_SPOT_DEG = 4
-local LIGHT_RANGE_M = 1500          -- m: the engine fades a light out towards its range, so well past 1 km
+-- m: the light's reach. The engine fades a light out towards its range, and lights every pixel inside its cone up
+-- to it, so a long range costs frame rate; the crew works 110-250 m from the car (night run 2026-12-11: 1500 m
+-- with shadows took the game from about 55 to 27 fps the moment the light came on).
+local LIGHT_RANGE_M = 450           -- at the default height and side distance (152 m from the car) ...
+local LIGHT_RANGE_PER_STANDOFF = 2.5 -- ... and 2.5 x the distance it keeps when heli.altitudeM / sideM are raised
 local LIGHT_INNER_SHARE = 0.6       -- inner cone as a share of the beam (the editor's own ratio)
 local LIGHT_COLOR = "1 0.97 0.92 1" -- xenon white, slightly warm
 local LIGHT_FLARE, LIGHT_FLARE_SCALE = "BNG_LightFlare_1", 3
@@ -105,7 +110,7 @@ local LIGHT_LAG_S = 0.35            -- s: the operator's hand follows the car th
 -- drove at its front edge (Greyson, in game 2026-12-10).
 local LIGHT_LEAD_S = 0.1
 local LIGHT_LIVE_M = 20             -- m: the crew's eyes are on the car itself (not a last sighting) within this
-local LIGHT_ON_WITHIN_M = 700       -- m from the car: the light comes on as it arrives
+local LIGHT_ON_WITHIN_SHARE = 0.9  -- the light comes on once the helicopter is this share of its range from the car
 local NAV_LUMENS, NAV_RANGE_M, NAV_FLARE_SCALE = 400, 10, 1
 local STROBE_PERIOD_S, STROBE_ON_S = 1.1, 0.09
 local NAV_LIGHTS = {                -- model space
@@ -278,10 +283,16 @@ local function lightIntensity()
   return LIGHT_PEAK_CD * (LIGHT_SPOT_DEG / beam) ^ 2 * cfg("heli.lightPower")
 end
 
+-- The searchlight's range for the current height and side distance (m).
+local function lightRange()
+  local standoff = math.sqrt(cfg("heli.altitudeM") ^ 2 + cfg("heli.sideM") ^ 2)
+  return math.max(LIGHT_RANGE_M, LIGHT_RANGE_PER_STANDOFF * standoff)
+end
+
 local function lightFields(on)
   local beam = cfg("heli.beamDeg")
   return {
-    range = LIGHT_RANGE_M, outerAngle = beam, innerAngle = beam * LIGHT_INNER_SHARE, color = LIGHT_COLOR,
+    range = lightRange(), outerAngle = beam, innerAngle = beam * LIGHT_INNER_SHARE, color = LIGHT_COLOR,
     useColorTemperature = false, castShadows = cfg("heli.lightShadows"), texSize = LIGHT_SHADOW_TEX,
     isEnabled = on, intensity = on and lightIntensity() or 0, flareType = LIGHT_FLARE,
     flareScale = LIGHT_FLARE_SCALE,
@@ -427,7 +438,7 @@ local function place(dt)
   -- searchlight: follows the crew's eyes with a little lag
   if p.light then
     local look = state.look
-    local nearEnough = look and Flight.dist2(heli.pos, look) <= LIGHT_ON_WITHIN_M
+    local nearEnough = look and Flight.dist2(heli.pos, look) <= LIGHT_ON_WITHIN_SHARE * lightRange()
     local on = look ~= nil and nearEnough and wantSpotlight() and state.crew.phase ~= "leaving"
     local changed = on ~= state.lightOn or state.lightDirty
     if changed then
