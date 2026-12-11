@@ -28,7 +28,8 @@ local NAMES = { "pog_core_main", "pog_core_probe", "pog_core_log", "pog_core_eve
   "pog_chase_perception", "pog_chase_radio", "pog_chase_brain", "pog_chase_roads", "pog_chase_predict",
   "pog_chase_tactics", "pog_chase_squad",
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar", "pog_chase_profile",
-  "pog_chase_shooting", "pog_chase_witness",
+  "pog_chase_shooting", "pog_chase_witness", "pog_chase_ctx", "pog_chase_fleet", "pog_chase_drive", "pog_chase_team",
+  "pog_chase_shots", "pog_chase_report",
   "pog_weapons_main", "pog_weapons_holes", "pog_parts_main", "pog_parts_kit", "pog_parts_mount",
   "pog_parts_plates", "pog_parts_lights", "pog_parts_flip",
   "pog_parts_tires" }

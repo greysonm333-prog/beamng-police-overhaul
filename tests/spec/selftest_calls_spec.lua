@@ -46,6 +46,8 @@ local function carEnv(id)
   local env = setmetatable({}, { __index = _G })
   env.electrics = { values = { lightbar = 0 } }
   function env.electrics.set_lightbar_signal(n) env.electrics.values.lightbar = n end
+  env.electrics.values.gearIndex = 2
+  env.input = { throttle = 0.25, brake = 0, steering = -0.1 }
   env.obj = { queueGameEngineLua = function(_, chunk) assert(loadstring(chunk))() end,
     getID = function() return id end }
   return env
@@ -154,6 +156,9 @@ describe("selftest calls: probes", function()
     expect(r.vehicleNodeCid.detail).toContain("node \"ref\" = cid 7")
     expect(r.lightbarOff.status).toBe(calls.PASS)
     expect(r.lightbarOff.detail).toContain("level 1")
+    expect(r.requestDriverInputs.status).toBe(calls.PASS)
+    expect(r.requestDriverInputs.detail).toContain("throttle 0.25, brake 0.00, steering -0.10, gear 2")
+    expect(r.writeJson.status).toBe(calls.PASS)
     expect(r.teleport.status).toBe(calls.PASS)
     expect(r.resetVehicle.status).toBe(calls.RAN) -- the fake car spawned where it stands
     expect(r.setPlateText.status).toBe(calls.PASS)

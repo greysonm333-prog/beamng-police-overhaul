@@ -85,7 +85,7 @@ to turn the unverified list into facts, so the self-test now ends with **Checkin
 (`mod/lua/ge/extensions/pog/selftest/calls.lua`, `pog_selftest_calls`). It also runs alone: POG Control > Tools >
 Reports > **Check engine calls** (`pog_selftest_main.run({ only = "calls" })`, about 10 s).
 
-- Every adapter function whose comment or body says "unverified" (63 on 2026-12-11) is called once, the way the
+- Every adapter function whose comment or body says "unverified" (65 on 2026-12-11, with PR 72) is called once, the way the
   mod uses it, and judged: **pass** = ran and the game's answer was checked (a value in range, an object found in
   the scene by its id, a car that moved where it was sent, a car that reported back); **ran** = no error, but the
   game gives nothing to read back (a sound at volume 0.0001, a draw under the ground); **fail** = raised,

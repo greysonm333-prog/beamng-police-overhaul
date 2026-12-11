@@ -63,7 +63,8 @@ local function start(opts)
   _G.pog_police_pool, _G.pog_police_drivers = pool, drivers
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
-    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler" }) do
+    "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler", "ctx", "fleet", "drive",
+    "team", "shots", "report" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -176,6 +177,56 @@ describe("spawning", function()
     P.look = look
     expect(chase.pogStatus().stragglers).toBe(1)
     expect(unitId() ~= first).toBe(true)
+  end)
+
+  it("puts the straggler's replacement ahead of the suspect on his road, rolling his way", function()
+    local nodes = {}
+    for i = -12, 60 do
+      local links = {}
+      if i > -12 then links["n" .. (i - 1)] = { drivability = 1, speedLimit = 30 } end
+      if i < 60 then links["n" .. (i + 1)] = { drivability = 1, speedLimit = 30 } end
+      nodes["n" .. i] = { pos = { x = i * 50, y = 0, z = 0 }, radius = 4, links = links }
+    end
+    start({ roadNodes = nodes })
+    step(3)
+    local cop, p = stage(80, 10)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    local P = _G.pog_chase_perception
+    local look = P.look
+    P.look = function(eye, dt, ...) local _, r, d = look(eye, dt, ...) eye.seen = true return true, r, d end
+    local t = 0
+    for _ = 1, 60 do
+      t = t + 0.5
+      p.pos = { x = 180 + 30 * t, y = 0, z = 0 }
+      p.vel = { x = 30, y = 0, z = 0 }
+      cop.pos, cop.vel = { x = -300 + 10 * t, y = 0, z = 0 }, { x = 10, y = 0, z = 0 }
+      step(0.5)
+      -- (The pool may hand back the same car id, so the swap is read from the status, not from the id.)
+      if chase.pogStatus().placedAhead > 0 then break end
+    end
+    P.look = look
+    local s = chase.pogStatus()
+    expect(s.stragglers).toBe(1)
+    expect(s.placedAhead).toBe(1)
+    local fresh = engine.vehicle(unitId())
+    local ahead = fresh.pos.x - p.pos.x
+    expect(ahead >= 120 and ahead <= 460).toBeTruthy() -- 7 s of his driving at 30 m/s: ~210 m
+    expect(fresh.dir.x > 0.9).toBeTruthy()
+  end)
+
+  it("places it around him as before when chase.swapAhead is off", function()
+    start({ config = { ["chase.swapAhead"] = false } })
+    step(3)
+    local _, p = stage(80, 20)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    p.vel = { x = 20, y = 0, z = 0 }
+    chase.spawn()
+    step(3)
+    expect(chase.pogStatus().placedAhead).toBe(0)
   end)
 
   it("moves a patrol unit up when it is left far behind", function()
@@ -600,6 +651,20 @@ describe("backup, rolling box and pulling over", function()
       expect(b.callsign ~= s.callsign).toBe(true)
       expect(anyLua(b.vehId, "pog_driver.setLights(2)")).toBe(true)
     end
+  end)
+
+  it("brings backup in ahead of the suspect on his road, out of view", function()
+    local _, p = wanted()
+    p.vel = { x = 25, y = 0, z = 0 }
+    step(8)
+    local s = chase.pogStatus()
+    expect(s.placedAhead >= 1).toBeTruthy()
+    local aheadOfHim = 0
+    for _, b in ipairs(s.backupUnits) do
+      local car = engine.vehicle(b.vehId)
+      if car.pos.x - p.pos.x >= 100 and math.abs(car.pos.y) < 1 then aheadOfHim = aheadOfHim + 1 end
+    end
+    expect(aheadOfHim >= 1).toBeTruthy()
   end)
 
   it("gives every unit a role: one presses the suspect, the others cut off or follow a police car", function()

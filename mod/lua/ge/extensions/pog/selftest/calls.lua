@@ -32,6 +32,7 @@ local M = {}
 M.dependencies = { "pog_adapter" }
 
 M.REPORT_FILE = "settings/pog/selftest/engine_calls.json"
+M.COMPACT_FILE = "settings/pog/selftest/compact_write_probe.json" -- tiny file the writeJson probe leaves
 M.PASS, M.RAN, M.FAIL, M.SKIP = "pass", "ran", "fail", "skip"
 
 M.WAIT_S = 0.3            -- s between a call and its readback (several frames)
@@ -109,6 +110,27 @@ probe { fns = { "vehicleIds" }, needs = "player", run = function(env, rec, a)
   else
     rec("vehicleIds", M.FAIL, string.format("%d cars listed by %s, but not your car", #(ids or {}), tostring(source)))
   end
+end }
+
+-- The chase recorder's query: the car answers through queueGameEngineLua a frame or two later.
+probe { fns = { "requestDriverInputs" }, needs = "player", run = function(env, rec, a)
+  env.driverInputs = nil
+  local ok, err = a.requestDriverInputs(env.playerId, "pog_selftest_calls.onDriverInputs")
+  if ok == false then return rec("requestDriverInputs", M.FAIL, errText(err, "queueLua failed")) end
+  return { wait = M.CALLBACK_WAIT_S, fn = function(_, rec2)
+    local i = env.driverInputs
+    if not i then
+      rec2("requestDriverInputs", M.FAIL, "your car did not answer (input / electrics in the car, or the report "
+        .. "back to GE failed)")
+    elseif within(i.throttle, { 0, 1 }) and within(i.brake, { 0, 1 }) and within(i.steering, { -1, 1 })
+        and num(i.gear) then
+      rec2("requestDriverInputs", M.PASS, string.format("your car answered throttle %.2f, brake %.2f, steering "
+        .. "%.2f, gear %d", i.throttle, i.brake, i.steering, i.gear))
+    else
+      rec2("requestDriverInputs", M.FAIL, string.format("answer out of range: throttle %s, brake %s, steering %s, "
+        .. "gear %s", tostring(i.throttle), tostring(i.brake), tostring(i.steering), tostring(i.gear)))
+    end
+  end }
 end }
 
 probe { fns = { "vehicleColor" }, needs = "player", run = function(env, rec, a)
@@ -393,6 +415,21 @@ probe { fns = { "unregisterTrafficProvider" }, run = function(_, rec, a)
   local st = vanilla and vanilla.pogStatus and vanilla.pogStatus()
   rec("unregisterTrafficProvider", ok and M.RAN or M.FAIL, ok and string.format("police provider removed (the mod "
     .. "removed it %s times this session)", tostring(st and st.providerRemovals or "?")) or errText(err, "failed"))
+end }
+
+-- Files ------------------------------------------------------------------------------------------------------
+
+-- Only the compact form is unverified (the pretty write is verified): write one line, read it back.
+probe { fns = { "writeJson" }, run = function(_, rec, a)
+  local stamp = os.time()
+  local ok, err = a.writeJson(M.COMPACT_FILE, { probe = "compact", stamp = stamp, list = { 1, 2, 3 } }, true)
+  if not ok then return rec("writeJson", M.FAIL, "compact write failed: " .. errText(err, "?")) end
+  local back = a.readJson(M.COMPACT_FILE)
+  if type(back) == "table" and back.stamp == stamp and type(back.list) == "table" and back.list[3] == 3 then
+    rec("writeJson", M.PASS, "a compact write read back the same (" .. M.COMPACT_FILE .. ")")
+  else
+    rec("writeJson", M.FAIL, "the compact write did not read back (" .. M.COMPACT_FILE .. ")")
+  end
 end }
 
 -- Jbeam (parts menu) -----------------------------------------------------------------------------------------
@@ -850,6 +887,12 @@ end
 function M.onLightbar(_, level)
   local run = state.run
   if run then run.env.lightbarReport = level end
+end
+
+--- Answer from the player's car to requestDriverInputs (called from its VM through queueGameEngineLua).
+function M.onDriverInputs(_, throttle, brake, steering, gear)
+  local run = state.run
+  if run then run.env.driverInputs = { throttle = throttle, brake = brake, steering = steering, gear = gear } end
 end
 
 function M._state() return state end
