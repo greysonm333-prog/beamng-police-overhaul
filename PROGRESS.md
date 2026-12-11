@@ -1,6 +1,14 @@
 # PROGRESS
 
 ## Done
+- **Chase recorder (2026-12-11, Greyson's ask, unit-tested only):** every chase is saved as a tape
+  (`pog_chase_recorder`, format `pog_lib/chase_tape`) to `settings/pog/chase/tapes/chase_NN.json`: 5 Hz player
+  pose + throttle/brake/steering/gear, every police car's pose, driver outputs, role, mode, tactic, lights, the
+  chase state/level/picture, events (radio, state, gunfire, 911, marks, outcome) and the roads within 400 m of the
+  path. `tools/replay_chase.lua` and `tests/support/chase_replay.lua` replay a tape through today's chase code on
+  the fake engine (open loop) and report states, role changes, outcomes and log lines, so an in-game bug becomes a
+  spec (`tests/fixtures/chases/`). POG Control > Tools "Save chase tape"; settings `chase.recordTapes`,
+  `chase.tapeKeep`. Unverified in game: the player-input query and compact JSON writes. `docs/chase.md`.
 - **`chase/main.lua` split (2026-12-11, behaviour unchanged, all 1999 tests pass as before):** main was at Lua's
   200-locals limit (2432 lines). Main keeps the tick, the brain's inputs and outputs, outcomes, radio pump, test API
   and lifecycle (913 lines); its state table is the one state object, shared through `pog_chase_ctx` (bound at

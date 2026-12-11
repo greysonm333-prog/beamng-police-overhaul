@@ -44,7 +44,8 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing", "pog_chase_contain",
   "pog_chase_blockade", "pog_chase_pit", "pog_chase_force", "pog_chase_marksman", "pog_chase_firepos",
   "pog_chase_gunfight", "pog_chase_dismount", "pog_chase_straggler",
-  "pog_chase_ctx", "pog_chase_fleet", "pog_chase_drive", "pog_chase_team", "pog_chase_shots", "pog_chase_report" }
+  "pog_chase_ctx", "pog_chase_fleet", "pog_chase_drive", "pog_chase_team", "pog_chase_shots", "pog_chase_report",
+  "pog_chase_recorder" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -199,6 +200,7 @@ local function Drive() return g("pog_chase_drive") end
 local function Team() return g("pog_chase_team") end
 local function Shots() return g("pog_chase_shots") end
 local function Report() return g("pog_chase_report") end
+local function Recorder() return g("pog_chase_recorder") end
 local function pool() return g("pog_police_pool") end
 
 local function cfg(key) return state.ctx.config.get(key) end
@@ -871,6 +873,7 @@ function M.pogStart(ctx)
       resetChase()
     end
   end, C().OWNER)
+  if Recorder() then Recorder().start(ctx) end -- chase tapes (its task and listeners have our owner)
   local hist = ctx.adapter.readJson(M.HISTORY_FILE)
   state.scorecards = type(hist) == "table" and type(hist.scorecards) == "table" and hist.scorecards or {}
   if ctx.levelName then
@@ -883,6 +886,7 @@ function M.pogLevelReady(ctx)
 end
 
 function M.pogLevelEnd(ctx)
+  if Recorder() then Recorder().levelEnd() end -- writes a tape still open while the roads are known
   state.levelReady = false
   ctx.scheduler.cancelOwner("chase.index")
   state.unit, state.pending, state.lastLights, state.playerId, state.vehicleLabel = nil, nil, nil, nil, nil
@@ -901,6 +905,7 @@ function M.pogStop(ctx)
   M.pogLevelEnd(ctx)
   ctx.scheduler.cancelOwner(C().OWNER)
   ctx.events.offOwner(C().OWNER)
+  if Recorder() then Recorder().stop() end
   state.ctx = nil
 end
 

@@ -134,6 +134,8 @@ function M.status()
   s.indexReady = state.index and state.index.done or false
   s.spawns, s.respawns, s.relocations = state.spawns, state.respawns, state.relocations
   s.stragglers = state.stragglers or 0
+  local rec = g("pog_chase_recorder")
+  s.tapes = rec and rec.status() or nil
   s.lastSpawnError, s.lastAbortReason, s.spawnFails = state.lastSpawnError, state.lastAbortReason, state.spawnFails
   s.speedLimit, s.sightReason = state.limit, state.lastSightReason
   s.offenses = state.heat and H().offenseLabels(state.heat) or {}
