@@ -142,7 +142,7 @@
   POG Radar Detector app (bars, arrow, beeps), police scanner with the POG Police Scanner app (police radio feed),
   blackout switch and strobes (keys "POG lights: ...", vehicle extension `pog_lights` writes the electrics light
   values; chase perception sees a blacked-out car at night from 70 m), models for laser jammer and Dragy box.
-  Flip plates: a key fades the plate meshes out/in live (setMeshAlpha), flipped counts as no plates.
+  Flip plates: removed 2026-12-11 (Greyson); "no plates" is the only stop reason.
   Police radio messages show only with the scanner fitted (test switch chase.radioWithoutScanner).
   Run-flat tyres hold half pressure for about 10 miles after a puncture.
   Run sheet steps R1-R6, S1-S4, L4-L5, T1-T3.
@@ -157,7 +157,7 @@
   tint did not show at all): removed window tint, beadlock wheels, drag pack, dash cams (and the split-screen
   rear view), radar detector (and its app), laser jammer, police scanner (and its app) and Dragy box. Police
   radio messages now always show (setting chase.radioToasts; the scanner gate and chase.radioWithoutScanner are
-  gone). Kept: gap cam, plates, plate cover, flip plates, strobes, blackout, run-flats. Gap cam mount rebuilt
+  gone). Kept: gap cam, plates, plate cover, strobes, blackout, run-flats (flip plates removed 2026-12-11). Gap cam mount rebuilt
   (unit-tested + spring solver stand-in, not yet in game): root cause was light nodes on stiff, lightly damped
   springs (about 2x vanilla mirror stiffness per kg) that shook apart in the 2000 Hz solver, plus ties to doors
   and hatches. Now heavier nodes, damping 50-60, a third suction cup, invisible stays from the tip, and no ties

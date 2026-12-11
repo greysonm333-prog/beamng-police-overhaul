@@ -40,9 +40,13 @@ M.BEAM = {
   -- when that part of the car is crushed, not from the item's own weight
   attach = { beamSpring = 150000, beamDamp = 50, beamDeform = 5000, beamStrength = 8000 },
   -- pole tip to the car: invisible stays. A pole held only at its 30 cm foot bends with (foot/length)^2
-  -- of its springs and nearly no damping, so the tip swung for seconds after every bump (spec "holds
-  -- still"); a real carbon pole is stiff in bending, which beams along a thin pole cannot copy.
-  brace = { beamSpring = 80000, beamDamp = 60, beamDeform = 4000, beamStrength = 6000 },
+  -- of its springs and nearly no damping, so the tip swung for seconds after every bump; with stiff stays
+  -- (80 kN/m) it never moved at all. Greyson (2026-12-11) wants a VERY light bounce over bumps, so the
+  -- stays are soft but well damped: in the solver stand-in a sharp 5 cm bump moves the tip of the
+  -- default 1.6 m pole about 5 mm and it is still again within 0.2 s (2.6 m pole: about 1 cm; a level
+  -- pole turned to the side, the softest setting: about 4 cm, still within 0.7 s). Softer stays with
+  -- little damping swung for seconds on turned poles. Spec "bounces lightly".
+  brace = { beamSpring = 1500, beamDamp = 40, beamDeform = 4000, beamStrength = 6000 },
 }
 
 -- Parts that move, open or fall off on their own (doors, hood, trunk, hatch, mirrors, bumpers, lights,
@@ -73,6 +77,15 @@ M.GAPCAM = {
   sideOffset = 0.06, -- m, node beside the tip: pole nodes alone are in a line, and a flexbody
                      -- needs three nodes not in a line to bind to ("VX node not found", in game)
   meshes = { mount = "pog_gapcam_mount", pole = "pog_gapcam_pole", head = "pog_gapcam_head" },
+  -- Sitting on the body, not in it (Greyson 2026-12-11: the mount clipped into the roof on 4 cars). The
+  -- cups used to sit at the height of the single node at the top of the rear glass, flat, while the roof
+  -- rises ahead of it (the front cup sank in) and the painted skin sits outside the node frame. Now each
+  -- cup is put on the local roof height under it (surfaceZ) plus `skin`, and the mount pitches to the
+  -- roof's slope between the rear pair and the front cup.
+  skin = 0.025,          -- m, cups this far above the node surface (body panels sit just outside nodes)
+  surfaceRadius = 0.3,   -- m, roof nodes this close (in plan) shape the height under a cup
+  surfaceLayer = 0.08,   -- m, only nodes this close to the highest one there (not the floor below)
+  maxPitch = 25,         -- deg, steepest roof slope the mount follows
 }
 
 local function num(v, default)
@@ -259,6 +272,30 @@ function M.braceNodes(list, p)
   return { found[bi].name, found[bj].name, found[bk].name }
 end
 
+-- Height of the car's top surface at plan position (x, y): inverse-distance mean of the top layer of
+-- body nodes within GAPCAM.surfaceRadius (the floor and seats below are left out). nil if none.
+function M.surfaceZ(list, x, y)
+  local G = M.GAPCAM
+  local near, top = {}, -math.huge
+  for _, n in ipairs(list or {}) do
+    local d = math.sqrt((n.x - x) ^ 2 + (n.y - y) ^ 2)
+    if d <= G.surfaceRadius then
+      near[#near + 1] = { d = d, z = n.z }
+      if n.z > top then top = n.z end
+    end
+  end
+  if #near == 0 then return nil end
+  local wsum, zsum = 0, 0
+  for _, n in ipairs(near) do
+    if n.z >= top - G.surfaceLayer then
+      if n.d < 1e-3 then return n.z end
+      local w = 1 / (n.d * n.d)
+      wsum, zsum = wsum + w, zsum + w * n.z
+    end
+  end
+  return zsum / wsum
+end
+
 -- Unit direction for a pole that leans back (+Y) and up (+Z) by `tilt` degrees, turned `yaw`
 -- degrees about +Z. Must match the flexbody rotation in gapcamFlex().
 function M.poleDir(tiltDeg, yawDeg)
@@ -273,16 +310,39 @@ end
 
 -- Nodes, beams and flexbody transforms of a gap camera mounted at `base`. Meshes are authored with
 -- the knuckle (top of the suction mount) at the origin; the pole mesh is 1 m long along +Y.
-function M.gapcam(spec, base)
+-- `list` (the car's body nodes) sets the cup heights from the roof under them; without it the cups
+-- sit at base height, flat.
+function M.gapcam(spec, base, list)
   local G = M.GAPCAM
   local length = clamp(num(spec.length, 1.6), G.minLength, G.maxLength)
   local tilt = clamp(num(spec.tilt, 35), G.minTilt, G.maxTilt)
   local yaw = clamp(num(spec.yaw, 0), -G.maxYaw, G.maxYaw)
-  local b = { x = base.x + num(spec.dx, 0), y = base.y + num(spec.dy, 0), z = base.z + num(spec.dz, 0) }
-  local dir = M.poleDir(tilt, yaw)
   local cw, sw = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
-  -- an offset in the mount's own frame (x: right, y: back along the pole, z: up), turned with the yaw
-  local function at(origin, x, y, z) return add(origin, { x = x * cw - y * sw, y = x * sw + y * cw, z = z }) end
+  local function plan(origin, x, y) return origin.x + x * cw - y * sw, origin.y + x * sw + y * cw end
+  local b0 = { x = base.x + num(spec.dx, 0), y = base.y + num(spec.dy, 0), z = base.z }
+  local zr, zf = base.z, nil
+  if list then
+    local x1, y1 = plan(b0, -G.cupHalfSpacing, 0)
+    local x2, y2 = plan(b0, G.cupHalfSpacing, 0)
+    local x3, y3 = plan(b0, 0, -G.frontCup)
+    zr = math.max(M.surfaceZ(list, x1, y1) or base.z, M.surfaceZ(list, x2, y2) or base.z,
+      M.surfaceZ(list, b0.x, b0.y) or base.z)
+    zf = M.surfaceZ(list, x3, y3)
+    zr = zr + G.skin
+  end
+  local b = { x = b0.x, y = b0.y, z = zr + num(spec.dz, 0) }
+  -- pitch (deg, about the mount's x axis; + tips the front down, like the flexbody rot.x): follow the roof
+  local rise = zf and (zf + G.skin - zr) or 0
+  local maxRise = G.frontCup * math.sin(math.rad(G.maxPitch))
+  local pitch = -math.deg(math.asin(clamp(rise, -maxRise, maxRise) / G.frontCup))
+  local cp, sp = math.cos(math.rad(pitch)), math.sin(math.rad(pitch))
+  local dir = M.poleDir(tilt, yaw)
+  -- an offset in the mount's own frame (x: right, y: back along the pole, z: up), pitched, then turned
+  -- with the yaw (flexbody order: Z, then X in the turned frame)
+  local function at(origin, x, y, z)
+    local y2, z2 = y * cp - z * sp, y * sp + z * cp
+    return add(origin, { x = x * cw - y2 * sw, y = x * sw + y2 * cw, z = z2 })
+  end
   local knuckle = at(b, 0, G.knuckleBack, G.knuckleUp)
   local P = M.PREFIX .. "gc_"
   local all = { "pog_gapcam_mount", "pog_gapcam_pole", "pog_gapcam_head" }
@@ -310,13 +370,15 @@ function M.gapcam(spec, base)
     beams[#beams + 1] = { id1 = P .. p[1], id2 = P .. p[2], kind = "pole" }
   end
   local flex = {
-    [M.GAPCAM.meshes.mount] = { pos = knuckle, rot = { x = 0, y = 0, z = yaw }, scale = { x = 1, y = 1, z = 1 } },
+    [M.GAPCAM.meshes.mount] = { pos = knuckle, rot = { x = pitch, y = 0, z = yaw },
+      scale = { x = 1, y = 1, z = 1 } },
     [M.GAPCAM.meshes.pole] = { pos = knuckle, rot = { x = tilt, y = 0, z = yaw },
       scale = { x = 1, y = length, z = 1 } },
     [M.GAPCAM.meshes.head] = { pos = tip, rot = { x = 0, y = 0, z = yaw },
       scale = { x = 1, y = 1, z = 1 } },
   }
-  return { nodes = nodes, beams = beams, flex = flex, length = length, tilt = tilt, yaw = yaw, base = b, tip = tip }
+  return { nodes = nodes, beams = beams, flex = flex, length = length, tilt = tilt, yaw = yaw, base = b, tip = tip,
+    pitch = pitch }
 end
 
 M.KINDS = {
@@ -393,7 +455,7 @@ function M.apply(vehicle)
       if not spot then
         report.errors[#report.errors + 1] = tostring(key) .. ": no mount spot on this car"
       else
-        local built = kind.build(spec, spot)
+        local built = kind.build(spec, spot, list)
         local attached, braced = {}, {}
         for _, n in ipairs(built.nodes) do
           vehicle.nodes[n.name] = nodeRow(vehicle.options, n)
@@ -420,7 +482,7 @@ function M.apply(vehicle)
           if t then fb.pos, fb.rot, fb.scale = t.pos, t.rot, t.scale end
         end
         report.mounts[key] = { spot = spot, tip = built.tip, attached = attached, braced = braced,
-          length = built.length }
+          length = built.length, pitch = built.pitch, base = built.base }
       end
     end
   end

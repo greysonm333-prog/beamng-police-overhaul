@@ -260,12 +260,8 @@ local function noPlates()
   local parts = rawget(_G, "pog_parts_main")
   if type(parts) ~= "table" or type(parts.loadout) ~= "function" then return false end
   local ok, loadout = pcall(parts.loadout)
-  if ok and type(loadout) == "table" and loadout.plate == "none" then return true end
-  -- Flip plates turned away count as no plates (pog_parts_flip).
-  local flip = rawget(_G, "pog_parts_flip")
-  if type(flip) ~= "table" or type(flip.platesHidden) ~= "function" then return false end
-  local okF, hidden = pcall(flip.platesHidden)
-  return okF and hidden == true
+  -- "No plates" is the only POG item that gives a stop reason (flip plates removed, Greyson 2026-12-11).
+  return ok and type(loadout) == "table" and loadout.plate == "none"
 end
 
 -- Radio ----------------------------------------------------------------------------------------

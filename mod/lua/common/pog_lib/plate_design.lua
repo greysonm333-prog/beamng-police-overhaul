@@ -196,23 +196,29 @@ function M.alphaColor(rgb, alpha)
   return string.format("%s%02x", rgb, a)
 end
 
-function M.coverNode(id)
+-- The cover box for one plate format. `size` = the format's { width, height } in px: the box is given that
+-- size in pixels from the top-left corner. Greyson (2026-12-11): covers were not centred on the plates.
+-- The first version used width/height "100%" inside a root that centres its children
+-- (alignItems/justifyContent center), which the game's plate renderer did not size to the plate. Pixels
+-- are what every other node in the plate designs uses. "100%" stays only for a format without a size.
+function M.coverNode(id, size)
   local c = M.COVERS[id]
   if not c then return nil end
+  local w = type(size) == "table" and tonumber(size[1]) or nil
+  local h = type(size) == "table" and tonumber(size[2]) or nil
   return { name = "pogCover", type = "box", color = M.alphaColor(c.color, c.alpha), roughness = c.roughness,
-    metallic = 0, style = { position = "absolute", left = 0, top = 0, width = "100%", height = "100%" } }
+    metallic = 0, style = { position = "absolute", left = 0, top = 0, width = w or "100%", height = h or "100%" } }
 end
 
 -- Copy of `design` with the cover on top of every format's node tree, or nil if it cannot be covered.
 function M.cover(design, id)
-  local node = M.coverNode(id)
-  if not node or type(design) ~= "table" or type(design.format) ~= "table" then return nil end
+  if not M.COVERS[id] or type(design) ~= "table" or type(design.format) ~= "table" then return nil end
   local out = copy(design)
   local covered = 0
   for _, fmt in pairs(out.format) do
     if type(fmt) == "table" and type(fmt.root) == "table" then
       fmt.root.children = type(fmt.root.children) == "table" and fmt.root.children or {}
-      fmt.root.children[#fmt.root.children + 1] = copy(node)
+      fmt.root.children[#fmt.root.children + 1] = M.coverNode(id, fmt.size)
       covered = covered + 1
     end
   end

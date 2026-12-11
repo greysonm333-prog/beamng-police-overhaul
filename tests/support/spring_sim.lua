@@ -10,6 +10,8 @@
 --   -- r.maxDrift (m): the largest distance a mount node moved from where it sits relative to the car
 --   -- r.maxSpeed (m/s): the largest mount node speed relative to the car body
 --   -- r.exploded: true once any node is further than 10 m from its start or is NaN
+--   -- with spec.watch = node name and spec.quiet = m: r.lastLoud (s), the last time that node was further
+--   -- than `quiet` from its rest spot (how long a bounce takes to die out)
 
 local M = {}
 
@@ -80,6 +82,7 @@ function M.run(spec)
           local drift = len(n.x - ox - r[1], n.y - oy - r[2], n.z - oz - r[3])
           if drift > result.maxDrift then result.maxDrift = drift end
           if drift > (result.drift[name] or 0) then result.drift[name] = drift end
+          if name == spec.watch and drift > (spec.quiet or 0) then result.lastLoud = t end
           local speed = len(n.vx - cvx, n.vy - cvy, n.vz - cvz)
           if speed > result.maxSpeed then result.maxSpeed = speed end
         end
@@ -94,6 +97,14 @@ function M.bumpyRoad(amplitude, hz)
   local w = 2 * math.pi * hz
   return function(t)
     return 0.3 * amplitude * math.sin(0.7 * w * t), 0, amplitude * math.sin(w * t)
+  end
+end
+
+-- One bump: the body rises `height` m and comes back down over `duration` s, starting at `at` s.
+function M.bump(height, at, duration)
+  return function(t)
+    if t < at or t > at + duration then return 0, 0, 0 end
+    return 0, 0, height * 0.5 * (1 - math.cos(2 * math.pi * (t - at) / duration))
   end
 end
 

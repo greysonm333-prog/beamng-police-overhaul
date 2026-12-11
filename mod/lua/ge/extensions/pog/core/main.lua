@@ -43,7 +43,6 @@ M.SUBSYSTEMS = {
   "pog_selftest_carcheck", -- car check: each cop car driven flat out and timed (idle until started)
   "pog_parts_main",       -- POG slot in the parts editor (gap cam and other POG items)
   "pog_parts_tires",      -- run-flat tyres POG item (vehicle extension pog_runflat)
-  "pog_parts_flip",       -- flip plates POG item (key hides/shows the plates live)
   "pog_parts_lights",     -- blackout switch and strobes POG items (keys; vehicle extension pog_lights)
   "pog_ui_panel",         -- control panel state for the UI apps
   "pog_debug_overlay",    -- debug overlay (only draws when switched on)

@@ -11,21 +11,24 @@
 -- mouse and keys turn the view the same way as in the game's other cameras. (Our first version
 -- used its own vector maths and input signs and panned the wrong way, Greyson 2026-12-10.)
 --
--- While the view is active, the pole and the camera head are hidden (obj:setMeshAlpha, the call
--- the gun uses for glass, verified in game run 4) and shown again when the view changes. The
--- view sits at the lens, so the pole would otherwise run from the lens down to the roof and be
--- cut by the near clip plane; real 360-camera footage erases its stick the same way. The mount on
--- the roof stays visible.
--- Unverified in game: the hiding, and the look-around after this change.
+-- The view sits on the pole's own line just past the tip (pog_lib/gapcam_view.axisPos), so the pole
+-- runs straight away from the eye and stays out of sight like the stick under a real 360 camera, with
+-- no near-plane cut (Greyson 2026-12-11; the 2026-12-10 version hid the pole instead). Only the camera
+-- head is hidden while the view is active (obj:setMeshAlpha, the call the gun uses for glass, verified
+-- in game run 4), since the eye sits inside it; it shows again when the view changes.
+-- Field of view: the "Camera field of view" tuning slider (jbeam variable $pog_gc_fov in the cameras
+-- entry), and the zoom keys live.
+-- Unverified in game: the blind spot look, the head hiding, the look-around.
 
 local view = require("pog_lib/gapcam_view")
 local manualzoom = require("core/cameraModes/manualzoom")
 
 local TIP_NODE = "pog_gc_t"
+local KNUCKLE_NODE = "pog_gc_k"
 local MOUSE_DEG_PER_UNIT = 10      -- vanilla onboard: 10 x relative mouse, 100 deg/s keys
 local KEY_DEG_PER_S = 100
 local MAX_LOOK_PITCH_DEG = 60
-local HIDDEN_MESHES = { "pog_gapcam_pole", "pog_gapcam_head" }
+local HIDDEN_MESHES = { "pog_gapcam_head" }
 local REHIDE_S = 1                 -- re-apply the hiding this often (a reset or respawn shows meshes again)
 
 local vecZ = vec3(0, 0, 1)
@@ -47,16 +50,25 @@ C.__index = C
 function C:init()
   self.hidden = self.pogGapcam ~= true
   self.icon = "info"
-  self.fov = self.fov or view.DEFAULT_FOV_DEG
-  self.pitchDeg = self.pitchDeg or view.DEFAULT_PITCH_DEG
+  self.pitchDeg = tonumber(self.pitchDeg) or view.DEFAULT_PITCH_DEG
   self.manualzoom = manualzoom()
-  self.manualzoom:init(self.fov)
+  self:applyFov()
   self:reset()
 end
 
+-- The jbeam fov (tuning slider) as the zoom's start value, within the zoom limits.
+function C:applyFov()
+  local fov = tonumber(self.fov) or view.DEFAULT_FOV_DEG
+  self.fov = math.max(view.FOV_MIN_DEG, math.min(view.FOV_MAX_DEG, fov))
+  self.manualzoom:init(self.fov, view.FOV_MIN_DEG, view.FOV_MAX_DEG)
+end
+
+-- core/camera merges the new jbeam entry into this object first (vanilla initCam), e.g. after the
+-- field of view slider respawns the car.
 function C:onVehicleCameraConfigChanged()
   self.hidden = self.pogGapcam ~= true
-  self.tipCid, self.tipFor = nil, nil
+  self.nodesFor, self.tipCid, self.knuckleCid = nil, nil, nil
+  self:applyFov()
 end
 
 function C:reset()
@@ -95,21 +107,22 @@ local function hidePole(self, veh, dt)
   self.hiddenVid, self.hideAge = vid, 0
 end
 
--- The tip node's cid, looked up by name in the vehicle data (cached per vehicle data table).
-local function findTip(self, veh)
+-- The tip and knuckle node cids, looked up by name in the vehicle data (cached per vehicle data table).
+local function findNodes(self, veh)
   local vm = extensions.core_vehicle_manager
   local data = vm and vm.getVehicleData and vm.getVehicleData(veh:getId())
   local vdata = data and data.vdata
   if not vdata then return nil end
-  if self.tipFor == vdata then return self.tipCid end
-  self.tipFor, self.tipCid = vdata, nil
-  for cid, node in pairs(vdata.nodes or {}) do
-    if type(node) == "table" and node.name == TIP_NODE then
-      self.tipCid = node.cid or cid
-      break
+  if self.nodesFor ~= vdata then
+    self.nodesFor, self.tipCid, self.knuckleCid = vdata, nil, nil
+    for cid, node in pairs(vdata.nodes or {}) do
+      if type(node) == "table" then
+        if node.name == TIP_NODE then self.tipCid = node.cid or cid end
+        if node.name == KNUCKLE_NODE then self.knuckleCid = node.cid or cid end
+      end
     end
   end
-  return self.tipCid
+  return self.tipCid, self.knuckleCid
 end
 
 local function xyz(veh, cid)
@@ -147,8 +160,10 @@ function C:update(data)
   qdir = rotateEuler(math.rad(yaw), math.rad(self.pitchDeg + self.camRot.y), roll, qdir)
 
   local up = { x = camUp.x, y = camUp.y, z = camUp.z }
-  local tipCid = findTip(self, veh)
-  local lens = view.lensPos(tipCid and xyz(veh, tipCid) or xyz(veh, self.refNodes.ref), up)
+  local tipCid, knuckleCid = findNodes(self, veh)
+  local tip = tipCid and xyz(veh, tipCid)
+  local lens = tip and knuckleCid and view.axisPos(xyz(veh, knuckleCid), tip)
+    or view.lensPos(tip or xyz(veh, self.refNodes.ref), up)
   data.res.pos = vec3(data.pos.x + lens.x, data.pos.y + lens.y, data.pos.z + lens.z)
   data.res.rot = qdir
   if tipCid then hidePole(self, veh, data.dt) end
