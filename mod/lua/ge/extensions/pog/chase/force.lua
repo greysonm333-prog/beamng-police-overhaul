@@ -182,15 +182,17 @@ function M.update(fs, inp)
     end
   end
   local level
+  local engaged = inp.engaged
+  if engaged == nil then engaged = inp.active end
   if reason then
     level = M.FREE
     fs.reason, fs.freeUntil = reason, t + M.STEP_DOWN_S
-  elseif before == M.FREE and fs.freeUntil and t < fs.freeUntil and inp.enabled then
-    level = M.FREE -- the reason has just gone: officers do not lower their guns the same instant
+  elseif before == M.FREE and fs.freeUntil and t < fs.freeUntil and inp.enabled and engaged then
+    -- The reason has just gone: officers do not lower their guns the same instant. (Not once the chase is over:
+    -- a unit test caught an officer firing on a car that had just surrendered.)
+    level = M.FREE
   else
     -- guns are out only while officers deal with the suspect: nobody patrols with a gun in his hand
-    local engaged = inp.engaged
-    if engaged == nil then engaged = inp.active end
     local drawn = inp.enabled and engaged and (inp.armed == true or fs.rammed > 0
       or (inp.heatLevel or 0) >= M.DRAWN_LEVEL)
     level = drawn and M.DRAWN or M.HOLSTERED

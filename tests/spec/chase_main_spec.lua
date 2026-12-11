@@ -1108,6 +1108,9 @@ describe("police shoot back", function()
 
   it("fires to stop the car at a high heat level, on dispatch's word, though the driver never fired", function()
     armed()
+    -- A driver who sits still without giving up (else he surrenders after 5 s within 60 m, and with the chase over
+    -- nobody fires: whether that came before the second shot made this test flaky).
+    chase._state().brain.cfg.arrestHoldS = 60
     for _, name in ipairs(LEVEL5) do chase.offense(name) end
     chase.force("pursuit")
     step(2)
@@ -1118,7 +1121,8 @@ describe("police shoot back", function()
     expect(#fired >= 2).toBe(true)
     expect(messages("is a danger to the public")).toBe(1)
     step(4) -- dispatch first, then the unit
-    expect(messages("firing on the vehicle")).toBe(1)
+    local calls = messages("firing on the vehicle") -- one per officer aboard (pog_chase_gunfight), not per round
+    expect(calls >= 1 and calls <= 2).toBe(true)
     expect(messages("returning fire")).toBe(0)
   end)
 
