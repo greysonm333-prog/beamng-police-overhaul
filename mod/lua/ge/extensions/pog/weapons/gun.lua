@@ -89,7 +89,9 @@ local UI_HZ = 8
 local SEAT_PROMPT_RANGE_M = 40    -- m around the player's car whose seat-swap prompts go in outside views
 local BRASS_DELAY = { 0.35, 0.7 } -- s after the shot (or after a shotgun's pump) until the case lands
 local MECH_VOLUME = 0.55          -- handling recordings (close-miked real guns, pog_lib/gun_mech)
-local CASE_VOLUME = 0.45          -- spent case landing in the car, before impact_sound's own volume
+local CASE_VOLUME = 0.225         -- spent case landing in the car, before impact_sound's own volume (halved
+                                  -- 2026-12-11 night, Greyson: "1/2 volume and frequency")
+local CASE_EVERY = 2              -- a case is heard after every CASE_EVERY-th shot (and half a revolver's cases)
 local CASE_AFTER_PUMP_S = 0.12    -- s after the pump stroke the shotgun shell lands
 local RELOAD_VOLUME = 0.35        -- the game's placeholder events, for a gun without recordings
 local WINDOW_DEBOUNCE_S = 0.6     -- s: a second press while the car has not answered is ignored
@@ -441,6 +443,13 @@ end
 local function syncPointer()
   if state.mouseLocked then return end
   local a = adapter()
+  -- Right mouse down: the pointer must be the game's again before it can take the mouse and swing the camera
+  -- (Greyson 2026-12-11 night: right-click panning broke while the gun was out, since the pointer was hidden).
+  -- Shown until the button is up again.
+  if a.rightMouseDown() then
+    a.cursorHidden(false)
+    return
+  end
   local aim = state.aim
   local hide = state.out and aim ~= nil and aim.mode == "cursor" and cfg("gun.hidePointer") and state.cursor.fx ~= nil
     and not a.mouseOverUi()
@@ -577,6 +586,7 @@ function M.reload()
   end
   -- a revolver's cases leave when the cylinder swings out
   local cases, caseName = GM.casesOnReload(w.id, missing)
+  cases = math.ceil(cases / CASE_EVERY)
   for i = 1, cases do
     later(0.12 * w.reloadS + (i - 1) * GM.EJECT_SPACING_S, function() caseSound(caseName) end, list)
   end
@@ -645,7 +655,8 @@ function M.fire()
   local after, afterS = GM.afterShot(GM.setOf(w.id))
   if after then later(afterS, function() mech(w.id, after) end) end
   local case = cfg("gun.brass") and GM.caseAfterShot(w.id)
-  if case then
+  state.casesDropped = (state.casesDropped or 0) + (case and 1 or 0)
+  if case and state.casesDropped % CASE_EVERY == 1 then
     local delay = (after and afterS + CASE_AFTER_PUMP_S or 0) + BRASS_DELAY[1]
       + rand() * (BRASS_DELAY[2] - BRASS_DELAY[1])
     later(delay, function() caseSound(case) end)

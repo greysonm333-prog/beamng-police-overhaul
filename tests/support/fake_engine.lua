@@ -461,6 +461,8 @@ function M.install(opts)
     GetBackgroundDrawList1 = function() return "bg" end,
     -- shapes drawn this run (engine.shapeDraws), and imgui's mouse (engine.imMouse; nil = none, as -FLT_MAX)
     GetMousePos = function() return engine.imMouse or { x = -3.4e38, y = -3.4e38 } end,
+    -- imgui's mouse buttons (engine.imButtons[0 left, 1 right]), as editor/vizHelper.lua reads im.IsMouseDown(1)
+    IsMouseDown = function(b) return (engine.imButtons or {})[b] == true end,
     ImDrawList_AddRectFilled = function(_, a, b, col)
       engine.shapeDraws[#engine.shapeDraws + 1] = { kind = "rect", x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y, col = col }
     end,
