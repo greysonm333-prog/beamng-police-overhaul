@@ -71,6 +71,7 @@ before_each(function()
     end,
   }
   _G.pog_chase_radio = load("lua/ge/extensions/pog/chase/radio.lua")
+  _G.pog_police_aircraft = load("lua/ge/extensions/pog/police/aircraft.lua")
   heli = load("lua/ge/extensions/pog/police/heli.lua")
   carId, car = engine.addVehicle({ model = "etkc", pos = { x = 0, y = 0, z = 0 } })
   car.vel = { x = 0, y = 30, z = 0 }
@@ -232,7 +233,8 @@ describe("police helicopter", function()
     expect(#sounds("heli_pa_")).toBe(#calls)
   end)
 
-  it("plays the rotor as overlapping chunks whose volume follows the distance", function()
+  it("plays the rotor as overlapping chunks whose volume follows the distance (rotorSound chunks)", function()
+    core.config.set("heli.rotorSound", "chunks")
     chase.state = { level = 4, state = "pursuit", seen = true }
     run(1)
     local crew = heli._state().crew
@@ -271,11 +273,60 @@ describe("police helicopter", function()
     for _, class in ipairs({ "TSStatic", "SpotLight", "PointLight", "SFXEmitter" }) do
       expect(#objects(class)).toBe(0)
     end
-    local chunks = sounds(Sound.rotorChunk)
-    expect(chunks[#chunks].stopped).toBe(true) -- the chunk still playing was cut off
-    local n = #chunks
-    run(10)
-    expect(#sounds(Sound.rotorChunk)).toBe(n) -- and no more are started
+    expect(#sounds(Sound.rotorChunk)).toBe(0) -- the 3D emitter played the rotor, no 2D chunks
+  end)
+
+  it("plays the rotor from a 3D sound source that moves with the helicopter (default)", function()
+    expect(core.config.get("heli.rotorSound")).toBe("emitter")
+    chase.state = { level = 4, state = "pursuit", seen = true }
+    run(1)
+    run(heli._state().crew.spawnT - core.scheduler.time() + 0.5)
+    local list = objects("SFXEmitter")
+    expect(#list).toBe(1)
+    local em = list[1]
+    -- created the way vanilla core/audioForest.lua does it, in the emitter's file mode
+    expect(em.upcasts).toBe(1)
+    expect(em.transform.identity).toBe(true)
+    expect(em.name ~= nil).toBe(true)
+    expect(em.playing).toBe(true)
+    expect(em.fields.fileName).toBe(Sound.dir .. Sound.rotorLoop)
+    expect(em.fields.isLooping).toBe("true")
+    expect(em.fields.is3D).toBe("true")
+    expect(tonumber(em.fields.referenceDistance) >= 150).toBe(true) -- full volume beside the car
+    expect(tonumber(em.fields.volume)).toBe(core.config.get("heli.volume"))
+    run(3)
+    local pos = heli.pogStatus().pos
+    expect(math.abs(em.pos.x - pos.x) < 1e-6 and math.abs(em.pos.y - pos.y) < 1e-6).toBe(true) -- it is there
+    expect(em.positions >= 150).toBe(true) -- every frame
+    expect(#sounds(Sound.rotorChunk)).toBe(0)
+    local info = heli.pogStatus().rotorSound
+    expect(info.mode).toBe("emitter")
+    expect(info.emitter).toBe(true)
+    -- the fade out as it leaves is pushed to the emitter
+    run(5)
+    chase.state = { level = 0, state = "clear", seen = false }
+    run(Crew.DEFAULTS.endGraceS + 3)
+    expect(heli.pogStatus().crew.phase).toBe("leaving")
+    local v = tonumber(em.fields.volume)
+    expect(v < core.config.get("heli.volume") and v > 0).toBe(true)
+    run(40)
+    expect(heli.pogStatus().spawned).toBe(false)
+    expect(em.deleted).toBe(true)
+  end)
+
+  it("falls back to telling the log how to get the rotor back when the 3D sound cannot be made", function()
+    engine.failCreateClass = { SFXEmitter = true }
+    arrive()
+    expect(heli.pogStatus().spawned).toBe(true)
+    local warned = false
+    for _, e in ipairs(core.log.recent()) do
+      warned = warned or (e.level == "warn" and tostring(e.message):find("heli.rotorSound = chunks", 1, true) ~= nil)
+    end
+    expect(warned).toBe(true)
+    expect(heli.pogStatus().rotorSound.failures).toBe(1) -- tried once, not every frame
+    core.config.set("heli.rotorSound", "chunks")
+    run(2)
+    expect(#sounds(Sound.rotorChunk) > 0).toBe(true)
   end)
 
   it("goes home on low fuel and stays away for the rest of that chase", function()
@@ -293,7 +344,7 @@ describe("police helicopter", function()
   it("removes everything when the mod stops", function()
     arrive()
     heli.pogStop(ctx)
-    for _, class in ipairs({ "TSStatic", "SpotLight", "PointLight" }) do
+    for _, class in ipairs({ "TSStatic", "SpotLight", "PointLight", "SFXEmitter" }) do
       expect(#objects(class)).toBe(0)
     end
     expect(heli.pogStatus().running).toBe(false)
@@ -331,19 +382,19 @@ describe("police helicopter", function()
     run(1)
     run(heli._state().crew.spawnT - 1 + 0.2)
     expect(heli.pogStatus().spawned).toBe(true)
-    local fadeIn = heli._state().rotorFade
+    local fadeIn = heli._state().craft.fade
     expect(fadeIn < 0.2).toBe(true)
     run(5)
-    expect(heli._state().rotorFade).toBe(1)
+    expect(heli._state().craft.fade).toBe(1)
     run(10)
     chase.state = { level = 0, state = "clear", seen = false }
     run(Crew.DEFAULTS.endGraceS + 1)
     expect(heli.pogStatus().crew.phase).toBe("leaving")
-    local fading = heli._state().rotorFade
+    local fading = heli._state().craft.fade
     expect(fading < 1 and fading > 0).toBe(true)
     run(30)
     expect(heli.pogStatus().spawned).toBe(false)
-    expect(heli._state().rotorFade == nil or heli._state().rotorFade <= 0.02).toBe(true)
+    expect(heli._state().craft.fade == nil or heli._state().craft.fade <= 0.02).toBe(true)
   end)
 
   it("plays a loudspeaker line as a sound check with no helicopter in the air, and logs every line", function()
@@ -377,7 +428,11 @@ describe("police helicopter", function()
     expect(r.move).toBe(true)
     expect(r.aim).toBe(true)
     expect(r.sound).toBe(true)
-    expect(#objects("TSStatic")).toBe(0) -- cleaned up again
+    expect(r.emitter).toBe(true)
+    expect(r.emitterMove).toBe(true)
+    for _, class in ipairs({ "TSStatic", "SpotLight", "PointLight", "SFXEmitter" }) do
+      expect(#objects(class)).toBe(0) -- cleaned up again
+    end
     engine.failCreateClass = { TSStatic = true }
     expect(type(heli.probe().model)).toBe("string")
   end)

@@ -98,6 +98,8 @@ M.TEMPLATES = {
   heliLost = "{unit}, negative visual, I've lost it. Sweeping the area.",
   heliBingo = "{unit}, low on fuel, returning to base. Ground units, it's yours.",
   heliClear = "{unit}, clear of the area, returning to base.",
+  -- the TV news helicopter (pog_police_news): atmosphere only
+  newsOverhead = "Dispatch to all units, be advised, a news helicopter is over the pursuit. You're on live TV.",
   heliCancel = "Dispatch to {unit}, cancel your launch, the pursuit is over.",
 }
 

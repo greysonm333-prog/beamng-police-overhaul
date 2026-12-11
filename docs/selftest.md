@@ -33,7 +33,7 @@ the things eyes and ears must judge are left.
 | `light.game` | the lens deformGroup in the car's triggered list, and `obj:beamIsBroken` over the light's mounting breakGroup | the lens cracked and no mounting beam broke (the light is still on the car) |
 | `windshield.game` | triggered deform groups | the pane switched to its cracked look |
 | `car.impactSounds` | the car's count of impact files played and files that failed to load, before and after | the mod's own impact sounds loaded and played (a failure means the game's sounds played instead) |
-| `heli.engine` | `pog_police_heli.probe()`: builds the helicopter model, rotors and searchlight 60 m over your car for a moment, moves and aims them, plays the rotor file silently, removes it all | the game created, moved and removed every piece (it cannot say whether it looks or sounds right) |
+| `heli.engine` | `pog_police_heli.probe()`: builds the helicopter model, rotors and searchlight 60 m over your car for a moment, moves and aims them, plays the rotor file silently, creates and moves the silent 3D rotor sound (a failure there is a note: use `heli.rotorSound = chunks`), removes it all | the game created, moved and removed every piece (it cannot say whether it looks or sounds right) |
 | `tire.game` | `obj:getGroupPressure`, before and 5 s after | the pressure fell by at least 3 % |
 | `car.errors` | the car's own error counter | no Lua error in the car during the run |
 | `world` | a round into the road 16 m ahead | a world hit came back |

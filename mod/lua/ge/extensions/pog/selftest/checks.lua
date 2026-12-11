@@ -337,7 +337,8 @@ function M.evalImpactSounds(before, after, filesOn)
 end
 
 --- Can the engine make the police helicopter (pog_police_heli.probe())? probe = { model, rotor, tail, light,
--- move, aim, sound (true or an error text), soundVolume, busy } or nil when the helicopter system is not loaded.
+-- move, aim, sound (true or an error text), soundVolume, emitter, emitterMove (the 3D rotor sound; nil = not
+-- probed), busy } or nil when the helicopter system is not loaded.
 -- Only what the game reports back: whether it looks and sounds right is for the run sheet.
 function M.evalHeli(probe)
   local r = { id = "heli.engine", title = "The game can build the police helicopter" }
@@ -356,13 +357,20 @@ function M.evalHeli(probe)
   for _, key in ipairs({ "rotor", "tail", "light" }) do
     if probe[key] ~= true then bad[#bad + 1] = key .. " not created" end
   end
+  local emitterBad = (probe.emitter ~= nil and probe.emitter ~= true)
+    or (probe.emitter == true and probe.emitterMove ~= true)
   if #bad > 0 then
     r.status, r.detail = M.FAIL, table.concat(bad, "; ")
+  elseif emitterBad then
+    r.status, r.detail = M.NOTE, string.format("the 3D rotor sound could not be %s (%s): set heli.rotorSound = "
+      .. "chunks to hear the rotor without direction", probe.emitter == true and "moved" or "created",
+      tostring(probe.emitter == true and probe.emitterMove or probe.emitter))
   elseif probe.soundVolume ~= true then
     r.status, r.detail = M.NOTE, "model, light and sound were created; a playing sound's volume cannot be "
       .. "changed (the rotor gets louder and quieter in steps)"
   else
-    r.status, r.detail = M.PASS, "model, rotors, searchlight and sound were created, moved and removed"
+    r.status, r.detail = M.PASS, "model, rotors, searchlight and sound" .. (probe.emitter == true
+      and " (also the 3D rotor sound)" or "") .. " were created, moved and removed"
   end
   return r
 end

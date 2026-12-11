@@ -449,9 +449,17 @@
   to remove most of the drop; not measured in game yet.
 - Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
-  flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`
-  is an untested 3D mode to try). Unknown: whether trees block its sight ray; how the model, the searchlight
-  brightness and the synthesized voice come across in game.
+  flares, `playOnce` source ids (`setVolume`, `stop`). Unknown: whether trees block its sight ray; how the model,
+  the searchlight brightness and the synthesized voice come across in game.
+- Helicopters, Greyson 2026-12-11 12:38 PM CT ("ADD direction to rotor sound high priority" + "a news helicopter
+  at high heat that never helps the police"), unit-tested only: (1) rotor sound with a direction is now the
+  default (`heli.rotorSound = emitter`): an SFXEmitter in its file mode moved onto the helicopter every frame, the
+  way vanilla `core/audioForest.lua` / `core/audioRibbon.lua` move theirs (read in his game Lua; the file mode
+  itself is used by no vanilla code, so it may be silent: fallback `chunks`, self-test row notes a failure).
+  (2) TV news helicopter "Sky 24 News" (`pog_police_news`, `pog_lib/news_crew`, settings `news.*`): heat 5 held
+  15 s, arrives 50-90 s later, films from 230 m up off the car's left, one low-priority dispatch call, never
+  relays, no light or loudspeaker; white/blue livery from `tools/make_heli.py`. Shared aircraft code moved to
+  `pog_police_aircraft`. Run sheet H14, H16, H17.
 - 2026-12-11, ROOT CAUSE of "no race corridor (noRoute / uTurn)" right behind the suspect (in his logs since
   2026-12-10; 25 times + 14 "no way by road" in the two sessions of the evening of 12-10): the game's road
   graph keeps every link on one side only (`map.lua` `convertToSingleSided()`, checked in game Lua 0.40.6;

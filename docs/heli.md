@@ -67,15 +67,31 @@ Nobody has looked at the model in the game or listened to the sounds in the game
 | Aim it | `setPosition` + `rotation` field from `quatFromDir(dir, up):toTorqueQuat()`; the beam is the light's +Y | `util/photomodeFlash.lua:96-100, 214-218` |
 | Light glare, position lights | `flareType = "BNG_LightFlare_1"`, `flareScale` on Spot/PointLights | shipped level lights carry these fields; no vanilla Lua sets them |
 | Rotor, loudspeaker | `Engine.Audio.playOnce('AudioGui', file, {volume, pitch})` returns `{sourceId, len}`; `findObjectById(id):setVolume(v)`, `:stop(-1)`, `:delete()` | `ui/ambientSound.lua:52`, `editor/audioEventsList.lua:26-29, 151`, `freeroam/bigMapMode.lua:1064` |
-| Rotor as a real 3D loop (option) | `createObject("SFXEmitter")` with `fileName`, `isLooping`, `is3D`, `referenceDistance`, `maxDistance` | `core/audioForest.lua:195-202` uses emitters with FMOD events; the file mode is in the engine's field help but **no vanilla code uses it** |
+| Rotor as a 3D loop (default since 2026-12-11) | `createObject("SFXEmitter")`, `Sim.upcast`, `setTransform(MatrixF(true))`, fields `fileName`, `isLooping`, `is3D`, `referenceDistance`, `maxDistance`, `volume`, `canSave = false`, `registerObject(unique name)`, `play()`; then `setPosition(vec3)` every frame; `scenetree.findObjectById(id):delete()` | `core/audioForest.lua:194-204, 373-378` and `core/audioRibbon.lua:93-105, 471-480` move emitters this way with FMOD events (`track`); the file mode is in the engine's field help ("with fileName, is3D and isLooping apply; referenceDistance/maxDistance apply unless useTrackDescriptionOnly") but **no vanilla code uses it** |
 
-Sound is the weakest point. Vanilla never loops a sound file from a moving object, so the default
-(`heli.rotorSound = chunks`) starts a 4.1 s rotor file every 3.9 s (the file overlaps itself exactly) and sets its
-volume from the distance to the camera: it gets louder as the helicopter comes, but it has no direction. The
-loudspeaker plays the same way. Levels (raised 2026-12-11, Greyson: too quiet): files about -10 LUFS (rotor) and
+Rotor sound with a direction (Greyson 2026-12-11, high priority). Default `heli.rotorSound = emitter`: one looping
+3D sound source (SFXEmitter) sits on the helicopter and is moved to it every frame, exactly as vanilla moves its
+forest and ribbon sounds; the engine pans it and makes it quieter with distance (full volume within 220 m, nothing
+past 2500 m). It starts at full volume (distance makes an arriving helicopter quiet) and its `volume` field is
+lowered as it leaves; if the engine ignores that change it simply stops when the helicopter is removed out of view.
+The emitter's file mode is untested in game: if the rotor is silent, the log has "rotor 3D sound failed" or the
+self-test row notes it, set `heli.rotorSound = chunks`. Chunks (the old default, proven in game): a 4.1 s rotor
+file started every 3.9 s (the file overlaps itself exactly), volume from the distance to the camera, no direction.
+The loudspeaker always plays the 2D way. Levels (raised 2026-12-11, Greyson: too quiet): files about -10 LUFS (rotor) and
 -9 LUFS (loudspeaker) peaking near 0 dB; full volume within 220 m (rotor) and 260 m (loudspeaker), 1/distance
 beyond; x0.85 in first person; setting `heli.volume` default 1 (up to 2, untested above 1).
-`heli.rotorSound = emitter` tries a true 3D looping source; the run sheet has a step for it. If it works it should become the default.
+
+## TV news helicopter ("Sky 24 News")
+
+Greyson 2026-12-11: "A news helicopter at high heat that never helps the police, just for atmosphere."
+`pog_police_news` + `pog_lib/news_crew`: once the heat has been at `news.launchLevel` (5) for 15 s, a news
+helicopter is on its way (50-90 s, later than Air-1, like a real crew hearing it on the scanner). It appears out of
+view, then flies off the car's LEFT (Air-1 keeps the right), 120 m behind, `news.altitudeM` (230 m) up and
+`news.sideM` (240 m) out, and circles a stopped car 320 m wide. On reaching it, dispatch says once, at the lowest
+radio priority: "be advised, a news helicopter is over the pursuit". It never relays, has no searchlight and no
+loudspeaker. It leaves 8 s after the chase is over and comes back only for the next big chase. White with a blue
+band and red pinstripe, "SKY 24" and "NEWS" (fictional station), same model, same rotor sound settings.
+Test buttons: POG Cops / POG Control > Tools > "News helicopter now", "News helicopter go home".
 
 ## Code
 
@@ -83,8 +99,11 @@ beyond; x0.85 in first person; setting `heli.volume` default 1 (up to 2, unteste
   loudspeaker timing and lines, fuel, going home.
 - `pog_lib/heli_flight.lua` (pure): the station beside the car, the left-hand orbit, flight with speed,
   acceleration and braking limits, bank and pitch, quaternions.
+- `pog_police_aircraft` (library extension): one aircraft in the world: model, rotors, position lights, rotor sound
+  (3D emitter or chunks, fade in/out), spawn point out of view, "gone" test. Used by both helicopters.
 - `pog_police_heli` (subsystem): reads `pog_chase_main.wanted()`, casts the sight line, runs the crew at 10 Hz and
-  the flight every frame, moves the three models and the lights, plays the sounds.
+  the flight every frame, flies the aircraft, aims the searchlight, plays the loudspeaker.
+- `pog_police_news` (subsystem) + `pog_lib/news_crew` (pure): the TV news helicopter (above).
 - `pog_chase_main.airSighting(r)` puts the crew's sighting into the police picture (`pog_chase_knowledge`) while
   the chase is in pursuit, lost or search; a search turns back into a response. `pog_chase_main.radioSay(...)` puts
   the crew's calls on the same radio channel as the units'. Templates `heli*` in `pog_chase_radio`.
@@ -101,7 +120,7 @@ Settings (`heli.*`): `enabled`, `launchLevel`, `altitudeM`, `sideM`, `spotlight`
   over whatever is right under it).
 - Its view is one ray to the car against static geometry. Whether trees block that ray is not known yet.
 - It does not move to get its view back; it orbits the last sighting.
-- Sound has no direction in the default mode (above).
+- The 3D rotor sound (default) is untested in game; the fallback `chunks` has no direction (above).
 - The rotor is a spinning model, no blur disc; at 60 fps a three-blade rotor at 390 rpm may look like it turns
   slowly or flickers.
 - The spotlight has no visible beam in the air, only the lit ground and the glare at the lamp.

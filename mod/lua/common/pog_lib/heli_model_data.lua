@@ -3,6 +3,7 @@
 return {
   dir = "/art/shapes/pog/heli/",
   body = "pog_heli.dae", rotor = "pog_heli_rotor.dae", tailRotor = "pog_heli_tailrotor.dae",
+  newsBody = "pog_news_heli.dae",
   rotorHub = { x = 0, y = -0.1, z = 1.86 },
   tailHub = { x = 0.24, y = -7.62, z = 0.5 },
   lightPod = { x = -0.8, y = 0.95, z = -1.08 },

@@ -19,12 +19,15 @@ before, so steps 1-3 check the basics before a real chase. About 15 minutes.
 | H11 | Go back under cover and stay 30 s. Then leave on the far side, away from the light. | After 25 s: "negative visual, I've lost it. Sweeping the area." The light sweeps in a widening spiral. It finds you only if the light comes near you or a cop sees you. With no cop near, the chase ends as an escape. | |
 | H12 | Same as H10, but under thick trees instead of a roof. | Unknown: I do not know yet whether trees block its view. Just tell me what happened. | |
 | H13 | End a chase (get caught or escape) with it overhead. | "Air-1, clear of the area, returning to base." It leaves. | |
-| H14 | Optional, 1 min. With it overhead, in the console: `pog_core_main.setSetting("heli.rotorSound", "emitter")` | This tries a true 3D rotor sound. Tell me: silent, or audible and coming from where the helicopter is? Then set it back: `pog_core_main.setSetting("heli.rotorSound", "chunks")`. | Silence is a useful answer too. |
+| H14 | 3D rotor sound (now the default). With it beside you, parked, turn the camera slowly all the way round (orbit camera), then drive so it is on your left, then on your right. Headphones help. | The rotor comes from where the helicopter is: louder in the ear facing it, moving as the camera turns. Quieter as it flies away, gone when it is gone. Self-test row `heli.engine` says "also the 3D rotor sound". | Silent rotor: `pog_core_main.setSetting("heli.rotorSound", "chunks")` brings the old sound back (no direction); tell me, and whether the log says "rotor 3D sound failed". Sound stays on after it left: tell me. |
 | H15 | Optional. `pog_core_main.setSetting("heli.fuelMin", 1)`, start a 4-star chase, wait a minute after it arrives. | "Air-1, low on fuel, returning to base" and it leaves and stays away for that chase. Set it back to 8 after. | |
+| H16 | News helicopter, quick look: POG Cops > **News helicopter now**, parked by day. | In about 10 s a white helicopter with a blue band and red pinstripe, "SKY 24" and "NEWS" on it, high up (about 230 m) and far off on your left; it circles you slowly and wide. Radio: "be advised, a news helicopter is over the pursuit. You're on live TV." No searchlight at night, no loudspeaker. Its rotor is quieter (farther away) and comes from where it is. | Texture wrong or text mirrored: say which. |
+| H17 | **News helicopter go home**, then a real one: **Make me 4 stars**, get to 5 stars (keep running, ram a unit) and hold 5 stars. | 15 s after you reach 5 stars it is on its way; it shows up 50-90 s later, after Air-1. It never helps the cops: with Air-1 sent home, hiding from the cops still works. When the chase ends it flies off. | Too high, too far, too soon, too late: say so (`news.altitudeM`, `news.sideM`, `news.launchLevel`). |
 
 Things you may want to change, all in settings: `heli.altitudeM` (110), `heli.sideM` (95; 0 = overhead),
 `heli.beamDeg` (8; real lamps go 4-20), `heli.launchLevel` (4), `heli.loseAfterS` (25), `heli.fuelMin` (8),
-`heli.volume` (0.7). Example: `pog_core_main.setSetting("heli.altitudeM", 150)`.
+`heli.volume` (1), `heli.rotorSound` (emitter / chunks / off); news helicopter: `news.enabled`, `news.launchLevel`
+(5), `news.altitudeM` (230), `news.sideM` (240). Example: `pog_core_main.setSetting("heli.altitudeM", 150)`.
 
 Send back what you saw at each step (a recording of H2-H5 and H7-H11 helps a lot). I read
 `settings/pog/selftest/report.json` and `beamng.log` from your user folder myself.

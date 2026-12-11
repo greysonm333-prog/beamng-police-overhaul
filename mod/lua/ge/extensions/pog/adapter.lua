@@ -1737,10 +1737,15 @@ function M.soundStop(sourceId)
   return (method(source, "delete"))
 end
 
---- A looping, positional sound from a sound FILE: an SFXEmitter (core/audioForest.lua:195-202 creates and
--- moves emitters this way, with FMOD events) in its file mode: fileName, isLooping, is3D, referenceDistance,
--- maxDistance, volume, playOnAdd. The file mode is documented in the engine's field help but no shipped Lua or
--- level uses it. Returns a handle or nil, err. [UNVERIFIED: untested by vanilla; test setting heli.rotorSound]
+--- A looping 3D sound from a sound FILE that follows a moving object: an SFXEmitter. Vanilla moves 3D sounds
+-- exactly this way: core/audioForest.lua:194-204 and core/audioRibbon.lua:93-105 do createObject("SFXEmitter"),
+-- Sim.upcast, setTransform(MatrixF(true)), canSave = false, registerObject(unique name), play(), then
+-- em:setPosition(vec3) every frame (audioForest.lua:373-378, audioRibbon.lua:471-480); the engine then pans and
+-- attenuates it for the listener. Vanilla gives its emitters an FMOD event ("track"); ours use the emitter's file
+-- mode (fileName, isLooping, is3D, referenceDistance, maxDistance, volume; the engine's field help: "with
+-- fileName, is3D and isLooping apply; referenceDistance/maxDistance apply unless useTrackDescriptionOnly"), which
+-- no shipped Lua uses. Returns a handle or nil, err.
+-- [verified in game Lua 0.40.6 for event emitters; UNVERIFIED for file emitters and in game]
 function M.spawnSoundEmitter(path, o, name)
   local okC, object = callAny("createObject", "SFXEmitter")
   if not okC or object == nil then
@@ -1748,6 +1753,11 @@ function M.spawnSoundEmitter(path, o, name)
   end
   o = o or {}
   local ok, err = pcall(function()
+    local sim = rawget(_G, "Sim")
+    local upcast = sim and sim.upcast
+    if upcast then object = upcast(object) or object end
+    local matrixF = rawget(_G, "MatrixF")
+    if matrixF and object.setTransform then object:setTransform(matrixF(true)) end
     setFields(object, { fileName = path, isLooping = true, is3D = true, playOnAdd = true,
       useTrackDescriptionOnly = false, referenceDistance = o.referenceDistance or 40,
       maxDistance = o.maxDistance or 1500, volume = o.volume or 1, fadeInTime = 0.5, fadeOutTime = 0.5 })
@@ -1763,12 +1773,21 @@ function M.spawnSoundEmitter(path, o, name)
   return keepProp(object, "SFXEmitter")
 end
 
---- Move a sound emitter (em:setPosition(pos), core/audioForest.lua:374). [verified in game Lua 0.40.6 for
--- event emitters; unverified for file emitters and in game]
+--- Move a sound emitter (em:setPosition(vec3), core/audioForest.lua:374 and core/audioRibbon.lua:477).
+-- [verified in game Lua 0.40.6 for event emitters; unverified for file emitters and in game]
 function M.moveSoundEmitter(handle, pos)
   local object = propObject(handle)
   if object == nil then return false, "no emitter " .. tostring(handle) end
   local ok, err = pcall(function() object:setPosition(vec3(pos)) end)
+  return ok, ok and nil or tostring(err)
+end
+
+--- Change a sound emitter's volume (0..1+): its "volume" field set with setField, as when it was created.
+-- [unverified: whether a playing file emitter picks up a changed field; a fade-out may be ignored]
+function M.setSoundEmitterVolume(handle, volume)
+  local object = propObject(handle)
+  if object == nil then return false, "no emitter " .. tostring(handle) end
+  local ok, err = pcall(function() object:setField("volume", 0, tostring(volume)) end)
   return ok, ok and nil or tostring(err)
 end
 
@@ -2116,7 +2135,7 @@ M.CAPABILITIES = {
   "getCEFFocusMouse", "ui_imgui.GetBackgroundDrawList1", "ui_imgui.ImDrawList_AddRectFilled",
   "ui_imgui.ImDrawList_AddCircleFilled", "ui_imgui.ImDrawList_AddLine", "ui_imgui.GetMousePos",
   -- police helicopter
-  "loadJsonMaterialsFile", "scenetree.findObjectById", "Sim.getUniqueName",
+  "loadJsonMaterialsFile", "scenetree.findObjectById", "Sim.getUniqueName", "Sim.upcast", "MatrixF",
 }
 
 function M.capabilities()
