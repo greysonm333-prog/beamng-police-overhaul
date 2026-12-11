@@ -917,3 +917,47 @@ describe("wall probe", function()
     expect(wr).toBe(C.PROBE_MIN_ROOM_M)
   end)
 end)
+
+-- The road graph as the game hands it over: every link on one side only (map.lua convertToSingleSided,
+-- 0.40.6). In game a unit right behind the suspect on the same road got "no race corridor (noRoute)" in
+-- one direction of every road, and the game's AI drove (Greyson's logs of 2026-12-10: 25 times in two
+-- sessions, e.g. unit on DR293_13-DR293_12, suspect on DR293_11-DR293_10).
+describe("on the game's one-sided road graph", function()
+  local function highway(oneWay)
+    local nodes = {}
+    for i = 1, 8 do
+      local links = {}
+      if i > 1 then -- kept at the outNode, under the name of the inNode
+        links["h" .. (i - 1)] = { inNode = "h" .. (i - 1), outNode = "h" .. i, oneWay = oneWay, drivability = 1 }
+      end
+      nodes["h" .. i] = { pos = { x = (i - 1) * 70, y = 0, z = 0 }, radius = 5, links = links }
+    end
+    local idx = R.newIndex()
+    while not R.indexStep(idx, nodes) do end
+    return idx
+  end
+
+  for _, case in ipairs({ { "eastbound", 1 }, { "westbound", -1 } }) do
+    local name, dir = case[1], case[2]
+    it("finds the way along a two-way road " .. name, function()
+      local idx = highway(false)
+      local ux, sx = dir > 0 and 80 or 400, dir > 0 and 230 or 250
+      local function edge(x)
+        local i = math.floor(x / 70) + 1
+        return "h" .. i, "h" .. (i + 1)
+      end
+      local u1, u2 = edge(ux)
+      local s1, s2 = edge(sx)
+      local _, meta = C.build(idx, { unit = unit(ux, 0, dir, 0, 30, u1, u2),
+        suspect = suspect(sx, 0, 30 * dir, 0, s1, s2, idx), horizon = 300, back = 8 })
+      expect(meta.kind).toBe("road")
+    end)
+  end
+
+  it("finds the way along a one-way road in its direction", function()
+    local idx = highway(true)
+    local _, meta = C.build(idx, { unit = unit(80, 0, 1, 0, 30, "h2", "h3"),
+      suspect = suspect(230, 0, 30, 0, "h4", "h5", idx), horizon = 300, back = 8 })
+    expect(meta.kind).toBe("road")
+  end)
+end)

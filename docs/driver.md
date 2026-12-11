@@ -117,6 +117,9 @@ The car plans and drives its own line; the GE side only says where the road is.
   (a standstill there capped it near 40 m/s), and it stays on unbroken tracks up to 400 m behind (at 45 m it
   was sent across to the map's road and braked to walking pace). Simulated from 54 to 155 mph: 13-19 m
   behind at the end, which is the gap it keeps at that speed (before: 95 m on the road, 135-700 m beside it).
+  And the reason the race driver so often had no road at all: the game stores each road link on one side
+  only and our road index read that as the whole graph (see `PROGRESS.md`, 2026-12-11), so in one direction
+  of every road the unit behind the suspect got "noRoute" and the game's AI or the tracks instead.
   A unit that drops back logs why: "unit N dropping back: ... driving: ..." (`pog_chase_racing.pace`).
   Not run in game; the size of `lastSlip` under full throttle in game is unknown.
 - **Swerve** (Greyson: "a bit farther so it can swerve if i brake check"): when keeping its distance would

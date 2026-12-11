@@ -1899,7 +1899,8 @@ local function indexStep()
     state.graphNodes = graph.nodes
   end
   if Roads().indexStep(state.index, state.graphNodes) then
-    log().info("chase", "road index ready: %d nodes, %d edges", #state.index.list, state.index.edges)
+    log().info("chase", "road index ready: %d nodes, %d roads between them (%d stored on one side only)",
+      #state.index.list, state.index.edges, state.index.mirrored or 0)
     state.ctx.scheduler.cancelOwner("chase.index")
   end
 end
