@@ -437,3 +437,18 @@ describe("light bar off from outside", function()
     expect(reply).toBeNil()
   end)
 end)
+
+describe("keyboard for HUD app text boxes", function()
+  it("passes the focus to the engine's setCEFTyping and is safe without it", function()
+    local calls = {}
+    _G.setCEFTyping = function(on) calls[#calls + 1] = on end
+    expect(adapter.setTyping(true)).toBe(true)
+    expect(adapter.setTyping(false)).toBe(true)
+    expect(adapter.setTyping(nil)).toBe(true)
+    expect(calls).toEqual({ true, false, false })
+    _G.setCEFTyping = nil
+    local ok, why = adapter.setTyping(true)
+    expect(ok).toBe(false)
+    expect(why).toContain("setCEFTyping")
+  end)
+end)

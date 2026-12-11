@@ -80,12 +80,92 @@ const S = {
   input: "width:6em;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:3px;padding:0.1em;",
 }
 
+// Text / number boxes and dropdowns that work in the game's HUD (Greyson 2026-12-11: "the dropdowns dont work,
+// and i cant type/edit values", in every POG app). Same block in PogControl, PogWeapons and PogGun.
+//   * The game keeps every key press for itself unless the page asks for the keyboard: setCEFTyping(true) when a
+//     box gets the focus, false when it loses it (what the game's own inputs do: ui/lib/int/beamng-core.js
+//     bngLinkInput, ui-vue BngTextInput), through pog_adapter.setTyping. The game sends "CEFTypingLostFocus" when
+//     it takes the keyboard back; the box then lets go of the focus too.
+//   * While a box is being edited it keeps what was typed: these apps re-render several times a second from live
+//     events, and Vue writes the value prop back into the box on every render. Enter or leaving the box commits,
+//     Escape puts the old value back.
+//   * A native <select> never opens in the game's UI (its list is an OS popup the off-screen browser does not
+//     draw), so a dropdown is a button and a list of rows drawn by the app.
+const FIELD_STYLE = {
+  head: "display:inline-flex;justify-content:space-between;align-items:center;gap:0.4em;min-width:5em;" +
+    "padding:0.1em 0.4em;font-weight:700;font-size:0.95em;color:#e2e8f0;background:#1e293b;" +
+    "border:1px solid #334155;border-radius:3px;cursor:pointer;text-align:left;",
+  list: "display:flex;flex-direction:column;margin-top:2px;background:#0f172a;border:1px solid #475569;" +
+    "border-radius:3px;max-height:14em;overflow:auto;",
+  overlay: "position:absolute;left:0.4em;right:0.4em;top:1.8em;bottom:0.4em;z-index:20;margin:0;",
+  item: "padding:0.2em 0.5em;cursor:pointer;color:#e2e8f0;white-space:nowrap;",
+  picked: "background:#2563eb;",
+}
+
+function makeFields(lua, ui) {
+  const drafts = {}
+  let focused = null
+  function typing(on) { lua("if pog_adapter then pog_adapter.setTyping(" + (on ? "true" : "false") + ") end") }
+  // An <input> (props as for h("input")) that takes the keyboard while focused; commit(text) on Enter or blur.
+  function box(id, props, commit) {
+    const shown = Object.prototype.hasOwnProperty.call(drafts, id) ? drafts[id] : props.value
+    return h("input", Object.assign({}, props, {
+      value: shown === undefined || shown === null ? "" : shown,
+      style: (props.style || "") + "user-select:text;",
+      onFocus: (e) => { focused = e.target; drafts[id] = e.target.value; typing(true) },
+      onInput: (e) => { drafts[id] = e.target.value; if (props.onInput) props.onInput(e) },
+      onKeydown: (e) => {
+        if (e.key === "Enter") e.target.blur()
+        if (e.key === "Escape") {
+          delete drafts[id]
+          e.target.value = props.value === undefined || props.value === null ? "" : props.value
+          e.target.blur()
+        }
+      },
+      onBlur: (e) => {
+        const had = Object.prototype.hasOwnProperty.call(drafts, id)
+        delete drafts[id]
+        if (focused === e.target) { focused = null; typing(false) }
+        if (had && commit && String(e.target.value) !== String(props.value)) commit(e.target.value)
+      },
+      onChange: undefined,
+    }))
+  }
+  // A dropdown of { id, label } items: a button showing the current one; a click opens the list (inline, or over
+  // the app with opts.overlay); a row picks. One list is open at a time (ui.open holds its id).
+  function dropdown(id, items, value, onPick, opts) {
+    opts = opts || {}
+    const open = ui.open === id
+    const cur = items.find((it) => it.id === value)
+    const head = h("button", { style: FIELD_STYLE.head + (opts.style || ""), title: opts.title || "",
+      onClick: () => { ui.open = open ? null : id } },
+    [h("span", cur ? String(cur.label) : String(value === undefined ? "-" : value)), h("span", open ? "▴" : "▾")])
+    if (!open) return h("span", { "data-pogdd": "1", style: "display:inline-flex;flex-direction:column;" }, [head])
+    const rows = items.map((it) => h("div", {
+      style: FIELD_STYLE.item + (it.id === value ? FIELD_STYLE.picked : ""),
+      onClick: () => { ui.open = null; if (it.id !== value) onPick(it.id) },
+    }, String(it.label)))
+    const listStyle = FIELD_STYLE.list + (opts.overlay ? FIELD_STYLE.overlay : "")
+    return h("span", { "data-pogdd": "1", style: "display:inline-flex;flex-direction:column;" },
+      [head, h("div", { "data-pogdd": "1", style: listStyle }, rows)])
+  }
+  // For the app root: a press outside any dropdown closes the open one.
+  function onRootDown(e) {
+    if (ui.open && !(e.target && e.target.closest && e.target.closest("[data-pogdd]"))) ui.open = null
+  }
+  // The game took the keyboard back ("CEFTypingLostFocus"), or the app goes away: let go of the focus.
+  function lost() { if (focused) focused.blur() }
+  function release() { if (focused) { focused = null; typing(false) } }
+  return { box, dropdown, onRootDown, lost, release }
+}
+
 export default defineComponent({
   name: "PogWeapons",
   setup() {
     const link = connect()
-    const st = reactive({ data: null, at: 0, now: Date.now(), tab: "test", note: "" })
+    const st = reactive({ data: null, at: 0, now: Date.now(), tab: "test", note: "", open: null })
 
+    const fields = makeFields((code) => lua(code), st)
     function lua(code) {
       if (!link.engineLua) { st.note = "no engineLua function found"; return }
       try { link.engineLua(code) } catch (e) { st.note = "call failed: " + (e && e.message ? e.message : e) }
@@ -109,11 +189,18 @@ export default defineComponent({
 
     let timer = null
     onMounted(() => {
-      if (link.events) link.events.on(EVENT, onData)
+      if (link.events) {
+        link.events.on(EVENT, onData)
+        link.events.on("CEFTypingLostFocus", fields.lost)
+      }
       timer = setInterval(() => { st.now = Date.now() }, 500)
     })
     onBeforeUnmount(() => {
-      if (link.events && typeof link.events.off === "function") link.events.off(EVENT, onData)
+      if (link.events && typeof link.events.off === "function") {
+        link.events.off(EVENT, onData)
+        link.events.off("CEFTypingLostFocus", fields.lost)
+      }
+      fields.release()
       if (timer) clearInterval(timer)
     })
 
@@ -126,11 +213,11 @@ export default defineComponent({
 
     function isSquad(s) { return String(s.key).indexOf("weapons.squad") === 0 }
 
-    // A dropdown of { id, label } items; onPick gets the chosen id.
-    function dropdown(items, value, onPick, title) {
-      return h("select", { style: S.select, value: value, title: title || "",
-        onChange: (e) => onPick(e.target.value) },
-      items.map((it) => h("option", { value: it.id, selected: it.id === value }, it.label || it.id)))
+    // A dropdown of { id, label } items (drawn by the app: a native <select> does not open in the game's UI);
+    // onPick gets the chosen id. key tells the dropdowns apart (one open at a time).
+    function dropdown(key, items, value, onPick, title) {
+      return fields.dropdown(key, items.map((it) => ({ id: it.id, label: it.label || it.id })), value, onPick,
+        { title })
     }
     // Weapon ids show their names (e.g. "Glock 19 (9mm)") in every dropdown.
     function weaponLabels(d) {
@@ -146,12 +233,14 @@ export default defineComponent({
         control = button(s.value ? "on" : "off", () => set(s.key, !s.value), s.value ? S.on : "")
       } else if (s.type === "enum") {
         const names = labels || {}
-        control = dropdown(list(s.values).map((v) => ({ id: v, label: names[v] || String(v) })), s.value,
+        control = dropdown(s.key, list(s.values).map((v) => ({ id: v, label: names[v] || String(v) })), s.value,
           (v) => set(s.key, v), s.description)
       } else {
-        control = h("input", { type: "number", style: S.input, value: s.value, min: s.min, max: s.max,
-          step: s.type === "integer" ? 1 : "any",
-          onChange: (e) => set(s.key, Number(e.target.value)) })
+        control = fields.box(s.key, { type: "number", style: S.input, value: s.value, min: s.min, max: s.max,
+          step: s.type === "integer" ? 1 : "any" }, (text) => {
+          const n = Number(text)
+          if (text !== "" && Number.isFinite(n)) set(s.key, s.type === "integer" ? Math.round(n) : n)
+        })
       }
       return h("div", { style: S.row, title: s.description || "" }, [h("span", label), control])
     }
@@ -221,12 +310,12 @@ export default defineComponent({
       if (d.gunWeapon) {
         out.push(h("div", { style: S.head }, "your gun (in your hand)"))
         out.push(h("div", { style: S.row }, [h("span", "any weapon"),
-          dropdown(weapons, d.gunWeapon, (id) => lua("if pog_weapons_gun then pog_weapons_gun.selectWeapon(" +
+          dropdown("gunWeapon", weapons, d.gunWeapon, (id) => lua("if pog_weapons_gun then pog_weapons_gun.selectWeapon(" +
             lit(id) + ") end"), "The gun in your hand: street, police or test guns")]))
       }
       out.push(h("div", { style: S.head }, "test weapon (key binding \"POG: fire test weapon\")"))
       out.push(h("div", { style: S.row }, [h("span", "weapon"),
-        dropdown(weapons, d.weapon, (id) => set("weapons.weapon", id), "The weapon the test key fires")]))
+        dropdown("testWeapon", weapons, d.weapon, (id) => set("weapons.weapon", id), "The weapon the test key fires")]))
       const w = weapons.find((x) => x.id === d.weapon)
       if (w) {
         out.push(row(w.round || "", fmt(w.speed, 0) + " m/s " + fmt(w.energy, 0) + " J" +
@@ -329,7 +418,7 @@ export default defineComponent({
       }
       const body = st.tab === "test" ? testTab(d) : st.tab === "tune" ? tuneTab(d) : st.tab === "hits" ? hitsTab(d)
         : perfTab(d)
-      return h("div", { style: S.root }, out.concat(body))
+      return h("div", { style: S.root, onMousedown: fields.onRootDown }, out.concat(body))
     }
   },
 })

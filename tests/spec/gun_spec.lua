@@ -197,17 +197,19 @@ describe("player gun: out, ammo, reload, fire rate", function()
     expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine - 1)
   end)
 
-  it("drops a spent case shortly after a shot (a real recording, quiet)", function()
+  it("drops a spent case after every other shot, quietly (Greyson: half the volume, half as often)", function()
     gun.setOut(true)
-    gun.fire()
     local before = #engine.sounds
-    frames(60)
+    for _ = 1, 4 do
+      gun.fire()
+      frames(60)
+    end
     local cases = {}
     for i = before + 1, #engine.sounds do
       if engine.sounds[i].event:find("/hit_brass_small_%d%.ogg$") then cases[#cases + 1] = engine.sounds[i] end
     end
-    expect(#cases).toBe(1)
-    expect(cases[1].volume < 0.6).toBeTruthy()
+    expect(#cases).toBe(2)
+    expect(cases[1].volume < 0.3).toBeTruthy()
   end)
 end)
 
@@ -276,7 +278,7 @@ describe("player gun: handling sounds", function()
     local all = playedSince(from, "_")
     local names = {}
     for _, n in ipairs(all) do names[#names + 1] = n:gsub("_%d$", "") end
-    expect(table.concat(names, ",")).toBe("mech_revolver_open,hit_brass_small,hit_brass_small,"
+    expect(table.concat(names, ",")).toBe("mech_revolver_open,hit_brass_small,"
       .. "mech_revolver_load,mech_revolver_load,mech_revolver_close")
   end)
 
@@ -1493,6 +1495,29 @@ describe("player gun: the game's pointer in third person (Greyson 2026-12-11: on
     core.config.set("gun.hidePointer", false)
     frames(1)
     expect(engine.cursorVisible).toBe(true)
+  end)
+end)
+
+describe("player gun: right mouse swings the orbit camera with the gun out (Greyson 2026-12-11 night)", function()
+  it("shows the game's pointer the moment right mouse goes down, so the game can take the mouse, and hides it "
+    .. "again once it is up", function()
+    look({ x = 0, y = -10, z = 2 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    frames(1)
+    expect(engine.cursorVisible).toBe(false)
+    engine.imButtons = { [1] = true }
+    frames(1)
+    expect(engine.cursorVisible).toBe(true)
+    gun.onMouseLocked(true) -- the game holds the mouse and turns the camera
+    frames(3)
+    gun.onMouseLocked(false)
+    frames(1)
+    expect(engine.cursorVisible).toBe(true) -- still held
+    engine.imButtons = {}
+    frames(1)
+    expect(engine.cursorVisible).toBe(false)
   end)
 end)
 

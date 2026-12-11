@@ -1488,6 +1488,16 @@ function M.cursorHidden(hide)
   return true
 end
 
+--- Is the right mouse button down? ui_imgui.IsMouseDown(1), as editor/vizHelper.lua:107 reads it. nil when imgui
+-- cannot say. [verified in game Lua 0.40.6; unverified in game: whether imgui sees the button over the 3D view]
+function M.rightMouseDown()
+  local im = global("ui_imgui")
+  if type(im) ~= "table" then return nil end
+  local ok, down = pcall(function() return im.IsMouseDown(1) end)
+  if not ok then return nil end
+  return down == true
+end
+
 --- When and how the player last turned the camera: { agoS, by } with by = "relative" (mouse) or "absolute"
 -- (pad, keys), or nil. core_camera.timeSinceLastRotation() (ms, wall clock) and getLastCameraMovementType().
 -- [verified in game Lua 0.40.6: core/cameraInput.lua, re-exported by core/camera.lua; unverified in game]
@@ -2059,6 +2069,18 @@ function M.drawScreenShapes(shapes, count, anchor)
     end
   end)
   if not ok then return false, tostring(err) end
+  return true
+end
+
+--- Give the keyboard to the game's page while a text or number box of a HUD app has the focus (true), or back to
+-- the game (false). Without it every key press drives the car and nothing reaches the box. Engine global
+-- setCEFTyping(bool), the call the game's own inputs make on focus and blur (ui/lib/int/beamng-core.js
+-- bngLinkInput, ui-vue BngTextInput); the game answers with the "CEFTypingLostFocus" UI event when it takes the
+-- keyboard back. Returns true, or false and a reason.
+-- [unverified in game: engine function, not in any Lua file; documented by several mods' notes for 0.39-0.40]
+function M.setTyping(on)
+  local ok, err = callGlobal("setCEFTyping", on == true)
+  if not ok then return false, err end
   return true
 end
 
