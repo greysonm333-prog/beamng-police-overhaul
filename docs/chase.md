@@ -183,19 +183,27 @@ three units within 60 m. Most-ahead unit = lead (our `boxLead`: in front, 3 m bu
 suspect goes faster than 25 m/s or off-road, a unit is lost or its driver aborts, forming takes over 30 s,
 squeezing over 45 s, or a pinned car breaks out; 30 s cooldown, 2 per pursuit.
 
-### Fresh cars ahead of the suspect (`pog_lib/swap_spots`, `fleet.placeAhead`; `chase.swapAhead`, default on; unit-tested only)
+### Fresh cars ahead of the suspect (`pog_lib/swap_spots`, `fleet.placeAhead`, `drive.leadDrive`; `chase.swapAhead`, default on; unit-tested only)
 
 Greyson 2026-12-11: make the 6 cars we have smarter at swapping in rather than adding more. In a pursuit with
 eyes on the suspect, a fresh car (a backup, the replacement for a straggler sent back to the pool, or a respawn
 for a stuck or shot-up unit) joins where he is about to be: on his predicted road (`pog_chase_predict.path`,
-16 s or 2x the lead) about `chase.swapLeadS` (7) seconds of his driving ahead, clamped to 150-450 m, facing his
-way and rolling at half his speed (at most 25 m/s); or on a side road leaving that stretch, 40-140 m from the
-junction, standing and facing it, so it pulls out as he passes. Spots are tried in cost order (distance from the
-ideal, side spots +60 m), at most 10, and the first out of the player's view gets the pool car. A straggler's
-replacement is asked for the same tick it leaves (no backup cooldown). Falls back to the old placement (around
-the predicted point, or 200-350 m from him) when he is off the road, nothing ahead is hidden, the pool has no
-parked car, or the setting is off. Log line `fresh car placed N m ahead of the suspect (his|side road, node,
-m/s)`; status `placedAhead` counts them.
+16 s or 2x the lead) about `chase.swapLeadS` (7) seconds of his driving ahead, clamped to 150-450 m, in his lane
+(half the road's half-width right of the centre line, at most 2.5 m), facing his way and rolling at half his
+speed (at most 25 m/s). Spots are tried in order of distance from the ideal, at most 10, and the first out of the
+player's view gets the pool car. A straggler's replacement is asked for the same tick it leaves. Falls back to the
+old placement (around the predicted point, or 200-350 m from him) when he is off the road, nothing ahead is hidden,
+the pool has no parked car, or the setting is off. Log `fresh car placed N m ahead of the suspect (D m away, his
+lane, node, m/s)`; status `placedAhead`.
+
+Until he catches it the car **leads** (`u.lead`, status `roles[].leading`): whatever role the commander gives it,
+it drives on along his predicted road to a point 150 m beyond itself at 0.8x his speed (min 8 m/s), so it never
+stops or turns round in his road. It hands over (log `fresh car stops leading (why)`) once he is within 30 m
+behind it or past it, slower than 5 m/s, off the road it is on, out of pursuit, or after 30 s.
+
+His 2026-12-11 evening run (tapes `chase_02.json`): a fresh car placed 266 m ahead was given a cutoff at the node
+it stood on, stopped in his lane round a bend and he hit it at 80 mph; side-road spots (a car pulling out to meet
+him at the junction) were dropped at the same time.
 
 ### Boxing in a slow or stopped car (`contain.lua`, `blockade.lua`; `chase.containEnabled`, default on; unit-tested only)
 
@@ -454,6 +462,11 @@ Limits: the fake world has no buildings (units see further than in game); cars d
 decisions (a closed-loop driver run is `tests/support/sim_drive.lua`).
 
 ## Test tools (POG Cops app)
+
+The squad test ("N cops behind me") places its cars in line behind him only while the squad forms
+(`state.soloPlaced` < `soloBackups`); a refill later in that chase comes the usual way, out of view. In-line spots
+must be on the road (a bend puts straight back in the verge); the nearest-node fallback is behind him unless he
+is stopped.
 
 UI app "POG Cops" (polls `pog_chase_main.pushTestUi()`, event `PogCops`). Since 2026-12-11 its buttons are the
 `cops` and `heli` groups of the dev-tools registry (`pog_ui_devtools`, also in POG Control > Tools): add a button

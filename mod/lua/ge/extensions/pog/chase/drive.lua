@@ -22,6 +22,17 @@ local PIT_MAX_CURVATURE = 1 / 150  -- 1/m: ... gentler than a 150 m radius
 local YAW_MIN_DT = 0.05            -- s: shorter steps give no usable yaw rate
 M.CUTOFF_SPEED_CAP = 32        -- m/s (~72 mph): cutoffs drive fast but in lane, not flat out through town
 local CUTOFF_AGGRESSION = 0.7
+-- A fresh car placed ahead of the suspect on his road (pog_chase_fleet.placeAhead) leads: it drives on ahead in its
+-- lane, a little slower than him, until he catches it. His 2026-12-11 evening run: one given a cutoff stopped in his
+-- lane round a bend and he hit it at 80 mph.
+local LEAD_MAX_S = 30              -- s a fresh car leads at most
+local LEAD_RELEASE_M = 30          -- m: once he is this close behind it (or past it), it chases as usual
+local LEAD_GOAL_M = 150            -- m along his predicted road beyond the car that it drives to
+local LEAD_MIN_ROAD_M = 60         -- m of his predicted road needed beyond the car, else it chases as usual
+local LEAD_SPEED_FRACTION = 0.8    -- of his speed: he closes in, gently
+local LEAD_MIN_SPEED = 8           -- m/s
+local LEAD_SUSPECT_MIN_SPEED = 5   -- m/s: a slower suspect is pulled over or boxed the usual way
+local LEAD_PATH_S = 0.5            -- s between his predicted road refreshes for a leading car
 local SECONDARY_AGGRESSION = 0.6   -- followers drive calmer than the lead unit
 local SECONDARY_TRAIL_GAP = 30     -- m: a follower behind an off-road suspect keeps this far back on its tracks
 local BOX_SIDE_ALONG = 4.5         -- m: side unit's front bumper ahead of the suspect's rear bumper
@@ -325,6 +336,7 @@ end
 
 function M.applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
   local state = C().state
+  if M.leadDrive(u, up, pp) then return end
   local dec = T().decide(tac, M.tacticInputs(u, tac, up, pp, pitAllowed))
   if dec.changed then
     log().info("chase", "%s tactic: %s (%s)", callsign, dec.mode, tostring(dec.reason))
@@ -400,9 +412,64 @@ function M.updateParking(pp, up)
   return state.parking
 end
 
+--- A fresh car placed ahead of the suspect (u.lead, set by pog_chase_fleet): while he has not caught it, drive on
+-- ahead along his predicted road at LEAD_SPEED_FRACTION of his speed, whatever its role, so it never stops or turns
+-- round in his road. Returns true while it leads; false (and u.lead cleared) once he is close, past it, slow, off
+-- its road, or after LEAD_MAX_S.
+function M.leadDrive(u, up, pp)
+  local lead = u.lead
+  if not lead then return false end
+  local state = C().state
+  local t = now()
+  local sx, sy = pp.vel.x or 0, pp.vel.y or 0
+  local speed = math.sqrt(sx * sx + sy * sy)
+  local why
+  if state.brain.state ~= "pursuit" then
+    why = "no pursuit"
+  elseif t - lead.since > LEAD_MAX_S then
+    why = "time"
+  elseif speed < LEAD_SUSPECT_MIN_SPEED then
+    why = "suspect slow"
+  elseif ((up.pos.x - pp.pos.x) * sx + (up.pos.y - pp.pos.y) * sy) / speed < LEAD_RELEASE_M then
+    why = "suspect caught up"
+  end
+  local road = state.playerRoad
+  if not why and not (lead.path and t - lead.pathT < LEAD_PATH_S) then
+    if road and road.n1 and state.index and state.index.done then
+      local horizon = (dist2d(up.pos, pp.pos) + LEAD_GOAL_M) / speed + 2
+      lead.path = Pred().path(state.index, pp.pos, pp.vel, road.n1, road.n2,
+        { horizonS = horizon, yawRate = state.playerYaw and state.playerYaw.rate or 0 })
+      lead.pathT = t
+    else
+      lead.path = nil
+    end
+  end
+  local path = not why and lead.path
+  local along
+  if path and path.points and #path.points > 1 then
+    local best = math.huge
+    for _, q in ipairs(path.points) do
+      local d2 = (q.x - up.pos.x) ^ 2 + (q.y - up.pos.y) ^ 2
+      if d2 < best then best, along = d2, q.d end
+    end
+  end
+  if not why and not (along and path.length >= along + LEAD_MIN_ROAD_M) then
+    why = "not on his road ahead"
+  end
+  if why then
+    u.lead = nil
+    log().info("chase", "unit %d: fresh car stops leading (%s)", u.vehId, why)
+    return false
+  end
+  local goal = Pred().pointAt(path, math.min(path.length, along + LEAD_GOAL_M))
+  M.gotoUnit(u, goal, math.max(LEAD_MIN_SPEED, speed * LEAD_SPEED_FRACTION), goal.node)
+  return true
+end
+
 -- Drive one unit by its commander role (pog_chase_command). searchPos: where a searching unit roams.
 function M.driveRole(u, r, up, pp, tac, callsign, gap, searchPos)
   local state = C().state
+  if M.leadDrive(u, up, pp) then return end
   local role = r.role
   if role == "primary" then
     M.applyPro(u, tac, callsign, gap, up, pp, state.boxState == nil, true)
