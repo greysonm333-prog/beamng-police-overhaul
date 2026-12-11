@@ -360,6 +360,13 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Helicopter, first in-game run 2026-12-10 evening (log read 2026-12-11): the self-test row `heli.engine` PASSED in
+  game three times (model, rotors, searchlight and a sound were created, moved and removed). It launched 11 times
+  but reached him only once and was removed 5 s later by "remove all cops", so the loudspeaker never spoke. Fixed
+  (unit-tested only): a disabled lead car no longer calls it off and relaunches it with a new ETA, a chase must
+  stay over 6 s before it goes home, and a loudspeaker line that played was logged as "loudspeaker sound failed:
+  <length>" (the sound's length taken for an error). Every line is now logged ("loudspeaker: pullOver ..."), and
+  the POG Cops "Loudspeaker (test)" button plays a line even with no helicopter in the air.
 - Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`

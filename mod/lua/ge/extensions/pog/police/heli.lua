@@ -20,7 +20,7 @@
 -- Console:
 --   pog_police_heli.launch(10)     -- test: bring it now (ETA in seconds), chase or no chase
 --   pog_police_heli.dismiss()      -- send it home
---   pog_police_heli.megaphone()    -- test: one loudspeaker line now
+--   pog_police_heli.megaphone()    -- test: one loudspeaker line now (a sound check if none is in the air)
 --   pog_police_heli.pogStatus()
 
 local M = {}
@@ -219,12 +219,21 @@ local function updateRotorSound(dt, pos)
   end
 end
 
+-- One loudspeaker line. With no helicopter in the air (the POG Cops test button) it plays at full volume as a
+-- sound check. Every line is logged, so a run's log shows whether the sound started.
 local function playMegaphone(line)
   local text = Crew.LINES[line]
-  if not text or not state.heli then return false end
-  local gain = listenerGain(state.heli.pos, PA_REF_M)
-  local _, err = adapter().playSoundFile(Sound.dir .. "heli_pa_" .. line .. ".ogg", gain, 1)
-  if err then log().warn("heli", "loudspeaker sound failed: %s", tostring(err)) end
+  if not text then return false, "unknown line " .. tostring(line) end
+  local gain = state.heli and listenerGain(state.heli.pos, PA_REF_M) or cfg("heli.volume")
+  local file = Sound.dir .. "heli_pa_" .. line .. ".ogg"
+  -- playSoundFile returns sourceId, length on success and nil, err on failure: the second value is not an error
+  local id, lenOrErr = adapter().playSoundFile(file, gain, 1)
+  if id == nil then
+    log().warn("heli", "loudspeaker sound failed: %s (%s)", tostring(lenOrErr), file)
+  else
+    log().info("heli", "loudspeaker: %s (volume %.2f, %.1f s, source %s%s)", line, gain, tonumber(lenOrErr) or 0,
+      tostring(id), state.heli and "" or ", sound check without a helicopter")
+  end
   adapter().uiMessage(string.format("%s loudspeaker: \"%s\"", Crew.CALLSIGN, text), SUBTITLE_S, "pogHeli")
   state.ctx.events.emit("heli.megaphone", { line = line, text = text })
   state.megaphoneCalls = (state.megaphoneCalls or 0) + 1
@@ -602,7 +611,7 @@ end
 
 --- Test: one loudspeaker line now (a given line key of pog_lib/heli_crew.LINES, or the next in turn).
 function M.megaphone(line)
-  if not state.ctx or not state.heli then return false, "no helicopter in the air" end
+  if not state.ctx then return false, "helicopter not started" end
   if not Crew.LINES[line or ""] then
     state.testLine = (state.testLine or 0) % #Crew.MOVING_LINES + 1
     line = Crew.MOVING_LINES[state.testLine]

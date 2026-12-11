@@ -47,6 +47,8 @@ M.DEFAULTS = {
   megaphoneMinS = 30, megaphoneMaxS = 50,          -- s between calls (Greyson: not so often it's annoying)
   stoppedMps = 2.0,           -- m/s: slower than this the car counts as stopped
   leaveTimeoutS = 60,         -- s: a leaving helicopter is removed after this even if it is still in view
+  endGraceS = 6,              -- s the chase must stay over before the helicopter is called off: the test
+                              -- buttons, a respawned lead car or a one-tick state change must not cancel it
 }
 
 -- Loudspeaker lines (sound file stems in art/sound/pog/heli/, text for the subtitles).
@@ -64,7 +66,10 @@ M.MOVING_LINES = { "pullOver", "pullRight", "stopVehicle", "cantOutrun" }
 M.STOPPED_LINES = { "stayInCar", "handsOut", "engineOff" }
 M.ARMED_LINES = { "dropWeapon" }
 
-local ACTIVE_CHASE = { pursuit = true, lost = true, search = true, stop = true }
+-- Brain states in which the helicopter keeps flying. "disabled" (the lead car is stuck or wrecked) is part of the
+-- chase: the brain goes back to lost a few seconds later and asks for a new car (in game 2026-12-10 it called the
+-- helicopter off and launched it again with a new ETA).
+local ACTIVE_CHASE = { pursuit = true, lost = true, search = true, stop = true, disabled = true }
 
 local function between(rand, lo, hi) return lo + (hi - lo) * rand() end
 local function dist2(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
@@ -230,7 +235,10 @@ function M.tick(crew, inp)
   local o, t = crew.opts, inp.t
   local out = { events = {}, relay = false, look = nil, fly = "none" }
   local active = M.chaseActive(inp.wanted)
-  if not active then crew.spent = false end
+  if active or crew.activeT == nil then crew.activeT = t end
+  -- over: no chase for endGraceS. Launching still needs a chase right now.
+  local over = not active and t - crew.activeT >= o.endGraceS
+  if over then crew.spent = false end
   local phase = crew.phase
   if phase == "idle" then
     if active and not crew.spent and (inp.wanted.level or 0) >= o.launchLevel then
@@ -242,16 +250,16 @@ function M.tick(crew, inp)
       radio(out, M.CALLSIGN, "heliEnroute", { unit = M.CALLSIGN, eta = math.floor(crew.eta / 5 + 0.5) * 5 }, 3)
     end
   elseif phase == "launched" then
-    if not active then
+    if over then
       goHome(crew, out, t, "chase over")
-    elseif t >= crew.spawnT then
+    elseif active and t >= crew.spawnT then
       out.events[#out.events + 1] = { kind = "spawn" }
       setPhase(crew, "inbound", t, "airborne")
     end
   elseif phase == "inbound" then
     out.fly = "follow"
     out.look = inp.player and inp.player.pos or nil
-    if not active then
+    if over then
       goHome(crew, out, t, "chase over", "heliClear")
     elseif inp.heliPos and inp.player and dist2(inp.heliPos, inp.player.pos) <= o.onSceneM then
       setPhase(crew, "onStation", t, "on scene")
@@ -267,7 +275,7 @@ function M.tick(crew, inp)
       end
     end
   elseif phase == "onStation" then
-    if not active then
+    if over then
       goHome(crew, out, t, "chase over", "heliClear")
     else
       onStation(crew, inp, out)
