@@ -179,7 +179,7 @@ function M.onEye(r)
   if not state.ctx or type(r) ~= "table" then return end
   state.stats.eyeReplies = state.stats.eyeReplies + 1
   if r.vehId ~= state.eye.vehId then return end
-  if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side } end
+  if r.found then state.eye.data = { f = r.f, r = r.r, u = r.u, side = r.side, glassR = r.glassR } end
 end
 
 --- Ask the player's car once which side windows it has (a car with no glass on a side shoots clear there).

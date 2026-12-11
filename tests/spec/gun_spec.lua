@@ -340,13 +340,26 @@ describe("player gun: aim (first person)", function()
       expect(gun.fire()).toBeTruthy()
       restore()
       local spec = specs[1]
-      expect(near(spec.origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy() -- half width 1 m + arm
+      expect(near(spec.origin.x, -(1 - DA.GLASS_INSET + DA.HAND_OUT), 1e-6)).toBeTruthy() -- half width 1 m + arm
       expect(spec.hitOwnCar).toBe(false)
       expect(spec.interior).toBe(true)
       local p = landsAt(spec, -20)
       expect(near(p.y, 0.2, 1e-6) and near(p.z, 1.2, 1e-6)).toBeTruthy() -- the crosshair point on the wall
       expect(near(gun.aimState().dist, 19.6, 1e-6)).toBeTruthy()
     end)
+
+  it("puts the gun hand half a foot outside the door glass the car reports, level with the head", function()
+    gun.setOut(true)
+    local asks = named(callsTo(car), "eyeInfo")
+    gun.onEye({ id = asks[1].args[1], vehId = car, found = true, f = 0.1, r = -0.4, u = 1.1, side = -1,
+      glassR = 0.72 })
+    local specs, restore = recordFire()
+    gun.fire()
+    restore()
+    local carPos = engine.vehicles[car].pos
+    expect(near(specs[1].origin.x, carPos.x - 0.72 - DA.HAND_OUT, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.y, carPos.y + 0.1, 1e-6)).toBeTruthy()
+  end)
 
   it("puts the gun hand ahead of and below the driver's eye the car reports", function()
     gun.setOut(true)
@@ -356,8 +369,8 @@ describe("player gun: aim (first person)", function()
     local specs, restore = recordFire()
     gun.fire()
     restore()
-    expect(near(specs[1].origin.y, 0.1 + DA.ARM_FWD, 1e-6)).toBeTruthy()
-    expect(near(specs[1].origin.z, 1.1 - DA.ARM_DOWN, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.y, 0.1 + DA.HAND_FWD, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.z, 1.1 - DA.HAND_DOWN, 1e-6)).toBeTruthy()
     frames(60 * 3)
     expect(#named(callsTo(car), "eyeInfo")).toBe(0) -- asked once per car
   end)
@@ -369,7 +382,7 @@ describe("player gun: aim (first person)", function()
     gun.fire()
     restore()
     local v = engine.vehicle(car)
-    local guessZ = v.pos.z + v.height / 2 + DA.EYE_GUESS.u - DA.ARM_DOWN -- the eye guessed from the box
+    local guessZ = v.pos.z + v.height / 2 + DA.EYE_GUESS.u - DA.HAND_DOWN -- the eye guessed from the box
     expect(near(specs[1].origin.z, guessZ, 1e-6)).toBeTruthy()
   end)
 
@@ -744,7 +757,7 @@ describe("player gun: aim (third person)", function()
     expect(st.status).toBe("glass") -- not red: the arm is out of the driver window
     gun.fire()
     restore()
-    expect(near(specs[1].origin.x, -1 - DA.ARM_OUT, 1e-6)).toBeTruthy()
+    expect(near(specs[1].origin.x, -(1 - DA.GLASS_INSET + DA.HAND_OUT), 1e-6)).toBeTruthy()
     expect(aimNow().status).toBe("clear") -- the window broke on the first shot
     expect(ahead ~= car).toBeTruthy()
   end)
@@ -1044,7 +1057,7 @@ describe("player gun: third-person cursor aim (Greyson 2026-12-10, free-cursor d
     gun.fire()
     restore()
     local spec = specs[1]
-    expect(spec.origin.x < -1).toBeTruthy()          -- out of the driver window (left)
+    expect(spec.origin.x < -0.85).toBeTruthy()       -- out of the driver window (left)
     expect(missBy(spec, box.center) < 1.2).toBeTruthy() -- converges inside the cop car's box
     expect(spec.interior).toBe(false)
   end)

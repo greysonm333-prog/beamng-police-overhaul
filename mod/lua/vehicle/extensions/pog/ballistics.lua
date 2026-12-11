@@ -52,6 +52,7 @@ local DEFAULT_NODE_MASS = 1.5      -- kg, if a node has no nodeWeight
 
 local B, D, H, Tune = nil, nil, nil, nil
 local passPanes -- defined with the player gun code below
+local findPane -- defined with the window code below
 local loadError = nil
 
 local model = nil
@@ -775,6 +776,17 @@ function M.eyeInfo(id)
     reply.found = true
     reply.f, reply.r, reply.u = dot(e.rel, e.axes.fwd), dot(e.rel, e.axes.right), dot(e.rel, e.axes.up)
     reply.side = e.side
+    -- the driver's door glass, so the gun hand sits just outside it (Greyson 2026-12-11: "aligned with the
+    -- dummy's head, and like half a foot outside the window"): its centre across the car
+    if ensureModel() then
+      local p = refreshBase()
+      local _, pane = findPane("driver", p)
+      local c = pane and H.centreAndRadius(pane.nodes, posOf, 0, math.huge)
+      if c then
+        local rel = { x = c.x - p.x, y = c.y - p.y, z = c.z - p.z }
+        reply.glassR = math.abs(dot(rel, e.axes.right))
+      end
+    end
   end)
   if not ok then
     fail("eyeInfo", err)
@@ -828,7 +840,7 @@ function M.choosePane(panes, centreOf, eyeRel, side, ax, which)
 end
 
 -- The driver's or passenger's side window pane (name, pane) on this car, or nil.
-local function findPane(which, p)
+findPane = function(which, p)
   local e = eye()
   local ax = (e and e.axes) or axes()
   if not ax then return nil end

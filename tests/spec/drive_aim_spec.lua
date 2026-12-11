@@ -79,16 +79,21 @@ describe("drive_aim", function()
     expect(mode({ rotatedBy = "absolute", rotatedAt = 9.99, cursorMovedAt = 6 })).toBe("centre") -- no orbit lock
   end)
 
-  it("holds the gun at arm's reach out of the driver window, ahead of and below the eye", function()
+  it("holds the gun half a foot outside the driver's door glass, level with the head", function()
     local fr = DA.frame({ x = 0, y = 1, z = 0 })
     expect(near(DA.halfWidth(BOX, fr.right), 1)).toBeTruthy()
     local eye = DA.eyeWorld({ x = 0, y = 0, z = 0 }, fr, { f = 0.2, r = -0.4, u = 1.1 }, BOX, -1)
     expect(near(eye.x, -0.4) and near(eye.y, 0.2) and near(eye.z, 1.1)).toBeTruthy()
-    local h = DA.armHand(BOX, fr, eye, -1)
-    expect(near(h.x, -1 - DA.ARM_OUT) and near(h.y, 0.2 + DA.ARM_FWD) and near(h.z, 1.1 - DA.ARM_DOWN))
+    -- the car reports its door glass 0.72 m from the centre line: the hand 0.15 m beyond it, level with the eye
+    local h = DA.armHand(BOX, fr, eye, -1, { x = 0, y = 0, z = 0 }, 0.72)
+    expect(near(h.x, -0.72 - DA.HAND_OUT) and near(h.y, 0.2 + DA.HAND_FWD) and near(h.z, 1.1 - DA.HAND_DOWN))
       .toBeTruthy()
-    local rhd = DA.armHand(BOX, fr, { x = 0.4, y = 0.2, z = 1.1 }, 1)
-    expect(near(rhd.x, 1 + DA.ARM_OUT)).toBeTruthy()
+    expect(near(DA.HAND_OUT, 0.15) and DA.HAND_FWD == 0).toBeTruthy() -- Greyson 2026-12-11: half a foot out
+    -- no glass reported: GLASS_INSET inside the (mirror-wide) box side
+    local guessed = DA.armHand(BOX, fr, eye, -1)
+    expect(near(guessed.x, -(1 - DA.GLASS_INSET + DA.HAND_OUT))).toBeTruthy()
+    local rhd = DA.armHand(BOX, fr, { x = 0.4, y = 0.2, z = 1.1 }, 1, { x = 0, y = 0, z = 0 }, 0.72)
+    expect(near(rhd.x, 0.72 + DA.HAND_OUT)).toBeTruthy()
     local guess = DA.eyeWorld({ x = 0, y = 0, z = 0 }, fr, nil, BOX, -1) -- no eye from the car
     expect(guess.x < 0 and guess.z > BOX.center.z).toBeTruthy()
     local cabin = DA.cabinHand(fr, eye, -1)
@@ -134,7 +139,7 @@ describe("drive_aim", function()
       local side = solve({ x = -30, y = 0, z = 1 })
       expect(side.status).toBe("clear")
       expect(side.which).toBe("driver")
-      expect(side.muzzle.x < -1).toBeTruthy() -- outside the car
+      expect(side.muzzle.x < -0.85).toBeTruthy() -- outside the glass
       expect(solve({ x = 0, y = 60, z = 1 }).status).toBe("clear")  -- straight ahead, down the road
       expect(solve({ x = 0, y = 60, z = 1 }).which).toBe("driver")
       expect(solve({ x = -3, y = 8, z = 0.5 }).status).toBe("clear") -- ahead-left, close
@@ -173,7 +178,7 @@ describe("drive_aim", function()
     it("mirrors for right-hand drive", function()
       local r = solve({ x = 30, y = 0, z = 1 }, { eye = { f = 0.2, r = 0.4, u = 1.1 }, eyeSide = 1 })
       expect(r.which).toBe("driver")
-      expect(r.muzzle.x > 1).toBeTruthy()
+      expect(r.muzzle.x > 0.85).toBeTruthy()
     end)
 
     it("keeps the old no-shot cone around straight ahead only when the setting asks for it", function()

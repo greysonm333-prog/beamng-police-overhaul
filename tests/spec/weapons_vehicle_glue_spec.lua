@@ -718,6 +718,9 @@ describe("pog_ballistics: player gun support", function()
     expect(r.f).toBeNear(0.3, 1e-6)
     expect(math.abs(r.r)).toBeNear(0.4, 1e-6)
     expect(r.r * r.side > 0).toBeTruthy() -- side is the eye's side of the centre line
+    -- the driver's door glass across the car, for the gun hand just outside it (Greyson 2026-12-11)
+    expect(type(r.glassR)).toBe("number")
+    expect(r.glassR > math.abs(r.r)).toBeTruthy()
     _G.v.data.camerasInternal = nil
     ext.eyeInfo(10)
     local none = lastReply()
