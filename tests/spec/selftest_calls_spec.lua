@@ -90,6 +90,7 @@ local function completeGame()
   _G.core_camera.getRight = function() return v(1, 0, 0) end
   _G.core_camera.getUp = function() return v(0, 0, 1) end
   _G.gameplay_walk = { isWalking = function() return false end }
+  _G.map.objects = { [player] = { damage = 0 } }
   local car = engine.vehicle(player)
   car.obj.color = v(0.2, 0.3, 0.4)
   car.obj.getDirectionVectorUp = function() return v(0, 0, 1) end
@@ -164,6 +165,7 @@ describe("selftest calls: probes", function()
     expect(r.setPlateText.status).toBe(calls.PASS)
     expect(r.loadMaterials.status).toBe(calls.RAN)
     expect(r.cursor.status).toBe(calls.SKIP) -- no pointer in a test
+    expect(r.vehicleDamage.detail).toContain("crash damage score 0")
     -- every probed function has a result
     local n = 0
     for _ in pairs(calls.covered()) do n = n + 1 end

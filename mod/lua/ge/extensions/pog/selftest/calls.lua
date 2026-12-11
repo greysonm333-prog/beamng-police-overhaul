@@ -238,6 +238,15 @@ probe { fns = { "nodePositions", "vehicleNodeCid" }, needs = "player", run = fun
   rec("vehicleNodeCid", M.SKIP, "your car has no node named " .. table.concat(M.NODE_NAMES, "/"))
 end }
 
+probe { fns = { "vehicleDamage" }, needs = "player", run = function(env, rec, a)
+  local d = a.vehicleDamage(env.playerId)
+  if num(d) then
+    rec("vehicleDamage", M.PASS, string.format("crash damage score %.0f reported for your car", d))
+  else
+    rec("vehicleDamage", M.FAIL, "map.objects has no damage for your car (cops can't tell a wrecked unit)")
+  end
+end }
+
 probe { fns = { "setMeshAlpha" }, needs = "player", run = function(env, rec, a)
   local ok, err = a.setMeshAlpha(env.playerId, 1, "")
   rec("setMeshAlpha", ok and M.RAN or M.FAIL, ok and "whole car set to full opacity (no visible change)"
