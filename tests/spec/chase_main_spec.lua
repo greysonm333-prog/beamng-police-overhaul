@@ -595,7 +595,9 @@ describe("pro pursuit tactics", function()
     expect(messages("PIT successful")).toBe(1)
     local contact = 0
     for _, e in ipairs(core.log.recent()) do
-      if e.message:find("PIT contact: unit 34 mph, suspect 34 mph, nose 0 deg in", 1, true) then contact = contact + 1 end
+      if e.message:find("PIT contact: unit 34 mph, suspect 34 mph, nose 0 deg in", 1, true) then
+        contact = contact + 1
+      end
     end
     expect(contact).toBe(1)
   end)
