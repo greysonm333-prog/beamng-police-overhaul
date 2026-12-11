@@ -167,7 +167,13 @@ local FX_PARK_POS = { x = 0, y = 0, z = -1000 } -- where hidden pool emitters wa
 -- sparks are drawn (drawSparks): small glowing slivers that fly, fall and fade, depth tested so they never
 -- show through walls (the run-8 "yellow lines in random spots" were undepth-tested debug lines).
 local FX_EMITTERS = { dust = "BNGP_4" }
-local REPORT_AUTOSAVE_S = 30      -- s; the report is rewritten this often while there are new hits
+-- s; the report is rewritten this often while there are new hits (30 until 2026-12-11: Greyson's perf log showed
+-- the task's average cost per run climbing in long chases; it runs this rarely, but a write is a small hitch)
+local REPORT_AUTOSAVE_S = 120
+local REPORT_HITS = 15            -- hits kept in the report (the newest; the hit log keeps HIT_LOG)
+local REPORT_CARS = 8             -- car hit models kept in the report
+local REPORT_SLOW_MS = 5          -- a write this slow is logged (at most every REPORT_SLOW_LOG_S)
+local REPORT_SLOW_LOG_S = 300
 local SPARK_LIFE = { 0.14, 0.3 }  -- s, how long one spark lives (random in this range)
 local SPARK_COUNT = { ricochet = 7, hard = 3 } -- sparks per ricochet, per round stopped by steel/concrete
 local SPARK_SPEED = { 5, 14 }     -- m/s, launch speed
@@ -182,6 +188,8 @@ local SURFACE_SNAP_M = 0.5        -- surface probe hit further than this from th
 local HARD_SURFACES = { concrete = true } -- rounds stopped by these throw a few sparks too
 local SPEED_OF_SOUND = 343        -- m/s; faster rounds make a crack when they pass close by
 local NEAR_MISS_RADIUS = 4        -- m from the camera
+local NEAR_MISS_CAR_M = 2.5       -- m from the player's car (or walker) box: "a round misses you close by"
+                                  -- (Greyson 2026-12-11; in orbit the camera is metres away from the car)
 local NEAR_MISS_MIN_TRAVEL = 12   -- m; the player's own rounds start at the camera and are not near misses
 local NEAR_MISS_VOLUME = 0.9
 local NEAR_MISS_PITCH = 2.2
@@ -761,12 +769,18 @@ local function impactSound(pos, result, energyJ)
   end
 end
 
--- A supersonic round passing within NEAR_MISS_RADIUS of the camera cracks once.
-local function nearMiss(b, p0, p1, speed)
-  if b.nearMissDone or not state.camPos or speed < SPEED_OF_SOUND or b.travelled < NEAR_MISS_MIN_TRAVEL then
+-- A supersonic round passing within NEAR_MISS_RADIUS of the camera, or NEAR_MISS_CAR_M of the player's own car
+-- (myBox), cracks once. Never the player's own rounds.
+local function nearMiss(b, p0, p1, speed, myBox)
+  if b.nearMissDone or not state.camPos or speed < SPEED_OF_SOUND or b.travelled < NEAR_MISS_MIN_TRAVEL
+    or (b.shooterId ~= nil and b.shooterId == state.playerId) then
     return
   end
   local d = B.segmentPointDistance(p0, p1, state.camPos)
+  if d > NEAR_MISS_RADIUS and myBox then
+    local dir, len = B.norm(B.sub(p1, p0))
+    if dir and B.rayBox(p0, dir, len, myBox, NEAR_MISS_CAR_M) then d = NEAR_MISS_RADIUS * 0.5 end
+  end
   if d > NEAR_MISS_RADIUS then return end
   b.nearMissDone = true
   state.stats.nearMisses = state.stats.nearMisses + 1
@@ -1003,7 +1017,11 @@ local function stepBullet(b, dtSim, boxes, maxRange)
   b.age = b.age + dtSim
   if not dir then return true end
   local speed = B.len(b.vel)
-  nearMiss(b, p0, p1, speed)
+  local myBox
+  for _, box in ipairs(boxes) do
+    if box.id == state.playerId then myBox = box end
+  end
+  nearMiss(b, p0, p1, speed, myBox)
 
   -- static world
   local staticDist = adapter().castRay(p0, p1)
@@ -1350,16 +1368,41 @@ M.FX_TRI_BUDGET = FX_TRI_BUDGET
 --- Write the counters, recent hits (full detail), car models and settings to a JSON file in the user folder,
 -- so in-game test results can be read without screenshots. Console: pog_weapons_main.dumpReport()
 -- Also written automatically when the level ends or the mod stops, if anything was fired.
+-- Kept small (Greyson 2026-12-11): the newest REPORT_HITS hits, REPORT_CARS car models, and only the weapons
+-- settings changed from their defaults; built directly, not through uiState (no app strings).
+M.REPORT_HITS, M.REPORT_CARS = REPORT_HITS, REPORT_CARS
 function M.dumpReport(path)
   if not state.ctx then return false, "weapons not running" end
-  local ui = M.uiState()
+  local t0 = os.clock()
+  local hits = {}
+  for i = 1, math.min(REPORT_HITS, #state.hits) do hits[i] = state.hits[i] end
+  local cars = {}
+  for id, info in pairs(state.carInfo) do
+    info.vehId = id
+    cars[#cars + 1] = info
+  end
+  table.sort(cars, function(a, b) return (tonumber(a.vehId) or 0) > (tonumber(b.vehId) or 0) end)
+  for i = #cars, REPORT_CARS + 1, -1 do cars[i] = nil end
+  local settings = {}
+  for _, key in ipairs(SETTING_KEYS) do
+    local value = cfg(key)
+    if value ~= M.SETTINGS[key].default then settings[key] = value end
+  end
   local report = { version = state.ctx.version, level = state.ctx.levelName, realTime = state.realTime,
-    stats = state.stats, hits = state.hits, cars = ui.cars, holes = ui.holes, settings = ui.settings,
+    stats = state.stats, hits = hits, cars = cars, holes = state.holes:counts(), settings = settings,
     fxDisabled = state.fxFailed }
   local ok, err = adapter().writeJson(path or M.REPORT_FILE, report)
   if ok then
     state.reportDirty = false
     state.stats.reportsSaved = (state.stats.reportsSaved or 0) + 1
+  end
+  local ms = (os.clock() - t0) * 1000
+  state.stats.reportMs = ms
+  state.stats.reportMaxMs = math.max(state.stats.reportMaxMs or 0, ms)
+  if ms >= REPORT_SLOW_MS and state.realTime - (state.reportSlowAt or -math.huge) >= REPORT_SLOW_LOG_S then
+    state.reportSlowAt = state.realTime
+    state.ctx.log.info(OWNER, "slow report write: %.1f ms (%d hits, %d cars, %d reports so far)", ms, #hits,
+      #cars, state.stats.reportsSaved or 0)
   end
   return ok, err
 end
