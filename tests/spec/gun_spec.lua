@@ -386,6 +386,26 @@ describe("player gun: aim (first person)", function()
     expect(#named(callsTo(car), "eyeInfo")).toBe(0) -- asked once per car
   end)
 
+  it("logs once per car where the driver's head came from, or that it was guessed", function()
+    gun.setOut(true)
+    local asks = named(callsTo(car), "eyeInfo")
+    gun.onEye({ id = asks[1].args[1], vehId = car, found = true, f = 0.1, r = -0.4, u = 1.1, side = -1,
+      glassR = 0.72, source = "cameras.driver" })
+    local found
+    for _, l in ipairs(core.log.recent()) do
+      if l.message:find("driver's head", 1, true) then found = l.message end
+    end
+    expect(found).toBeTruthy()
+    expect(found:find("cameras.driver", 1, true) ~= nil).toBeTruthy()
+    expect(found:find("glass 0.72", 1, true) ~= nil).toBeTruthy()
+    gun.onEye({ id = asks[1].args[1], vehId = car, found = false })
+    local guessed
+    for _, l in ipairs(core.log.recent()) do
+      if l.message:find("no driver camera", 1, true) then guessed = l.message end
+    end
+    expect(guessed).toBeTruthy()
+  end)
+
   it("ignores an eye answer from another car", function()
     gun.setOut(true)
     gun.onEye({ id = 1, vehId = car + 50, found = true, f = 3, r = 0, u = 3, side = 1 })
@@ -1317,6 +1337,64 @@ describe("player gun: game-drawn cursor crosshair, HUD apps, on foot (Greyson's 
     expect(ui.mode).toBe("tp")
     expect(ui.onFoot).toBe(true)
     _G.gameplay_walk = nil
+  end)
+end)
+
+describe("player gun: the game's pointer in third person (Greyson 2026-12-11: only over HUD apps)", function()
+  local function orbitBehind()
+    look({ x = 0, y = -10, z = 2 }, { x = 0, y = 1, z = 0 }, false)
+    engine.camera.name = "orbit"
+  end
+
+  it("hides the pointer while the crosshair follows the mouse, shows it over a HUD app", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    frames(1)
+    expect(engine.cursorVisible).toBe(false)
+    engine.cefMouse = true
+    frames(1)
+    expect(engine.cursorVisible).toBe(true)
+    engine.cefMouse = false
+    frames(1)
+    expect(engine.cursorVisible).toBe(false)
+  end)
+
+  it("shows it again when the gun goes away, in first person and when the gun stops", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    frames(1)
+    gun.setOut(false)
+    expect(engine.cursorVisible).toBe(true)
+    gun.setOut(true)
+    frames(1)
+    expect(engine.cursorVisible).toBe(false)
+    look({ x = -0.4, y = 0.2, z = 1.2 }, { x = -1, y = 0, z = 0 })
+    engine.camera.name = "driver"
+    frames(5)
+    expect(engine.cursorVisible).toBe(true)
+    orbitBehind()
+    frames(5)
+    expect(engine.cursorVisible).toBe(false)
+    gun.pogStop()
+    expect(engine.cursorVisible).toBe(true)
+  end)
+
+  it("leaves the pointer alone while right mouse swings the camera, and with gun.hidePointer off", function()
+    orbitBehind()
+    engine.cursor = { x = 480, y = 270 }
+    gun.setOut(true)
+    frames(1)
+    local sets = engine.cursorSets
+    gun.onMouseLocked(true)
+    engine.cursorVisible = false -- the game hides it while it holds the mouse
+    frames(3)
+    expect(engine.cursorSets).toBe(sets)
+    gun.onMouseLocked(false)
+    core.config.set("gun.hidePointer", false)
+    frames(1)
+    expect(engine.cursorVisible).toBe(true)
   end)
 end)
 

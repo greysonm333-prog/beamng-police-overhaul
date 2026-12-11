@@ -367,6 +367,28 @@ function M.evalHeli(probe)
   return r
 end
 
+--- Does the gun know where the driver's head is (the driver camera, pog_lib/driver_camera)? The gun hand and
+-- the window choice are measured from it; without it they are guessed from the car's box and differ per car.
+-- inp = pog_weapons_gun.pogStatus(): { running, eye = { f, r, u, source, glassR } or nil, stats }.
+function M.evalGunEye(inp)
+  local r = { id = "gun.eye", title = "The gun hand starts at the driver's head" }
+  local st = inp and inp.stats or {}
+  if not inp or not inp.running then
+    r.status, r.detail = M.SKIP, "the gun is not running"
+  elseif inp.eye then
+    r.status, r.detail = M.PASS, string.format("from %s, %.2f m %s of the centre line, %s",
+      tostring(inp.eye.source or "?"), math.abs(inp.eye.r or 0), (inp.eye.r or 0) < 0 and "left" or "right",
+      inp.eye.glassR and string.format("driver glass %.2f m across", inp.eye.glassR) or "no driver glass found")
+  elseif (st.eyeReplies or 0) > 0 then
+    r.status, r.detail = M.FAIL, "the car has no driver camera the mod can read: the gun hand is guessed"
+  elseif (st.eyeRequests or 0) > 0 then
+    r.status, r.detail = M.NOTE, "asked the car, no answer yet; run again in a few seconds"
+  else
+    r.status, r.detail = M.SKIP, "take the gun out once in this car, then run again"
+  end
+  return r
+end
+
 --- Can the gun read what third-person cursor aim needs (pog_weapons_gun, drive_aim.thirdPersonMode)?
 -- inp = { cursorAim (gun.cursorAim setting), cursor (adapter.cursor(): { x, y, w, h } or nil), turn
 -- (adapter.cameraTurn(): { agoS, by } or nil) }.

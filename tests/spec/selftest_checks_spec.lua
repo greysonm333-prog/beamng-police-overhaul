@@ -376,6 +376,20 @@ describe("cop cars by wanted level", function()
   end)
 end)
 
+describe("self-test: the gun hand starts at the driver's head", function()
+  it("passes when the car told the gun where its driver camera is, fails when it answered without one", function()
+    local found = { running = true, eye = { f = 0.1, r = -0.4, u = 1.1, source = "cameras.driver", glassR = 0.7 },
+      stats = { eyeRequests = 1, eyeReplies = 1 } }
+    local r = C.evalGunEye(found)
+    expect(r.status).toBe(C.PASS)
+    expect(r.detail).toContain("cameras.driver")
+    expect(C.evalGunEye({ running = true, stats = { eyeRequests = 2, eyeReplies = 2 } }).status).toBe(C.FAIL)
+    expect(C.evalGunEye({ running = true, stats = { eyeRequests = 0, eyeReplies = 0 } }).status).toBe(C.SKIP)
+    expect(C.evalGunEye({ running = true, stats = { eyeRequests = 1, eyeReplies = 0 } }).status).toBe(C.NOTE)
+    expect(C.evalGunEye(nil).status).toBe(C.SKIP)
+  end)
+end)
+
 describe("self-test: third-person cursor aim", function()
   it("passes with a cursor and the camera turn timer, notes a missing cursor, fails without the timer", function()
     local turn = { agoS = 3, by = "relative" }

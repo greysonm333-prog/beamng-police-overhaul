@@ -64,8 +64,10 @@ local function install()
   vm.node, vm.beam = node, beam
   _G.vec3 = v3
   _G.v = { data = { nodes = nodes, beams = beams, triangles = tris,
-    camerasInternal = { dash = { camNodeID = nodes[eyeKey].cid } }, wheels = { [0] = { pressureGroup = "tireFL",
-    name = "FL" } }, pressureGroups = { tireFL = 7 } } }
+    -- the 0.40.6 layout (jbeam/sections/camera.lua): no camerasInternal; a hood camera first in onboard
+    cameras = { onboard = { { name = "hood", camNodeID = nodes[1].cid } },
+      driver = { seatId = "driver", camNodeID = nodes[eyeKey].cid, seatSide = "right" } },
+    wheels = { [0] = { pressureGroup = "tireFL", name = "FL" } }, pressureGroups = { tireFL = 7 } } }
   _G.obj = {
     getID = function() return 42 end,
     getPosition = function() return v3(100, 0, 0) end,
@@ -453,7 +455,7 @@ describe("pog_ballistics (vehicle glue)", function()
     ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true)
     ext.shot("event:>Test", 0.7, 1.5, "rifle", false, true) -- the first is still ringing: a second voice
     ext.shot("event:>Test", 0.7, 1.5, "rifle", true, true)  -- camera inside: cabin version at the eye
-    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    local eyeNode = _G.v.data.cameras.driver.camNodeID
     uninstall()
     expect(vm.sounds).toBe(0)
     expect(#created).toBe(3)
@@ -531,7 +533,7 @@ describe("pog_ballistics (vehicle glue)", function()
   it("plays the cabin version at the driver's head when the listener sits in the car that is hit", function()
     local created, played = recordSources()
     ext.hit(req(DOOR, withFiles({ listenerInside = true })))
-    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    local eyeNode = _G.v.data.cameras.driver.camNodeID
     uninstall()
     expect(created[1].file:match("^/art/sound/pog/hit_metal_int_%d%.ogg$")).toBeTruthy()
     expect(created[1].node).toBe(eyeNode)
@@ -585,7 +587,7 @@ describe("pog_ballistics (vehicle glue)", function()
     ext.impactSound("snap", 0.5, 1, false)
     ext.impactSound("world", 0.8, 1, true)
     ext.impactSound("no such sound", 1, 1, false)
-    local eyeNode = _G.v.data.camerasInternal.dash.camNodeID
+    local eyeNode = _G.v.data.cameras.driver.camNodeID
     uninstall()
     expect(#created).toBe(2)
     expect(created[1].file:match("^/art/sound/pog/hit_snap_%d%.ogg$")).toBeTruthy()
@@ -743,7 +745,8 @@ describe("pog_ballistics: player gun support", function()
     -- the driver's door glass across the car, for the gun hand just outside it (Greyson 2026-12-11)
     expect(type(r.glassR)).toBe("number")
     expect(r.glassR > math.abs(r.r)).toBeTruthy()
-    _G.v.data.camerasInternal = nil
+    expect(r.source).toBe("cameras.driver") -- the driver dummy's head, not the hood camera
+    _G.v.data.cameras = nil
     ext.eyeInfo(10)
     local none = lastReply()
     uninstall()

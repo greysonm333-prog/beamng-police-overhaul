@@ -219,6 +219,40 @@ describe("world", function()
     expect(adapter.cursor()).toBe(nil)
   end)
 
+  it("hides the game's mouse pointer and shows it again only if it hid it", function()
+    expect(adapter.cursorHidden(true)).toBe(true)
+    expect(engine.cursorVisible).toBe(false)
+    expect(adapter.cursorHidden(true)).toBe(true)
+    expect(engine.cursorSets).toBe(1) -- no call while it stays hidden
+    expect(adapter.cursorHidden(false)).toBe(true)
+    expect(engine.cursorVisible).toBe(true)
+    engine.cursorVisible = false -- something else hid it (a game menu, the editor): not ours to show
+    expect(adapter.cursorHidden(false)).toBe(true)
+    expect(engine.cursorVisible).toBe(false)
+  end)
+
+  it("hides the pointer again when the game showed it while the mod wants it hidden", function()
+    adapter.cursorHidden(true)
+    engine.cursorVisible = true -- the game put it back (pause menu closed)
+    adapter.cursorHidden(true)
+    expect(engine.cursorVisible).toBe(false)
+    adapter.cursorHidden(false)
+  end)
+
+  it("reads the cursor from imgui while the mod hides the pointer and the window reports -1, -1", function()
+    engine.cursor = { x = -1, y = -1 }
+    engine.imMouse = { x = 700, y = 400 }
+    expect(adapter.cursor()).toBe(nil) -- not hidden by the mod: the game's "hidden" stays nil
+    adapter.cursorHidden(true)
+    local c = adapter.cursor()
+    expect(c.x).toBe(700)
+    expect(c.y).toBe(400)
+    expect(c.w).toBe(1920)
+    engine.imMouse = nil
+    expect(adapter.cursor()).toBe(nil)
+    adapter.cursorHidden(false)
+  end)
+
   it("reads when and how the player last turned the camera", function()
     engine.cameraTurn = { ms = 120, by = "relative" }
     local t = adapter.cameraTurn()

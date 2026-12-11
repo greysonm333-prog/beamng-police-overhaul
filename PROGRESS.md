@@ -32,6 +32,10 @@
 - **POG Cops fleet test tools (unit-tested only):** wanted-stars stepper (`pog_chase_main.setStars(n)`), "car
   behind me" by tier or exact car (`spawnBehind(choice)`, joins as a pinned backup the backup count keeps),
   `solo(choice)`, pool car list and each unit's car/tier in the app. `heat.setLevel`, `pool.slotOf`.
+- **Pointer and shot origin (2026-12-11, unit-tested only):** the game's pointer hides while the crosshair is the
+  pointer in third person (`adapter.cursorHidden`, `gun.hidePointer`); the gun hand is measured from the driver
+  camera on every car (`pog_lib/driver_camera`: 0.40.6 has no `camerasInternal`, so every car used a box guess).
+  `docs/weapons.md`; run sheet Q1-Q5.
 - **Any weapon from a dropdown (2026-12-11, unit-tested only):** the player's gun can be every weapon
   (`ballistics_data.GUN_ORDER`: street, police, test); POG Weapons gets a "your gun" dropdown, the test weapon and
   every choice setting become dropdowns. `docs/weapons.md`; run sheet P1-P3.
