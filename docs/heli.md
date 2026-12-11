@@ -28,7 +28,7 @@ collision and no damage. His pick for getting away from it: **cover breaks its v
 
 | What | Real | In the mod | Source |
 |---|---|---|---|
-| Searchlight | Spectrolab SX-16 Nightsun: 1600 W xenon, 30 million candlepower minimum (40 typical), beam focus 4 to 20 degrees, about 1 km range, 70 m wide at 1 km (which is the 4 degree focus) | `heli.beamDeg` 8 (4-20), intensity `30e6 x (4 / beam)^2` candela, range 1500 m. At the 152 m the helicopter stands off, 8 degrees is a 21 m circle with about 325 lux in the middle (street lighting is 10-20 lux); the real 4 degree spot would be 10.6 m and about 1,300 lux | [Spectrolab SX-16 data sheet](https://www.spectrolab.com/searchlights/pdfs/SX-16.pdf), [AOPA, "The A-Team"](https://www.aopa.org/news-and-media/all-news/2000/august/pilot/the-a-team) |
+| Searchlight | Spectrolab SX-16 Nightsun: 1600 W xenon, 30 million candlepower minimum (40 typical), beam focus 4 to 20 degrees, about 1 km range, 70 m wide at 1 km (which is the 4 degree focus) | `heli.beamDeg` 8 (4-20), intensity `30e6 x (4 / beam)^2` candela, range 450 m (2.5 x its stand-off if raised higher), no shadows by default: range 1500 m with shadows halved the frame rate at night in game (2026-12-11). At the 152 m the helicopter stands off, 8 degrees is a 21 m circle with about 325 lux in the middle (street lighting is 10-20 lux); the real 4 degree spot would be 10.6 m and about 1,300 lux | [Spectrolab SX-16 data sheet](https://www.spectrolab.com/searchlights/pdfs/SX-16.pdf), [AOPA, "The A-Team"](https://www.aopa.org/news-and-media/all-news/2000/august/pilot/the-a-team) |
 | Where it flies | Observer in the left seat, left-hand orbit, 60 kt and 500 ft above ground over a scene | Car kept off the left door; left-hand orbit round a slow car | AOPA, "The A-Team" (LAPD Air Support) |
 | Height | 500 ft (Baltimore patrol, LAPD scene work), 600 ft (Long Beach), 1,500 ft by day and 2,000 ft late at night (San Diego) | 110 m (360 ft): lower than real so it reads on screen. `heli.altitudeM` goes to 400 m | [NIJ, "Helicopters in Pursuit Operations"](https://www.ojp.gov/txtfiles/171695.txt), [Long Beach PD](https://longbeach.gov/insidelb/blogs/lbpd-air-support-unit-force-multiplier-at-600-feet/), [San Diego PD air support FAQ](https://www.sandiego.gov/sites/default/files/legacy/citycouncil/cd3/pdf/faqairsupport.pdf) |
 | What it tells ground units | The suspect's direction and location, what it is doing; it can take over as the "eyes" so cars back off | Direction and speed on the radio, position into the police picture | NIJ report, [Officer.com, "Tracking Pursuits From the Air"](https://www.officer.com/home/article/10249270/tracking-pursuits-from-the-air) |
@@ -72,8 +72,10 @@ Nobody has looked at the model in the game or listened to the sounds in the game
 Sound is the weakest point. Vanilla never loops a sound file from a moving object, so the default
 (`heli.rotorSound = chunks`) starts a 4.1 s rotor file every 3.9 s (the file overlaps itself exactly) and sets its
 volume from the distance to the camera: it gets louder as the helicopter comes, but it has no direction. The
-loudspeaker plays the same way. `heli.rotorSound = emitter` tries a true 3D looping source; the run sheet has a
-step for it. If it works it should become the default.
+loudspeaker plays the same way. Levels (raised 2026-12-11, Greyson: too quiet): files about -10 LUFS (rotor) and
+-9 LUFS (loudspeaker) peaking near 0 dB; full volume within 220 m (rotor) and 260 m (loudspeaker), 1/distance
+beyond; x0.85 in first person; setting `heli.volume` default 1 (up to 2, untested above 1).
+`heli.rotorSound = emitter` tries a true 3D looping source; the run sheet has a step for it. If it works it should become the default.
 
 ## Code
 

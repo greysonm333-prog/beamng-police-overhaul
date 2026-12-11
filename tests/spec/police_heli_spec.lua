@@ -200,7 +200,9 @@ describe("police helicopter", function()
     expect(light.fields.isEnabled).toBe("true")
     expect(tonumber(light.fields.outerAngle)).toBe(8)
     expect(tonumber(light.fields.intensity)).toBeNear(30e6 * (4 / 8) ^ 2, 1)
-    expect(tonumber(light.fields.range) >= 1000).toBe(true)
+    -- reach enough for where it flies, not more (frame rate), and no shadows unless asked for
+    expect(tonumber(light.fields.range) >= 300 and tonumber(light.fields.range) <= 600).toBe(true)
+    expect(light.fields.castShadows).toBe("false")
     -- aimed from the helicopter at the car: the rotation field was built from that direction
     local s = heli.pogStatus()
     local want = { x = car.pos.x - light.pos.x, y = car.pos.y - light.pos.y, z = car.pos.z - light.pos.z }
