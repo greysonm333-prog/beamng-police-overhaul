@@ -238,6 +238,9 @@ export default defineComponent({
       out.push(row("step avg / max", fmt(s.stepMs, 3) + " / " + fmt(s.stepMaxMs, 2) + " ms"))
       out.push(row("draw avg / max", fmt(s.drawMs, 3) + " / " + fmt(s.drawMaxMs, 2) + " ms"))
       out.push(row("draw holes / debug", fmt(s.drawHolesMs, 3) + " / " + fmt(s.drawDebugMs, 3) + " ms"))
+      out.push(row("draw tracers / sparks / debris", fmt(s.drawTracersMs, 3) + " / " + fmt(s.drawSparksMs, 3) + " / " +
+        fmt(s.drawDebrisMs, 3) + " ms"))
+      out.push(row("effect triangles left out (frame limit)", String(s.fxTrisSkipped || 0)))
       out.push(row("reports saved", String(s.reportsSaved || 0)))
       out.push(row("car trace last / max", fmt(s.vmMs, 3) + " / " + fmt(s.vmMaxMs, 2) + " ms"))
       out.push(row("car model build (max)", fmt(s.modelMs, 2) + " ms"))

@@ -141,6 +141,12 @@ local OWNER = "weapons"
 local STEP_HZ = 240               -- scheduler runs at most once per frame, i.e. every frame
 local STEP_BUDGET_MS = 1.0
 local DRAW_BUDGET_MS = 0.8
+-- Effect triangles (tracers first, then sparks, then debris) drawn in one frame at most. Greyson's 2026-12-11 log:
+-- weapons.draw went over budget thousands of times in shooting bursts (peaks 4-14 ms); debris alone can be 320
+-- bits x 2 triangles. Past this a frame draws no more effect triangles.
+local FX_TRI_BUDGET = 240
+local SLOW_DRAW_MS = 3            -- a frame this slow is logged with the time of each part
+local SLOW_DRAW_LOG_GAP_S = 10    -- at most one such line this often
 local UI_HZ = 4
 local VEHICLE_LIST_HZ = 2
 local MIN_SPEED = 25              -- m/s; slower rounds are spent
@@ -191,11 +197,12 @@ local PLAYER_HIT = { messageS = 4, repeatS = 5 } -- s a hit line stays up; s bef
 -- Test volley at the player's car (M.policeTest): from this far off its left side, this high above its
 -- centre, spread over this share of its length and height.
 -- Debris off car hits (pog_lib/impact_fx): bits alive at most, and no bursts further than this from the camera.
-local DEBRIS = { max = 320, drawM = 80 }
+local DEBRIS = { max = 160, drawM = 80 }
 local POLICE_TEST = { rounds = 10, weapon = "rifle", distanceM = 15, heightM = 0.4, alongShare = 0.8,
   upShare = 0.5, tag = "policeTest" }
 
 local state = {
+  frame = { tris = 0 }, -- this draw frame: effect triangles drawn, ms per part
   ctx = nil, bullets = {}, pending = {}, nextId = 0, nextShot = 0, seedBase = 1,
   stepTask = nil, drawTask = nil, uiTask = nil, vehicleTask = nil, triggerTask = nil, turrets = {},
   vehicles = {}, holes = nil, trails = {}, hits = {}, carInfo = {}, fx = {}, sparks = {}, fxFailed = false,
@@ -1150,9 +1157,19 @@ end
 -- Tracer streaks (pog_lib/tracers): a camera-facing sliver per glowing round in the air, drawn from where the
 -- round is (or, while a car traces it, where it entered that car) back by one frame of flight; afterglows of
 -- rounds that just ended are drawn by begin().
+-- One effect triangle within this frame's FX_TRI_BUDGET (counts what it had to leave out).
+local function fxTri(p1, p2, p3, rgba)
+  local f = state.frame
+  if f.tris >= FX_TRI_BUDGET then
+    state.stats.fxTrisSkipped = (state.stats.fxTrisSkipped or 0) + 1
+    return false
+  end
+  f.tris = f.tris + 1
+  return adapter().drawTriSolid(p1, p2, p3, rgba)
+end
+
 local function drawTracers(all, camPos)
-  local a = adapter()
-  local tri = a.drawTriSolid
+  local tri = fxTri
   state.tracers:begin(state.ctx.scheduler.time(), camPos, tri)
   for _, b in ipairs(state.bullets) do
     if (all or b.tracer) and b.origin then
@@ -1165,7 +1182,6 @@ local function drawTracers(all, camPos)
 end
 
 local function drawSparks(camPos)
-  local a = adapter()
   local now = state.ctx.scheduler.time()
   for i = #state.sparks, 1, -1 do
     local burst = state.sparks[i]
@@ -1186,8 +1202,8 @@ local function drawSparks(camPos)
             local w = SPARK_WIDTH_M * (1 - 0.6 * age / sp.life)
             local l, r = B.add(sp.pos, B.scale(side, w)), B.sub(sp.pos, B.scale(side, w))
             local col = SPARK_COLOURS[math.min(3, 1 + math.floor(3 * age / sp.life))]
-            a.drawTriSolid(l, r, tail, col)
-            a.drawTriSolid(r, l, tail, col)
+            fxTri(l, r, tail, col)
+            fxTri(r, l, tail, col)
           end
         end
       end
@@ -1197,13 +1213,12 @@ end
 
 -- Debris bits: moved by the time since they were last drawn, each triangle drawn from both sides.
 local function drawDebris(camPos)
-  local a = adapter()
   local now = state.ctx.scheduler.time()
   local dt = math.max(0, now - (state.debrisAt or now))
   state.debrisAt = now
   state.debris:update(dt, camPos, function(p1, p2, p3, rgba)
-    a.drawTriSolid(p1, p2, p3, rgba)
-    a.drawTriSolid(p2, p1, p3, rgba)
+    fxTri(p1, p2, p3, rgba)
+    fxTri(p2, p1, p3, rgba)
   end)
 end
 
@@ -1219,29 +1234,42 @@ local function guardDraw(what, fn, ...)
   end
 end
 
+-- Run one part of the drawing, isolated, and keep its time (ms, smoothed) in stats[key].
+local function timedDraw(key, what, fn, ...)
+  local t = os.clock()
+  guardDraw(what, fn, ...)
+  local ms = (os.clock() - t) * 1000
+  local s = state.stats
+  s[key] = (s[key] or 0) * 0.9 + ms * 0.1
+  state.frame[what] = ms
+end
+
 function M.draw()
   if not state.ctx then return end
   local t0 = os.clock()
   local cam = adapter().camera()
+  local camPos = cam and cam.pos
   -- each part is isolated: a failing debug label must not take the holes and tracers down with it
   -- (first in-game run: one bad colour argument stopped the whole draw task)
   local s = state.stats
-  if cfg("weapons.holes") then
-    local th = os.clock()
-    guardDraw("holes", drawHoles, cam and cam.pos)
-    s.drawHolesMs = (s.drawHolesMs or 0) * 0.9 + (os.clock() - th) * 100
-  end
-  if cfg("weapons.debug") then
-    local td = os.clock()
-    guardDraw("debug", drawDebug)
-    s.drawDebugMs = (s.drawDebugMs or 0) * 0.9 + (os.clock() - td) * 100
-  end
-  guardDraw("tracers", drawTracers, cfg("weapons.tracers"), cam and cam.pos)
-  if #state.sparks > 0 then guardDraw("sparks", drawSparks, cam and cam.pos) end
-  if state.debris:count() > 0 then guardDraw("debris", drawDebris, cam and cam.pos) end
+  state.frame = { tris = 0 }
+  if cfg("weapons.holes") then timedDraw("drawHolesMs", "holes", drawHoles, camPos) end
+  if cfg("weapons.debug") then timedDraw("drawDebugMs", "debug", drawDebug) end
+  timedDraw("drawTracersMs", "tracers", drawTracers, cfg("weapons.tracers"), camPos)
+  if #state.sparks > 0 then timedDraw("drawSparksMs", "sparks", drawSparks, camPos) end
+  if state.debris:count() > 0 then timedDraw("drawDebrisMs", "debris", drawDebris, camPos) end
   local ms = (os.clock() - t0) * 1000
   s.drawMs = s.drawMs * 0.9 + ms * 0.1
   if ms > s.drawMaxMs then s.drawMaxMs = ms end
+  local now = state.ctx.scheduler.time()
+  if ms >= SLOW_DRAW_MS and now - (state.slowDrawLoggedAt or -math.huge) >= SLOW_DRAW_LOG_GAP_S then
+    state.slowDrawLoggedAt = now
+    local f = state.frame
+    state.ctx.log.warn(OWNER, string.format("slow draw %.1f ms: holes %.1f, debug %.1f, tracers %.1f, sparks %.1f, "
+      .. "debris %.1f (%d bits, %d wall/road holes, %d rounds, %d effect triangles)", ms, f.holes or 0,
+      f.debug or 0, f.tracers or 0, f.sparks or 0, f.debris or 0, state.debris:count(),
+      state.holes:counts().worldHoles, #state.bullets, f.tris))
+  end
   if state.holes:counts().worldHoles == 0 and not cfg("weapons.debug") and #state.bullets == 0
       and #state.sparks == 0 and state.debris:count() == 0 and state.tracers:count() == 0 then
     state.ctx.scheduler.cancel(state.drawTask)
@@ -1316,6 +1344,7 @@ function M.uiState()
 end
 
 M.REPORT_FILE = "settings/pog/weapons/report.json"
+M.FX_TRI_BUDGET = FX_TRI_BUDGET
 
 --- Write the counters, recent hits (full detail), car models and settings to a JSON file in the user folder,
 -- so in-game test results can be read without screenshots. Console: pog_weapons_main.dumpReport()
