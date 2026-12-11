@@ -33,6 +33,12 @@ local now = 0          -- scheduler time, seconds (sum of update dts)
 local costClock = os.clock
 local phaseCounter = {} -- interval -> how many tasks share it (for phase spreading)
 
+-- Frame window: fps and what our tasks cost per frame, since the last frameWindow(true).
+-- Greyson 2026-12-11: long chases lose fps fast; this tells our Lua apart from the rest of the frame.
+M.SLOW_FRAME_S = 1 / 30   -- a frame longer than this counts as slow (under 30 fps)
+local win = { frames = 0, seconds = 0, worst = 0, slow = 0, ourMs = 0, ourMax = 0 }
+local frameCost = 0       -- ms our tasks spent in the current update
+
 local function logger()
   return rawget(_G, "pog_core_log")
 end
@@ -120,6 +126,7 @@ local function runTask(task)
     ok, err = pcall(task.fn)
   end
   local ms = (costClock() - t0) * 1000
+  frameCost = frameCost + ms
   task.calls = task.calls + 1
   task.totalMs = task.totalMs + ms
   if ms > task.maxMs then
@@ -158,6 +165,7 @@ function M.update(dt)
     dt = 0
   end
   now = now + dt
+  frameCost = 0
   local count = #tasks
   for i = 1, count do
     local task = tasks[i]
@@ -184,6 +192,26 @@ function M.update(dt)
     end
   end
   tasks = live
+  win.frames, win.seconds = win.frames + 1, win.seconds + dt
+  if dt > win.worst then win.worst = dt end
+  if dt > M.SLOW_FRAME_S then win.slow = win.slow + 1 end
+  win.ourMs = win.ourMs + frameCost
+  if frameCost > win.ourMax then win.ourMax = frameCost end
+end
+
+--- The frame window: { frames, seconds, fps, worstMs, slowFrames (under 30 fps), ourAvgMs, ourMaxMs (all our
+-- tasks in one frame), memKB (Lua heap of this state) }. reset = true starts a new window after reading.
+function M.frameWindow(reset)
+  local out = {
+    frames = win.frames, seconds = win.seconds, worstMs = win.worst * 1000, slowFrames = win.slow,
+    fps = win.seconds > 0 and win.frames / win.seconds or 0,
+    ourAvgMs = win.frames > 0 and win.ourMs / win.frames or 0, ourMaxMs = win.ourMax,
+    memKB = collectgarbage("count"),
+  }
+  if reset then
+    win = { frames = 0, seconds = 0, worst = 0, slow = 0, ourMs = 0, ourMax = 0 }
+  end
+  return out
 end
 
 function M.time()
@@ -221,6 +249,7 @@ end
 function M.clear()
   tasks, byHandle, phaseCounter = {}, {}, {}
   now = 0
+  win = { frames = 0, seconds = 0, worst = 0, slow = 0, ourMs = 0, ourMax = 0 }
 end
 
 -- Test hook: replace the clock used to time task cost (seconds).

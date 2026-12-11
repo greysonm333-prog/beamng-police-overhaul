@@ -32,4 +32,10 @@ describe("pog_chase_profile", function()
     Pr.mark(p, "command", 105.006)
     expect(Pr.finish(p, 105.006)).toBeNil() -- too soon after the last report
   end)
+  it("writes one perf line: fps, worst frame, slow frames, our Lua per frame, heap, cars", function()
+    local line = Pr.describePerf({ frames = 600, seconds = 15, fps = 40, worstMs = 120.4, slowFrames = 12,
+      ourAvgMs = 2.14, ourMaxMs = 9.8, memKB = 87040 }, { vehicles = 14, units = 5, tickAvgMs = 1.23 })
+    expect(line).toBe("40 fps over 15 s (worst frame 120 ms, 12 frames under 30 fps), our Lua 2.1 ms a frame "
+      .. "(max 9.8), Lua heap 85 MB, 14 vehicles, 5 police out, chase tick 1.2 ms")
+  end)
 end)

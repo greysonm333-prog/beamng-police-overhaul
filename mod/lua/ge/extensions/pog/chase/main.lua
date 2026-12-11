@@ -2105,6 +2105,27 @@ local function tick(dt)
     log().info("chase", "slow tick with %d unit(s) out, %s", (state.unit and 1 or 0) + #state.backups,
       Prof().describe(slow))
   end
+  -- During a chase, one "perf:" line every PERF_LOG_S from the scheduler's frame window (Greyson 2026-12-11:
+  -- long chases lose fps fast). The window restarts when a chase starts, so it covers chase time only.
+  local sc = state.ctx.scheduler
+  local brainState = state.brain and state.brain.state
+  if not sc.frameWindow then return end
+  if brainState == nil or brainState == "patrol" or brainState == "clear" then
+    state.perf = nil
+  elseif not state.perf then
+    sc.frameWindow(true)
+    state.perf = { at = now(), ticks = prof.ticks, totalMs = prof.totalMs }
+  elseif now() - state.perf.at >= Prof().PERF_LOG_S then
+    local w = sc.frameWindow(true)
+    local ticks = prof.ticks - state.perf.ticks
+    local c = { vehicles = #adapter().vehicleIds(), units = (state.unit and 1 or 0) + #state.backups,
+      tickAvgMs = ticks > 0 and (prof.totalMs - state.perf.totalMs) / ticks or 0 }
+    log().info("chase", "perf: %s", Prof().describePerf(w, c))
+    state.framePerf = { fps = w.fps, worstMs = w.worstMs, slowFrames = w.slowFrames, ourAvgMs = w.ourAvgMs,
+      ourMaxMs = w.ourMaxMs, memMB = w.memKB / 1024, vehicles = c.vehicles, units = c.units,
+      tickAvgMs = c.tickAvgMs }
+    state.perf = { at = now(), ticks = prof.ticks, totalMs = prof.totalMs }
+  end
 end
 
 local TEST_UI_EVENT = "PogCops"
@@ -2297,6 +2318,7 @@ function M.pogStatus()
   s.silentApproach = state.lightbar ~= nil and state.lightbar.silent or false
   s.solo, s.held = state.solo == true, state.held == true
   s.tickProfile = state.profile and Prof().status(state.profile) or nil
+  s.framePerf = state.framePerf
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,

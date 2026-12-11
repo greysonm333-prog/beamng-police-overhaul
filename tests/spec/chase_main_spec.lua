@@ -2159,3 +2159,28 @@ describe("air support", function()
     expect(messages("Air-1: Air-1, airborne and en route, ETA 45 seconds.")).toBe(1)
   end)
 end)
+
+describe("performance log", function()
+  it("logs fps and frame cost every 15 s during a chase, and nothing on patrol", function()
+    start()
+    step(3)
+    local function perfLines()
+      local n, last = 0, nil
+      for _, e in ipairs(core.log.recent()) do
+        if e.message:find("^perf: ") then n, last = n + 1, e.message end
+      end
+      return n, last
+    end
+    step(20)
+    expect((perfLines())).toBe(0)
+    stage(30, 10)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    step(16)
+    local n, line = perfLines()
+    expect(n).toBe(1)
+    expect(line).toContain("10 fps over 15 s")
+    expect(line).toContain("police out")
+    expect(chase.pogStatus().framePerf.fps).toBeNear(10, 0.01)
+  end)
+end)

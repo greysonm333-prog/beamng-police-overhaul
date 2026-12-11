@@ -14,6 +14,7 @@ local M = {}
 
 M.SLOW_MS = 4.0          -- a tick at least this long is reported with its breakdown ...
 M.REPORT_EVERY_S = 10.0  -- ... at most this often (clock seconds)
+M.PERF_LOG_S = 15.0      -- during a chase, one "perf:" line (fps, frame cost) this often (game seconds)
 
 function M.new()
   return { sections = {}, order = {}, ticks = 0, totalMs = 0, totalMaxMs = 0, lastReport = -math.huge }
@@ -70,6 +71,17 @@ function M.describe(report)
   local parts = {}
   for _, s in ipairs(report.sections) do parts[#parts + 1] = string.format("%s %.1f", s.name, s.ms) end
   return string.format("%.1f ms: %s", report.totalMs, table.concat(parts, ", "))
+end
+
+--- One "perf:" line from the scheduler's frame window (w) and the chase (c: vehicles, units, tickAvgMs):
+-- "40 fps over 15 s (worst frame 120 ms, 12 frames under 30 fps), our Lua 2.1 ms a frame (max 9.8), ...".
+-- Greyson 2026-12-11: long chases lose fps fast; this shows whether our Lua, the heap or the car count grows.
+function M.describePerf(w, c)
+  c = c or {}
+  return string.format("%.0f fps over %.0f s (worst frame %.0f ms, %d frames under 30 fps), our Lua %.1f ms a frame "
+    .. "(max %.1f), Lua heap %.0f MB, %d vehicles, %d police out, chase tick %.1f ms",
+    w.fps, w.seconds, w.worstMs, w.slowFrames, w.ourAvgMs, w.ourMaxMs, w.memKB / 1024, c.vehicles or 0,
+    c.units or 0, c.tickAvgMs or 0)
 end
 
 return M
