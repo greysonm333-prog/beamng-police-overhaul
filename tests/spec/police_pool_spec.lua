@@ -11,12 +11,14 @@ local function setup(size, opts)
   opts = opts or {}
   Fake.uninstall()
   engine = Fake.install({ roadNodes = opts.roadNodes })
+  if opts.configs then engine.configs = opts.configs end
   core = Fake.loadCore()
   _G.pog_police_configs = load("lua/ge/extensions/pog/police/configs.lua")
   pool = load("lua/ge/extensions/pog/police/pool.lua")
   _G.pog_police_pool = pool
   pool.onExtensionLoaded()
   core.config.set("pool.size", size or 3)
+  for k, v in pairs(opts.settings or {}) do core.config.set(k, v) end
   ctx = Fake.context(core)
   emitted = {}
   for _, name in ipairs({ "pool.ready", "pool.materialized", "pool.dematerialized" }) do
@@ -73,6 +75,43 @@ describe("building", function()
     setup(0)
     frames(3)
     expect(engine.spawnCalls).toBe(0)
+  end)
+end)
+
+local TIERED = {
+  { model_key = "bastion", key = "police_v8_awd_A", Name = "Bastion Police", ["Config Type"] = "Police" },
+  { model_key = "etk800", key = "pog_patrol", Name = "POG 844", ["Config Type"] = "Police" },
+  { model_key = "bastion", key = "pog_sportgt", Name = "POG Sport GT", ["Config Type"] = "Police" },
+  { model_key = "bastion", key = "pog_battlehawk", Name = "POG Battlehawk", ["Config Type"] = "Police" },
+  { model_key = "etkc", key = "pog_kc8x", Name = "POG KC8x", ["Config Type"] = "Police" },
+}
+
+describe("tiers", function()
+  local dir = { x = 0, y = 1, z = 0 }
+  it("builds the pool by wanted-level tier and hands out a car of the tier asked for", function()
+    setup(5, { configs = TIERED, settings = { ["pool.fastCars"] = 1, ["pool.pursuitCars"] = 2 } })
+    frames(8)
+    local s = pool.pogStatus().slots
+    expect(#s).toBe(5)
+    expect(s[1].tier .. s[2].tier .. s[3].tier .. s[4].tier .. s[5].tier).toBe("patrolpatrolfastpursuitpursuit")
+    expect(s[4].config).toBe("pog_battlehawk")
+    expect(s[5].config).toBe("pog_kc8x")
+    local slot = pool.materialize({ x = 40, y = 40, z = 0 }, dir, 0, { "pursuit", "fast", "patrol" })
+    expect(slot).toBe(4)
+    expect(pool.tierOf(s[4].vehId)).toBe("pursuit")
+    slot = pool.materialize({ x = 80, y = 80, z = 0 }, dir, 0, { "fast", "patrol" })
+    expect(slot).toBe(3)
+    slot = pool.materialize({ x = 120, y = 120, z = 0 }, dir, 0, { "fast", "patrol" })
+    expect(slot).toBe(1) -- no fast car left: a patrol car
+  end)
+
+  it("refuses a car of a tier it does not have parked", function()
+    setup(3, { configs = TIERED, settings = { ["pool.fastCars"] = 0, ["pool.pursuitCars"] = 1 } })
+    frames(6)
+    expect(pool.materialize({ x = 40, y = 40, z = 0 }, dir, 0, { "pursuit" })).toBe(3)
+    local slot, why = pool.materialize({ x = 80, y = 80, z = 0 }, dir, 0, { "pursuit" })
+    expect(slot).toBeNil()
+    expect(why).toBe("no parked pursuit car")
   end)
 end)
 

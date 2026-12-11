@@ -70,65 +70,79 @@ local INSTALL = { configs = {
 
 local function police() return configs.findPoliceConfigs(configs.normalizeConfigList(INSTALL)) end
 
-local function count(fleet, pred)
-  local n = 0
-  for _, e in ipairs(fleet) do if pred(e) then n = n + 1 end end
-  return n
+-- Every config of an install: the stock police list plus our own pog_* configs and the stock donors.
+local function allConfigs(extra)
+  local raw = { configs = {} }
+  for _, e in ipairs(INSTALL.configs) do raw.configs[#raw.configs + 1] = e end
+  for _, e in ipairs(extra or {}) do raw.configs[#raw.configs + 1] = e end
+  return configs.normalizeConfigList(raw)
 end
+local OURS = {
+  { model_key = "etk800", key = "pog_patrol", Name = "POG Police 844 Stage 1", ["Config Type"] = "Police" },
+  { model_key = "bastion", key = "pog_sportgt", Name = "POG Police Sport GT", ["Config Type"] = "Police" },
+  { model_key = "bastion", key = "pog_battlehawk", Name = "POG Police Battlehawk", ["Config Type"] = "Police" },
+  { model_key = "etkc", key = "pog_kc8x", Name = "POG Police KC8x TTSport+", ["Config Type"] = "Police" },
+}
+local DONORS = {
+  { model_key = "bastion", key = "sport_gt_A", Name = "Sport GT", ["Config Type"] = "Factory" },
+  { model_key = "bastion", key = "battlehawk_A", Name = "Battlehawk", ["Config Type"] = "Factory" },
+  { model_key = "etkc", key = "kc8x_ttsport_plus_DCT", Name = "KC8x", ["Config Type"] = "Factory" },
+}
 
-describe("pursuit fleet", function()
-  it("picks Bastion V8 sedans first and Roamer SUVs, no foreign or slow cars", function()
-    local fleet = configs.chooseFleet(police(), 6, "", 3, "pursuit", 0.34)
-    expect(#fleet).toBe(6)
-    expect(fleet[1].model).toBe("bastion")
-    expect(fleet[1].config).toBe("police_v8_awd_A")
-    expect(count(fleet, function(e) return e.role == "suv" end)).toBe(2)
-    expect(count(fleet, function(e) return e.model == "roamer" end)).toBe(2)
-    expect(count(fleet, function(e) return e.model == "autobello" or e.config:find("carabinieri") end)).toBe(0)
-    local models = {}
-    for _, e in ipairs(fleet) do models[e.model] = true end
-    local n = 0
-    for _ in pairs(models) do n = n + 1 end
-    expect(n <= 3).toBe(true)
+describe("tiered fleet", function()
+  it("fills each tier with its own cars in order: no unmarked, no SUVs, no Sunburst", function()
+    local fleet = configs.chooseTieredFleet(allConfigs(OURS), { patrol = 3, fast = 3, pursuit = 3 })
+    expect(#fleet).toBe(9)
+    local got = {}
+    for i, e in ipairs(fleet) do got[i] = e.tier .. ":" .. e.model .. "/" .. e.config end
+    expect(table.concat(got, " ")).toBe("patrol:bastion/police_v8_awd_A patrol:etk800/pog_patrol "
+      .. "patrol:bastion/police_v8_awd_A fast:bastion/pog_sportgt fast:bastion/pog_sportgt "
+      .. "fast:bastion/pog_sportgt pursuit:bastion/pog_battlehawk pursuit:etkc/pog_kc8x pursuit:bastion/pog_battlehawk")
+    for _, e in ipairs(fleet) do
+      expect(e.source).toBe("tiered")
+      expect(e.config:find("unmarked") == nil and e.model ~= "roamer" and e.model ~= "sunburst2").toBe(true)
+    end
   end)
 
-  it("keeps the old behaviour in mode all, and the override wins over both", function()
-    local all = configs.chooseFleet(police(), 3, "", 3, "all")
+  it("uses the stock fallback when our config is missing, and fills an empty tier with patrol cars", function()
+    local fleet = configs.chooseTieredFleet(allConfigs(DONORS), { patrol = 2, fast = 1, pursuit = 2 })
+    expect(fleet[2].config).toBe("844_police_A")
+    expect(fleet[2].source).toBe("fallback")
+    expect(fleet[3].config).toBe("sport_gt_A")
+    expect(fleet[4].config).toBe("battlehawk_A")
+    expect(fleet[5].config).toBe("kc8x_ttsport_plus_DCT")
+    local bare = configs.chooseTieredFleet(allConfigs(), { patrol = 1, fast = 1, pursuit = 0 })
+    expect(bare[2].tier).toBe("fast")
+    expect(bare[2].source).toBe("patrolFill")
+    expect(bare[2].model).toBe("bastion")
+  end)
+
+  it("returns nil when the install has none of the cars", function()
+    local raw = { configs = { { model_key = "pickup", key = "d15", Name = "D15" } } }
+    expect(configs.chooseTieredFleet(configs.normalizeConfigList(raw), { patrol = 2 })).toBeNil()
+  end)
+
+  it("splits the pool into tiers, always keeping a patrol car", function()
+    local c = configs.tierCounts(9, 3, 3)
+    expect(c.patrol .. "/" .. c.fast .. "/" .. c.pursuit).toBe("3/3/3")
+    c = configs.tierCounts(4, 3, 3)
+    expect(c.patrol .. "/" .. c.fast .. "/" .. c.pursuit).toBe("1/0/3")
+    c = configs.tierCounts(0, 3, 3)
+    expect(c.patrol .. "/" .. c.fast .. "/" .. c.pursuit).toBe("0/0/0")
+  end)
+
+  it("names the tiers a new unit may come from at each heat level, best first", function()
+    expect(table.concat(configs.tiersFor(0), ",")).toBe("patrol")
+    expect(table.concat(configs.tiersFor(2), ",")).toBe("patrol")
+    expect(table.concat(configs.tiersFor(3), ",")).toBe("fast,patrol")
+    expect(table.concat(configs.tiersFor(5), ",")).toBe("pursuit,fast,patrol")
+  end)
+
+  it("keeps the old behaviour in mode all, and the override wins", function()
+    local all = configs.chooseFleet(police(), 3, "", 3)
     expect(all[1].model).toBe("fullsize")
-    local o = configs.chooseFleet(police(), 2, "bolide/polizia", 3, "pursuit")
+    local o = configs.chooseFleet(police(), 2, "bolide/polizia", 3)
     expect(o[1].model).toBe("bolide")
     expect(o[1].source).toBe("override")
-  end)
-
-  it("falls back to the fastest police configs by the game's numbers when the curated cars are missing", function()
-    local raw = { configs = {
-      { model_key = "a", key = "police", Name = "A Police", ["Config Type"] = "Police", ["0-60 mph"] = 7.5 },
-      { model_key = "b", key = "police", Name = "B Police", ["Config Type"] = "Police",
-        aggregates = { ["0-60 mph"] = { min = 4.0, max = 4.4 }, ["Top Speed"] = { min = 70, max = 70 } } },
-      { model_key = "c", key = "police", Name = "C Police", ["Config Type"] = "Police", ["0-60 mph"] = 11 },
-      { model_key = "d", key = "carabinieri", Name = "D", ["Config Type"] = "Police", ["0-60 mph"] = 3 },
-    } }
-    local list = configs.findPoliceConfigs(configs.normalizeConfigList(raw))
-    local fleet = configs.chooseFleet(list, 4, "", 3, "pursuit")
-    expect(fleet[1].model).toBe("b")
-    expect(fleet[1].source).toBe("fastest")
-    expect(count(fleet, function(e) return e.model == "c" or e.model == "d" end)).toBe(0)
-  end)
-
-  it("drops a curated car that the install reports as slow", function()
-    local raw = { configs = {
-      { model_key = "bastion", key = "police_v8_awd_A", Name = "Bastion", ["Config Type"] = "Police",
-        ["0-60 mph"] = 9 },
-      P("sunburst2", "interceptor", "Sunburst"),
-    } }
-    local list = configs.findPoliceConfigs(configs.normalizeConfigList(raw))
-    local fleet = configs.chooseFleet(list, 2, "", 3, "pursuit")
-    expect(fleet[1].model).toBe("sunburst2")
-    expect(fleet[2].model).toBe("sunburst2")
-  end)
-
-  it("scores performance: quicker 0-60 and higher top speed score higher, no data gives nil", function()
-    expect(configs.perfScore({ zeroTo60 = 4 }) > configs.perfScore({ zeroTo60 = 6 })).toBe(true)
-    expect(configs.perfScore({})).toBe(nil)
   end)
 end)

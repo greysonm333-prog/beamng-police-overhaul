@@ -23,16 +23,18 @@ local M = {}
 M.dependencies = { "pog_core_log", "pog_core_events", "pog_adapter", "pog_police_configs" }
 
 M.SETTINGS = {
-  ["pool.size"] = { type = "integer", default = 6, min = 0, max = 12,
-    description = "Police cars pre-spawned at level load (the physical unit cap)." },
+  ["pool.size"] = { type = "integer", default = 9, min = 0, max = 12,
+    description = "Police cars pre-spawned at level load, all tiers together (at most 6 chase at once)." },
+  ["pool.fastCars"] = { type = "integer", default = 3, min = 0, max = 11,
+    description = "Of those, 3-star cars (police Bastion Sport GT)." },
+  ["pool.pursuitCars"] = { type = "integer", default = 3, min = 0, max = 11,
+    description = "Of those, 4-5 star cars (police Bastion Battlehawk, police ETK KC8x). The rest are patrol cars." },
   ["pool.fleet"] = { type = "string", default = "",
-    description = "Optional fleet override: \"model/config, model/config\". Empty = stock police configs." },
-  ["pool.fleetMode"] = { type = "enum", values = { "pursuit", "all" }, default = "pursuit",
-    description = "pursuit: fast modern US police cars (sedans + SUVs); all: any stock police config." },
-  ["pool.suvShare"] = { type = "number", default = 0.34, min = 0, max = 1,
-    description = "Share of the pursuit fleet that is SUVs." },
+    description = "Optional fleet override: \"model/config, model/config\" (one tier). Empty = cars by wanted level." },
+  ["pool.fleetMode"] = { type = "enum", values = { "tiered", "all" }, default = "tiered",
+    description = "tiered: police cars by wanted level (patrol, 3-star, 4-5 star); all: any stock police config." },
   ["pool.maxModels"] = { type = "integer", default = 3, min = 1, max = 6,
-    description = "Most distinct vehicle models in the pool (each one adds load time and memory)." },
+    description = "Most distinct vehicle models in mode all (each one adds load time and memory)." },
 }
 
 local QUIET_FRAMES = 3            -- frames a parked car stays active so its queued "lights off" runs
@@ -149,7 +151,7 @@ local function spawnNext()
     return false
   end
   local car = state.fleet[index]
-  local slot = { slot = index, model = car.model, config = car.config, source = car.source, role = car.role,
+  local slot = { slot = index, model = car.model, config = car.config, source = car.source, tier = car.tier,
     parkPos = parkPosition(index), state = "spawning" }
   state.slots[index] = slot
   local a = adapter()
@@ -203,9 +205,17 @@ function M.build()
     events().emit("pool.ready", { size = 0, built = 0, failed = 0 })
     return
   end
-  local list = configs().findPoliceConfigs(configs().normalizeConfigList(adapter().configList()))
-  state.fleet = configs().chooseFleet(list, state.wanted, ctx.config.get("pool.fleet"),
-    ctx.config.get("pool.maxModels"), ctx.config.get("pool.fleetMode"), ctx.config.get("pool.suvShare"))
+  state.fleet = nil
+  local all = configs().normalizeConfigList(adapter().configList())
+  local override = ctx.config.get("pool.fleet")
+  if ctx.config.get("pool.fleetMode") == "tiered" and override == "" then
+    state.fleet = configs().chooseTieredFleet(all, configs().tierCounts(state.wanted,
+      ctx.config.get("pool.fastCars"), ctx.config.get("pool.pursuitCars")))
+  end
+  if not state.fleet or #state.fleet == 0 then
+    state.fleet = configs().chooseFleet(configs().findPoliceConfigs(all), state.wanted, override,
+      ctx.config.get("pool.maxModels"))
+  end
   state.park = chooseParking()
   state.building = true
   log().info("pool", "building pool of %d cars (%s) at %.0f, %.0f", state.wanted, state.fleet[1].source,
@@ -252,17 +262,24 @@ end
 -- Bring a parked car to `pos` facing `dir`, moving at `speed` m/s along it.
 -- Returns the slot number (the car appears on the next frame, then "pool.materialized"
 -- is emitted), or nil and a reason ("no parked car", "no ground under the spot", ...).
--- `role` ("sedan" | "suv", optional) prefers a parked car of that role; any parked car otherwise.
-function M.materialize(pos, dir, speed, role)
+-- `tiers` (optional): tier names in order of preference (pog_police_configs.tiersFor); only a parked car of
+-- one of them is used. Cars of an untiered fleet (override, mode all) count as every tier. Nil = any car.
+function M.materialize(pos, dir, speed, tiers)
   local slot
-  for _, s in ipairs(state.slots) do
-    if s.state == "parked" and (not slot or (role and s.role == role and slot.role ~= role)) then
-      slot = s
-      if not role or s.role == role then break end
+  if type(tiers) == "table" then
+    for _, want in ipairs(tiers) do
+      for _, s in ipairs(state.slots) do
+        if s.state == "parked" and (s.tier == nil or s.tier == want) then slot = s break end
+      end
+      if slot then break end
+    end
+  else
+    for _, s in ipairs(state.slots) do
+      if s.state == "parked" then slot = s break end
     end
   end
   if not slot then
-    return nil, "no parked car"
+    return nil, type(tiers) == "table" and ("no parked " .. table.concat(tiers, "/") .. " car") or "no parked car"
   end
   local reason, placed = M.checkPlacement(pos, slot.dims, slot.vehId)
   if reason then
@@ -333,6 +350,12 @@ end
 
 function M.isPoolVehicle(id)
   return state.byVeh[id] ~= nil
+end
+
+--- Tier of a pool car ("patrol" | "fast" | "pursuit"), or nil for other cars and untiered fleets.
+function M.tierOf(id)
+  local slot = state.byVeh[id]
+  return slot and slot.tier or nil
 end
 
 -- Counts by state, for callers deciding whether a unit can materialize.
@@ -406,7 +429,7 @@ function M.pogStatus()
   local slots = {}
   for i, s in ipairs(state.slots) do
     slots[i] = { slot = s.slot, vehId = s.vehId, state = s.state, model = s.model, config = s.config,
-      pos = s.pos, spawnMs = s.spawnMs, error = s.error }
+      tier = s.tier, source = s.source, pos = s.pos, spawnMs = s.spawnMs, error = s.error }
   end
   local worst = 0
   for _, e in ipairs(state.placementErrors) do

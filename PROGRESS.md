@@ -1,6 +1,14 @@
 # PROGRESS
 
 ## Done
+- **Cop cars by wanted level (2026-12-10, Greyson's picks, unit-tested only, 1804 tests):** no SUVs, no Sunburst,
+  no unmarked cars. Patrol (0-2 stars): police Bastion V8 AWD + our `etk800/pog_patrol` (844 Police with the stock
+  stage 1 ECU and heavy internals); 3 stars: `bastion/pog_sportgt` (Sport GT drivetrain, limiter off, police
+  equipment and Belasco livery); 4-5 stars: `bastion/pog_battlehawk` and `etkc/pog_kc8x` (black, highway lightbar,
+  no US livery exists). Configs in `mod/vehicles/<model>/pog_*.pc` built by `tools/cop_configs/make_cop_configs.py`
+  and slot-checked against the game's jbeam. Pool 9 (3/3/3), new units come from the best tier the heat allows
+  (`pog_police_configs.tiersFor`); stragglers (>350 m, not closing 15 m per 10 s, 12 s, out of view) go back to the
+  pool (`pog_chase_straggler`). Self-test `police.fleet`. Design `docs/fleet.md`, run sheet `docs/fleet/RUN_SHEET.md`.
 - **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
   shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
   (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.

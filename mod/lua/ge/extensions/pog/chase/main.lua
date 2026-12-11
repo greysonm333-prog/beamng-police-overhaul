@@ -34,7 +34,7 @@ M.dependencies = { "pog_core_log", "pog_core_events", "pog_core_config", "pog_co
   "pog_chase_command", "pog_chase_gunfire", "pog_chase_lightbar", "pog_chase_profile",
   "pog_chase_shooting", "pog_chase_witness", "pog_chase_corridor", "pog_chase_racing", "pog_chase_contain",
   "pog_chase_blockade", "pog_chase_pit", "pog_chase_force", "pog_chase_marksman", "pog_chase_firepos",
-  "pog_chase_gunfight", "pog_chase_dismount" }
+  "pog_chase_gunfight", "pog_chase_dismount", "pog_chase_straggler" }
 
 M.SETTINGS = {
   ["chase.enabled"] = { type = "boolean", default = true,
@@ -275,6 +275,7 @@ local function resetChase()
   state.brain = B().new({ callsign = newCallsign() })
   state.track = K().new()
   state.heat = H().new()
+  state.straggle = g("pog_chase_straggler").new()
   state.channel = R().newChannel()
   state.episode, state.searchWp, state.pendingAbort = nil, nil, nil
   state.tactics = T().new()
@@ -368,8 +369,18 @@ local function hiddenFromPlayer(pos)
   return ray(cam.pos, { x = pos.x, y = pos.y, z = pos.z + SPOT_EYE_HEIGHT_M }) ~= nil
 end
 
+-- Pool tiers a new unit may come from now (pog_police_configs.tiersFor the heat level), best first; the
+-- one-on-one test always gets a patrol car. Nil without the configs extension (any parked car).
+local function tierPrefs()
+  local c = rawget(_G, "pog_police_configs")
+  if not c or not c.tiersFor then return nil end
+  if state.solo then return { "patrol" } end
+  return c.tiersFor(state.heat and H().level(state.heat) or 0)
+end
+
 -- Bring a parked pool car onto a road near `center`. Returns true if a car is on its way.
-local function spawnNear(center, minR, maxR, purpose, role)
+-- `tiers`: pool tiers in order of preference (default tierPrefs()).
+local function spawnNear(center, minR, maxR, purpose, tiers)
   local p = pool()
   if not p then
     state.lastSpawnError = "no pool"
@@ -385,7 +396,7 @@ local function spawnNear(center, minR, maxR, purpose, role)
       why = "in view"
       return false
     end
-    local slot, err = p.materialize(s.pos, s.dir, 0, role)
+    local slot, err = p.materialize(s.pos, s.dir, 0, tiers or tierPrefs())
     if not slot then
       why = err
       return false
@@ -410,6 +421,7 @@ local function returnToPool(vehId)
     adapter().resetVehicle(vehId)
   end
   if state.gunfight then Gf().release(state.gunfight, vehId) end -- the officers leave the seats
+  if state.straggle then g("pog_chase_straggler").forget(state.straggle, vehId) end
   if pool() then pool().dematerialize(vehId) end
 end
 
@@ -437,6 +449,9 @@ local function onMaterialized(p)
     return
   end
   state.pending = nil
+  if state.straggle then g("pog_chase_straggler").forget(state.straggle, p.vehId) end -- a fresh start
+  log().info("chase", "%s: %s car on its way (slot %d)", pend.purpose,
+    tostring(pool() and pool().tierOf(p.vehId) or "untiered"), p.slot)
   if pend.purpose == "backup" then
     local n = #state.backups + 1
     local b = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(), slowFor = 0,
@@ -1133,7 +1148,15 @@ local function driveBackups(dt, pp)
   for i = #state.backups, 1, -1 do
     local b = state.backups[i]
     local bp = b.pose
-    if b.leaving then
+    -- Fallen far behind and losing ground, out of the player's view: back to the pool (frees the slot).
+    local straggler = not b.leaving and bp and bstate == "pursuit" and g("pog_chase_straggler").update(
+      state.straggle, b.vehId, now(), dist2d(bp.pos, pp.pos), hiddenFromPlayer(bp.pos))
+    if straggler then
+      log().info("chase", "backup %s (%s) %.0f m behind and losing ground; back to the pool", b.callsign,
+        tostring(pool() and pool().tierOf(b.vehId)), dist2d(bp.pos, pp.pos))
+      state.stragglers = (state.stragglers or 0) + 1
+      releaseBackup(i)
+    elseif b.leaving then
       unitHeadlights(b, night and 1 or 0)
       local gone = bp and dist2d(bp.pos, pp.pos) > BACKUP_LEAVE_HIDE_M or now() - b.leftAt > BACKUP_LEAVE_MAX_S
       if not bp or (gone and hiddenFromPlayer(bp.pos)) then releaseBackup(i) end
@@ -1558,7 +1581,7 @@ local function placeSolo(pp)
   local fwdSpeed = math.max(0, (pp.vel.x or 0) * f.x + (pp.vel.y or 0) * f.y)
   local eye = { x = pp.pos.x, y = pp.pos.y, z = pp.pos.z + SOLO.LIFT_M }
   local function place(pos, dir, speed, how)
-    local slot, err = p.materialize(pos, dir, speed, "sedan")
+    local slot, err = p.materialize(pos, dir, speed, { "patrol" })
     if not slot then return false, err end
     state.pending = { slot = slot, t = now(), purpose = "solo", spot = { pos = pos, dir = dir, node = how } }
     state.lastSpawnError = nil
@@ -1620,12 +1643,11 @@ local function maintainUnit(playerPose)
     local ok, purpose
     if respawn then
       purpose = "respawn"
-      ok = spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose, state.solo and "sedan" or nil)
+      ok = spawnNear(last, RESPAWN_MIN_M * grow, RESPAWN_MAX_M * grow, purpose)
     else
       local minR = cfg("chase.spawnMinM")
       purpose = (state.relocating and "relocate") or (state.brain.state ~= "patrol" and "respawn") or "spawn"
-      ok = spawnNear(playerPose.pos, minR * grow, math.max(cfg("chase.spawnMaxM"), minR + 30) * grow, purpose,
-        state.solo and "sedan" or nil)
+      ok = spawnNear(playerPose.pos, minR * grow, math.max(cfg("chase.spawnMaxM"), minR + 30) * grow, purpose)
     end
     if ok then
       state.spawnFails = 0
@@ -1836,6 +1858,17 @@ local function tickInner(dt)
   if stuck then
     log().warn("chase", "%s not moving for %.0f s; treating it as stuck", state.brain.callsign, STUCK_S)
     state.pendingAbort = stuck
+  end
+  -- In a pursuit, a unit fallen far behind and losing ground goes back to the pool out of view; the next
+  -- spawn brings the best car the wanted level allows (pog_chase_straggler).
+  if out.state == "pursuit" and g("pog_chase_straggler").update(state.straggle, u.vehId, now(),
+      dist2d(up.pos, pp.pos), hiddenFromPlayer(up.pos)) then
+    log().info("chase", "%s (%s) %.0f m behind and losing ground; back to the pool", state.brain.callsign,
+      tostring(pool() and pool().tierOf(u.vehId)), dist2d(up.pos, pp.pos))
+    state.stragglers = (state.stragglers or 0) + 1
+    releaseUnit()
+    state.lastSpawnTry = -math.huge
+    return
   end
   -- A patrol unit left far behind is moved up (out of view) so the world stays alive.
   local farAway = dist2d(up.pos, pp.pos) > cfg("chase.relocateM")
@@ -2184,6 +2217,7 @@ function M.pogStatus()
   s.indexNodes = state.index and #state.index.list or 0
   s.indexReady = state.index and state.index.done or false
   s.spawns, s.respawns, s.relocations = state.spawns, state.respawns, state.relocations
+  s.stragglers = state.stragglers or 0
   s.lastSpawnError, s.lastAbortReason, s.spawnFails = state.lastSpawnError, state.lastAbortReason, state.spawnFails
   s.speedLimit, s.sightReason = state.limit, state.lastSightReason
   s.offenses = state.heat and H().offenseLabels(state.heat) or {}
