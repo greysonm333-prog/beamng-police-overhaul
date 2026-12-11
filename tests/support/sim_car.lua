@@ -105,9 +105,13 @@ local function substep(car, leftCmd, throttle, brake, dt)
     local peakR = mu * fzR * math.sqrt(math.max(0, 1 - (fxR / (mu * fzR)) ^ 2))
     local fyF, fyR = tyre(alphaF, peakF, TYRE_B_FRONT), tyre(alphaR, peakR, TYRE_B_REAR)
     local cd, sd = math.cos(delta), math.sin(delta)
-    ax = (fxR + fxF * cd - fyF * sd - resist) / m
-    ay = (fyF * cd + fxF * sd + fyR) / m
-    rDot = (a * (fyF * cd + fxF * sd) - b * fyR) / car.inertia
+    -- An outside push (car.push: body-frame force x/y in N and torque in N m, e.g. from tests/support/sim_contact)
+    local push = car.push
+    local px, py, pt = 0, 0, 0
+    if push then px, py, pt = push.x or 0, push.y or 0, push.torque or 0 end
+    ax = (fxR + fxF * cd - fyF * sd - resist + px) / m
+    ay = (fyF * cd + fxF * sd + fyR + py) / m
+    rDot = (a * (fyF * cd + fxF * sd) - b * fyR + pt) / car.inertia
     vx = math.max(0, vx + (ax + vy * r) * dt)
     vy = vy + (ay - vx * r) * dt
     r = r + rDot * dt

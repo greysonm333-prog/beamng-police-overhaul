@@ -240,6 +240,17 @@
   `pog_ballistics.setWindow`, glass faded over 1.5 s; the game has no roll-down animation); up again when guns
   are holstered or the car returns to the pool. Log lines "cleared to fire (...)" and "unit N driver window down".
 
+- **Cop driving after Greyson's 2026-12-11 run (unit-tested and simulated only; run sheet `docs/m3/RUN_SHEET_5.md`):**
+  PIT holds the slot behind the target's rear axle (`pitAlong` 0.6) and turns its nose into the quarter
+  (`pog_driver_control.pitPushWheel`; contact-model sim spins a counter-steering driver 40-89 mph); spun is judged by
+  the target's yaw rate or its heading change since contact. Roles stick: 2.5 s grace before "lost", cutoffs keep
+  their node 5 s / 150 m, followers keep their chain. Responders, cutoffs and posts race to their road node on the
+  race driver (`pog_chase_racing.driveTo`, at most 2 corridor builds per tick). Squad test
+  `pog_chase_main.soloSquad(n)` (POG Cops "4 cops behind me"). U-turn in one sweep where the road is wide enough
+  (`pog_chase_corridor.uTurn`, kept until it points back). Off-road and out of sight, the lead races along the
+  suspect's tracks to the believed position (`racing.drive` env.blind). Chase "perf:" log line every 15 s from the
+  scheduler's frame window (`pog_core_scheduler.frameWindow`, status `framePerf`).
+
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
   third-person crosshair is drawn by the game every frame at the pointer (`pog_lib/crosshair`,

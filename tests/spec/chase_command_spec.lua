@@ -50,14 +50,59 @@ describe("pog_chase_command", function()
       local roles = C.assign(cmd, { t = 1, state = "pursuit", options = { [2] = { opt("a1", 300, false) } },
         units = { { id = 1, dist = 20 }, { id = 2, dist = 140 } } })
       expect(roles[2].role).toBe("cutoff")
-      roles = C.assign(cmd, { t = 3, state = "pursuit", options = { [2] = { opt("a1", 300, false) } },
-        units = { { id = 1, dist = 20 }, { id = 2, dist = 120 } } })
+      roles = C.assign(cmd, { t = C.DEFAULTS.cutoffHoldS + 1, state = "pursuit",
+        options = { [2] = { opt("a1", 300, false) } }, units = { { id = 1, dist = 20 }, { id = 2, dist = 120 } } })
       expect(roles[2].role).toBe("secondary")
-      C.assign(cmd, { t = 4, state = "pursuit", options = options,
+      C.assign(cmd, { t = 20, state = "pursuit", options = options,
         units = { { id = 1, dist = 20 }, { id = 2, dist = 150 } } })
-      roles = C.assign(cmd, { t = 5, state = "pursuit", options = options,
+      roles = C.assign(cmd, { t = 21, state = "pursuit", options = options,
         units = { { id = 1, dist = 20 }, { id = 2, dist = 30 } } })
       expect(roles[2].role).toBe("secondary")
+    end)
+
+    -- In-game run 2026-12-11: 156 role changes in 73 s with five units (cutoff at DR677_15, 16, 17, 19 ... and back
+    -- to secondary); every change handed the car to a new route.
+    it("keeps a cutoff's node while the route's best node only moves a little up the road", function()
+      local cmd = C.new()
+      local units = { { id = 1, dist = 20 }, { id = 2, dist = 300 } }
+      C.assign(cmd, { t = 0, state = "pursuit", options = { [2] = { opt("a1", 300) } }, units = units })
+      local roles, changed
+      for i = 1, 20 do -- the suspect drives on: the best node on that route moves 5 m every half second
+        roles, changed = C.assign(cmd, { t = i * 0.5, state = "pursuit",
+          options = { [2] = { opt("a" .. (i + 1), 300 + 5 * i) } }, units = units })
+        expect(roles[2].role).toBe("cutoff")
+        expect(roles[2].node).toBe("a1")
+        expect(#changed).toBe(0)
+      end
+      roles = C.assign(cmd, { t = 11, state = "pursuit", options = { [2] = { opt("a30", 600) } }, units = units })
+      expect(roles[2].node).toBe("a30") -- far up the road now: a new node on the same route
+    end)
+
+    it("does not flip a unit between cutoff and secondary while its intercept comes and goes", function()
+      local cmd = C.new()
+      local units = { { id = 1, dist = 20 }, { id = 2, dist = 300 } }
+      local changes = 0
+      for i = 0, 40 do
+        local _, changed = C.assign(cmd, { t = i * 0.5, state = "pursuit",
+          options = { [2] = { opt("a1", 300, i % 2 == 0) } }, units = units })
+        changes = changes + #changed
+      end
+      expect(changes <= 5).toBe(true) -- it was a change every tick
+    end)
+
+    it("keeps the chain of followers when their distances swap back and forth", function()
+      local cmd = C.new()
+      local first = C.assign(cmd, { t = 0, state = "pursuit",
+        units = { { id = 1, dist = 20 }, { id = 2, dist = 50 }, { id = 3, dist = 60 } } })
+      expect(first[3].followId).toBe(2)
+      for i = 1, 10 do
+        local near, far = i % 2 == 0 and 2 or 3, i % 2 == 0 and 3 or 2
+        local roles, changed = C.assign(cmd, { t = i * 0.5, state = "pursuit",
+          units = { { id = 1, dist = 20 }, { id = near, dist = 50 }, { id = far, dist = 55 } } })
+        expect(roles[2].followId).toBe(1)
+        expect(roles[3].followId).toBe(2)
+        expect(#changed).toBe(0)
+      end
     end)
 
     it("switches primary only when another unit is much closer for a while", function()

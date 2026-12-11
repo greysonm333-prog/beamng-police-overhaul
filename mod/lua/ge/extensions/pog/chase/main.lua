@@ -499,7 +499,7 @@ local function commandUnit(u, cmd)
     return false
   end
   u.applied = { mode = cmd.mode, node = cmd.node, gap = cmd.gap, side = cmd.side, squeeze = cmd.squeeze,
-    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, t = now() }
+    offset = cmd.offset, targetId = cmd.targetId, box = cmd.box and true or nil, goal = cmd.goal, t = now() }
   return true
 end
 
@@ -533,21 +533,44 @@ local function searchGoal(center, unitPos)
   return state.searchWp.pos
 end
 
-local function gotoUnit(u, pos, speedCap)
+-- Drive a unit to `pos` (or straight to road node `node`): with the race driver on a road corridor when it can
+-- build one (pog_chase_racing.driveTo), else with the game's aiGoto. In-game run 2026-12-11: far-off units on
+-- aiGoto crashed, ended in ditches or could not find the player.
+local function gotoUnit(u, pos, speedCap, node, aggression)
   if not pos then
     if u.applied.mode ~= "stop" then commandUnit(u, { mode = "stop" }) end
     return
   end
   local t = now()
-  if u.applied.mode == "aiGoto" and t - u.applied.t < GOTO_MIN_INTERVAL_S then
-    return
+  if not node then
+    -- the closest road node to the goal, looked up once per corridor feed
+    if u.gotoAt and Rc() and t - u.gotoAt < Rc().FEED_S and dist2d(u.gotoFor, pos) < GOTO_REACHED_M then
+      node = u.gotoNode
+    else
+      node = nodeNear(pos)
+      u.gotoAt, u.gotoFor, u.gotoNode = t, pos, node
+    end
   end
-  local node = nodeNear(pos)
   if not node then
     return
   end
+  if cfg("chase.raceDriver") and Rc() and state.index and state.index.done then
+    local up = adapter().pose(u.vehId)
+    local police = {}
+    if state.unit then police[#police + 1] = state.unit.vehId end
+    for _, b in ipairs(state.backups) do police[#police + 1] = b.vehId end
+    for _, w in ipairs(state.wrecks) do police[#police + 1] = w.vehId end
+    if up and up.valid and Rc().driveTo(state.racing, u, up, { t = t, index = state.index, node = node,
+        playerId = state.playerId, police = police, speedCap = speedCap,
+        aggression = cfg("chase.pursuitAggression"), command = commandUnit }) then
+      return
+    end
+  end
+  if u.applied.mode == "aiGoto" and t - u.applied.t < GOTO_MIN_INTERVAL_S then
+    return
+  end
   if u.applied.mode ~= "aiGoto" or node ~= u.applied.node then
-    commandUnit(u, { mode = "aiGoto", node = node, speedCap = speedCap })
+    commandUnit(u, { mode = "aiGoto", node = node, speedCap = speedCap, aggression = aggression })
   end
 end
 
@@ -684,9 +707,19 @@ end
 -- Race driver: a racing unit drives a corridor on its own racing line (pog_chase_racing builds and sends
 -- it). Returns true when unit u is racing after the suspect, false when it must be driven another way
 -- (no corridor: the way starts behind it, no road, the driver gave up; then the game's AI drives).
-local function raceDrive(u, up, pp, lead, intercept)
+-- blind: out of sight, it races to where the police believe the suspect is (pog_chase_knowledge), not to pp.
+local function raceDrive(u, up, pp, lead, intercept, blind)
   if not cfg("chase.raceDriver") or not Rc() or not (state.index and state.index.done) then
     return false
+  end
+  if blind then
+    local est = K().estimate(state.track, now())
+    if not (est.pos and est.vel) then return false end
+    local v = math.sqrt(est.vel.x ^ 2 + est.vel.y ^ 2)
+    local dx, dy = est.pos.x - up.pos.x, est.pos.y - up.pos.y
+    local dl = math.max(1e-6, math.sqrt(dx * dx + dy * dy))
+    pp = { pos = est.pos, vel = { x = est.vel.x, y = est.vel.y, z = 0 }, speed = v,
+      dir = v > 0.5 and { x = est.vel.x / v, y = est.vel.y / v, z = 0 } or { x = dx / dl, y = dy / dl, z = 0 } }
   end
   local police = {}
   if state.unit then police[#police + 1] = state.unit.vehId end
@@ -694,7 +727,8 @@ local function raceDrive(u, up, pp, lead, intercept)
   for _, w in ipairs(state.wrecks) do police[#police + 1] = w.vehId end
   return Rc().drive(state.racing, u, up, pp, {
     t = now(), index = state.index, playerId = state.playerId, playerRoad = state.playerRoad,
-    path = predictAhead(pp, up).path, police = police, lead = lead, intercept = intercept,
+    path = not blind and predictAhead(pp, up).path or nil, police = police, lead = lead, intercept = intercept,
+    blind = blind,
     standOff = H().standsOff(state.heat, cfg("chase.armedResponse")),
     aggression = cfg("chase.pursuitAggression"), wallCheck = cfg("chase.raceWallCheck"),
     command = commandUnit,
@@ -803,12 +837,9 @@ local function driveRole(u, r, up, pp, tac, callsign, gap, searchPos)
       commandUnit(u, { mode = "aiFollow", targetId = leader, aggression = SECONDARY_AGGRESSION })
     end
   elseif role == "cutoff" or role == "post" then
-    if u.applied.mode ~= "aiGoto" or u.applied.node ~= r.node then
-      local cutoff = role == "cutoff"
-      local cap = cutoff and CUTOFF_SPEED_CAP or cfg("chase.responseSpeed")
-      commandUnit(u, { mode = "aiGoto", node = r.node, speedCap = cap,
-        aggression = cutoff and CUTOFF_AGGRESSION or nil })
-    end
+    local cutoff = role == "cutoff"
+    gotoUnit(u, nodePos(r.node), cutoff and CUTOFF_SPEED_CAP or cfg("chase.responseSpeed"), r.node,
+      cutoff and CUTOFF_AGGRESSION or nil)
   elseif role == "search" then
     gotoUnit(u, searchPos, cfg("chase.searchSpeed"))
   else -- respond
@@ -847,6 +878,10 @@ local function applyDriver(d, unitPose, playerPose)
     local r = state.roles[u.vehId]
     if r and (r.role == "cutoff" or r.role == "post") then
       driveRole(u, r, unitPose, playerPose, state.tactics, state.brain.callsign, nil, d.pos)
+    elseif state.brain.state == "lost" and state.racing and state.racing.seenOffRoad
+        and raceDrive(u, unitPose, playerPose, false, false, true) then -- luacheck: ignore 542
+      -- Off the road and out of sight (in-game run 2026-12-11: the cop drove to the nearest road and gave up):
+      -- on along the suspect's tracks to where it was last seen, and the way it was going.
     elseif state.brain.state == "search" and d.pos then
       driveGoto(searchGoal(d.pos, unitPose.pos), cfg("chase.searchSpeed"))
     else
@@ -1010,12 +1045,74 @@ local function unitHeadlights(b, n)
 end
 
 -- Ask the pool for one more backup car: ahead of the suspect on its predicted road if possible.
+-- One-on-one test (POG Cops "1 cop behind me"): a fast sedan right behind the player's car, facing the same
+-- way at the player's speed. Tries the SOLO steps straight back (no wall between), then any nearby road spot.
+-- (The squad test places its backups the same way, further back: steps, tiers and purpose.) `tiers`: pool tiers or
+-- "model/config" to take the car from (default a patrol car); `pinned`: the car joins as a backup the backup count
+-- does not send home (test: POG Cops "behind me" buttons).
+local function placeSolo(pp, steps, tiers, purpose, pinned)
+  purpose = purpose or (pinned and "backup") or "solo"
+  local p = pool()
+  if not p or (p.counts().parked or 0) == 0 then
+    state.lastSpawnError = p and "no parked pool car" or "no pool"
+    return false
+  end
+  local fl = math.sqrt(pp.dir.x * pp.dir.x + pp.dir.y * pp.dir.y)
+  if fl < 1e-6 then
+    state.lastSpawnError = "player heading is vertical"
+    return false
+  end
+  local f = { x = pp.dir.x / fl, y = pp.dir.y / fl, z = 0 }
+  local fwdSpeed = math.max(0, (pp.vel.x or 0) * f.x + (pp.vel.y or 0) * f.y)
+  local eye = { x = pp.pos.x, y = pp.pos.y, z = pp.pos.z + SOLO.LIFT_M }
+  local function place(pos, dir, speed, how)
+    local slot, err = p.materialize(pos, dir, speed, tiers or { "patrol" })
+    if not slot then return false, err end
+    state.pending = { slot = slot, t = now(), purpose = purpose, pinned = pinned,
+      spot = { pos = pos, dir = dir, node = how } }
+    state.lastSpawnError = nil
+    log().info("chase", "%s: unit placed %.1f m behind the player (%s)", purpose, dist2d(pos, pp.pos), how)
+    return true
+  end
+  local why
+  for _, back in ipairs(steps or SOLO.STEPS_M) do
+    local pos = { x = pp.pos.x - f.x * back, y = pp.pos.y - f.y * back, z = pp.pos.z }
+    if ray(eye, { x = pos.x, y = pos.y, z = pos.z + SOLO.LIFT_M }) then
+      why = "wall behind the player"
+      break -- further back is behind the same wall
+    end
+    local ok, err = place(pos, f, fwdSpeed, "in line")
+    if ok then return true end
+    why = err
+  end
+  -- Nearest road nodes first (a random sample rarely lands in so small a circle), facing the player's way.
+  local near = {}
+  for _, node in ipairs(state.index and state.index.list or {}) do
+    local d = dist2d(node, pp.pos)
+    if d >= SOLO.FALLBACK_MIN_M and d <= SOLO.FALLBACK_M then near[#near + 1] = { node = node, d = d } end
+  end
+  table.sort(near, function(a, b) return a.d < b.d end)
+  for _, c in ipairs(near) do
+    local ok, err = place({ x = c.node.x, y = c.node.y, z = c.node.z }, f, 0, c.node.name)
+    if ok then return true end
+    why = err
+  end
+  state.lastSpawnError = why or "no road in range"
+  return false
+end
+
 local function requestBackup(pp)
   local t = now()
   if not canSpawn() or t - state.lastBackupTry < SPAWN_RETRY_S then
     return
   end
   state.lastBackupTry = t
+  if state.solo then
+    -- Squad test (POG Cops "several cops behind me"): in line behind the player, each further back than the last.
+    local base = 18 + 11 * #state.backups
+    placeSolo(pp, { base, base + 3, base + 7, base + 12 }, state.soloTiers or tierPrefs(), "backup")
+    return
+  end
   if not state.backupCalled then
     state.backupCalled = true
     local unitName = state.brain.callsign
@@ -1116,7 +1213,7 @@ local function driveBackups(dt, pp)
     pursuitAge = state.pursuitSince and now() - state.pursuitSince or 0, maxBackups = cfg("chase.maxBackups"),
     -- an armed suspect, or one officers are cleared to fire on, gets more units at once
     violent = state.heat.violent == true or (state.force ~= nil and state.force.level == 2) })
-  if state.solo then want = 0 end -- one-on-one test: nobody joins
+  if state.solo then want = state.soloBackups or 0 end -- one-on-one test: nobody joins (squad test: its backups)
   local active = 0
   for i = #state.backups, 1, -1 do
     local b = state.backups[i]
@@ -1554,60 +1651,6 @@ local function speedLimitAt(pos)
   return state.limit
 end
 
--- One-on-one test (POG Cops "1 cop behind me"): a fast sedan right behind the player's car, facing the same
--- way at the player's speed. Tries the SOLO steps straight back (no wall between), then any nearby road spot.
--- `tiers`: pool tiers or "model/config" to take the car from (default a patrol car); `pinned`: the car joins as a
--- backup the backup count does not send home (test: POG Cops "behind me" buttons).
-local function placeSolo(pp, tiers, pinned)
-  local p = pool()
-  if not p or (p.counts().parked or 0) == 0 then
-    state.lastSpawnError = p and "no parked pool car" or "no pool"
-    return false
-  end
-  local fl = math.sqrt(pp.dir.x * pp.dir.x + pp.dir.y * pp.dir.y)
-  if fl < 1e-6 then
-    state.lastSpawnError = "player heading is vertical"
-    return false
-  end
-  local f = { x = pp.dir.x / fl, y = pp.dir.y / fl, z = 0 }
-  local fwdSpeed = math.max(0, (pp.vel.x or 0) * f.x + (pp.vel.y or 0) * f.y)
-  local eye = { x = pp.pos.x, y = pp.pos.y, z = pp.pos.z + SOLO.LIFT_M }
-  local function place(pos, dir, speed, how)
-    local slot, err = p.materialize(pos, dir, speed, tiers or { "patrol" })
-    if not slot then return false, err end
-    state.pending = { slot = slot, t = now(), purpose = pinned and "backup" or "solo", pinned = pinned,
-      spot = { pos = pos, dir = dir, node = how } }
-    state.lastSpawnError = nil
-    log().info("chase", "solo: unit placed %.1f m behind the player (%s)", dist2d(pos, pp.pos), how)
-    return true
-  end
-  local why
-  for _, back in ipairs(SOLO.STEPS_M) do
-    local pos = { x = pp.pos.x - f.x * back, y = pp.pos.y - f.y * back, z = pp.pos.z }
-    if ray(eye, { x = pos.x, y = pos.y, z = pos.z + SOLO.LIFT_M }) then
-      why = "wall behind the player"
-      break -- further back is behind the same wall
-    end
-    local ok, err = place(pos, f, fwdSpeed, "in line")
-    if ok then return true end
-    why = err
-  end
-  -- Nearest road nodes first (a random sample rarely lands in so small a circle), facing the player's way.
-  local near = {}
-  for _, node in ipairs(state.index and state.index.list or {}) do
-    local d = dist2d(node, pp.pos)
-    if d >= SOLO.FALLBACK_MIN_M and d <= SOLO.FALLBACK_M then near[#near + 1] = { node = node, d = d } end
-  end
-  table.sort(near, function(a, b) return a.d < b.d end)
-  for _, c in ipairs(near) do
-    local ok, err = place({ x = c.node.x, y = c.node.y, z = c.node.z }, f, 0, c.node.name)
-    if ok then return true end
-    why = err
-  end
-  state.lastSpawnError = why or "no road in range"
-  return false
-end
-
 local function maintainUnit(playerPose)
   local t = now()
   if state.pending and t - state.pending.t > PENDING_TIMEOUT_S then
@@ -1620,7 +1663,7 @@ local function maintainUnit(playerPose)
   end
   if state.soloSpawn and not state.unit and canSpawn() and t - state.lastSpawnTry >= SPAWN_RETRY_S then
     state.lastSpawnTry = t
-    if placeSolo(playerPose, state.soloTiers) then state.soloSpawn = nil end
+    if placeSolo(playerPose, nil, state.soloTiers) then state.soloSpawn = nil end
     return
   end
   if state.held then return end -- cops removed from the test app: none until one is asked for
@@ -1742,6 +1785,8 @@ local function tickInner(dt)
   local bstate = state.brain.state
   if seen and state.racing and (bstate == "pursuit" or bstate == "lost") then
     Rc().recordTrail(state.racing, pp.pos, speed) -- police know the suspect's tracks only where they saw it drive
+    -- Last seen off the road: once out of sight, the lead goes on along its tracks (applyDriver), not to a road.
+    state.racing.seenOffRoad = (state.playerRoad and state.playerRoad.dist or 0) > T().DEFAULTS.offroadEnterM
   end
   local active = bstate == "pursuit" or bstate == "lost"
   local verdict
@@ -1974,7 +2019,7 @@ end
 --- Forget the chase and the record; the unit goes back to patrol.
 function M.reset()
   if not state.ctx then return false end
-  state.solo, state.soloSpawn, state.held, state.soloTiers = nil, nil, nil, nil
+  state.solo, state.soloSpawn, state.held, state.soloTiers, state.soloBackups = nil, nil, nil, nil, nil
   releaseAllBackups()
   releaseAllWrecks()
   resetChase()
@@ -2005,6 +2050,18 @@ function M.solo(choice)
   state.soloTiers = type(choice) == "string" and { choice } or nil
   H().offense(state.heat, "stolen", now())
   log().info("chase", "test: one-on-one with a sedan behind the player, no backup")
+  return true
+end
+
+--- Test (POG Cops app, "several cops behind me"): like solo, with n units in all (2..6, clamped), every one in line
+-- behind the player's car, so a rolling box or a PIT with backup can be tried at once. Greyson, 2026-12-11: "spawn 1
+-- cop behind me only does 1 and thats not enough to test rolling box". Returns true, or false when the chase is
+-- not running.
+function M.soloSquad(n)
+  n = math.max(2, math.min(6, math.floor(tonumber(n) or 4)))
+  if not M.solo() then return false end
+  state.soloBackups = n - 1
+  log().info("chase", "test: %d police cars in line behind the player", n)
   return true
 end
 
@@ -2046,7 +2103,7 @@ function M.spawnBehind(choice)
     local want = math.max(1, tierMinLevel(tier) or 1, H().level(state.heat))
     M.setStars(want)
   end
-  local ok = placeSolo(pp, { choice }, state.unit ~= nil)
+  local ok = placeSolo(pp, nil, { choice }, nil, state.unit ~= nil)
   log().info("chase", "test: %s car behind the player: %s", choice, ok and "placed" or tostring(state.lastSpawnError))
   return ok, not ok and state.lastSpawnError or nil
 end
@@ -2101,6 +2158,27 @@ local function tick(dt)
   if slow then
     log().info("chase", "slow tick with %d unit(s) out, %s", (state.unit and 1 or 0) + #state.backups,
       Prof().describe(slow))
+  end
+  -- During a chase, one "perf:" line every PERF_LOG_S from the scheduler's frame window (Greyson 2026-12-11:
+  -- long chases lose fps fast). The window restarts when a chase starts, so it covers chase time only.
+  local sc = state.ctx.scheduler
+  local brainState = state.brain and state.brain.state
+  if not sc.frameWindow then return end
+  if brainState == nil or brainState == "patrol" or brainState == "clear" then
+    state.perf = nil
+  elseif not state.perf then
+    sc.frameWindow(true)
+    state.perf = { at = now(), ticks = prof.ticks, totalMs = prof.totalMs }
+  elseif now() - state.perf.at >= Prof().PERF_LOG_S then
+    local w = sc.frameWindow(true)
+    local ticks = prof.ticks - state.perf.ticks
+    local c = { vehicles = #adapter().vehicleIds(), units = (state.unit and 1 or 0) + #state.backups,
+      tickAvgMs = ticks > 0 and (prof.totalMs - state.perf.totalMs) / ticks or 0 }
+    log().info("chase", "perf: %s", Prof().describePerf(w, c))
+    state.framePerf = { fps = w.fps, worstMs = w.worstMs, slowFrames = w.slowFrames, ourAvgMs = w.ourAvgMs,
+      ourMaxMs = w.ourMaxMs, memMB = w.memKB / 1024, vehicles = c.vehicles, units = c.units,
+      tickAvgMs = c.tickAvgMs }
+    state.perf = { at = now(), ticks = prof.ticks, totalMs = prof.totalMs }
   end
 end
 
@@ -2315,6 +2393,7 @@ function M.pogStatus()
   s.silentApproach = state.lightbar ~= nil and state.lightbar.silent or false
   s.solo, s.held = state.solo == true, state.held == true
   s.tickProfile = state.profile and Prof().status(state.profile) or nil
+  s.framePerf = state.framePerf
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,

@@ -68,6 +68,7 @@ M.DEFAULTS = {
   clearCooldownS = 15.0,       -- s after an outcome before radar enforcement resumes
   disabledRecoverS = 5.0,      -- s in disabled before asking for a respawn
   pursuitCalloutS = 15.0,      -- s between "still with it" updates
+  lostGraceS = 2.5,            -- s out of every unit's sight before a pursuit counts as lost
 }
 
 --- A new brain. opts = { callsign, overrides = { ...DEFAULTS keys } }.
@@ -87,7 +88,7 @@ local function enter(b, out, state, why)
   if b.state ~= state then
     b.history[#b.history + 1] = { t = b.t, from = b.state, to = state, why = why }
     if #b.history > 30 then table.remove(b.history, 1) end
-    b.state, b.since, b.stoppedFor = state, b.t, 0
+    b.state, b.since, b.stoppedFor, b.unseenFor = state, b.t, 0, 0
     out.changed = true
   end
 end
@@ -202,10 +203,15 @@ function TICK.pursuit(b, inp, out)
     return
   end
   if not inp.seen then
+    -- A blink out of sight (a crest, a car between) is not losing it: in-game run 2026-12-11 the pursuit went
+    -- to "lost" and back every few seconds, and every unit's role and driving with it.
+    b.unseenFor = (b.unseenFor or 0) + (inp.dt or 0)
+    if b.unseenFor < b.cfg.lostGraceS - 1e-9 then return end
     radio(out, "lostSight", fields(b, inp), 3)
     enter(b, out, "lost", "lost sight")
     return
   end
+  b.unseenFor = 0
   if b.t - b.lastCallout >= b.cfg.pursuitCalloutS then
     b.lastCallout = b.t
     radio(out, "pursuit", fields(b, inp), 1)

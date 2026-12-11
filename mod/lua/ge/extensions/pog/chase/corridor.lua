@@ -91,8 +91,26 @@ M.DEFAULT_CAR = { length = 4.6, width = 1.9 }
 M.PROBE_HEIGHT_M = 0.8         -- m above the road: bumper height, clear of kerbs
 M.PROBE_MARGIN_M = 0.3         -- m kept from a wall the probe found
 M.PROBE_MIN_ROOM_M = 1.2       -- m: never report less (a probe that starts inside something)
+-- Turning round in the road (uTurn below; Greyson 2026-12-11: U-turns took too long, cops backed up and made
+-- three-point turns where the road was wide):
+M.U_TURN_EDGE_M = 1.0          -- m beyond the road graph's half-width a U-turn may use (kerb, verge) [unverified]
+M.U_TURN_BODY_M = 1.4          -- m from the car's centre to its side plus the race driver's edge margin
+M.U_TURN_MIN_R = 6.0           -- m: tightest circle the race driver's car follows (2.9 m wheelbase at 0.55 rad of
+                               -- lock puts the front axle on 5.6 m)
+M.U_TURN_MAX_R = 9.0           -- m: no wider than this on a wide road
+M.U_TURN_MAX_SPEED = 15.0      -- m/s: faster than this the unit does not turn round here
+M.U_TURN_MAX_ANGLE = 0.6       -- rad between the unit's heading and its road beyond which it is not driving along it
+M.U_TURN_DECEL = 5.0           -- m/s^2: the lead-in is long enough to slow down at this ...
+M.U_TURN_ALAT = 5.0            -- ... to the turn's speed at this lateral acceleration
+M.U_TURN_SHIFT_SLOPE = 0.25    -- m sideways per m along when the lead-in moves over to the right-hand edge
+M.U_TURN_LEAD_MIN_M = 4.0      -- m of lead-in at least
+M.U_TURN_TAIL_M = 30.0         -- m of road straight back after the turn
+M.U_TURN_ROOM_M = 1.7          -- m of room each side of the turn's centre line (0.3 m of play for the car)
+M.U_TURN_STEP_RAD = 0.2        -- rad of the circle between two corridor points
+M.U_TURN_STEP_M = 4.0          -- m between corridor points on the straight parts
 
 local sqrt, max, min = math.sqrt, math.max, math.min
+local abs, cos, sin, pi = math.abs, math.cos, math.sin, math.pi
 
 local function unit2(x, y)
   local l = sqrt(x * x + y * y)
@@ -1017,6 +1035,71 @@ function M.build(index, inp)
 end
 
 -- Obstacles ----------------------------------------------------------------------------------------
+
+--- Turn round in the road: for a unit whose way starts behind it (build's "uTurn") on a road wide enough to
+-- turn in one sweep. A lead-in that moves over to the right-hand edge and slows down, a half circle to the
+-- left across the road, then the road straight back. Returns flat, meta = { kind = "uTurn", length, vEnd,
+-- back = { x, y } (the direction it drives off in), radius }, or nil and "noRoad" (no road stretch), "oneWay",
+-- "fast" (faster than U_TURN_MAX_SPEED), "angle" (not driving along its road) or "narrow" (a three-point turn:
+-- left to the game's AI). The road is taken as straight along the unit's stretch.
+function M.uTurn(index, u)
+  local a, b = u.n1 and index.byName[u.n1], u.n2 and index.byName[u.n2]
+  if not (a and b) or a == b then
+    return nil, "noRoad"
+  end
+  local l = linkBetween(a, b) or linkBetween(b, a)
+  if l and l.oneWay then
+    return nil, "oneWay"
+  end
+  local speed = u.speed or 0
+  if speed > M.U_TURN_MAX_SPEED then
+    return nil, "fast"
+  end
+  local ex, ey = unit2(b.x - a.x, b.y - a.y)
+  local hx, hy = unit2(u.dir.x, u.dir.y)
+  local along = ex * hx + ey * hy
+  if along < 0 then ex, ey, along = -ex, -ey, -along end
+  if along < cos(M.U_TURN_MAX_ANGLE) then
+    return nil, "angle"
+  end
+  local rx, ry = ey, -ex -- right of the way it drives
+  local s0 = (u.pos.x - a.x) * ex + (u.pos.y - a.y) * ey
+  local l0 = (u.pos.x - a.x) * rx + (u.pos.y - a.y) * ry
+  local w = min(a.radius or 0, b.radius or 0)
+  local edge = w + M.U_TURN_EDGE_M - M.U_TURN_BODY_M -- furthest the car's centre may go from the road's middle
+  local radius = min(M.U_TURN_MAX_R, edge)
+  if radius < M.U_TURN_MIN_R then
+    return nil, "narrow"
+  end
+  -- Start the circle where the unit is, if the far side then still fits; else further right first.
+  local lStart = max(-edge + 2 * radius, min(edge, l0))
+  local vTurn = sqrt(M.U_TURN_ALAT * radius)
+  local lead = max(M.U_TURN_LEAD_MIN_M, (speed * speed - vTurn * vTurn) / (2 * M.U_TURN_DECEL),
+    abs(lStart - l0) / M.U_TURN_SHIFT_SLOPE)
+  local z, room = u.pos.z or 0, M.U_TURN_ROOM_M
+  local pts = {}
+  local function at(sv, lv, cap)
+    push(pts, a.x + ex * sv + rx * lv, a.y + ey * sv + ry * lv, z, room, room, cap)
+  end
+  local n = math.max(1, math.floor(lead / M.U_TURN_STEP_M + 0.5))
+  for i = 0, n do
+    local k = i / n
+    local ease = k * k * (3 - 2 * k) -- smooth start and end of the move over
+    at(s0 + lead * k, l0 + (lStart - l0) * ease)
+  end
+  local sc, lc = s0 + lead, lStart - radius -- the circle's centre, left of the start
+  local steps = math.ceil(pi / M.U_TURN_STEP_RAD)
+  for i = 1, steps do
+    local th = pi * i / steps
+    at(sc + radius * sin(th), lc + radius * cos(th), vTurn)
+  end
+  local tail = math.max(1, math.floor(M.U_TURN_TAIL_M / M.U_TURN_STEP_M + 0.5))
+  for i = 1, tail do
+    at(sc - M.U_TURN_TAIL_M * i / tail, lStart - 2 * radius)
+  end
+  local flat, length = finish(pts, math.huge)
+  return flat, { kind = "uTurn", length = length, vEnd = vTurn, back = { x = -ex, y = -ey }, radius = radius }
+end
 
 --- The cars the race driver must know about: those on or just beside the corridor ahead of the unit.
 --   cars = { { x, y, vx, vy, length, width }, ... } (centres; the caller leaves out the unit itself and

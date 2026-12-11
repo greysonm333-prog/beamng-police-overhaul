@@ -32,7 +32,11 @@ M.DEFAULTS = {
   primarySwitchRatio = 0.6,  -- another unit must be this much closer (fraction of the primary's distance) ...
   primarySwitchMinM = 40.0,  -- ... while the primary is farther than this ...
   primarySwitchHoldS = 2.0,  -- ... for this long before it becomes the primary
-  cutoffHoldS = 2.0,         -- s a cutoff keeps its node before it is reconsidered
+  -- In-game run 2026-12-11: 156 role changes in 73 s with five units; every change sent the car on a new route
+  -- (and often to the game's AI, which turned it round). Roles now stick unless something real changed.
+  cutoffHoldS = 5.0,         -- s a cutoff keeps its node before it is reconsidered
+  cutoffMoveM = 150.0,       -- m: a cutoff keeps its node while the route's best node lies within this of it
+  secondaryHoldS = 5.0,      -- s a follower keeps following before it may be sent to cut off
   cutoffMetM = 40.0,         -- m: a cutoff this close to the suspect has met it and joins the chase
   cutoffSpacingM = 60.0,     -- m between two cutoff nodes
 }
@@ -106,26 +110,48 @@ local function assignPursuit(cmd, inp, list)
   local primary = choosePrimary(cmd, list, t)
   roles[primary] = { role = "primary" }
   local takenRoutes, takenNodes = {}, {}
-  -- Keep cutoffs that still hold a reachable node on a predicted route (hold time), so they do not wander.
+  -- Keep cutoffs that still hold a node on a predicted route, so they do not wander: within the hold time
+  -- whatever the options say, then while the route is still reachable and its best node has not moved far.
   for _, u in ipairs(list) do
     local old = prev[u.id]
     local opts = inp.options and inp.options[u.id] or {}
-    if u.id ~= primary and old and old.role == "cutoff" and u.dist > c.cutoffMetM then
+    if u.id ~= primary and old and old.role == "cutoff" and u.dist > c.cutoffMetM and not takenRoutes[old.route] then
       local opt = opts[old.route]
       local young = t - (old.since or t) < c.cutoffHoldS
-      if opt and opt.node == old.node and (opt.reachable or young) and not takenRoutes[old.route] then
-        roles[u.id] = { role = "cutoff", node = old.node, route = old.route, since = old.since }
+      local near = opt and opt.reachable and old.x and opt.x
+        and (opt.x - old.x) ^ 2 + ((opt.y or 0) - (old.y or 0)) ^ 2 <= c.cutoffMoveM ^ 2
+      local keep
+      if young or near then
+        keep = old
+      elseif opt and opt.reachable and opt.node then
+        keep = { role = "cutoff", node = opt.node, route = old.route, since = t, x = opt.x, y = opt.y }
+      end
+      if keep then
+        roles[u.id] = keep
         takenRoutes[old.route] = true
-        takenNodes[#takenNodes + 1] = opt
+        takenNodes[#takenNodes + 1] = { x = keep.x or (opt and opt.x) or 0, y = keep.y or (opt and opt.y) or 0 }
       end
     end
   end
-  local chainTail = primary
-  for _, u in ipairs(list) do
+  -- Followers keep their places in the chain (a swap of distances must not reorder it); newcomers join the end.
+  local others = {}
+  for i, u in ipairs(list) do
+    if not roles[u.id] then others[#others + 1] = { u = u, i = i } end
+  end
+  local function rank(e)
+    local old = prev[e.u.id]
+    return (old and old.role == "secondary" and old.chain) or (1e6 + e.i)
+  end
+  table.sort(others, function(a, b) return rank(a) < rank(b) end)
+  local chainTail, chainN = primary, 0
+  for _, e in ipairs(others) do
+    local u = e.u
     if not roles[u.id] then
       local opts = inp.options and inp.options[u.id] or {}
+      local old = prev[u.id]
+      local following = old and old.role == "secondary" and t - (old.since or t) < c.secondaryHoldS
       local pick
-      if u.dist > c.cutoffMetM then
+      if u.dist > c.cutoffMetM and not following then
         for r, opt in ipairs(opts) do
           if not takenRoutes[r] and opt.reachable and opt.node and farFromAll(c, opt, takenNodes) then
             pick = r
@@ -135,11 +161,13 @@ local function assignPursuit(cmd, inp, list)
       end
       if pick then
         local opt = opts[pick]
-        roles[u.id] = { role = "cutoff", node = opt.node, route = pick, since = t }
+        roles[u.id] = { role = "cutoff", node = opt.node, route = pick, since = t, x = opt.x, y = opt.y }
         takenRoutes[pick] = true
         takenNodes[#takenNodes + 1] = opt
       else
-        roles[u.id] = { role = "secondary", followId = chainTail }
+        chainN = chainN + 1
+        local since = (old and old.role == "secondary") and old.since or t
+        roles[u.id] = { role = "secondary", followId = chainTail, chain = chainN, since = since }
         chainTail = u.id
       end
     end
