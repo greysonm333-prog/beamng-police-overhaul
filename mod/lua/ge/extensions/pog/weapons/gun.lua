@@ -38,8 +38,9 @@ M.CARS_FILE = "settings/pog/gun/cars.json" -- gun per car (model and config file
 M.AIM_EVENT = "PogGunAim"
 
 M.SETTINGS = {
-  ["gun.weapon"] = { type = "enum", values = D.POOLS.player, default = "glock",
-    description = "The weapon in your hand (the player pool: street guns). Next / previous weapon keys cycle it." },
+  ["gun.weapon"] = { type = "enum", values = D.GUN_ORDER, default = "glock",
+    description = "The weapon in your hand: any weapon (street guns, police guns, test guns). Next / previous "
+      .. "weapon keys cycle it." },
   ["gun.ammo"] = { type = "boolean", default = true,
     description = "Limited magazines with reloads (off = endless ammo)." },
   ["gun.frontBlockDeg"] = { type = "number", default = DA.FRONT_BLOCK_DEG, min = 0, max = 90,
@@ -117,7 +118,7 @@ local function newStats()
 end
 
 local function currentWeapon()
-  return D.weapon(cfg("gun.weapon")) or D.weapon(D.POOLS.player[1])
+  return D.weapon(cfg("gun.weapon")) or D.weapon(D.GUN_ORDER[1])
 end
 
 local function ammoOf(w)
@@ -662,7 +663,7 @@ local function restoreSeatPrompts()
 end
 
 local function inPool(id)
-  for _, p in ipairs(D.POOLS.player) do
+  for _, p in ipairs(D.GUN_ORDER) do
     if p == id then return true end
   end
   return false
@@ -709,21 +710,21 @@ local function switchTo(id, quiet)
   end
 end
 
---- Pick a weapon of the player pool by id (the HUD dropdown). The car remembers it (gun.perCar).
+--- Pick any weapon by id (the HUD dropdown). The car remembers it (gun.perCar).
 -- Returns the weapon id, or nil and an error.
 function M.selectWeapon(id)
   if not state.ctx then return nil, "gun not running" end
-  if not inPool(id) then return nil, "not a player weapon: " .. tostring(id) end
+  if not inPool(id) then return nil, "unknown weapon: " .. tostring(id) end
   if id ~= currentWeapon().id then switchTo(id) end
   saveCar(id)
   M.pushUi()
   return id
 end
 
---- Switch to the next (step 1) or previous (step -1) weapon of the player pool. Returns the new weapon id.
+--- Switch to the next (step 1) or previous (step -1) weapon of the list (D.GUN_ORDER). Returns the new weapon id.
 function M.nextWeapon(step)
   if not state.ctx then return nil end
-  local pool = D.POOLS.player
+  local pool = D.GUN_ORDER
   local cur = currentWeapon().id
   local at = 1
   for i, id in ipairs(pool) do
@@ -884,7 +885,7 @@ function M.uiState()
     running = true, out = state.out, aiming = state.out, mode = aim.inside == false and "tp" or "fp",
     onFoot = aim.onFoot or nil,
     aimMode = aim.mode,
-    weapon = w.label, weaponId = w.id, pool = D.POOLS.player, ammo = cfg("gun.ammo") and ammoOf(w) or nil,
+    weapon = w.label, weaponId = w.id, pool = D.GUN_ORDER, ammo = cfg("gun.ammo") and ammoOf(w) or nil,
     magazine = w.magazine,
     reloading = state.reloading and math.max(0, state.reloading.untilT - now()) or nil,
     lineOfFire = aim.status or "clear", range = aim.dist, driverOpen = open.driver ~= nil,
@@ -927,7 +928,7 @@ function M.pogStart(ctx)
   state.rngState = (ctx.seed or 1) % 2147483648
   state.cars, state.carFor, state.carKey = nil, nil, nil
   state.weaponList = {}
-  for _, id in ipairs(D.POOLS.player) do
+  for _, id in ipairs(D.GUN_ORDER) do
     state.weaponList[#state.weaponList + 1] = { id = id, label = D.weapon(id).label }
   end
   state.parked, state.thirdPerson = false, false

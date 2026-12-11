@@ -86,6 +86,13 @@ for _, pool in ipairs({ "police", "player", "test" }) do
   for _, id in ipairs(M.POOLS[pool]) do M.WEAPON_ORDER[#M.WEAPON_ORDER + 1] = id end
 end
 
+--- Every weapon in the order the player's gun lists and cycles them: street guns first, then the police duty guns,
+--- then the test guns (Greyson 2026-12-11: "pick any weapon from a dropdown").
+M.GUN_ORDER = {}
+for _, pool in ipairs({ "player", "police", "test" }) do
+  for _, id in ipairs(M.POOLS[pool]) do M.GUN_ORDER[#M.GUN_ORDER + 1] = id end
+end
+
 -- Recoil bloom: each shot adds `perShot` heat (0..1); heat decays with time constant `recoverS`; the spread is
 -- spreadDeg * (1 + heat * maxFactor). Rapid fire opens the group, a pause brings it back.
 M.BLOOM = {

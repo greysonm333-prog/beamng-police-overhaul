@@ -1333,7 +1333,9 @@ function M.uiState()
   local cars = {}
   for id, info in pairs(state.carInfo) do cars[#cars + 1] = info; info.vehId = id end
   return {
-    running = true, weapon = cfg("weapons.weapon"), weapons = weaponList(), stats = state.stats,
+    running = true, weapon = cfg("weapons.weapon"), weapons = weaponList(),
+    -- the gun in the player's hand (pog_weapons_gun's setting; the app's "your gun" dropdown)
+    gunWeapon = state.ctx.config.isDefined("gun.weapon") and cfg("gun.weapon") or nil, stats = state.stats,
     spreadDeg = state.lastSpreadDeg,
     inFlight = #state.bullets, pending = (function() local n = 0 for _ in pairs(state.pending) do n = n + 1 end
       return n end)(), holes = state.holes:counts(), settings = settings, hits = hits, cars = cars,

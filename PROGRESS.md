@@ -32,6 +32,9 @@
 - **POG Cops fleet test tools (unit-tested only):** wanted-stars stepper (`pog_chase_main.setStars(n)`), "car
   behind me" by tier or exact car (`spawnBehind(choice)`, joins as a pinned backup the backup count keeps),
   `solo(choice)`, pool car list and each unit's car/tier in the app. `heat.setLevel`, `pool.slotOf`.
+- **Any weapon from a dropdown (2026-12-11, unit-tested only):** the player's gun can be every weapon
+  (`ballistics_data.GUN_ORDER`: street, police, test); POG Weapons gets a "your gun" dropdown, the test weapon and
+  every choice setting become dropdowns. `docs/weapons.md`; run sheet P1-P3.
 - **Firing squad test (2026-12-10, unit-tested only):** `pog_weapons_main.firingSquad` / POG Weapons Fire tab:
   shooters in a line on any side of the player's car (or around it), gun, rounds, rate, spread, distance, shooters
   (`weapons.squad*`), `pog_lib/firing_squad`. Run sheet L17-L19.

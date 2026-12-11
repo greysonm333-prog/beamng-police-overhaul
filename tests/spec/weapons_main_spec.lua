@@ -447,6 +447,12 @@ describe("weapons main: ui and lifecycle", function()
     expect(#ui.settings > 10).toBeTruthy()
   end)
 
+  it("tells the app which gun is in the player's hand, when the gun runs", function()
+    expect(main.uiState().gunWeapon).toBe(nil) -- gun.weapon not defined in this spec
+    core.config.define("gun.weapon", { type = "enum", values = { "glock", "rifle" }, default = "rifle" })
+    expect(main.uiState().gunWeapon).toBe("rifle")
+  end)
+
   it("holds fire for automatic weapons and stops on release", function()
     core.config.set("weapons.weapon", "rifle")
     main.triggerDown("camera")

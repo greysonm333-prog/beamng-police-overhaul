@@ -281,7 +281,7 @@ has a gun pool with glocks / smgs / ars". The run-5 log showed no sound errors (
 - **Gun pools** (`ballistics_data.POOLS`): police = duty pistol 9 mm / .40, patrol rifle, shotgun (buck / slug),
   marksman rifle; player = Glock 19, Glock with auto switch, .38 snub revolver, micro SMG, AK pistol, AK-47, AR-15,
   sawed-off (2 shells, wide pattern); test = .50 BMG. New rounds 7.62x39 and .38 Special. The gun uses its own
-  setting `gun.weapon` (player pool only); next / previous weapon keys and the app's arrows cycle it, each weapon
+  setting `gun.weapon` (player pool only until 2026-12-11, now every weapon: see below); next / previous weapon keys and the app's arrows cycle it, each weapon
   keeps its magazine, switching stops a burst or reload. The weapons test bench still lists every weapon.
 - Fixed on the way: the gun first asked the car for the driver's eye only after 1 s (start value of the retry timer).
 
@@ -291,7 +291,7 @@ Greyson: "One gun per car but you can switch guns without resetting ur car (mayb
 then ...). Maybe a mini drop down in the hud app showing wanted level, ammo, gun drop downs?" So the gun stays
 out of the parts menu (a part change respawns the car and drops its speed).
 
-- **Dropdown** in the POG Gun app lists the player pool (`uiState().weapons` = `{ id, label }`); picking calls
+- **Dropdown** in the POG Gun app lists every weapon since 2026-12-11 (`uiState().weapons` = `{ id, label }`); picking calls
   `uiAction("selectWeapon", id)` -> `pog_weapons_gun.selectWeapon(id)`. The arrows and keys still cycle. A
   switch only changes the setting `gun.weapon`: nothing is sent to the car, so speed and damage are untouched.
 - **One gun per car** (setting `gun.perCar`, default on): the pick is saved under the car's model and config
@@ -708,3 +708,16 @@ model (11 ms) plus first-use loading. Changes: effect triangles (tracers, then s
 (`drawTracersMs`, `drawSparksMs`, `drawDebrisMs` next to holes/debug, shown in POG Weapons > Perf), and a frame over
 3 ms logs "slow draw" with the time of each part and the counts (once per 10 s), so the next log names the culprit.
 The debug view (`weapons.debug`) costs about 2.5 ms a frame by itself; it was on at some point in that session.
+
+## Any weapon from a dropdown (2026-12-11, unit-tested only)
+
+Greyson: "MAKE THE DROPDOWN ON POG WEAPONS LET YOU PICK ANY WEAPON FRM A DROPDOWN".
+
+- The gun in your hand can be any weapon: `ballistics_data.GUN_ORDER` = street guns, then police duty guns, then
+  test guns (.50 BMG). `gun.weapon`, the POG Gun dropdown, `selectWeapon`, `nextWeapon` (keys and arrows) and the
+  per-car memory all use it. `selectWeapon` refuses only unknown ids ("unknown weapon: ...").
+- POG Weapons, Test tab: a "your gun (in your hand)" dropdown (calls `pog_weapons_gun.selectWeapon`; shown when
+  the gun runs, from `uiState().gunWeapon`) and the test weapon of the key binding as a dropdown with the chosen
+  round's speed / energy under it (was a clickable list).
+- Every choice setting in POG Weapons (squad side, squad gun, Tune tab enums) is a dropdown now instead of a
+  button that cycles; weapon ids show their names.

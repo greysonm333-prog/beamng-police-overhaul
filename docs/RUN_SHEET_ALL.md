@@ -239,3 +239,13 @@ automatic version in the mod is not.
 | O4 | Orbit, gun out. Hover your own car's seats, then a car parked next to you (within about 40 m). | No seat outline or "Sit here" prompt on either car. Door handles, hood, trunk and interior switches still work. |
 | O5 | Switch to the driver camera, then step out on foot. | The "Sit here" prompt is back in first person and on foot. |
 | O6 | Fire single shots in first person, then in orbit, in daylight. | A clear orange-white star at the gun on every shot, a bit bigger and longer than before but not a big triangle. Tell me if it is now too much. |
+
+## P. Pick any weapon from a dropdown (about 5 min)
+
+New on 2026-12-11, unit-tested only.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| P1 | Open POG Weapons, Test tab. Use the "your gun (in your hand)" dropdown to pick the patrol rifle, then the .50 BMG. | Both are in the list. The gun in your hand changes at once, with its name on screen, and fires that weapon. |
+| P2 | Open POG Gun and open its gun dropdown. | It lists every weapon: street guns first, then police guns, then the test .50 BMG. Next / previous weapon keys go through all of them. |
+| P3 | In POG Weapons, pick a weapon in the "test weapon" dropdown, then the firing squad "gun" and "side" dropdowns, and fire the squad. | Each is a dropdown that keeps your pick; the squad fires the gun you picked from the side you picked. |
