@@ -35,7 +35,7 @@ local function named(calls, fn)
 end
 
 before_each(function()
-  _G.pog_weapons_main, _G.pog_weapons_gun = nil, nil
+  _G.pog_weapons_main, _G.pog_weapons_gun, _G.pog_weapons_audio = nil, nil, nil
   Fake.uninstall()
   engine = Fake.install()
   core = Fake.loadCore()
@@ -197,14 +197,112 @@ describe("player gun: out, ammo, reload, fire rate", function()
     expect(gun.uiState().ammo).toBe(D.HANDLING.glock.magazine - 1)
   end)
 
-  it("plays a quiet brass sound shortly after a shot", function()
+  it("drops a spent case shortly after a shot (a real recording, quiet)", function()
     gun.setOut(true)
     gun.fire()
     local before = #engine.sounds
     frames(60)
-    local brass = engine.sounds[#engine.sounds]
-    expect(#engine.sounds > before).toBeTruthy()
-    expect(brass.volume < 0.2).toBeTruthy()
+    local cases = {}
+    for i = before + 1, #engine.sounds do
+      if engine.sounds[i].event:find("/hit_brass_small_%d%.ogg$") then cases[#cases + 1] = engine.sounds[i] end
+    end
+    expect(#cases).toBe(1)
+    expect(cases[1].volume < 0.6).toBeTruthy()
+  end)
+end)
+
+-- Sound files played after now (engine.sounds index from), by name pattern, in order.
+local function playedSince(from, pattern)
+  local out = {}
+  for i = from + 1, #engine.sounds do
+    local e = tostring(engine.sounds[i].event)
+    if e:find(pattern) then out[#out + 1] = e:match("([%w_]+)%.ogg$") or e end
+  end
+  return out
+end
+
+describe("player gun: handling sounds", function()
+  it("reloads an empty Glock with its own recordings: dry trigger, magazine out, in, slide forward", function()
+    gun.setOut(true)
+    for _ = 1, D.HANDLING.glock.magazine do
+      gun.fire()
+      frames(10)
+    end
+    frames(60)
+    local from = #engine.sounds
+    local _, why = gun.fire()
+    expect(why).toBe("empty")
+    frames(math.ceil(60 * D.HANDLING.glock.reloadS) + 5)
+    expect(table.concat(playedSince(from, "mech_"), ",")).toBe(
+      "mech_pistol9_dry,mech_pistol9_out,mech_pistol9_insert,mech_pistol9_rack")
+  end)
+
+  it("does not rack the slide on a reload before the magazine ran dry", function()
+    gun.setOut(true)
+    gun.fire()
+    frames(60)
+    local from = #engine.sounds
+    expect(gun.reload()).toBe(true)
+    frames(math.ceil(60 * D.HANDLING.glock.reloadS) + 5)
+    expect(table.concat(playedSince(from, "mech_"), ",")).toBe("mech_pistol9_out,mech_pistol9_insert")
+  end)
+
+  it("pumps a shotgun after each shot, and the shell drops after the pump", function()
+    core.config.set("gun.weapon", "shotgun")
+    gun.setOut(true)
+    frames(60)
+    local from = #engine.sounds
+    gun.fire()
+    frames(90)
+    local list = playedSince(from, "mech_shotgun_pump")
+    expect(#list).toBe(1)
+    local shells = playedSince(from, "hit_shell_")
+    expect(#shells).toBe(1)
+  end)
+
+  it("keeps a revolver's cases until the reload, then drops them before loading", function()
+    core.config.set("gun.weapon", "revolver")
+    gun.setOut(true)
+    frames(60)
+    local from = #engine.sounds
+    gun.fire()
+    frames(30)
+    gun.fire()
+    frames(60)
+    expect(#playedSince(from, "hit_brass")).toBe(0)
+    from = #engine.sounds
+    gun.reload()
+    frames(math.ceil(60 * D.HANDLING.revolver.reloadS) + 5)
+    local all = playedSince(from, "_")
+    local names = {}
+    for _, n in ipairs(all) do names[#names + 1] = n:gsub("_%d$", "") end
+    expect(table.concat(names, ",")).toBe("mech_revolver_open,hit_brass_small,hit_brass_small,"
+      .. "mech_revolver_load,mech_revolver_load,mech_revolver_close")
+  end)
+
+  it("racks the new gun when switching, and a switch stops the reload's sounds", function()
+    gun.setOut(true)
+    gun.fire()
+    frames(60)
+    gun.reload()
+    frames(5)
+    local from = #engine.sounds
+    gun.selectWeapon("ar15")
+    frames(120)
+    expect(table.concat(playedSince(from, "mech_"), ",")).toBe("mech_ar15_rack")
+  end)
+
+  it("tells the shot whether every window is up (a louder blast in the ears)", function()
+    local specs, restore = recordFire()
+    gun.setOut(true)
+    gun.fire()
+    frames(30)
+    gun.window("driver")
+    frames(60)
+    gun.fire()
+    restore()
+    expect(specs[1].sealed).toBe(true)
+    expect(specs[2].sealed).toBe(false)
   end)
 end)
 

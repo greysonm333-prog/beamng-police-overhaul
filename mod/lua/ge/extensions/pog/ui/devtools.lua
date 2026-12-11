@@ -517,6 +517,10 @@ M.BUILTIN = {
     run = function() return call("pog_weapons_main", "firingSquad") end },
   { id = "weapons.stopSquad", group = "weapons", label = "Stop squad",
     run = function() return call("pog_weapons_main", "stopSquad") end },
+  { id = "weapons.soundDirection", group = "weapons", label = "Sound direction test",
+    hint = "Three gunshots 15 m to your left, one per way of placing sounds (ui, channel3d, emitter): note which "
+      .. "came from the left; the best goes in the setting weapons.worldSound.",
+    run = function() return call("pog_weapons_audio", "soundDirectionTest") end },
   { id = "weapons.clearHoles", group = "weapons", label = "Clear bullet holes",
     run = function() return call("pog_weapons_main", "clearHoles") end },
   { id = "reports.mark", group = "reports", label = "Mark this moment",

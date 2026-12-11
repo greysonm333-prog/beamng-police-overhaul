@@ -1546,12 +1546,30 @@ end
 -- files work like events (ui/ambientSound.lua plays .ogg paths through playOnce). For sounds with no car to come
 -- from (firing squad shooters). [verified in game Lua 0.40.6: call and position field; unverified in game:
 -- whether the AudioGui channel places the sound in 3D, so callers also scale the volume by distance]
-function M.playSoundAt(fileOrEvent, pos, volume, pitch)
-  local ok, err = callAny("Engine.Audio.playOnce", "AudioGui", fileOrEvent,
+-- channel (optional): the sound description to play it with, default "AudioGui". "AudioDefault3D" is the 3D
+-- description vehicle sounds are made with (vehicle sounds.lua createSFXSource(file, "AudioDefault3D", ...));
+-- whether GE's playOnce accepts it is [unverified] (weapons.worldSound "channel3d", the sound direction test).
+function M.playSoundAt(fileOrEvent, pos, volume, pitch, channel)
+  local ok, err = callAny("Engine.Audio.playOnce", channel or "AudioGui", fileOrEvent,
     { position = vec3(pos), volume = volume or 1, pitch = pitch or 1 })
   if not ok then
     return false, err
   end
+  if err == nil then return false, "playOnce returned nil" end -- editor/audioEventsList.lua:155 checks this too
+  return true
+end
+
+--- Set one of the game's global audio parameters: Engine.Audio.getGlobalParams():setParameterValue(name, value),
+-- the calls core/sounds.lua:33-37 makes every frame (g_GameAudioBlur 0/1 muffles the game's sound under the
+-- mission screens; g_CamOnboard, c_CabinFilterReverbStrength). core_sounds writes its values in onPreRender, so
+-- a value of ours must be written after it each frame (scheduler.onRender). [verified in game Lua 0.40.6;
+-- unverified in game: whether values between 0 and 1 blur partly]
+function M.setAudioParam(name, value)
+  local ok, params = callAny("Engine.Audio.getGlobalParams")
+  if not ok then return false, params end
+  if params == nil then return false, "no global audio parameters" end
+  local okSet, err = method(params, "setParameterValue", name, value)
+  if not okSet then return false, err end
   return true
 end
 
@@ -1749,7 +1767,8 @@ end
 -- attenuates it for the listener. Vanilla gives its emitters an FMOD event ("track"); ours use the emitter's file
 -- mode (fileName, isLooping, is3D, referenceDistance, maxDistance, volume; the engine's field help: "with
 -- fileName, is3D and isLooping apply; referenceDistance/maxDistance apply unless useTrackDescriptionOnly"), which
--- no shipped Lua uses. Returns a handle or nil, err.
+-- no shipped Lua uses. o.looping = false plays the file once (a gunshot from a firing squad shooter; the caller
+-- deletes the emitter after the sound's length). Returns a handle or nil, err.
 -- [verified in game Lua 0.40.6 for event emitters; UNVERIFIED for file emitters and in game]
 function M.spawnSoundEmitter(path, o, name)
   local okC, object = callAny("createObject", "SFXEmitter")
@@ -1763,9 +1782,11 @@ function M.spawnSoundEmitter(path, o, name)
     if upcast then object = upcast(object) or object end
     local matrixF = rawget(_G, "MatrixF")
     if matrixF and object.setTransform then object:setTransform(matrixF(true)) end
-    setFields(object, { fileName = path, isLooping = true, is3D = true, playOnAdd = true,
+    local looping = o.looping ~= false
+    setFields(object, { fileName = path, isLooping = looping, is3D = true, playOnAdd = true,
       useTrackDescriptionOnly = false, referenceDistance = o.referenceDistance or 40,
-      maxDistance = o.maxDistance or 1500, volume = o.volume or 1, fadeInTime = 0.5, fadeOutTime = 0.5 })
+      maxDistance = o.maxDistance or 1500, volume = o.volume or 1, pitch = o.pitch or 1,
+      fadeInTime = looping and 0.5 or 0, fadeOutTime = looping and 0.5 or 0 })
     object.canSave = false
     object:registerObject(uniqueName(name or "pog_sound"))
     if o.pos then object:setPosition(vec3(o.pos)) end

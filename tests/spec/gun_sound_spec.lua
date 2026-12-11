@@ -22,7 +22,7 @@ describe("gun_sound", function()
 
   it("has a file on disk for every entry of the generated data", function()
     for name, len in pairs(Data.LENGTH) do
-      for _, kind in ipairs({ "ext", "int" }) do
+      for _, kind in ipairs({ "ext", "int", "cab" }) do
         for n = 1, #len[kind] do
           local f = io.open("mod/art/sound/pog/gun_" .. name .. "_" .. kind .. "_" .. n .. ".ogg", "rb")
           expect(f).toBeTruthy()
@@ -90,5 +90,21 @@ describe("gun_sound", function()
     local e = { voices = { { snd = 1, busyUntil = 0 } } }
     GS.occupy(e, 1, 0, 2, 2)
     expect(e.voices[1].busyUntil).toBe(1)
+  end)
+
+  it("has a window-up cabin version of every gun and falls back to the window-down one without it", function()
+    for name, len in pairs(Data.LENGTH) do
+      expect(#len.cab).toBe(#len.ext)
+      local cab, cabLen, cabKey = GS.file(name, "cab", 1)
+      expect(cab).toBe("/art/sound/pog/gun_" .. name .. "_cab_1.ogg")
+      expect(cabLen).toBe(len.cab[1])
+      expect(cabKey).toBe(name .. "_cab_1")
+      expect(GS.file(name, "int", 1)).toBe("/art/sound/pog/gun_" .. name .. "_int_1.ogg")
+      expect(GS.variants(name, "cab")).toBe(#len.cab)
+    end
+    expect(GS.kindOf("pistol9", false)).toBe("ext")
+    expect(GS.kindOf("pistol9", true)).toBe("int")
+    expect(GS.kindOf("pistol9", "cab")).toBe("cab")
+    expect(GS.kindOf("no such sound", "cab")).toBe("int")
   end)
 end)

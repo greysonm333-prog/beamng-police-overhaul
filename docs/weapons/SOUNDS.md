@@ -20,27 +20,60 @@ a synthesized outdoor tail (see the script's header).
 | `gun_marksman_*` | Tikka T3, .30-06 (W_29P, mid W_24P) | marksman rifle |
 | `gun_heavy_*` | Mosin Nagant, 7.62x54R (M_21P, mid M_26P, pitched -18 %) | .50 BMG test gun |
 
+Each gun has three versions: `ext` (outside), `int` (heard from inside the car with a window down: the outdoor
+recording through the cabin) and, since 2026-12-11, `cab` (inside with every window up: the blast trapped in the
+cabin; a gated dry shot, a few strong early reflections 1-9 ms, a short diffuse tail, a one-cycle pressure thump and
+a low rumble). `python3 -I tools/import_gun_sounds.py <library> <out> cab` rebuilds only the `cab` files.
+
 Rebuild: check out the files above (`git clone --filter=blob:none --no-checkout`, then `git checkout HEAD -- <file>`;
 the whole library is ~3.4 GB) and run `python3 -I tools/import_gun_sounds.py <library folder>`. The script writes
 the .ogg files and `mod/lua/common/pog_lib/gun_sound_data.lua`.
 
-## Impact sounds (2026-12-09)
+## Gun handling sounds (2026-12-11)
+
+`mod/art/sound/pog/mech_<set>_<event>.ogg` are cut from the same library's **Master Tracks** (handling recordings,
+CC0) by `tools/import_gun_mech.py`, with `mod/lua/common/pog_lib/gun_mech_data.lua` (lengths). Before 2026-12-11
+the game's turn-signal clicks stood in for every reload, case and dry trigger.
+
+| Set | Gun recorded | Events (track) |
+|---|---|---|
+| `pistol9` | Walther PPQ | out X_5, insert X_4, rack X_17, dry X_19 |
+| `pistol45` | Colt 1911 | out A_5, insert A_4, rack A_17, dry A_19 |
+| `revolver` | S&W 642 | open V_14, load V_18, close V_15, dry V_5 |
+| `smg` | Carl Gustav M45 | out G_9, insert G_8, rack G_10, dry G_3 |
+| `ak47` | AK-47 | out C_11, insert C_10, rack C_13, dry C_7 |
+| `ar15` | AR-15 | out D_3, insert D_4, rack D_11, dry D_16 |
+| `shotgun` | Benelli Nova | load O_3, pump O_6, dry O_8 |
+| `sawedoff` | Charles Daly | open H_4, load H_7, close H_5, dry H_8 |
+| `marksman` | Tikka T3 | out W_5, insert W_4, rack W_12, dry W_13 |
+| `heavy` | Mosin Nagant | load M_1, rack M_14, dry M_10 |
+
+Which events play when: `pog_lib/gun_mech` (magazine out/in, slide only after running dry; shell by shell for the
+pump; revolver open, cases out, loads, close; pump after every shotgun shot; the new gun racked on a switch).
+
+## Impact sounds (2026-12-09, part by part since 2026-12-11)
 
 `mod/art/sound/pog/hit_<name>_<n>.ogg` are **synthesized** by `tools/make_impact_sounds.py`: every sample is
 computed (filtered noise bursts, decaying partials, sliding tones), no recording is used, so there is nothing
-to credit or license. Rerun the script to rebuild them (fixed seeds, the output is the same every time).
+to credit or license. Rerun the script to rebuild them (fixed seeds, the output is the same every time). `_ext` =
+heard outside the car that is hit, `_int` = heard sitting in it (low thump, dull ring, cabin reflections).
 
 | Name | Variants | What it is |
 |---|---|---|
-| `metal_ext` | 4 | round into sheet steel, heard from outside |
-| `metal_int` | 3 | the same hit heard inside the car that is hit (thump, longer dull ring, cabin reflections) |
-| `ricochet` | 4 | ping and falling whine (pistols, SMGs, buckshot) |
-| `ricochet_heavy` | 4 | rifle rounds and up (from 900 J): crack, lower clang, longer and deeper howl |
-| `plastic` | 2 | dull knock |
-| `tire` | 2 | thud and hiss |
+| `panel_ext` / `panel_int` | 4 / 4 | sheet steel: doors, fenders, roof, hood, trunk |
+| `block_ext` / `block_int` | 3 / 2 | engine block or oil pan: hard knock, short and heavy |
+| `radiator_ext` / `_int` | 2 / 2 | radiator or oil cooler: thin crunch, then a coloured spray hiss |
+| `tank_ext` / `_int` | 3 / 2 | fuel tank: hollow bong |
+| `rim_ext` / `_int` | 3 / 2 | wheel rim: hard bright clang |
+| `tire_ext` / `_int` | 3 / 2 | tyre: rubber thud and air hiss |
+| `plastic_ext` / `_int` | 3 / 2 | bumpers, trim: dull knock |
+| `cabin_int` | 4 | a round coming through into the cabin you sit in (1-2 seat, 3-4 dash) |
+| `glassrain_ext` / `_int` | 3 / 3 | glass bits raining down after a window shatters |
+| `drip_ext` | 2 | fuel dripping from a holed tank |
+| `ricochet` / `ricochet_heavy` | 4 / 4 | ping and whine; rifles and up: crack, lower clang, longer howl |
 | `world` | 3 | round stopped by concrete or asphalt |
 | `snap` | 3 | supersonic crack of a near miss |
+| `brass_small` / `brass_large` / `shell` | 4 / 3 / 3 | spent pistol case, rifle case, shotgun shell landing |
+| `ring` | 1 | ringing ears: ~3.9 kHz whine with a faded 6 s tail (pog_weapons_audio) |
 
-Glass, lights and mirrors keep the game's own glass recordings. Not listened to by a person yet: expect a
-tuning pass after the first in-game run.
-
+Glass, lights and mirrors keep the game's own glass recordings. Not listened to by a person in game yet.

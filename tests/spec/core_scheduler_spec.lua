@@ -177,3 +177,39 @@ describe("frame window (fps and our cost per frame)", function()
     expect(w.ourAvgMs).toBe(0)
   end)
 end)
+
+describe("render tasks", function()
+  local S = sched
+
+  it("runs render tasks only from render(), every time, and never from update()", function()
+    local n = 0
+    local h = S.onRender("test.render", function() n = n + 1 end, { owner = "t" })
+    S.update(0.1)
+    S.update(5)
+    expect(n).toBe(0)
+    S.render()
+    S.render()
+    expect(n).toBe(2)
+    expect(S.isScheduled(h)).toBe(true)
+  end)
+
+  it("stops a render task on cancel and cancelOwner", function()
+    local n = 0
+    local h = S.onRender("a", function() n = n + 1 end, { owner = "x" })
+    S.onRender("b", function() n = n + 10 end, { owner = "y" })
+    S.cancel(h)
+    S.render()
+    expect(n).toBe(10)
+    S.cancelOwner("y")
+    S.update(0)
+    S.render()
+    expect(n).toBe(10)
+  end)
+
+  it("drops a render task that keeps failing", function()
+    local calls = 0
+    S.onRender("bad", function() calls = calls + 1 error("boom") end)
+    for _ = 1, S.MAX_CONSECUTIVE_ERRORS + 3 do S.render() end
+    expect(calls).toBe(S.MAX_CONSECUTIVE_ERRORS)
+  end)
+end)

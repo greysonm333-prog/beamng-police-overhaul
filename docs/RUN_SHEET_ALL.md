@@ -275,3 +275,22 @@ New on 2026-12-11, unit-tested only.
 | R3 | Shoot your own gun out of the window. | No crack from your own rounds. |
 | R4 | After a long chase with shooting, send me beamng.log. | Few or no "slow report write" lines; weapons.report is no longer near the top of the perf line. |
 
+
+## S. Gun audio: part by part, inside the car, ringing ears, far shots, handling, muzzle light (about 20 min)
+
+New on 2026-12-11, unit-tested only. Settings are in POG Weapons > Test > "sound" (and POG Control > Settings).
+Traffic off. Headphones help for S8.
+
+| # | Do this | You should see / hear |
+|---|---|---|
+| S1 | Orbit view near your parked car. POG Weapons > firing squad, side "left", gun "pistol", 20 rounds, spread 8. Fire squad. | Each part sounds different: doors/fenders a metal "tink-bong", bumpers a dull plastic knock, tyres a thud and hiss, wheels a bright clang, glass the game's glass. |
+| S2 | Same at the front (side "front"), then the back (side "back"). | Front: hood panels, a heavy knock off the engine, a crunch and spray hiss off the radiator. Back: a hollow bong off the fuel tank, and a few seconds later a drip. |
+| S3 | Sit in the driver seat (first person). Fire the squad at your car again (side "left"). | Every hit sounds closer and duller (heard from inside). Rounds that come through make a second sound inside the cabin a moment later. A side window that shatters is followed by glass bits raining down. |
+| S4 | Driver seat, every window up. Fire 3 Glock shots out of the driver window. Reset the car (R) after. | The first shot (it breaks the window) is the trapped window-up blast: much louder, boomy, short. The next ones sound like the window-down version. |
+| S5 | Open the driver window, fire 3 shots. Then change POG Weapons > sound > "your gunshot inside the car" to 3, fire again; then to 0.5. | The window-down shot, getting louder at 3 and quieter at 0.5. "gunshots outside" does not change it. |
+| S6 | Window up again. Fire 5 quick shots of the AR-15 or AK. | A high whine (ringing ears) and the world (engine, wind) muffled for a few seconds, slowly coming back. Turn "ringing strength" to 2: stronger; "ringing ears" off: none. Tell me if the muffling is missing (the game may only muffle fully or not at all). |
+| S7 | Fire the shotgun, then the Glock until it is empty, then reload; then the revolver, empty it and reload. | Shotgun: a pump after every shot and a shell landing. Glock: a case landing after each shot, a dry click when empty, then magazine out, magazine in, slide forward. Revolver: no cases while firing; on reload the cylinder opens, cases drop, rounds go in, it closes. Switching guns racks the new one. "reloads, cases, dry trigger" changes their loudness. |
+| S8 | Camera far away: POG Weapons firing squad distance 200 m, gun "rifle", side "left", sit in your car. Fire squad. | The crack past and the hit on your car come first, the bang of each shot clearly later (about 0.6 s at 200 m). "far shots heard late" off: everything at once. |
+| S9 | POG Weapons > sound > "Sound direction test", facing forward with headphones. | Three shots with a message each (ui, channel3d, emitter). Tell me which ones came from your LEFT and whether any was silent. |
+| S10 | Night (time of day after dark). Fire a few shots from your car, and fire the squad at you. | A brief warm flash of light around the muzzle on the car and road. "muzzle light at night" off: none. Tell me if fps drops while firing with it on vs off. |
+| S11 | POG Control > Self-test. | Row setAudioParam ran (no error). |

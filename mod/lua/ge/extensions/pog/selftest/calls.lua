@@ -613,6 +613,13 @@ probe { fns = { "playSound2D", "playSoundAt", "playSoundFile", "soundVolume", "s
       or "no source object to stop")
   end }
 
+-- The ear ring's muffling writes the game's own audio blur; 0 is what core_sounds itself writes every frame.
+probe { fns = { "setAudioParam" }, run = function(_, rec, a)
+  local ok, err = a.setAudioParam("g_GameAudioBlur", 0)
+  rec("setAudioParam", ok and M.RAN or M.FAIL, ok and "g_GameAudioBlur set to 0 (whether a partial value muffles "
+    .. "is for the run sheet)" or errText(err, "failed"))
+end }
+
 -- The borrowed police car (moved, lit, repaired) ---------------------------------------------------------------
 
 probe { fns = { "frontSeats", "setSeatFigure", "clearSeatFigures" }, needs = "target", run = function(env, rec, a)

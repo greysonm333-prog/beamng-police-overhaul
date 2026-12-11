@@ -308,6 +308,19 @@ local playImpact      -- defined with the sound file code below
 local anchorNear      -- likewise: the node a sound plays at (nearest corner of the car to a point)
 local impactSoundLib  -- pog_lib/impact_sound, or nil
 
+local DRIP_REPEAT_S = 8 -- s: a holed tank drips once per this long, however many more rounds hit it
+local lastDripT = -math.huge
+
+-- Delayed sounds (pending): a hit far from the listener is heard late (settings.soundDelay, set by GE from the
+-- distance: sound travels 343 m/s), and a hit's follow-ups (pog_lib/impact_sound.followUps) come a moment
+-- after it. Played from updateGFX.
+local pendingSounds = {}
+local soundClock -- defined with the gunshot code below (wall clock)
+local function later(delay, fn)
+  if (delay or 0) <= 0 then return fn() end
+  pendingSounds[#pendingSounds + 1] = { at = soundClock() + delay, fn = fn }
+end
+
 local function feedback(res, settings, energyJ)
   -- sound + particles at the first crossing (cheap, one per hit)
   local c = res.crossings[1]
@@ -319,23 +332,47 @@ local function feedback(res, settings, energyJ)
   for _, e in ipairs(res.effects) do
     if e.type == "glassShatter" then shattered = true end
   end
-  -- the mod's own impact sound (GE asks for it with settings.impactFiles); glass keeps the game's recordings,
-  -- and so does any hit whose file cannot be played
+  local inside = settings.listenerInside == true
+  local delay = tonumber(settings.soundDelay) or 0
+  -- the mod's own impact sound (GE asks for it with settings.impactFiles): each part of the car its own, the
+  -- cabin version when the listener sits in this car; glass keeps the game's recordings, and so does any hit
+  -- whose file cannot be played
   local IS = settings.impactFiles and impactSoundLib() or nil
-  local own = IS and IS.forCarHit(kind, c.result, shattered, settings.listenerInside == true, energyJ)
-  -- at the corner of the car nearest the hit (the cabin version at the driver's head when he sits in it)
-  local ownPlayed = own and playImpact(own, settings.listenerInside == true, IS.volume(own), nil, anchorNear(c.pos))
-    or false
+  local own = IS and IS.forCarHit(kind, c.result, shattered, inside, energyJ, c.rim)
+  local gain = tonumber(settings.impactGain) or 1
   if not nodes and c.kind == "glass" and shattered then
     -- a shattering side window leaves no hole record; use the triangle's nodes for sound + particles
     nodes = res.shatterNodes
   end
-  if nodes then
-    local snd = D.impactSoundFor(kind, shattered, math.random())
-    if not ownPlayed and sounds and sounds.playSoundOnceAtNode then
-      guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, snd, nodes[1], SOUND_VOLUME,
-        D.IMPACT_PITCH[kind] or 1.4)
+  -- the game's event at the hole: glass, lights, mirrors, and any hit whose own file cannot be played
+  local function gameEvent()
+    if not (nodes and sounds and sounds.playSoundOnceAtNode) then return end
+    guard("playSoundOnceAtNode", sounds.playSoundOnceAtNode, D.impactSoundFor(kind, shattered, math.random()),
+      nodes[1], SOUND_VOLUME * gain, D.IMPACT_PITCH[kind] or 1.4)
+  end
+  if own and IS.variants(own) > 0 then
+    -- at the corner of the car nearest the hit (the cabin version at the driver's head when he sits in it)
+    local at = anchorNear(c.pos)
+    later(delay, function()
+      if not playImpact(own, inside, IS.volume(own) * gain, nil, at) then gameEvent() end
+    end)
+  else
+    later(delay, gameEvent)
+  end
+  if IS then
+    local now = soundClock()
+    for _, f in ipairs(IS.followUps(res.crossings, res.effects, inside)) do
+      local isDrip = f.name == "drip_ext"
+      if not isDrip or now - lastDripT >= DRIP_REPEAT_S then
+        if isDrip then lastDripT = now end
+        local cc = f.crossing and res.crossings[f.crossing] or c
+        local at = anchorNear(cc.pos)
+        local fInside = inside and f.name:sub(-4) == "_int"
+        later(delay + f.delay, function() playImpact(f.name, fInside, IS.volume(f.name) * f.gain * gain, nil, at) end)
+      end
     end
+  end
+  if nodes then
     -- No particle on metal: the game's spark (BNGP_1) read as a little flame on the panel; Greyson asked
     -- for it to go (2026-12-10). Paint chips and drawn sparks come from pog_lib/impact_fx on the GE side.
     if kind == "windshield" or kind == "glass" then
@@ -382,6 +419,7 @@ end
 
 local gunBank = {}   -- bank key -> { voices = { { snd, busyUntil } }, failed = bool }
 local wallClock = rawget(os, "clockhp") or os.clock -- BeamNG wall clock (vanilla inputTests.lua)
+soundClock = function() return wallClock() end
 
 local function refNode()
   local refs = v and v.data and v.data.refNodes and v.data.refNodes[0]
@@ -444,7 +482,7 @@ local function playGunFile(weapon, interior, volume, atNode)
   if not GS then return false end
   local variants = GS.variants(weapon, interior)
   if variants == 0 then return false end
-  local lastKey = (interior and "int:" or "ext:") .. weapon
+  local lastKey = (interior == "cab" and "cab:" or (interior and "int:" or "ext:")) .. weapon
   if failedSound[lastKey] then return false end
   local n = GS.pickVariant(variants, math.random(), lastVariant[lastKey])
   lastVariant[lastKey] = n
@@ -572,20 +610,30 @@ end
 -- and outside versions play together, equal-power cross-faded, so leaning out changes the sound gradually.
 -- muzzle (world {x, y, z}, optional): where the round left; the outside version plays at the car's corner node
 -- nearest it (pog_lib/sound_anchor), the inside version at the driver's head.
-function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix, muzzle)
+-- cabVolume (optional): volume of the inside version (the "cabin gunshot loudness" slider), else volume.
+-- delay (s, optional): a listener far from the shooter hears the bang this much later (sound at 343 m/s).
+-- The inside version is the window-up one ("cab": the blast trapped in the cabin) while every window of this car
+-- is up and whole, the window-down one ("int") once one is open or broken.
+function M.shot(event, volume, pitch, weapon, interior, useFiles, outsideMix, muzzle, cabVolume, delay)
   volume = volume or 1
   local at = anchorNear(muzzle) -- the outside sound comes from the corner of the car nearest the muzzle
-  if useFiles and weapon then
-    local mix = tonumber(outsideMix) or (interior and 0 or 1)
-    mix = math.max(0, math.min(1, mix))
-    local vIn, vOut = volume * math.cos(mix * math.pi / 2), volume * math.sin(mix * math.pi / 2)
-    local played = false
-    if vIn >= MIN_MIX_VOLUME then played = playGunFile(weapon, true, vIn) or played end
-    if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut, at) or played end
-    if played then return end
-  end
-  if not (sounds and sounds.playSoundOnceAtNode) then return end
-  guard("shotSound", sounds.playSoundOnceAtNode, event, at, volume, pitch or 1)
+  -- the window state is read when the shot is fired, the sound may come later (a far listener)
+  local inKind = next(passPanes()) == nil and "cab" or "int"
+  later(tonumber(delay) or 0, function()
+    if useFiles and weapon then
+      local mix = tonumber(outsideMix) or (interior and 0 or 1)
+      mix = math.max(0, math.min(1, mix))
+      local vIn = (tonumber(cabVolume) or volume) * math.cos(mix * math.pi / 2)
+      local vOut = volume * math.sin(mix * math.pi / 2)
+      stats.lastCabin = inKind
+      local played = false
+      if vIn >= MIN_MIX_VOLUME then played = playGunFile(weapon, inKind, vIn) or played end
+      if vOut >= MIN_MIX_VOLUME then played = playGunFile(weapon, false, vOut, at) or played end
+      if played then return end
+    end
+    if not (sounds and sounds.playSoundOnceAtNode) then return end
+    guard("shotSound", sounds.playSoundOnceAtNode, event, at, volume, pitch or 1)
+  end)
 end
 
 hitImpl = function(req)
@@ -640,7 +688,7 @@ hitImpl = function(req)
     for i, c in ipairs(res.crossings) do
       reply.crossings[i] = { pos = c.pos, normal = c.normal, kind = c.kind, result = c.result,
         speedIn = c.speedIn, speedOut = c.speedOut, absorbed = c.absorbed, grazing = c.grazing, group = c.group,
-        glassDamage = c.glassDamage, shattered = c.shattered }
+        glassDamage = c.glassDamage, shattered = c.shattered, rim = c.rim }
     end
     reply.holes = {}
     for i, h in ipairs(res.holes) do
@@ -669,6 +717,7 @@ hitImpl = function(req)
 end
 
 function M.repair()
+  pendingSounds = {}
   for msc in pairs(spidered) do guard("resetMaterials", function() obj:resetMaterials(msc) end) end
   spidered = {}
   brokenGroups = {}
@@ -703,7 +752,16 @@ end
 
 -- Vehicle hooks --------------------------------------------------------------------------------------
 
+local function runPendingSounds()
+  local now, keep = soundClock(), {}
+  for _, p in ipairs(pendingSounds) do
+    if p.at <= now then guard("pendingSound", p.fn) else keep[#keep + 1] = p end
+  end
+  pendingSounds = keep
+end
+
 function M.updateGFX(dt)
+  if pendingSounds[1] then runPendingSounds() end
   if next(leaks) == nil or dt <= 0 then return end
   for wid, leak in pairs(leaks) do
     local p = guard("getGroupPressure", function() return obj:getGroupPressure(leak.pg) end)

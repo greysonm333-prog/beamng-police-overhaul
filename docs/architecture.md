@@ -58,7 +58,9 @@ UI apps (Vue): PogControl (hub: Home / Settings / Tools), PogDebug (live readout
    Each call is marked `[verified]` (measured in M0) or `[unverified]` (checked by the M1 run sheet).
 2. **No work in BeamNG's `onUpdate` except in `pog_core_main`.** Periodic work goes through
    `pog_core_scheduler.every(name, hz, fn, {owner, budgetMs})`, which spreads tasks across frames and records the
-   cost of each one for the debug overlay.
+   cost of each one for the debug overlay. The rare write that must land after the game's own per-frame writes
+   (an audio parameter core_sounds sets in its `onPreRender`) uses `scheduler.onRender(name, fn, {owner})`, run by
+   `pog_core_main.onDrawDebug`, which the game calls right after every extension's `onPreRender`.
 3. **Systems talk through `pog_core_events`** (`"<system>.<what happened>"`), not by reaching into each other's
    state. Direct calls are fine for queries and commands with a clear owner (for example `pool.materialize`).
 4. **Settings are declared by their owner** with `pog_core_config.define(key, spec)` (type, default, limits,

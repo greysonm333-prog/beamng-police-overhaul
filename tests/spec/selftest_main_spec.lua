@@ -118,7 +118,7 @@ before_each(function()
   Fake.uninstall()
   engine = Fake.install()
   core = Fake.loadCore()
-  _G.pog_weapons_gun, _G.pog_police_pool, _G.pog_core_main = nil, nil, nil
+  _G.pog_weapons_gun, _G.pog_police_pool, _G.pog_core_main, _G.pog_weapons_audio = nil, nil, nil, nil
   _G.pog_selftest_calls, _G.pog_selftest_carcheck = nil, nil -- their own specs (selftest_calls, carcheck)
   _G.pog_weapons_holes = load("lua/ge/extensions/pog/weapons/holes.lua")
   weapons = load("lua/ge/extensions/pog/weapons/main.lua")

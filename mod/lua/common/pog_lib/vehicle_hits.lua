@@ -433,11 +433,12 @@ function M.build(src)
     if type(t) == "table" and t.cid then
       local a, b, c = cidOf[t.id1], cidOf[t.id2], cidOf[t.id3]
       if a and b and c then
-        local kind, group, wheelId
+        local kind, group, wheelId, rim
         if t.pressureGroup and wheelOfPG[t.pressureGroup] ~= nil then
           kind, wheelId = "tire", wheelOfPG[t.pressureGroup]
         elseif wheelOfNode[a] ~= nil and wheelOfNode[a] == wheelOfNode[b] and wheelOfNode[b] == wheelOfNode[c] then
-          kind, wheelId = "tire", wheelOfNode[a]
+          -- a wheel triangle outside the tyre's pressure group: the rim or hub (only its sound differs)
+          kind, wheelId, rim = "tire", wheelOfNode[a], true
         end
         if not kind then
           for _, g in ipairs(list(t.breakGroup)) do
@@ -469,7 +470,7 @@ function M.build(src)
           end
         end
         model.tris[#model.tris + 1] = { cid = t.cid, a = a, b = b, c = c, kind = kind, group = group,
-          wheelId = wheelId, pane = pane and pane.name or nil }
+          wheelId = wheelId, pane = pane and pane.name or nil, rim = rim }
         count(kind)
       end
     end
@@ -698,7 +699,8 @@ function M.trace(model, posOf, ray, round, speed, opts)
       noRicochet = (comp ~= nil) })
     local crossing = { t = bestT, pos = pos, normal = normal, kind = kind, result = res.kind,
       speedIn = speed, speedOut = res.speedOut, absorbed = res.absorbed, grazing = grazing,
-      tri = bestTri and bestTri.cid or nil, group = bestTri and bestTri.group or (comp and comp.group) }
+      tri = bestTri and bestTri.cid or nil, group = bestTri and bestTri.group or (comp and comp.group),
+      rim = bestTri and bestTri.rim or nil }
     out.crossings[#out.crossings + 1] = crossing
 
     -- effects of this crossing
