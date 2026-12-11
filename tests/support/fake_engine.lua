@@ -339,7 +339,7 @@ function M.install(opts)
     return { pt = v3(origin.x + dir.x * t, origin.y + dir.y * t, origin.z + dir.z * t), norm = n }
   end
   engine.decals, engine.objects = {}, {}
-  engine.sounds = {}
+  engine.sounds, engine.audioSources = {}, {}
   _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } },
     Audio = { playOnce = function(channel, event, data)
       -- like the game: returns { sourceId, len }; the source is a scene object (setVolume, stop, delete)
@@ -353,6 +353,27 @@ function M.install(opts)
       if engine.failPlayOnce then return nil end
       engine.byId[sound.id] = sound
       return { sourceId = sound.id, len = 1 }
+    end,
+    -- Engine.Audio.createSource(description, file): a source id (0 on failure, like the game's checks in
+    -- ui/audio.lua); the source is a scene object. engine.sourceSilent: the game makes it but never plays it.
+    createSource = function(description, file)
+      if engine.failCreateSource then return 0 end
+      engine.nextObjectId = engine.nextObjectId + 1
+      local src = { class = "SFXSource", description = description, file = file, volume = 1, playing = false,
+        id = engine.nextObjectId, moves = 0, deleted = false }
+      function src.setVolume(_, v) src.volume = v end
+      function src.play() src.playing = not engine.sourceSilent end
+      function src.stop() src.playing = false end
+      function src.isPlaying() return src.playing end
+      function src.setTransform(_, m) src.pos, src.moves = m.pos, src.moves + 1 end
+      function src.delete() src.deleted = true; engine.byId[src.id] = nil end
+      engine.byId[src.id] = src
+      table.insert(engine.audioSources, src)
+      return src.id
+    end,
+    deleteSource = function(id)
+      local src = engine.byId[id]
+      if src then src.delete() end
     end,
     -- core/sounds.lua: Engine.Audio.getGlobalParams():setParameterValue(name, value)
     getGlobalParams = function()
@@ -371,7 +392,11 @@ function M.install(opts)
   end,
     -- the C++ class behind a scene object (core/audioForest.lua:195); the fake objects already are that
     upcast = function(o) o.upcasts = (o.upcasts or 0) + 1; return o end }
-  _G.MatrixF = function(identity) return { identity = identity == true } end
+  _G.MatrixF = function(identity)
+    local m = { identity = identity == true }
+    function m.setPosition(_, p) m.pos = { x = p.x, y = p.y, z = p.z } end
+    return m
+  end
   _G.createObject = function(class)
     engine.nextObjectId = engine.nextObjectId + 1
     local o = { class = class, fields = {}, deleted = false, id = engine.nextObjectId, moves = 0 }

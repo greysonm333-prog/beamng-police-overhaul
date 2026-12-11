@@ -71,10 +71,11 @@ M.SETTINGS = {
   ["heli.volume"] = { type = "number", default = 1, min = 0, max = 2,
     description = "Loudness of the rotors (police and news helicopter) and the loudspeaker (above 1 is untested: "
       .. "the game may cap it)." },
-  ["heli.rotorSound"] = { type = "enum", values = { "emitter", "chunks", "off" }, default = "emitter",
-    description = "How the rotor sound is played (both helicopters). emitter: a 3D sound at the helicopter, so you "
-      .. "hear where it is (new, untested in game). chunks: the older way, no direction; use it if the rotor is "
-      .. "silent. off: silent." },
+  ["heli.rotorSound"] = { type = "enum", values = { "auto", "source", "emitter", "chunks", "off" },
+    default = "auto",
+    description = "How the rotor sound is played (both helicopters). auto: 3D (you hear where it is), and the "
+      .. "older sound without direction if the game will not play the 3D one. source: 3D only (to test). "
+      .. "emitter: the first 3D try (silent in game 2026-12-11). chunks: no direction, proven. off: silent." },
 }
 
 local OWNER = "heli"
@@ -512,14 +513,15 @@ function M.probe()
     out.soundVolume = a.soundVolume(sid, 0.0001) == true
     a.soundStop(sid)
   end
-  -- the 3D rotor sound: created silent, moved once, removed (whether it is heard is for the run sheet)
-  local em, emErr = a.spawnSoundEmitter(Sound.dir .. Sound.rotorLoop, { pos = pos, volume = 0 },
-    "pog_heli_probe_sound")
-  out.emitter = em ~= nil and true or tostring(emErr)
-  if em then
-    local okEm, moveEmErr = a.moveSoundEmitter(em, pos)
-    out.emitterMove = okEm and true or tostring(moveEmErr)
-    a.deleteProp(em)
+  -- the 3D rotor sound (the source auto mode uses): made silent, moved once, removed. Whether the game plays it
+  -- is checked by the engine-call check (soundPlaying) and in flight (auto falls back); hearing it is for the run
+  -- sheet. Kept under the field names "emitter" / "emitterMove" that the self-test row reads.
+  local src, srcErr = a.createSoundSource(Sound.dir .. Sound.rotorLoop, "AudioDefaultLoop3D", 0.0001)
+  out.emitter = src ~= nil and true or tostring(srcErr)
+  if src then
+    local okMove, moveSrcErr = a.moveSoundSource(src, pos)
+    out.emitterMove = okMove and true or tostring(moveSrcErr)
+    a.deleteSoundSource(src)
   end
   return out
 end

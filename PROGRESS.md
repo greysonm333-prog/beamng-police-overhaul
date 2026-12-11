@@ -517,6 +517,12 @@
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Unknown: whether trees block its sight ray; how the model,
   the searchlight brightness and the synthesized voice come across in game.
+- Helicopter rotor SILENT in game 2026-12-11 evening (PR 76 SFXEmitter fileName mode: created, no error, no
+  sound; the loudspeaker played). Fix (unit-tested only): default `heli.rotorSound = auto` = a 3D SFXSource from
+  `Engine.Audio.createSource("AudioDefaultLoop3D", file)`, moved with setTransform 6 m from the camera towards the
+  helicopter (engine pans, our volume model), isPlaying checked after 1.5 s, else the proven 2D chunks. Engine-call
+  probe for createSoundSource / moveSoundSource / soundPlaying / deleteSoundSource. Weapons' optional "emitter"
+  world-sound mode uses the same silent emitter path.
 - Helicopters, Greyson 2026-12-11 12:38 PM CT ("ADD direction to rotor sound high priority" + "a news helicopter
   at high heat that never helps the police"), unit-tested only: (1) rotor sound with a direction is now the
   default (`heli.rotorSound = emitter`): an SFXEmitter in its file mode moved onto the helicopter every frame, the
