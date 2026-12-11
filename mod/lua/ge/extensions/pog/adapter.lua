@@ -1797,11 +1797,16 @@ function M.spawnSoundEmitter(path, o, name)
       useTrackDescriptionOnly = false, referenceDistance = o.referenceDistance or 40,
       maxDistance = o.maxDistance or 1500, volume = o.volume or 1, pitch = o.pitch or 1,
       fadeInTime = looping and 0.5 or 0, fadeOutTime = looping and 0.5 or 0 })
+    if o.sourceGroup then setFields(object, { sourceGroup = o.sourceGroup }) end
     object.canSave = false
     object:registerObject(uniqueName(name or "pog_sound"))
     if o.pos then object:setPosition(vec3(o.pos)) end
-    if object.play then object:play() end
   end)
+  if ok then
+    -- started explicitly, as audioForest.lua:203 does (playOnAdd alone may wait for a level group)
+    local okPlay, playErr = method(object, "play")
+    if not okPlay then ok, err = false, "play: " .. tostring(playErr) end
+  end
   if not ok then
     pcall(function() object:delete() end)
     return nil, tostring(err)
@@ -1818,11 +1823,78 @@ function M.moveSoundEmitter(handle, pos)
   return ok, ok and nil or tostring(err)
 end
 
---- Change a sound emitter's volume (0..1+): its "volume" field set with setField, as when it was created.
--- [unverified: whether a playing file emitter picks up a changed field; a fade-out may be ignored]
+-- A transform at `pos` (no rotation): MatrixF(true) with its translation set. [unverified: the method name]
+local function matrixAt(pos)
+  local matrixF = rawget(_G, "MatrixF")
+  if not matrixF then return nil, "missing MatrixF" end
+  local m = matrixF(true)
+  local okP = method(m, "setPosition", vec3(pos))
+  if not okP then
+    local okC, err = method(m, "setColumn", 3, vec3(pos))
+    if not okC then return nil, "MatrixF: " .. tostring(err) end
+  end
+  return m
+end
+
+--- A looping 3D sound from a sound FILE, as an SFXSource: Engine.Audio.createSource(description, file) returns
+-- a source id (ui/audio.lua:47, main.lua:619 make it with events and the descriptions 'AudioGui'/'AudioMusic');
+-- scenetree.findObjectById(id) gives the source: setVolume, play(fadeS) (main.lua:619-627), isPlaying
+-- (main.lua:613, ui/credits.lua:92). The description 'AudioDefaultLoop3D' is the one vehicle Lua plays raw .ogg
+-- loops with (vehicle/sounds.lua:110, obj:createSFXSource2). Returns the source id or nil, err.
+-- [unverified: a file path and a 3D description through GE createSource; no vanilla caller does this]
+function M.createSoundSource(path, description, volume)
+  local ok, id = callAny("Engine.Audio.createSource", description or "AudioDefaultLoop3D", path)
+  if not ok then return nil, id end
+  if type(id) ~= "number" or id == 0 then return nil, "createSource returned " .. tostring(id) end
+  local okF, source = callGlobal("scenetree.findObjectById", id)
+  if not okF or source == nil then return nil, "source " .. tostring(id) .. " not found" end
+  method(source, "setVolume", volume or 1)
+  local okPlay, err = method(source, "play", -1)
+  if not okPlay then
+    M.deleteSoundSource(id)
+    return nil, "play: " .. tostring(err)
+  end
+  return id
+end
+
+--- Move a source to `pos`: setTransform(matrix) (the binding the engine lists for SFXSource).
+-- [unverified: vanilla only moves SFXEmitters]
+function M.moveSoundSource(id, pos)
+  local okF, source = callGlobal("scenetree.findObjectById", id)
+  if not okF or source == nil then return false, "no source " .. tostring(id) end
+  local m, err = matrixAt(pos)
+  if not m then return false, err end
+  local ok, mErr = method(source, "setTransform", m)
+  return ok, ok and nil or mErr
+end
+
+--- Is the source playing? true / false, or nil when the game cannot say (main.lua:613 source:isPlaying()).
+-- [verified in game Lua 0.40.6 for music sources; unverified for file sources]
+function M.soundPlaying(id)
+  local okF, source = callGlobal("scenetree.findObjectById", id)
+  if not okF or source == nil then return false end
+  local ok, playing = method(source, "isPlaying")
+  if not ok then return nil end
+  return playing == true
+end
+
+--- Stop and free a source from createSource: stop, then Engine.Audio.deleteSource(id) (ui/audio.lua).
+-- [verified in game Lua 0.40.6; unverified in game for file sources]
+function M.deleteSoundSource(id)
+  if id == nil then return false end
+  local okF, source = callGlobal("scenetree.findObjectById", id)
+  if okF and source ~= nil then method(source, "stop", -1) end
+  local ok = callAny("Engine.Audio.deleteSource", id)
+  if not ok and okF and source ~= nil then method(source, "delete") end
+  return true
+end
+
+--- Change a sound emitter's volume (0..1+): setVolumePitchCT(volume, 1, 0, 0) as audioForest.lua:378 does every
+-- frame, else its "volume" field. [verified in game Lua 0.40.6 for event emitters; unverified for file emitters]
 function M.setSoundEmitterVolume(handle, volume)
   local object = propObject(handle)
   if object == nil then return false, "no emitter " .. tostring(handle) end
+  if method(object, "setVolumePitchCT", volume, 1, 0, 0) then return true end
   local ok, err = pcall(function() object:setField("volume", 0, tostring(volume)) end)
   return ok, ok and nil or tostring(err)
 end

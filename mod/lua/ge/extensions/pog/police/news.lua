@@ -80,6 +80,7 @@ local function aircraftSpec()
   return {
     tag = "news", name = "pog_news_heli", body = Model.newsBody,
     nav = function() return cfg("heli.navLights") end,
+    lightsOn = function() return state.night == true end,
     volume = function() return cfg("heli.volume") end,
     soundMode = function() return cfg("heli.rotorSound") end,
   }
@@ -142,6 +143,7 @@ local function crewTick(dt)
   local pose = playerId and a.pose(playerId)
   local player = (pose and pose.valid) and { pos = pose.pos, vel = pose.vel } or nil
   state.player = player
+  state.night = a.isNight() == true
   local craft = state.craft
   local heli = craft.heli
   if heli then

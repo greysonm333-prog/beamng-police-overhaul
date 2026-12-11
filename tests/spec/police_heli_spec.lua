@@ -4,6 +4,7 @@ local load = require("modfile")
 local Crew = require("pog_lib/heli_crew")
 local Model = require("pog_lib/heli_model_data")
 local Sound = require("pog_lib/heli_sound_data")
+local Air = require("modfile")("lua/ge/extensions/pog/police/aircraft.lua") -- constants only
 
 local engine, core, heli, ctx, carId, car, chase
 
@@ -276,57 +277,110 @@ describe("police helicopter", function()
     expect(#sounds(Sound.rotorChunk)).toBe(0) -- the 3D emitter played the rotor, no 2D chunks
   end)
 
-  it("plays the rotor from a 3D sound source that moves with the helicopter (default)", function()
-    expect(core.config.get("heli.rotorSound")).toBe("emitter")
+  it("plays the rotor from a 3D source that follows the helicopter's direction (default auto)", function()
+    expect(core.config.get("heli.rotorSound")).toBe("auto")
     chase.state = { level = 4, state = "pursuit", seen = true }
     run(1)
     run(heli._state().crew.spawnT - core.scheduler.time() + 0.5)
+    expect(#engine.audioSources).toBe(1)
+    local src = engine.audioSources[1]
+    expect(src.file).toBe(Sound.dir .. Sound.rotorLoop)
+    expect(src.description).toBe("AudioDefaultLoop3D") -- the vehicle sounds' looping 3D description
+    expect(src.playing).toBe(true)
+    local farVolume = src.volume
+    run(Crew.DEFAULTS.approachS + 10)
+    -- a few metres from the camera, in the helicopter's direction: the engine pans it, our model sets the volume
+    local cam, hp = engine.camera.pos, heli.pogStatus().pos
+    local sx, sy, sz = src.pos.x - cam.x, src.pos.y - cam.y, src.pos.z - cam.z
+    local hx, hy, hz = hp.x - cam.x, hp.y - cam.y, hp.z - cam.z
+    local sl, hl = math.sqrt(sx * sx + sy * sy + sz * sz), math.sqrt(hx * hx + hy * hy + hz * hz)
+    expect(math.abs(sl - Air.PROXY_M) < 0.5).toBe(true)
+    expect((sx * hx + sy * hy + sz * hz) / (sl * hl) > 0.995).toBe(true)
+    expect(src.moves > 1000).toBe(true) -- every frame
+    expect(src.volume > farVolume * 2).toBe(true)
+    expect(src.volume <= core.config.get("heli.volume") + 1e-9).toBe(true)
+    expect(#sounds(Sound.rotorChunk)).toBe(0)
+    local info = heli.pogStatus().rotorSound
+    expect(info.using).toBe("source")
+    expect(info.sourcePlaying).toBe(true)
+    chase.state = { level = 0, state = "clear", seen = false }
+    run(Crew.DEFAULTS.endGraceS + 3)
+    local fading = src.volume
+    run(2)
+    expect(src.volume < fading).toBe(true) -- fades out as it leaves
+    run(40)
+    expect(heli.pogStatus().spawned).toBe(false)
+    expect(src.deleted).toBe(true)
+  end)
+
+  it("falls back to the rotor without direction when the game makes the 3D source but does not play it", function()
+    engine.sourceSilent = true -- what the emitter did in game on 2026-12-11
+    chase.state = { level = 4, state = "pursuit", seen = true }
+    run(1)
+    run(heli._state().crew.spawnT - core.scheduler.time() + 0.5)
+    expect(#sounds(Sound.rotorChunk)).toBe(0)
+    run(Air.SOURCE_CHECK_S + 0.5)
+    expect(engine.audioSources[1].deleted).toBe(true)
+    expect(#sounds(Sound.rotorChunk) > 0).toBe(true)
+    local info = heli.pogStatus().rotorSound
+    expect(info.using).toBe("chunks")
+    expect(info.fellBack).toBe("is not playing")
+    local warned = false
+    for _, e in ipairs(core.log.recent()) do
+      warned = warned or (e.level == "warn" and tostring(e.message):find("without direction", 1, true) ~= nil)
+    end
+    expect(warned).toBe(true)
+  end)
+
+  it("falls back at once when the 3D source cannot be made, and stays 3D-only when asked to (source)", function()
+    engine.failCreateSource = true
+    arrive()
+    expect(heli.pogStatus().rotorSound.using).toBe("chunks")
+    expect(#sounds(Sound.rotorChunk) > 0).toBe(true)
+    core.config.set("heli.rotorSound", "source")
+    local n = #sounds(Sound.rotorChunk)
+    run(3)
+    expect(heli.pogStatus().rotorSound.using).toBe("none")
+    expect(heli.pogStatus().rotorSound.failures).toBe(1) -- tried once, not every frame
+    expect(#sounds(Sound.rotorChunk)).toBe(n)
+  end)
+
+  it("can still try the SFXEmitter (emitter), now in a source group and started explicitly", function()
+    core.config.set("heli.rotorSound", "emitter")
+    arrive()
     local list = objects("SFXEmitter")
     expect(#list).toBe(1)
     local em = list[1]
-    -- created the way vanilla core/audioForest.lua does it, in the emitter's file mode
     expect(em.upcasts).toBe(1)
     expect(em.transform.identity).toBe(true)
-    expect(em.name ~= nil).toBe(true)
     expect(em.playing).toBe(true)
     expect(em.fields.fileName).toBe(Sound.dir .. Sound.rotorLoop)
-    expect(em.fields.isLooping).toBe("true")
     expect(em.fields.is3D).toBe("true")
-    expect(tonumber(em.fields.referenceDistance) >= 150).toBe(true) -- full volume beside the car
-    expect(tonumber(em.fields.volume)).toBe(core.config.get("heli.volume"))
-    run(3)
+    expect(em.fields.sourceGroup).toBe("AudioChannelEnvironment")
     local pos = heli.pogStatus().pos
-    expect(math.abs(em.pos.x - pos.x) < 1e-6 and math.abs(em.pos.y - pos.y) < 1e-6).toBe(true) -- it is there
-    expect(em.positions >= 150).toBe(true) -- every frame
-    expect(#sounds(Sound.rotorChunk)).toBe(0)
-    local info = heli.pogStatus().rotorSound
-    expect(info.mode).toBe("emitter")
-    expect(info.emitter).toBe(true)
-    -- the fade out as it leaves is pushed to the emitter
-    run(5)
-    chase.state = { level = 0, state = "clear", seen = false }
-    run(Crew.DEFAULTS.endGraceS + 3)
-    expect(heli.pogStatus().crew.phase).toBe("leaving")
-    local v = tonumber(em.fields.volume)
-    expect(v < core.config.get("heli.volume") and v > 0).toBe(true)
-    run(40)
-    expect(heli.pogStatus().spawned).toBe(false)
+    expect(math.abs(em.pos.x - pos.x) < 1e-6 and math.abs(em.pos.y - pos.y) < 1e-6).toBe(true)
+    expect(#engine.audioSources).toBe(0)
+    engine.failCreateClass = { SFXEmitter = true }
+    core.config.set("heli.rotorSound", "chunks")
+    run(1)
     expect(em.deleted).toBe(true)
   end)
 
-  it("falls back to telling the log how to get the rotor back when the 3D sound cannot be made", function()
-    engine.failCreateClass = { SFXEmitter = true }
+  it("switches its position lights on only in the dark (they cost frame rate and are not seen by day)", function()
     arrive()
-    expect(heli.pogStatus().spawned).toBe(true)
-    local warned = false
-    for _, e in ipairs(core.log.recent()) do
-      warned = warned or (e.level == "warn" and tostring(e.message):find("heli.rotorSound = chunks", 1, true) ~= nil)
+    local function lit()
+      local n = 0
+      for _, l in ipairs(objects("PointLight")) do
+        if l.fields.isEnabled == "true" then n = n + 1 end
+      end
+      return n
     end
-    expect(warned).toBe(true)
-    expect(heli.pogStatus().rotorSound.failures).toBe(1) -- tried once, not every frame
-    core.config.set("heli.rotorSound", "chunks")
-    run(2)
-    expect(#sounds(Sound.rotorChunk) > 0).toBe(true)
+    expect(#objects("PointLight")).toBe(3)
+    run(3)
+    expect(lit()).toBe(0)
+    engine.night = true
+    run(0.5)
+    expect(lit() >= 2).toBe(true) -- red and green, and the strobe now and then
   end)
 
   it("goes home on low fuel and stays away for the rest of that chase", function()
