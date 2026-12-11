@@ -27,6 +27,7 @@
 --   lateral,                    -- m, the unit's place in the suspect's frame (+ = to its left)
 --   roomLeft, roomRight,        -- m of clear room beside the suspect's body over the next stretch (nil = open)
 --   bystanders,                 -- vehicles a spinning car could reach (see M.bystanders)
+--   bystandersClose,            -- the same, in the smaller zone that calls a running push off (nil: bystanders)
 --   backupDist,                 -- m from the suspect to the closest other unit (nil = none)
 --   needsBackup,                -- false: setting chase.pitNeedsBackup is off (a lone unit may PIT)
 --   activeSide,                 -- "left" | "right" while this unit's PIT is running, else nil
@@ -59,10 +60,18 @@ M.DEFAULTS = {
 M.LOOK_AHEAD_S = { 0, 0.75, 1.5 }   -- s ahead along the suspect's way where the room is measured
 M.SIDE_REACH_M = 8.0                -- m beyond the suspect's body that the rays look
 M.RAY_HEIGHT_M = 0.5                -- m above its position (bumper height)
-M.ZONE_AHEAD_S = 3.0                -- s of the suspect's speed ahead: bystanders there are in the way
-M.ZONE_AHEAD_MIN_M = 30.0           -- m: ... and at least this far
-M.ZONE_BEHIND_M = 15.0              -- m behind it
-M.ZONE_LATERAL_M = 12.0             -- m to either side
+-- Where other cars count as bystanders a spinning car could reach (setting chase.pitBystanders):
+--   aheadS s of the suspect's speed ahead on its way (at least aheadMinM), behindM behind it, lateralM to a side.
+-- "strict" was the only rule until 2026-12-11: at 90 mph it looked 120 m ahead across 24 m (every lane and the
+-- oncoming ones), so on a road with any traffic a PIT never started or was called off mid-push (Greyson's run:
+-- "loosen it"). "loose" (default) counts only a car in his lane or the next one, about a second ahead; once the
+-- push is on, only a car right in front or beside him ("push") calls it off. "off" ignores traffic.
+M.ZONES = {
+  strict = { aheadS = 3.0, aheadMinM = 30.0, behindM = 15.0, lateralM = 12.0 },
+  loose = { aheadS = 1.0, aheadMinM = 12.0, behindM = 5.0, lateralM = 5.0 },
+  push = { aheadS = 0.5, aheadMinM = 8.0, behindM = 3.0, lateralM = 4.0 },
+}
+M.BYSTANDER_MODES = { "loose", "strict", "off" }
 M.OBSERVE_S = 0.5                   -- s between measurements
 M.SPUN_PIN_S = 6.0                  -- s after a spin in which the units box the car in while it still slides
 M.DEFAULT_SIZE = { length = 4.6, width = 1.9 }
@@ -106,9 +115,11 @@ function M.assess(ps, inp)
   end
   if not inp.enabled then return no("disabled") end
   if inp.boxActive or inp.containActive then return no("boxing") end
-  if (inp.bystanders or 0) > 0 then return no("bystanders") end
-
   local running = inp.activeSide
+  local near = inp.bystanders
+  if running and inp.bystandersClose ~= nil then near = inp.bystandersClose end
+  if (near or 0) > 0 then return no("bystanders") end
+
   if running then
     -- The push is on: only what makes it dangerous calls it off (pog_chase_tactics watches the speed).
     local open
@@ -169,16 +180,17 @@ function M.sideRooms(cast, pose, size)
 end
 
 --- How many of `positions` ({x, y}: vehicles that are neither police nor the suspect) a spinning car
--- could reach: ahead on its way, just behind it, or beside it.
-function M.bystanders(pose, positions)
+-- could reach: ahead on its way, just behind it, or beside it, within `zone` (M.ZONES entry, default strict).
+function M.bystanders(pose, positions, zone)
+  zone = zone or M.ZONES.strict
   local fx, fy = heading(pose)
   local speed = pose.vel and math.sqrt(pose.vel.x ^ 2 + pose.vel.y ^ 2) or 0
-  local ahead = math.max(M.ZONE_AHEAD_MIN_M, speed * M.ZONE_AHEAD_S)
+  local ahead = math.max(zone.aheadMinM, speed * zone.aheadS)
   local n = 0
   for _, p in ipairs(positions or {}) do
     local dx, dy = p.x - pose.pos.x, p.y - pose.pos.y
     local along, lateral = dx * fx + dy * fy, -dx * fy + dy * fx
-    if along >= -M.ZONE_BEHIND_M and along <= ahead and math.abs(lateral) <= M.ZONE_LATERAL_M then
+    if along >= -zone.behindM and along <= ahead and math.abs(lateral) <= zone.lateralM then
       n = n + 1
     end
   end
@@ -186,8 +198,9 @@ function M.bystanders(pose, positions)
 end
 
 --- Measure what assess needs from the world (every OBSERVE_S, else the last reading).
---   env = { t, pp = suspect pose, playerId, police = { vehId, ... } }
--- Returns { t, size = { length, width }, roomLeft, roomRight, bystanders }.
+--   env = { t, pp = suspect pose, playerId, police = { vehId, ... }, bystanderMode = "loose"|"strict"|"off" }
+-- Returns { t, size = { length, width }, roomLeft, roomRight, bystanders (start zone), bystandersClose (zone
+-- that calls a running push off) }.
 function M.observe(ps, env)
   local seen = ps.seen
   if seen and env.t - seen.t < M.OBSERVE_S then
@@ -206,8 +219,15 @@ function M.observe(ps, env)
   local size = a.liveBox(env.playerId)
   if not (size and size.length and size.width) then size = M.DEFAULT_SIZE end
   local left, right = M.sideRooms(a.castRay, env.pp, size)
-  ps.seen = { t = env.t, size = size, roomLeft = left, roomRight = right,
-    bystanders = M.bystanders(env.pp, others) }
+  local mode = env.bystanderMode
+  if not M.ZONES[mode] and mode ~= "off" then mode = "loose" end
+  local startN, closeN = 0, 0
+  if mode ~= "off" then
+    startN = M.bystanders(env.pp, others, M.ZONES[mode])
+    closeN = M.bystanders(env.pp, others, mode == "strict" and M.ZONES.strict or M.ZONES.push)
+  end
+  ps.seen = { t = env.t, size = size, roomLeft = left, roomRight = right, bystanders = startN,
+    bystandersClose = closeN, mode = mode }
   return ps.seen
 end
 
@@ -221,7 +241,8 @@ function M.update(ps, env)
     violent = env.violent, pursuitAge = env.pursuitAge, suspectYawRate = env.suspectYawRate,
     suspectSpeed = math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2), suspect = seen.size, lateral = env.lateral,
     roomLeft = seen.roomLeft, roomRight = seen.roomRight, bystanders = seen.bystanders,
-    backupDist = env.backupDist, needsBackup = env.needsBackup, activeSide = env.activeSide,
+    bystandersClose = seen.bystandersClose, backupDist = env.backupDist, needsBackup = env.needsBackup,
+    activeSide = env.activeSide,
   })
 end
 

@@ -22,7 +22,8 @@
 --
 -- Rams are found here too (rams): a unit and the suspect touch, and it is the suspect who drove into the
 -- unit (its own speed toward the unit, not the unit's toward it), outside police manoeuvres where contact
--- is the plan (PIT, rolling box, blocking in).
+-- is the plan (PIT, rolling box, blocking in). A unit that drove into the suspect itself (head-on, T-bone)
+-- or pulled out across its path is the unit's fault, not a ram.
 --
 --   local Fo = pog_chase_force
 --   local fs = Fo.new()
@@ -46,6 +47,10 @@ M.RAM_MIN = 3.0            -- m/s (7 mph): the suspect's speed into the unit tha
 M.HARD_RAM = 9.0           -- m/s (20 mph): one ram this hard is deadly force with a car
 M.RAM_SHARE = 0.4          -- the suspect's part of the closing speed must be at least this (0.5 = head-on)
 M.RAM_REPEAT_S = 3.0       -- s: one unit is rammed at most once in this time (a long scrape is one ram)
+-- Whose fault (Greyson 2026-12-11: "even if the cop crashes into me, it counts it as a ram"): no ram when ...
+M.RAM_UNIT_INTO_MAX = 3.0  -- ... the unit drove toward the suspect faster than this (m/s: head-on, T-bone) ...
+M.RAM_CUT_IN_SPEED = 3.0   -- ... or, ahead of the suspect, moved across its path faster than this (m/s: pulled out)
+M.RAM_AHEAD_COS = 0.8      -- a unit within 37 degrees of the suspect's direction of travel is ahead of it
 M.RAMS_FOR_FORCE = 2       -- lighter rams within RAM_MEMORY_S that clear officers to fire
 M.RAM_MEMORY_S = 60.0      -- s
 M.RAM_FREE_S = 25.0        -- s after the last ram that the clearance holds
@@ -116,22 +121,31 @@ function M.rams(fs, inp)
     local nx, ny = unit2(u.pos.x - s.pos.x, u.pos.y - s.pos.y)
     local gap = M.bodyGap(s, u)
     if not nx or gap > M.APPROACH_M then
-      c.into, c.closing = 0, 0
+      c.into, c.closing, c.unitInto, c.cross = 0, 0, 0, 0
     else
       local into = s.vel.x * nx + s.vel.y * ny            -- the suspect's speed toward the unit
-      local closing = into - (u.vel.x * nx + u.vel.y * ny)
+      local unitInto = -(u.vel.x * nx + u.vel.y * ny)      -- the unit's speed toward the suspect
+      local closing = into + unitInto
+      -- Across the suspect's path: the unit's speed sideways to the suspect's travel, when it is ahead of it.
+      local cross = 0
+      local sx, sy = unit2(s.vel.x, s.vel.y)
+      if sx and nx * sx + ny * sy >= M.RAM_AHEAD_COS then
+        cross = math.abs(u.vel.x * sy - u.vel.y * sx)
+      end
       -- the impact itself takes the speed off both cars: judge it by the faster of this tick and the last
       local peakInto, peakClosing = math.max(into, c.into), math.max(closing, c.closing)
+      local peakUnit, peakCross = math.max(unitInto, c.unitInto or 0), math.max(cross, c.cross or 0)
       local touching = gap <= math.max(M.CONTACT_GAP_M, peakClosing * dt)
-      if touching and not u.expected and peakInto >= M.RAM_MIN and peakInto >= M.RAM_SHARE * peakClosing
-          and inp.t - c.lastRam >= M.RAM_REPEAT_S then
+      local unitsFault = peakUnit > M.RAM_UNIT_INTO_MAX or peakCross > M.RAM_CUT_IN_SPEED
+      if touching and not u.expected and not unitsFault and peakInto >= M.RAM_MIN
+          and peakInto >= M.RAM_SHARE * peakClosing and inp.t - c.lastRam >= M.RAM_REPEAT_S then
         c.lastRam = inp.t
         local ram = { id = u.id, speed = peakInto, hard = peakInto >= M.HARD_RAM }
         out[#out + 1] = ram
         fs.rams[#fs.rams + 1] = { t = inp.t, hard = ram.hard }
         fs.rammed = fs.rammed + 1
       end
-      c.into, c.closing = into, closing
+      c.into, c.closing, c.unitInto, c.cross = into, closing, unitInto, cross
     end
   end
   for id in pairs(fs.contact) do

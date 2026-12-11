@@ -491,6 +491,22 @@ function M.evalFleet(slots)
   return r
 end
 
+--- The game reports crash damage for the player's car (pog_adapter.vehicleDamage, map.objects[id].damage):
+-- needed for chase.arrestMaxDamage (a wrecked unit cannot arrest). inp = { hasPlayer, damage = number or nil }.
+function M.evalCrashDamage(inp)
+  local r = { id = "chase.crashDamage", title = "The game reports crash damage (wrecked cops cannot arrest)" }
+  if not inp or not inp.hasPlayer then
+    r.status, r.detail = M.SKIP, "no player car"
+  elseif type(inp.damage) ~= "number" then
+    r.status = M.FAIL
+    r.detail = "no damage number for the player's car: chase.arrestMaxDamage cannot work (crashed and flipped "
+      .. "units still cannot arrest)"
+  else
+    r.status, r.detail = M.PASS, string.format("player's car damage %.0f", inp.damage)
+  end
+  return r
+end
+
 --- Checks that need no shooting.
 -- inp = { subsystems = { [name] = { loaded, failure } }, tasks = scheduler.stats(), capabilities = { name =
 -- bool } or nil, drawFailures = { [call] = error } or nil (pog_adapter.drawFailures()), hasPlayer = bool }

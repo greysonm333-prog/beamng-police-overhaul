@@ -64,7 +64,7 @@ local function start(opts)
   for _, name in ipairs({ "knowledge", "heat", "perception", "radio", "brain", "roads", "predict", "tactics",
     "squad", "command", "gunfire", "lightbar", "profile", "shooting", "witness", "corridor", "racing", "contain",
     "blockade", "pit", "force", "marksman", "firepos", "gunfight", "dismount", "straggler", "ctx", "fleet", "drive",
-    "team", "shots", "report" }) do
+    "team", "shots", "report", "arrest" }) do
     _G["pog_chase_" .. name] = load("lua/ge/extensions/pog/chase/" .. name .. ".lua")
   end
   chase = load("lua/ge/extensions/pog/chase/main.lua")
@@ -347,6 +347,68 @@ describe("radar stop and pursuit", function()
   end)
 end)
 
+describe("arrest", function()
+  local function logged(pattern)
+    for _, e in ipairs(core.log.recent()) do
+      if tostring(e.msg or e.message or e.text or ""):find(pattern, 1, true) then return true end
+    end
+    return false
+  end
+
+  -- A pursuit with the unit 30 m behind the suspect, both at `speed`; then both come to a stop beside each
+  -- other, the unit braking at `decel` m/s2 (well beyond brakes: it hit something).
+  local function stopBeside(decel)
+    start()
+    step(3)
+    local cop, p = stage(30, 0)
+    step(1)
+    chase.offense("failToYield")
+    chase.force("pursuit")
+    local v = 20
+    cop.vel, p.vel = { x = v, y = 0, z = 0 }, { x = v, y = 0, z = 0 }
+    step(1)
+    while v > 0 do
+      v = math.max(0, v - decel * 0.1)
+      cop.vel, p.vel = { x = v, y = 0, z = 0 }, { x = v, y = 0, z = 0 }
+      step(0.1)
+    end
+    p.pos = { x = cop.pos.x + 8, y = 0, z = 0 }
+    return cop, p
+  end
+
+  it("a unit that crashed into a pole cannot arrest the suspect stopped beside it (Greyson, 2026-12-11)",
+    function()
+      stopBeside(90)
+      step(8)
+      expect(logged("crashed (")).toBe(true)
+      expect(#outcomes()).toBe(0)
+      expect(chase.pogStatus().state).toBe("pursuit")
+    end)
+
+  it("a unit over chase.arrestMaxDamage cannot arrest; with the limit off (0) it can", function()
+    local cop = stopBeside(8)
+    engine.vehicle(cop.id).damage = 50000
+    core.config.set("chase.arrestMaxDamage", 20000)
+    step(8)
+    expect(#outcomes()).toBe(0)
+    core.config.set("chase.arrestMaxDamage", 0)
+    step(6)
+    expect(#outcomes()).toBe(1)
+    expect(logged("(damage 50000)")).toBe(true)
+  end)
+
+  it("an able unit arrests, and the forced pursuit's duration is counted from when it was forced", function()
+    stopBeside(8)
+    step(6)
+    expect(logged("crashed (")).toBe(false)
+    local o = outcomes()
+    expect(#o).toBe(1)
+    expect(o[1].kind).toBe("arrest")
+    expect(o[1].durationS > 5).toBe(true)
+    expect(logged("arrest by ")).toBe(true)
+  end)
+end)
+
 describe("losing the suspect", function()
   local function pursue()
     start()
@@ -381,7 +443,7 @@ describe("losing the suspect", function()
     engine.walls = { { 150, -20, 150, 20 } } -- wall across the road between them
     p.pos = { x = 300, y = 0, z = 0 }
     p.vel = { x = 0, y = 0, z = 0 }
-    step(5) -- the lost-sight call waits for the routine "still with it" call to finish
+    step(6.5) -- 4 s of grace; the lost-sight call waits for the routine "still with it" call to finish
     local s = chase.pogStatus()
     expect(s.state).toBe("lost")
     expect(lastCommand(unitId())).toContain('mode="aiGoto"')
@@ -573,8 +635,8 @@ describe("pro pursuit tactics", function()
   end)
 
   it("does not PIT with a bystander's car close ahead, and calls a running PIT off for one", function()
-    chaseFrom(12, 15)
-    local car = engine.addVehicle({ pos = { x = 140, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    chaseFrom(12, 15) -- the suspect at x = 112: a car 12 m ahead in the next lane is in the way (loose zone)
+    local car = engine.addVehicle({ pos = { x = 124, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
     engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
     engine.traffic[car] = { role = { name = "standard" } }
     step(5)
@@ -586,13 +648,28 @@ describe("pro pursuit tactics", function()
     chaseFrom(12, 15)
     step(3.6)
     expect(chase.pogStatus().tactics.mode).toBe("pit")
-    car = engine.addVehicle({ pos = { x = 145, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    car = engine.addVehicle({ pos = { x = 140, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(1)
+    expect(chase.pogStatus().tactics.mode).toBe("pit") -- 28 m ahead: the push goes on (strict stopped it)
+    car = engine.addVehicle({ pos = { x = 118, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
     engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
     engine.traffic[car] = { role = { name = "standard" } }
     step(1)
     s = chase.pogStatus()
     expect(s.tactics.mode).toBe("follow")
     expect(s.tactics.pitLastResult).toBe("bystanders")
+  end)
+
+  it("PITs past traffic with chase.pitBystanders off", function()
+    chaseFrom(12, 15, nil, { ["chase.pitBystanders"] = "off" })
+    local car = engine.addVehicle({ pos = { x = 120, y = -3.5, z = 0 }, dir = { x = 1, y = 0, z = 0 } })
+    engine.vehicle(car).vel = { x = 15, y = 0, z = 0 }
+    engine.traffic[car] = { role = { name = "standard" } }
+    step(3.6)
+    expect(chase.pogStatus().tactics.mode).toBe("pit")
+    expect(chase.pogStatus().pit.bystanders).toBe(0)
   end)
 
   it("boxes the car in at once after a PIT has spun it, while it still slides", function()
@@ -1902,7 +1979,7 @@ describe("race driver in a pursuit", function()
     end
     expect(chase.pogStatus().state).toBe("pursuit")
     sees = false
-    step(4) -- past the grace: lost
+    step(5) -- past the grace: lost
     expect(chase.pogStatus().state).toBe("lost")
     P.look = look
     local cmd = lastCommand(unitId())
@@ -2265,7 +2342,7 @@ describe("air support", function()
     p.pos, p.vel = { x = 300, y = 0, z = 0 }, { x = 0, y = 0, z = 0 }
     cop.vel = { x = 5, y = 0, z = 0 }
     chase._state().brain.cfg.searchTimeoutS = 10
-    step(5)
+    step(6)
     expect(chase.pogStatus().state).toBe("lost")
     for _ = 1, 400 do -- 40 s of air sightings at 10 Hz: far past the 25 s after which a track is lost
       expect(chase.airSighting({ pos = p.pos, vel = p.vel, speed = 0, source = "Air-1" })).toBe(true)

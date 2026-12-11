@@ -45,19 +45,69 @@ describe("heat", function()
     expect(r).toBeNear(0.6 * (1 - math.exp(-1)), 1e-9)
   end)
 
-  it("has the supervisor terminate a low-level chase that gets dangerous, every 5 s", function()
+  -- Greyson 2026-12-11: "supervisor calls off low-level chases that get too risky. remove this or make it much more
+  -- lenient". Only a level 1-2 chase that stays reckless (speed, near misses, wrong way) for 15 s is called off.
+  it("calls off a low-level chase only when it stays extremely dangerous for three checks in a row", function()
     local h = H.new()
     H.offense(h, "speeding", 0)
-    H.offense(h, "failToYield", 0) -- level 2, tolerance 0.55
+    H.offense(h, "failToYield", 0) -- level 2
     for t = 0, 60, 0.5 do
       H.observeRisk(h, t, { speed = 60, limit = 20, nearMiss = true, wrongWay = true })
     end
     expect(H.supervisor(h, 60)).toBeNil() -- first call starts the clock
     expect(H.supervisor(h, 63)).toBeNil()
-    local v = H.supervisor(h, 65)
+    expect(H.supervisor(h, 65).terminate).toBe(false) -- first strike
+    expect(H.supervisor(h, 70).terminate).toBe(false) -- second
+    local v = H.supervisor(h, 75)
     expect(v.terminate).toBe(true)
     expect(v.level).toBe(2)
     expect(v.reason).toContain("level 2")
+  end)
+
+  it("lets a low-level chase run flat out through traffic as long as there are no near misses or wrong way", function()
+    local h = H.new()
+    H.offense(h, "speeding", 0)
+    H.offense(h, "failToYield", 0)
+    for t = 0, 120, 0.5 do
+      H.observeRisk(h, t, { speed = 70, limit = 15, traffic = 1 })
+    end
+    H.supervisor(h, 60)
+    for t = 65, 120, 5 do expect(H.supervisor(h, t).terminate).toBe(false) end
+  end)
+
+  it("starts the count again when the chase calms down between checks", function()
+    local h = H.new()
+    H.offense(h, "speeding", 0)
+    H.supervisor(h, 0)
+    local function risky(t0, t1, wild)
+      for t = t0, t1, 0.5 do
+        H.observeRisk(h, t, { speed = wild and 60 or 20, limit = 20, nearMiss = wild, wrongWay = wild })
+      end
+    end
+    risky(0, 30, true)
+    expect(H.supervisor(h, 30).terminate).toBe(false)
+    expect(H.supervisor(h, 35).terminate).toBe(false)
+    risky(35, 60, false)
+    expect(H.supervisor(h, 60).terminate).toBe(false)
+    risky(60, 90, true)
+    expect(H.supervisor(h, 90).terminate).toBe(false) -- a first strike again
+  end)
+
+  it("never calls off a chase at level 3 or more, nor when the call-off is switched off", function()
+    local h = H.new()
+    H.offense(h, "stolen", 0) -- level 3
+    for t = 0, 60, 0.5 do
+      H.observeRisk(h, t, { speed = 90, limit = 10, nearMiss = true, wrongWay = true, traffic = 1 })
+    end
+    H.supervisor(h, 0)
+    for t = 5, 60, 5 do expect(H.supervisor(h, t).terminate).toBe(false) end
+    local low = H.new()
+    H.offense(low, "speeding", 0)
+    for t = 0, 60, 0.5 do
+      H.observeRisk(low, t, { speed = 90, limit = 10, nearMiss = true, wrongWay = true, traffic = 1 })
+    end
+    H.supervisor(low, 0, false)
+    for t = 5, 60, 5 do expect(H.supervisor(low, t, false).terminate).toBe(false) end
   end)
 
   it("lets a serious chase continue at the same risk", function()
