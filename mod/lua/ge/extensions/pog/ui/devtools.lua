@@ -465,6 +465,27 @@ M.BUILTIN = {
   { id = "cops.behindPursuit", group = "cops", label = "4-5 star car behind me",
     hint = "One more police car right behind you from the 4-5 star tier (stays in the chase).",
     run = function() return chaseCall("spawnBehind", "pursuit") end },
+  { id = "cops.carCheck", group = "cops", danger = true,
+    label = function()
+      local c = g("pog_selftest_carcheck")
+      local st = c and c.pogStatus and c.pogStatus()
+      return st and st.running and "Stop car check" or "Car check (speed of each cop car)"
+    end,
+    on = function()
+      local c = g("pog_selftest_carcheck")
+      local st = c and c.pogStatus and c.pogStatus()
+      return st and st.running or false
+    end,
+    hint = "Spawns each cop car of the pool on the level's longest straight road and drives it flat out: 0-60 mph, "
+      .. "1/4 mile and top speed, then checks the tiers are in order. About a minute per car, traffic off; "
+      .. "the game freezes for a moment at each spawn. Results: toast, beamng.log, settings/pog/selftest/"
+      .. "carcheck.json and the self-test's police.carCheck row.",
+    run = function()
+      local c = g("pog_selftest_carcheck")
+      local st = c and c.pogStatus and c.pogStatus()
+      if st and st.running then return call("pog_selftest_carcheck", "abort") end
+      return call("pog_selftest_carcheck", "run")
+    end },
   { id = "cops.reset", group = "cops", label = "Reset chase",
     hint = "Clears your record; the unit goes back to patrol.",
     run = function() return chaseCall("reset") end },
@@ -509,6 +530,10 @@ M.BUILTIN = {
     end },
   { id = "reports.weapons", group = "reports", label = "Save weapons report",
     run = function() return call("pog_weapons_main", "dumpReport") end },
+  { id = "reports.engineCalls", group = "reports", label = "Check engine calls",
+    hint = "Runs every game call the mod still marks unverified once (about 10 s; borrows a parked police car "
+      .. "beside you) and writes which passed to settings/pog/selftest/engine_calls.json and beamng.log.",
+    run = function() return call("pog_selftest_main", "run", { only = "calls" }) end },
   { id = "reports.chaseTape", group = "reports", label = "Save chase tape",
     hint = "Writes the chase recorded so far to settings/pog/chase/tapes/ (every chase is saved by itself when it "
       .. "ends); a tape replays in our simulator.",

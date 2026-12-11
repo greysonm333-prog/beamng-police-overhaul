@@ -40,6 +40,7 @@ M.SUBSYSTEMS = {
   "pog_weapons_main",     -- bullet system (R&D, standalone; idle until something fires)
   "pog_weapons_gun",      -- the player's gun: aim, reticle, ammo, windows (idle until aiming)
   "pog_selftest_main",    -- one-button in-game self-test (idle until started)
+  "pog_selftest_carcheck", -- car check: each cop car driven flat out and timed (idle until started)
   "pog_parts_main",       -- POG slot in the parts editor (gap cam and other POG items)
   "pog_parts_tires",      -- run-flat tyres POG item (vehicle extension pog_runflat)
   "pog_parts_flip",       -- flip plates POG item (key hides/shows the plates live)
