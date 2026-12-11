@@ -349,6 +349,33 @@ describe("officers in the police cars", function()
   end)
 end)
 
+describe("cop cars by wanted level", function()
+  local function slot(tier, model, config, source, st)
+    return { tier = tier, model = model, config = config, source = source or "tiered", state = st or "parked" }
+  end
+
+  it("passes when every tier got our own config", function()
+    local r = C.evalFleet({ slot("patrol", "etk800", "pog_patrol"), slot("pursuit", "etkc", "pog_kc8x") })
+    expect(r.id).toBe("police.fleet")
+    expect(r.status).toBe(C.PASS)
+    expect(r.detail).toContain("pursuit etkc/pog_kc8x")
+  end)
+
+  it("fails on a stand-in or a car that did not spawn", function()
+    local r = C.evalFleet({ slot("fast", "bastion", "sport_gt_A", "fallback") })
+    expect(r.status).toBe(C.FAIL)
+    expect(r.detail).toContain("fast bastion/sport_gt_A (fallback)")
+    r = C.evalFleet({ slot("pursuit", "bastion", "pog_battlehawk", "tiered", "failed") })
+    expect(r.status).toBe(C.FAIL)
+    expect(r.detail).toContain("did not spawn")
+  end)
+
+  it("skips an empty pool and an untiered fleet", function()
+    expect(C.evalFleet(nil).status).toBe(C.SKIP)
+    expect(C.evalFleet({ { model = "fullsize", config = "police", state = "parked" } }).status).toBe(C.SKIP)
+  end)
+end)
+
 describe("self-test: third-person cursor aim", function()
   it("passes with a cursor and the camera turn timer, notes a missing cursor, fails without the timer", function()
     local turn = { agoS = 3, by = "relative" }

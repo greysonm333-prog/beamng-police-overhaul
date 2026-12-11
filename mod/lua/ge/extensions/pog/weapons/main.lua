@@ -727,14 +727,15 @@ end
 
 -- A round hitting the world: the mod's impact file at the point of impact (Greyson 2026-12-10: "impact noises
 -- should originate from point of impact"; it used to play at the player's car), the game's event there without one.
-local function impactSound(pos, result)
+local function impactSound(pos, result, energyJ)
   if not cfg("weapons.impactSounds") or not state.camPos then return end
   if state.realTime - (state.lastImpactSound or -1) < SOUND_MIN_GAP then return end
   local d = B.len(B.sub(pos, state.camPos))
+  local name = IS.forWorldHit(result, energyJ)
   local vol = cfg("weapons.fxVolume") * IMPACT_VOLUME * B.falloff(d, IMPACT_REF_DISTANCE, IMPACT_MAX_DISTANCE)
+    * IS.nearGain(name, d)
   if vol < 0.02 then return end
   state.lastImpactSound = state.realTime
-  local name = IS.forWorldHit(result)
   local n = cfg("weapons.impactSoundFiles") and IS.variants(name) or 0
   local ok, err
   if n > 0 then
@@ -801,7 +802,8 @@ local function hitWorld(b, hitPos, dir, speed)
     spawnFx("dust", pos)
     if HARD_SURFACES[matName] then addSparks(pos, normal, normal, SPARK_COUNT.hard) end
   end
-  impactSound(pos, res.kind)
+  local okW, w = pcall(D.weapon, b.weapon) -- muzzle energy picks the ricochet (rifle howl / pistol ping)
+  impactSound(pos, res.kind, B.energy(b.mass, okW and w and w.speed or speed))
   logHit({ kind = "world", material = matName, result = res.kind, pos = pos, normal = normal, weapon = b.weapon,
     speedIn = speed, speedOut = res.speedOut, grazing = grazing, bullet = b.id, shooterId = b.shooterId,
     tag = b.tag })

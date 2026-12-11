@@ -67,7 +67,8 @@ local function closestEdge(idx, x, y)
 end
 
 -- A suspect that drives the main road's centre line: fast on the straights, slower into the corners.
-local function newSuspect(main, s0, vFast, vCorner)
+-- `accel` (optional): function(v) -> m/s2 it speeds up with (default 3.5).
+local function newSuspect(main, s0, vFast, vCorner, accel)
   local arc = { 0 }
   for i = 2, #main do
     arc[i] = arc[i - 1] + math.sqrt((main[i][1] - main[i - 1][1]) ^ 2 + (main[i][2] - main[i - 1][2]) ^ 2)
@@ -93,7 +94,7 @@ local function newSuspect(main, s0, vFast, vCorner)
       end
     end
     if arc[#main] - 1 - sus.s < sus.v * sus.v / (2 * 6) + 2 then want = 0 end -- the road ends: brake to a stop
-    local rate = want < sus.v and 7 or 3.5
+    local rate = want < sus.v and 7 or (accel and accel(sus.v) or 3.5)
     sus.v = sus.v + math.max(-rate * dt, math.min(rate * dt, want - sus.v))
     sus.s = math.min(arc[#main] - 1, sus.s + sus.v * dt)
   end
@@ -108,9 +109,10 @@ end
 
 -- Run the chase. Returns a log of what the cop did.
 local function run(opts)
-  local idx, main = town()
+  local idx, main = (opts.town or town)()
   local way = opts.path or main -- the suspect's way: the main road, or its own line across country
-  local sus = newSuspect(way, opts.suspectStart or 70, opts.vFast or 24, opts.vCorner or 9)
+  local sus = newSuspect(way, opts.suspectStart or 70, opts.vFast or 24, opts.vCorner or 9, opts.accel)
+  if opts.suspectSpeed then sus.v = opts.suspectSpeed end
   local car = Sim.new({ x = opts.copX or 5, y = opts.copY or 0, heading = 0, speed = opts.copSpeed or 18 })
   local d = RD.new()
   RD.command(d, { gap = opts.gap or 7, aggression = opts.aggression or 0.75 })
@@ -248,6 +250,53 @@ describe("a cop placed right behind a suspect that drives beside the map's road"
         vCorner = v, copX = 32, copY = y, copSpeed = v, gap = 4.5, aggression = 1,
         each = function(_, car) side = math.max(side, math.abs(car.y - y)) end })
       expect(#log.faults).toBe(0)
+      below(side, 1.0, "furthest from the suspect's line (m)")
+      above(log.minGap, 1.5, "closest to the suspect")
+    end)
+  end
+end)
+
+-- Greyson, 2026-12-10: "if I switched to the same exact car as the cop like same speed and everything and then
+-- just accelerate. The cop always falls super far behind." Simulated: on the road it lost 2 m/s to the same
+-- car all the way and stopped at 60 m/s; in a lane beside the map's road (his highway) the end of its
+-- corridor held it under about 45 m/s, and 45 m behind it was sent across to the map's road at walking pace.
+describe("a suspect that floors it in the same car on a highway", function()
+  local function highway()
+    local nodes, main = {}, {}
+    for i = 1, 100 do
+      main[i] = { (i - 1) * 60, 0 }
+      local links = {}
+      if i > 1 then links["m" .. (i - 1)] = { drivability = 1 } end
+      if i < 100 then links["m" .. (i + 1)] = { drivability = 1 } end
+      nodes["m" .. i] = { pos = { x = main[i][1], y = 0, z = 0 }, radius = HALF, links = links }
+    end
+    local idx = R.newIndex()
+    while not R.indexStep(idx, nodes) do end
+    return idx, main
+  end
+  -- What the simulated car does with the pedal on the floor (sim_car's engine, drag and rolling resistance).
+  local function flatOut(v)
+    local c = Sim.DEFAULTS
+    return math.min(c.maxDriveAccel * 0.68, c.power / c.mass / math.max(v, 5)) - c.dragCoef * v * v / c.mass
+      - c.rolling
+  end
+
+  for _, case in ipairs({ { 0, 1 }, { 9, 1 }, { 4, 0.75 }, { 14, 0.75 } }) do
+    local y, aggression = case[1], case[2]
+    it(string.format("keeps up to 65 m/s (%d m from the road's middle, aggression %.2f)", y, aggression),
+        function()
+      local worst, side = 0, 0
+      local log = run({ seconds = 24, town = highway, path = { { 0, y }, { 3000, y }, { 5900, y } },
+        suspectStart = 40, vFast = 80, vCorner = 80, accel = flatOut, suspectSpeed = 24, copX = 30, copY = y,
+        copSpeed = 24,
+        gap = 4.5, aggression = aggression,
+        each = function(_, car, _, gap)
+          worst = math.max(worst, gap - (4.5 + 0.2 * car.speed))
+          side = math.max(side, math.abs(car.y - y))
+        end })
+      expect(#log.faults).toBe(0)
+      above(log.suspect.v, 65, "the suspect's speed at the end")
+      below(worst, 6.0, "m further back than the gap it keeps")
       below(side, 1.0, "furthest from the suspect's line (m)")
       above(log.minGap, 1.5, "closest to the suspect")
     end)

@@ -107,6 +107,21 @@ The car plans and drives its own line; the GE side only says where the road is.
   three); braked harder than the patrol car itself can (10 m/s2 against 0.9 g of grip) it touched. The
   safety net (3 m kept) brakes harder only when the planned share is no longer enough
   (before: any closing that needed more than 1 m/s2, which made it brake gently from far back).
+- **Keeping up** (Greyson, 2026-12-10: in the same car as the cop "and then just accelerate. The cop always
+  falls super far behind"). Simulated against the same car with the pedal on the floor, before: the unit lost
+  2 m/s all the way (never above 93% throttle), was 1.5 m/s down within the first second, and stopped at
+  60 m/s. Now: the suspect's speeding up is fed forward like its braking (in line behind it only), traction
+  control leaves alone the first 1 m/s or 8% of driven-wheel slip on a straight (less on a slippery road,
+  none in a corner), `drivers.raceMaxSpeed` is 80 m/s. On its tracks beside the map's road (his highway
+  lane): the corridor ends ahead of a moving suspect, so the unit may arrive there at the suspect's speed
+  (a standstill there capped it near 40 m/s), and it stays on unbroken tracks up to 400 m behind (at 45 m it
+  was sent across to the map's road and braked to walking pace). Simulated from 54 to 155 mph: 13-19 m
+  behind at the end, which is the gap it keeps at that speed (before: 95 m on the road, 135-700 m beside it).
+  And the reason the race driver so often had no road at all: the game stores each road link on one side
+  only and our road index read that as the whole graph (see `PROGRESS.md`, 2026-12-11), so in one direction
+  of every road the unit behind the suspect got "noRoute" and the game's AI or the tracks instead.
+  A unit that drops back logs why: "unit N dropping back: ... driving: ..." (`pog_chase_racing.pace`).
+  Not run in game; the size of `lastSlip` under full throttle in game is unknown.
 - **Swerve** (Greyson: "a bit farther so it can swerve if i brake check"): when keeping its distance would
   take more than all of its braking, the suspect is braking, travelling along the line (within 20 degrees:
   slowing to turn off or round a hairpin is no brake check) and the unit is above 6 m/s, it goes round the
@@ -126,7 +141,7 @@ The car plans and drives its own line; the GE side only says where the road is.
 - **Gives up** (abort, mode `stop`, GE falls back to the game's AI): `offLine` (far outside the corridor),
   `stuck`. A corridor that stops arriving is driven to its end, where the car stands still (`stale`).
 - Telemetry adds `raceState`, `gap`, `remaining` (m of corridor left), `grip`, `gripScale`, `corridorSeq`,
-  `badCorridors`. Setting `drivers.raceMaxSpeed` (60 m/s).
+  `badCorridors`. Setting `drivers.raceMaxSpeed` (80 m/s; 60 until 2026-12-11).
 
 ## GE ↔ vehicle protocol
 

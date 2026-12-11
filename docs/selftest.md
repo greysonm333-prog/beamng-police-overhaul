@@ -23,6 +23,7 @@ the things eyes and ears must judge are left.
 | `mod.subsystems`, `mod.tasks` | `pog_core_main.status()`, scheduler stats | every subsystem loaded, no task raised errors |
 | `engine.calls` | `pog_adapter.capabilities()` | a **note** (not a failure) lists engine functions this game version lacks |
 | `engine.draw` | `pog_adapter.drawFailures()` | no draw call failed |
+| `police.fleet` | `pog_police_pool.pogStatus().slots` | every pool car of the cars-by-wanted-level fleet is our own `pog_*` config (a **fail** names any stock stand-in or car that did not spawn; skipped for a fleet override) |
 | `police.officers` | `pog_chase_gunfight.figureStatus()`, the game option `enableSeatOccupants` | every officer of the police cars that are out has a figure in his seat (skipped with no police car out; a **note** when the game option is off). Whether they are drawn is for your eyes |
 | `gun.cursor` | `adapter.cursor()`, `adapter.cameraTurn()`, setting `gun.cursorAim` | the mouse cursor and the camera-turn timer third-person aim needs can be read (a **note** when no cursor is in the window; skipped with cursor aim off) |
 | `target`, `plan` | the target car loads `pog_ballistics` and answers `selfTestPlan` | the car built its hit model and found rays |

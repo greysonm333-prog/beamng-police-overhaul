@@ -64,9 +64,9 @@ describe("whole mod (fake engine)", function()
     -- Vanilla police off, traffic police removed.
     expect(engine.police.enabled).toBe(false)
     expect(engine.vehicle(trafficCop)).toBeNil()
-    -- Pool built (6 by default) and parked.
+    -- Pool built (9 by default: patrol, 3-star and 4-5 star cars) and parked.
     local pool = _G.pog_police_pool
-    expect(pool.counts().parked).toBe(6)
+    expect(pool.counts().parked).toBe(9)
     -- Materialize one and have it follow the player.
     local slot = pool.materialize({ x = 40, y = 40, z = 0 }, { x = 0, y = 1, z = 0 }, 0)
     frames(2)
@@ -96,7 +96,7 @@ describe("whole mod (fake engine)", function()
     main.setEnabled(true)
     frames(10)
     expect(engine.police.enabled).toBe(false)
-    expect(pool.counts().parked).toBe(6)
+    expect(pool.counts().parked).toBe(9)
   end)
 
   it("fires the bullet system at a car and hands the round to that car's VM", function()

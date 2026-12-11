@@ -38,6 +38,47 @@ describe("road index", function()
     expect(R.speedLimit(idx, "x", "y", 12)).toBe(12)
   end)
 
+  -- The game keeps each link on one side only: at the end of loading, map.lua's convertToSingleSided()
+  -- leaves an edge in the links of its outNode alone, under the name of its inNode (0.40.6). Read as it
+  -- stands, every road can be followed in one direction only. (In game: "no race corridor (noRoute)" for
+  -- a unit right behind the suspect on the same road, 8482 nodes with 9227 links in Greyson's log.)
+  it("fills in the other side of links the game stores on one side only", function()
+    local nodes = {
+      n1 = { pos = { x = 0, y = 0, z = 0 }, links = {} },
+      n2 = { pos = { x = 50, y = 0, z = 0 }, links = { n1 = { inNode = "n1", outNode = "n2", speedLimit = 30,
+        drivability = 1 } } },
+      n3 = { pos = { x = 100, y = 0, z = 0 }, links = { n2 = { inNode = "n2", outNode = "n3", oneWay = true,
+        drivability = 1 } } },
+    }
+    local idx = R.newIndex()
+    while not R.indexStep(idx, nodes, 2) do end
+    local function to(name)
+      local out = {}
+      for _, l in ipairs(idx.byName[name].links) do out[#out + 1] = l.to end
+      table.sort(out)
+      return table.concat(out, ",")
+    end
+    expect(to("n1")).toBe("n2")
+    expect(to("n2")).toBe("n1,n3")
+    expect(to("n3")).toBe("n2")
+    -- the mirrored side carries the same road: its speed limit, its direction
+    expect(idx.byName.n1.links[1].speedLimit).toBe(30)
+    local forward
+    for _, l in ipairs(idx.byName.n2.links) do
+      if l.to == "n3" then forward = l end
+    end
+    expect(forward.oneWay).toBe(true)
+    expect(forward.inNode).toBe("n2")
+    expect(idx.edges).toBe(2)
+  end)
+
+  it("leaves a graph alone that has both sides already", function()
+    local idx = built()
+    expect(#idx.byName.a.links).toBe(1)
+    expect(#idx.byName.b.links).toBe(2)
+    expect(#idx.byName.d.links).toBe(1)
+  end)
+
   it("treats a missing graph as an empty, finished index", function()
     local idx = R.newIndex()
     expect(R.indexStep(idx, nil)).toBe(true)

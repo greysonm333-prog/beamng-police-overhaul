@@ -39,6 +39,27 @@ local function configTypeOf(entry)
   return nil
 end
 
+-- Config info attributes (vehicles/<model>/info_<config>.json), directly on the entry or as a
+-- {min, max} range under `aggregates`. [unverified field layout; names from atlas core/vehicles]
+local function attr(entry, key)
+  local v = entry[key]
+  if type(v) == "number" then return v end
+  local agg = type(entry.aggregates) == "table" and entry.aggregates[key]
+  if type(agg) == "table" then
+    local lo, hi = tonumber(agg.min), tonumber(agg.max)
+    if lo and hi then return (lo + hi) / 2 end
+    return lo or hi
+  end
+  return tonumber(v)
+end
+
+--- Performance numbers of a raw config entry: { zeroTo60 (s), topSpeed (m/s), weightPower (kg/kW) },
+-- each nil when the install does not provide it (kept in the pool status for comparing cars).
+function M.perfOf(entry)
+  return { zeroTo60 = attr(entry, "0-60 mph"), topSpeed = attr(entry, "Top Speed"),
+    weightPower = attr(entry, "Weight/Power") }
+end
+
 --- Turn the raw getConfigList() result into an array of
 -- { model, config, name, configType, modelType } sorted by model then config.
 -- Entries without both a model and a config key are skipped.
@@ -131,132 +152,93 @@ function M.parseFleet(s)
   return out
 end
 
--- Pursuit fleet ----------------------------------------------------------------------------------
+-- Tiered fleet -----------------------------------------------------------------------------------
 
---- Modern US pursuit cars, best first, all present in 0.40.6 (Greyson's install lists them).
--- role "sedan" (Charger-style) or "suv". Greyson 2026-12-07: "no 2010s crap car chasing u down,
--- Dodge Chargers and stuff", "police SUVs should be really fast".
-M.PURSUIT_FLEET = {
-  { model = "bastion", config = "police_v8_awd_A", role = "sedan" },          -- 5.7 V8 AWD muscle sedan
-  { model = "bastion", config = "police_unmarked_v8_awd_A", role = "sedan" },
-  { model = "sunburst2", config = "interceptor", role = "sedan" },
-  { model = "bluebuck", config = "interceptor", role = "sedan" },
-  { model = "wendover", config = "interceptor", role = "sedan" },
-  { model = "fullsize", config = "interceptor", role = "sedan" },
-  { model = "roamer", config = "police", role = "suv" },
-  { model = "roamer", config = "sheriff", role = "suv" },
-  { model = "roamer", config = "unmarked", role = "suv" },
+--- Cop cars by wanted level (Greyson 2026-12-10): every car wears a police livery (no unmarked cars, no
+-- SUVs, no Sunburst). Tiers are deployed by heat level (the HUD's stars): patrol from 0, fast from
+-- `minLevel` 3, pursuit from 4. Each car names our own config shipped in vehicles/<model>/pog_*.pc and a
+-- stock `fallback` used when this install does not list ours (a broken or missing .pc).
+M.TIERS = {
+  { name = "patrol", minLevel = 0, cars = {
+    { model = "bastion", config = "police_v8_awd_A" },
+    { model = "etk800", config = "pog_patrol", fallback = "844_police_A" },
+  } },
+  { name = "fast", minLevel = 3, cars = {
+    { model = "bastion", config = "pog_sportgt", fallback = "sport_gt_A" },
+  } },
+  { name = "pursuit", minLevel = 4, cars = {
+    { model = "bastion", config = "pog_battlehawk", fallback = "battlehawk_A" },
+    { model = "etkc", config = "pog_kc8x", fallback = "kc8x_ttsport_plus_DCT" },
+  } },
 }
 
---- Words in a config key or name that rule it out of the pursuit fleet: non-US forces, slow or
--- special-purpose vehicles.
-M.EXCLUDE_KEYWORDS = { "carabinieri", "polizia", "polizei", "gendarmerie", "ranger", "armored", "transport",
-  "retired", "excop", "van", "detective" }
-
--- Config info attributes (vehicles/<model>/info_<config>.json), directly on the entry or as a
--- {min, max} range under `aggregates`. [unverified field layout; names from atlas core/vehicles]
-local function attr(entry, key)
-  local v = entry[key]
-  if type(v) == "number" then return v end
-  local agg = type(entry.aggregates) == "table" and entry.aggregates[key]
-  if type(agg) == "table" then
-    local lo, hi = tonumber(agg.min), tonumber(agg.max)
-    if lo and hi then return (lo + hi) / 2 end
-    return lo or hi
-  end
-  return tonumber(v)
-end
-
---- Performance numbers of a raw config entry: { zeroTo60 (s), topSpeed (m/s), weightPower (kg/kW) },
--- each nil when the install does not provide it.
-function M.perfOf(entry)
-  return { zeroTo60 = attr(entry, "0-60 mph"), topSpeed = attr(entry, "Top Speed"),
-    weightPower = attr(entry, "Weight/Power") }
-end
-
---- Pursuit score (higher is faster) or nil with no data. 0-60 dominates; top speed breaks ties.
-function M.perfScore(perf)
-  if type(perf) ~= "table" then return nil end
-  local score, parts = 0, 0
-  if perf.zeroTo60 and perf.zeroTo60 > 0 then score, parts = score + 10 / perf.zeroTo60, parts + 1 end
-  if perf.topSpeed and perf.topSpeed > 0 then score, parts = score + perf.topSpeed / 30, parts + 1 end
-  if perf.weightPower and perf.weightPower > 0 then score, parts = score + 5 / perf.weightPower, parts + 1 end
-  return parts > 0 and score or nil
-end
-
-M.SLOW_ZERO_TO_60_S = 8.0 -- slower than this to 60 mph is no pursuit car
-
-local function excluded(e)
-  local hay = (lower(e.config) or "") .. " " .. (lower(e.name) or "")
-  for _, w in ipairs(M.EXCLUDE_KEYWORDS) do
-    if string.find(hay, w, 1, true) then return true end
-  end
-  return e.perf and e.perf.zeroTo60 and e.perf.zeroTo60 > M.SLOW_ZERO_TO_60_S or false
-end
-
---- Choose a pursuit fleet: the curated PURSUIT_FLEET entries this install has (minus slow ones), mixed
--- sedans and SUVs (suvShare of the pool, default 1/3), at most maxModels models. Falls back to
--- the fastest other police configs by perfScore when the curated list is missing here.
--- Returns { model, config, name, role, source } entries, or nil when nothing qualifies.
-function M.choosePursuitFleet(policeList, size, maxModels, suvShare)
-  maxModels, suvShare = maxModels or 3, suvShare or (1 / 3)
-  local have = {}
-  for _, e in ipairs(policeList or {}) do have[e.model .. "/" .. e.config] = e end
-  local sedans, suvs = {}, {}
-  for _, c in ipairs(M.PURSUIT_FLEET) do
-    local e = have[c.model .. "/" .. c.config]
-    if e and not excluded(e) then
-      local item = { model = c.model, config = c.config, name = e.name, role = c.role, source = "pursuit" }
-      if c.role == "suv" then suvs[#suvs + 1] = item else sedans[#sedans + 1] = item end
-    end
-  end
-  if #sedans == 0 then
-    -- Not the expected install: the fastest police configs by the game's own numbers.
-    local ranked = {}
-    for _, e in ipairs(policeList or {}) do
-      local score = M.perfScore(e.perf)
-      if score and not excluded(e) then ranked[#ranked + 1] = { e = e, score = score } end
-    end
-    table.sort(ranked, function(a, b) return a.score > b.score end)
-    for _, r in ipairs(ranked) do
-      sedans[#sedans + 1] = { model = r.e.model, config = r.e.config, name = r.e.name, role = "sedan",
-        source = "fastest" }
-    end
-  end
-  if #sedans == 0 and #suvs == 0 then return nil end
-  -- Keep at most maxModels distinct models, best first, sedans before SUVs (one SUV model kept if any).
-  local models, keep = {}, {}
-  local function admit(item, reserveForSuv)
-    if keep[item.model] then return true end
-    local limit = reserveForSuv and math.max(1, maxModels - 1) or maxModels
-    if #models >= limit then return false end
-    keep[item.model] = true
-    models[#models + 1] = item.model
-    return true
-  end
-  local s2, u2 = {}, {}
-  for _, it in ipairs(sedans) do if admit(it, #suvs > 0) then s2[#s2 + 1] = it end end
-  for _, it in ipairs(suvs) do if admit(it, false) then u2[#u2 + 1] = it end end
-  local nSuv = (#u2 > 0 and #s2 > 0) and math.max(1, math.floor(size * suvShare + 0.5)) or (#s2 == 0 and size or 0)
+--- Tier names a new unit may come from at heat `level`, best first: the highest tier the level allows,
+-- then the slower ones (a car of a slower tier joins when no faster car is parked).
+function M.tiersFor(level)
   local out = {}
-  for i = 1, size do
-    local useSuv = i > size - nSuv
-    local list = useSuv and u2 or s2
-    local k = useSuv and (i - (size - nSuv)) or i
-    out[i] = list[(k - 1) % #list + 1]
+  for i = #M.TIERS, 1, -1 do
+    if (level or 0) >= M.TIERS[i].minLevel then out[#out + 1] = M.TIERS[i].name end
   end
   return out
 end
 
+--- Choose the tiered pool: `counts` = { patrol = n, fast = n, pursuit = n } cars, each tier cycling through
+-- its cars in order. `allList` is normalizeConfigList() of every config in the install (ours are not
+-- tagged Police). A car whose config is missing uses its stock fallback (source "fallback"); a car with
+-- neither is skipped; a tier left empty is filled from the patrol tier. Returns { model, config, name,
+-- tier, source } entries (patrol first, then fast, then pursuit), or nil when no tier has a car.
+function M.chooseTieredFleet(allList, counts)
+  local have = {}
+  for _, e in ipairs(allList or {}) do have[e.model .. "/" .. e.config] = e end
+  local avail = {}
+  for _, tier in ipairs(M.TIERS) do
+    local list = {}
+    for _, c in ipairs(tier.cars) do
+      local e, source, config = have[c.model .. "/" .. c.config], "tiered", c.config
+      if not e and c.fallback then
+        e, source, config = have[c.model .. "/" .. c.fallback], "fallback", c.fallback
+      end
+      if e then list[#list + 1] = { model = c.model, config = config, name = e.name, source = source } end
+    end
+    avail[tier.name] = list
+  end
+  if #avail.patrol == 0 then
+    for _, tier in ipairs(M.TIERS) do
+      if #avail[tier.name] > 0 then avail.patrol = avail[tier.name] break end
+    end
+    if #avail.patrol == 0 then return nil end
+  end
+  local out = {}
+  for _, tier in ipairs(M.TIERS) do
+    local list = #avail[tier.name] > 0 and avail[tier.name] or avail.patrol
+    for i = 1, math.max(0, math.floor((counts or {})[tier.name] or 0)) do
+      local car = list[(i - 1) % #list + 1]
+      out[#out + 1] = { model = car.model, config = car.config, name = car.name, tier = tier.name,
+        source = list == avail[tier.name] and car.source or "patrolFill" }
+    end
+  end
+  return out
+end
+
+--- Split a pool of `size` cars into tier counts: `fast` and `pursuit` as asked (cut down so at least one
+-- patrol car stays), the rest patrol.
+function M.tierCounts(size, fast, pursuit)
+  size = math.max(0, math.floor(size or 0))
+  fast, pursuit = math.max(0, math.floor(fast or 0)), math.max(0, math.floor(pursuit or 0))
+  local room = math.max(0, size - 1)
+  pursuit = math.min(pursuit, room)
+  fast = math.min(fast, room - pursuit)
+  return { patrol = size - fast - pursuit, fast = fast, pursuit = pursuit }
+end
+
 --- Choose `size` pool cars from the police list.
--- Order of preference: the user's fleet override (repeated to fill the pool), the pursuit fleet when
--- mode == "pursuit" (choosePursuitFleet), configs
+-- Order of preference: the user's fleet override (repeated to fill the pool), configs
 -- tagged Config Type = Police, then name matches. Within a group, models are taken
 -- round-robin so the pool mixes vehicles, at most `maxModels` distinct models (each
 -- distinct model costs load time and memory). With no police configs at all, the
 -- stock fullsize/police fallback is used and marked unverified.
 -- Returns an array of { model, config, name, source }.
-function M.chooseFleet(policeList, size, override, maxModels, mode, suvShare)
+function M.chooseFleet(policeList, size, override, maxModels)
   local out = {}
   if size <= 0 then
     return out
@@ -269,10 +251,6 @@ function M.chooseFleet(policeList, size, override, maxModels, mode, suvShare)
       out[i] = { model = o.model, config = o.config, name = o.config, source = "override" }
     end
     return out
-  end
-  if mode == "pursuit" then
-    local fleet = M.choosePursuitFleet(policeList, size, maxModels, suvShare)
-    if fleet then return fleet end
   end
   local tagged, named = {}, {}
   for _, e in ipairs(policeList or {}) do
