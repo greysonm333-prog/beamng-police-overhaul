@@ -233,6 +233,7 @@ local function aircraftSpec()
   return {
     tag = "heli", name = "pog_heli", body = Model.body, refM = ROTOR_REF_M,
     nav = function() return cfg("heli.navLights") end,
+    lightsOn = function() return state.night == true end,
     volume = function() return cfg("heli.volume") end,
     soundMode = function() return cfg("heli.rotorSound") end,
   }

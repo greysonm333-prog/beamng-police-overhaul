@@ -9,7 +9,8 @@
 --   Air.sound(craft, dt, leaving)          -- every frame: the rotor (3D source, 3D emitter or 2D chunks), fading
 --   Air.remove(craft)
 --
--- spec = { tag = "heli", name = "pog_heli", body = file, nav = function() -> bool, volume = function() -> 0..2,
+-- spec = { tag = "heli", name = "pog_heli", body = file, nav = function() -> bool (position lights made),
+--          lightsOn = function() -> bool (they are switched on: at night), volume = function() -> 0..2,
 --          soundMode = function() -> "auto" | "source" | "emitter" | "chunks" | "off",
 --          refM = metres within which the rotor plays at full volume }
 --
@@ -141,12 +142,6 @@ end
 function M.spawn(craft, at, vel, yaw, opts)
   if craft.heli then return true end
   if not M.prepare(craft) then return false end
-  for _, nav in ipairs(craft.props.nav) do
-    if not nav.def.strobe then
-      nav.on = true
-      a(craft).setPropFields(nav.handle, { isEnabled = true })
-    end
-  end
   local heli = Flight.new(at, opts)
   heli.vel.x, heli.vel.y = vel.x, vel.y
   heli.yaw = yaw
@@ -176,15 +171,16 @@ function M.place(craft, dt)
       Flight.rotate(q, { x = 0, y = -math.sin(ta), z = math.cos(ta) }))
   end
   craft.strobeT = (craft.strobeT + dt) % STROBE_PERIOD_S
+  -- the position lights only in the dark: by day a 400 lm light is not seen, and each light is drawn every frame
+  -- (Greyson's 2026-12-11 evening run: fps fell to 30 within seconds of each helicopter arriving, by day)
+  local lit = craft.spec.lightsOn == nil or craft.spec.lightsOn() == true
   for _, nav in ipairs(p.nav) do
-    ad.aimLight(nav.handle, add3(heli.pos, Flight.rotate(q, nav.def.pos)))
-    if nav.def.strobe then
-      local on = craft.strobeT < STROBE_ON_S
-      if on ~= nav.on then
-        nav.on = on
-        ad.setPropFields(nav.handle, { isEnabled = on })
-      end
+    local on = lit and (not nav.def.strobe or craft.strobeT < STROBE_ON_S)
+    if on ~= nav.on then
+      nav.on = on
+      ad.setPropFields(nav.handle, { isEnabled = on })
     end
+    if on then ad.aimLight(nav.handle, add3(heli.pos, Flight.rotate(q, nav.def.pos))) end
   end
   return q
 end

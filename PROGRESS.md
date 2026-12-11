@@ -523,6 +523,10 @@
   helicopter (engine pans, our volume model), isPlaying checked after 1.5 s, else the proven 2D chunks. Engine-call
   probe for createSoundSource / moveSoundSource / soundPlaying / deleteSoundSource. Weapons' optional "emitter"
   world-sound mode uses the same silent emitter path.
+- Helicopter fps by day (his 12-11 evening run, another thread's reading): fps dropped to a 30 fps lock within
+  seconds of each helicopter arriving, Lua 1.6 ms. Suspect only. Change: the position lights (3 PointLights with
+  flares per helicopter) are switched on only at night. Unmeasured; next run: compare fps with and without
+  helicopters by day (POG Cops buttons), `news.enabled` off.
 - Helicopters, Greyson 2026-12-11 12:38 PM CT ("ADD direction to rotor sound high priority" + "a news helicopter
   at high heat that never helps the police"), unit-tested only: (1) rotor sound with a direction is now the
   default (`heli.rotorSound = emitter`): an SFXEmitter in its file mode moved onto the helicopter every frame, the

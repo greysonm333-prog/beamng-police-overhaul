@@ -366,6 +366,23 @@ describe("police helicopter", function()
     expect(em.deleted).toBe(true)
   end)
 
+  it("switches its position lights on only in the dark (they cost frame rate and are not seen by day)", function()
+    arrive()
+    local function lit()
+      local n = 0
+      for _, l in ipairs(objects("PointLight")) do
+        if l.fields.isEnabled == "true" then n = n + 1 end
+      end
+      return n
+    end
+    expect(#objects("PointLight")).toBe(3)
+    run(3)
+    expect(lit()).toBe(0)
+    engine.night = true
+    run(0.5)
+    expect(lit() >= 2).toBe(true) -- red and green, and the strobe now and then
+  end)
+
   it("goes home on low fuel and stays away for the rest of that chase", function()
     core.config.set("heli.fuelMin", 1)
     arrive()
