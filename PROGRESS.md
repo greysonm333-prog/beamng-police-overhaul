@@ -374,6 +374,11 @@
   stay over 6 s before it goes home, and a loudspeaker line that played was logged as "loudspeaker sound failed:
   <length>" (the sound's length taken for an error). Every line is now logged ("loudspeaker: pullOver ..."), and
   the POG Cops "Loudspeaker (test)" button plays a line even with no helicopter in the air.
+- Helicopter, Greyson's feedback 2026-12-11 ("GREAT work"): the searchlight trailed him at highway speed (he
+  was at the front edge of the spot). Now it aims at where the car will be (position carried forward every frame,
+  plus speed x the operator's lag and 0.1 s more): about 5 m ahead of the car's centre at 78 mph instead of 13 m
+  behind (unit test). The rotor fades in over 4 s after it appears and out over 6 s as it leaves; a leaving
+  helicopter is only removed once quiet. Unit-tested only.
 - Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
   loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
   flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`
