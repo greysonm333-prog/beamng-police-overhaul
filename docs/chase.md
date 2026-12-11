@@ -333,7 +333,7 @@ shot, two in three once settled; a box-in at 8 m cannot miss.
 |---|---|---|
 | car driving, `realistic` | only the partner, out of the right window, at a car on his side up to 150° back; nearly straight ahead he leans out | window 1.0, lean 1.5 |
 | car driving, `action` | also the driver, one hand out of his window, to his own side | driving 1.6 |
-| car stopped | both from their open doors: ahead, their own side, 40° across the hood | door 0.9 |
+| car stopped | both from their own windows, braced: ahead, their own side, 40° across the hood | door 0.9 |
 | on foot (test) | from behind the engine block on the side away from the suspect, over the hood | cover 0.8 |
 
 The muzzle is where the officer is (window, door, cover), not the car's middle, and the car's own body blocks
@@ -417,7 +417,7 @@ Police gunfire: a tag "guns out" / "cleared to fire (shots | ram | heat)", switc
 
 `chase.enabled`, `chase.pursuitDriver` (pro | aiFollow | trail; session only, never saved), `chase.pursuitAggression` (0.75),
 `chase.pressMode` (chase | follow; only when the race driver is off or has no corridor),
-`chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (60 m/s),
+`chase.raceDriver` (on), `chase.raceWallCheck` (on), `drivers.raceMaxSpeed` (80 m/s),
 `chase.pitEnabled`, `chase.pitNeedsBackup` (off), `chase.maxBackups` (2), `chase.boxEnabled`, `chase.containEnabled`, `chase.spawnMinM`, `chase.spawnMaxM`,
 `chase.relocateM`, `chase.responseSpeed`, `chase.searchSpeed`, `chase.pursuitSpeedCap` (0 = AI decides),
 `chase.radioToasts`, `chase.gunfireReactions`, `chase.shotUnitsDropOut`, `chase.unitToughness`, `chase.policeShoot`, `chase.policeFireMode`,

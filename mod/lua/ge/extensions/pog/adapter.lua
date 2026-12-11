@@ -1487,6 +1487,228 @@ function M.playSoundAt(fileOrEvent, pos, volume, pitch)
   return true
 end
 
+-- Scene props: visual-only models, lights and sound sources (the police helicopter) -------------
+
+-- Props live in the adapter so systems only see handles. { object, id, class }
+local props, nextProp = {}, 0
+
+local function keepProp(object, class)
+  nextProp = nextProp + 1
+  local okId, id = method(object, "getId")
+  props[nextProp] = { object = object, id = okId and id or nil, class = class }
+  return nextProp
+end
+
+-- The prop's engine object, or nil when it is gone (a level change destroys scene objects; ui/arrowGPS.lua
+-- re-checks scenetree.findObjectById every frame for the same reason).
+local function propObject(handle)
+  local prop = props[handle]
+  if not prop then return nil end
+  if prop.id ~= nil then
+    local ok, found = callGlobal("scenetree.findObjectById", prop.id)
+    if ok and found == nil then
+      props[handle] = nil
+      return nil
+    end
+  end
+  return prop.object
+end
+
+local function uniqueName(base)
+  local ok, name = callGlobal("Sim.getUniqueName", base)
+  if ok and type(name) == "string" and name ~= "" then return name end
+  return string.format("%s_%d", base, nextProp + 1)
+end
+
+--- Load a materials file. A mod's /art materials are NOT loaded by the game itself: the startup scan of art/
+-- (client/init.lua loadDirRec) runs before mods are mounted, and a level load only reads the level's folder.
+-- loadJsonMaterialsFile(path) is what main.lua loadDirRec and core/vehicle/manager.lua:44 call.
+-- [verified in game Lua 0.40.6; unverified in game]
+function M.loadMaterials(path)
+  local ok, err = callGlobal("loadJsonMaterialsFile", path)
+  if not ok then return false, err end
+  return true
+end
+
+--- A visual-only model: a TSStatic with no collision and no decals on it, hidden until it is first moved.
+-- The pattern of ui/arrowGPS.lua:76-88 (createObject('TSStatic'), shapeName, useInstanceRenderData, dynamic,
+-- collisionType/decalType "None", canSave false, registerObject(Sim.getUniqueName(..)), hidden).
+-- Returns a handle or nil, err. [verified in game Lua 0.40.6; unverified in game]
+function M.spawnModel(shapePath, name)
+  local okC, object = callAny("createObject", "TSStatic")
+  if not okC or object == nil then
+    return nil, "createObject: " .. tostring(object)
+  end
+  local ok, err = pcall(function()
+    object:setField("shapeName", 0, shapePath)
+    object.useInstanceRenderData = true
+    object.dynamic = true
+    object:setField("collisionType", 0, "None")
+    object:setField("decalType", 0, "None")
+    object.canSave = false
+    object:registerObject(uniqueName(name or "pog_model"))
+    object.hidden = true
+  end)
+  if not ok then
+    pcall(function() object:delete() end)
+    return nil, tostring(err)
+  end
+  return keepProp(object, "TSStatic")
+end
+
+--- Place a model: position, the direction its nose (+Y) points and its up vector. The rotation is the game's
+-- own quatFromDir(dir, up) passed unchanged to setPosRot(x, y, z, qx, qy, qz, qw), as ui/arrowGPS.lua:173-175
+-- and core/groundMarkerArrows.lua:190/285 do every frame. Shows the model. [verified in game Lua 0.40.6;
+-- unverified in game]
+function M.moveModel(handle, pos, fwd, up)
+  local object = propObject(handle)
+  if object == nil then return false, "no model " .. tostring(handle) end
+  local okQ, q = callAny("quatFromDir", vec3(fwd), vec3(up or { x = 0, y = 0, z = 1 }))
+  if not okQ or q == nil then return false, "quatFromDir: " .. tostring(q) end
+  local ok, err = pcall(function()
+    object:setPosRot(pos.x, pos.y, pos.z, q.x, q.y, q.z, q.w)
+    object.hidden = false
+  end)
+  return ok, ok and nil or tostring(err)
+end
+
+local function setFields(object, fields)
+  for key, value in pairs(fields) do
+    object:setField(key, 0, type(value) == "boolean" and (value and "true" or "false") or tostring(value))
+  end
+end
+
+--- A light. class = "SpotLight" | "PointLight"; fields are set as strings with setField, the way
+-- util/photomodeFlash.lua:159-187 and editor/toolUtilities/siteLights.lua:110-123 do: range (m), innerAngle and
+-- outerAngle (FULL cone, degrees; editor/inspector.lua:2042), color "r g b 1", intensity (candela for a
+-- SpotLight, lumens for a PointLight), castShadows, isEnabled, flareType / flareScale (as shipped level lights
+-- carry them). Returns a handle or nil, err. [verified in game Lua 0.40.6; unverified in game]
+function M.spawnLight(class, fields, name)
+  local okC, object = callAny("createObject", class)
+  if not okC or object == nil then
+    return nil, "createObject: " .. tostring(object)
+  end
+  local ok, err = pcall(function()
+    object.canSave = false
+    setFields(object, fields or {})
+    object:registerObject(uniqueName(name or "pog_light"))
+  end)
+  if not ok then
+    pcall(function() object:delete() end)
+    return nil, tostring(err)
+  end
+  return keepProp(object, class)
+end
+
+--- Change fields of a light (or any prop) and apply them (obj:postApply(), as core/cameraModes/relative.lua
+-- :59-61 does after changing isEnabled and intensity). [verified in game Lua 0.40.6; unverified in game]
+function M.setPropFields(handle, fields)
+  local object = propObject(handle)
+  if object == nil then return false, "no prop " .. tostring(handle) end
+  local ok, err = pcall(function()
+    setFields(object, fields)
+    if object.postApply then object:postApply() end
+  end)
+  return ok, ok and nil or tostring(err)
+end
+
+--- Move a light and aim it: its beam shines along its +Y (util/screenshotCreator/lightingSetup.lua:756).
+-- setPosition plus the "rotation" field as axis and angle, quatFromDir(dir, up):toTorqueQuat(), exactly as
+-- util/photomodeFlash.lua:96-100 and 214-218 do each frame. dir = nil only moves it (PointLight).
+-- [verified in game Lua 0.40.6; unverified in game]
+function M.aimLight(handle, pos, dir)
+  local object = propObject(handle)
+  if object == nil then return false, "no light " .. tostring(handle) end
+  local ok, err = pcall(function()
+    object:setPosition(vec3(pos))
+    if dir then
+      local up = math.abs(dir.z) > 0.98 and { x = 0, y = 1, z = 0 } or { x = 0, y = 0, z = 1 }
+      local rot = global("quatFromDir")(vec3(dir), vec3(up)):toTorqueQuat()
+      object:setField("rotation", 0, rot.x .. " " .. rot.y .. " " .. rot.z .. " " .. rot.w)
+    end
+  end)
+  return ok, ok and nil or tostring(err)
+end
+
+--- Delete a prop (obj:delete(), ui/arrowGPS.lua:94-96). Safe on a handle that is already gone.
+function M.deleteProp(handle)
+  local object = propObject(handle)
+  props[handle] = nil
+  if object == nil then return false end
+  return (pcall(function() object:delete() end))
+end
+
+--- Is the prop still in the scene?
+function M.propAlive(handle)
+  return propObject(handle) ~= nil
+end
+
+--- Play a sound file once, not positional, and return its source id and length (s) so the caller can change
+-- its volume while it plays: Engine.Audio.playOnce('AudioGui', path, {volume, pitch}) returns
+-- { sourceId, len } (ui/ambientSound.lua:52-53 plays .ogg paths this way; editor/audioEventsList.lua:151-153
+-- reads sourceId). [verified in game Lua 0.40.6; unverified in game]
+function M.playSoundFile(path, volume, pitch)
+  local ok, res = callAny("Engine.Audio.playOnce", "AudioGui", path, { volume = volume or 1, pitch = pitch or 1 })
+  if not ok then return nil, res end
+  if type(res) ~= "table" then return nil, "playOnce returned " .. tostring(res) end
+  return res.sourceId, res.len
+end
+
+--- Volume of a playing source: scenetree.findObjectById(id):setVolume(v), as freeroam/bigMapMode.lua:1064-1067
+-- does on a source from createSource. [verified in game Lua 0.40.6 for createSource ids; unverified for
+-- playOnce ids and in game]
+function M.soundVolume(sourceId, volume)
+  if sourceId == nil then return false end
+  local ok, source = callGlobal("scenetree.findObjectById", sourceId)
+  if not ok or source == nil then return false end
+  return (method(source, "setVolume", volume))
+end
+
+--- Stop a playing source: stop(-1) then delete(), as editor/audioEventsList.lua:26-29 does.
+-- [verified in game Lua 0.40.6; unverified in game]
+function M.soundStop(sourceId)
+  if sourceId == nil then return false end
+  local ok, source = callGlobal("scenetree.findObjectById", sourceId)
+  if not ok or source == nil then return false end
+  method(source, "stop", -1)
+  return (method(source, "delete"))
+end
+
+--- A looping, positional sound from a sound FILE: an SFXEmitter (core/audioForest.lua:195-202 creates and
+-- moves emitters this way, with FMOD events) in its file mode: fileName, isLooping, is3D, referenceDistance,
+-- maxDistance, volume, playOnAdd. The file mode is documented in the engine's field help but no shipped Lua or
+-- level uses it. Returns a handle or nil, err. [UNVERIFIED: untested by vanilla; test setting heli.rotorSound]
+function M.spawnSoundEmitter(path, o, name)
+  local okC, object = callAny("createObject", "SFXEmitter")
+  if not okC or object == nil then
+    return nil, "createObject: " .. tostring(object)
+  end
+  o = o or {}
+  local ok, err = pcall(function()
+    setFields(object, { fileName = path, isLooping = true, is3D = true, playOnAdd = true,
+      useTrackDescriptionOnly = false, referenceDistance = o.referenceDistance or 40,
+      maxDistance = o.maxDistance or 1500, volume = o.volume or 1, fadeInTime = 0.5, fadeOutTime = 0.5 })
+    object.canSave = false
+    object:registerObject(uniqueName(name or "pog_sound"))
+    if o.pos then object:setPosition(vec3(o.pos)) end
+    if object.play then object:play() end
+  end)
+  if not ok then
+    pcall(function() object:delete() end)
+    return nil, tostring(err)
+  end
+  return keepProp(object, "SFXEmitter")
+end
+
+--- Move a sound emitter (em:setPosition(pos), core/audioForest.lua:374). [verified in game Lua 0.40.6 for
+-- event emitters; unverified for file emitters and in game]
+function M.moveSoundEmitter(handle, pos)
+  local object = propObject(handle)
+  if object == nil then return false, "no emitter " .. tostring(handle) end
+  local ok, err = pcall(function() object:setPosition(vec3(pos)) end)
+  return ok, ok and nil or tostring(err)
+end
+
 -- Capability report ------------------------------------------------------------------------------
 
 -- Name of the active camera of the main view, e.g. "orbit", "pog_gapcam".
@@ -1830,6 +2052,8 @@ M.CAPABILITIES = {
   "scenetree.findObject", "Point2I", "core_camera.timeSinceLastRotation", "core_camera.getLastCameraMovementType",
   "getCEFFocusMouse", "ui_imgui.GetBackgroundDrawList1", "ui_imgui.ImDrawList_AddRectFilled",
   "ui_imgui.ImDrawList_AddCircleFilled", "ui_imgui.ImDrawList_AddLine", "ui_imgui.GetMousePos",
+  -- police helicopter
+  "loadJsonMaterialsFile", "scenetree.findObjectById", "Sim.getUniqueName",
 }
 
 function M.capabilities()

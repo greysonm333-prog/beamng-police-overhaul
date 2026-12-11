@@ -25,6 +25,9 @@ M.ROAD_LOOKUP_S = 0.1       -- s between lookups of the suspect's road in a purs
                             -- that long a suspect that had turned off still counted as on the road)
 M.RETRY_S = 3.0             -- s with the game's AI after no corridor could be built
 M.SKIP_S = 1.0              -- s before the next try when the intercept logic keeps the unit for now
+M.PACE_S = 3.0              -- s between two looks at whether a unit is dropping back ...
+M.PACE_MIN_GAP_M = 40.0     -- ... m behind the suspect from which it is worth a log line ...
+M.PACE_GROW_M = 15.0        -- ... when it lost this much in that time
 M.BACKOFF_S = 8.0           -- s with the game's AI after the race driver gave up
 M.BACK_M = 8.0              -- m of corridor behind the unit
 M.LEAD_GAP_M = 4.5          -- m the lead unit keeps behind the suspect (plus the driver's headway by speed):
@@ -160,6 +163,9 @@ function M.drive(rs, u, up, pp, env)
   local t = env.t
   u.race = u.race or {}
   local r = u.race
+  local line = M.pace(u, t, dist2d(up.pos, pp.pos), up.speed or 0, math.sqrt(pp.vel.x ^ 2 + pp.vel.y ^ 2),
+    drivers() and drivers().telemetry(u.vehId))
+  if line then log().info("chase", "%s", line) end
   if t < (r.offUntil or -math.huge) then
     return false, r.reason
   end
@@ -231,6 +237,42 @@ end
 function M.gaveUp(u, t)
   u.race = u.race or {}
   u.race.offUntil, u.race.reason, u.race.kind = t + M.BACKOFF_S, "driver", nil
+end
+
+--- Why is a unit dropping back? Call every tick of a pursuit; returns a log line when the unit is more
+-- than PACE_MIN_GAP_M behind and lost PACE_GROW_M or more over the last PACE_S, else nil.
+--   gapM = m to the suspect, speed / suspectSpeed in m/s, tel = the car's telemetry (throttle, speedCmd,
+--   gripScale; may be nil)
+-- (Greyson, 2026-12-10: "The cop always falls super far behind. I don't know why." Nor did the log.)
+function M.pace(u, t, gapM, speed, suspectSpeed, tel)
+  u.race = u.race or {}
+  local r = u.race
+  if not r.paceT or t < r.paceT then
+    r.paceT, r.paceGap = t, gapM
+    return nil
+  end
+  if t - r.paceT < M.PACE_S - 1e-6 then return nil end
+  local grew, span = gapM - r.paceGap, t - r.paceT
+  r.paceT, r.paceGap = t, gapM
+  if gapM < M.PACE_MIN_GAP_M or grew < M.PACE_GROW_M then return nil end
+  local mode = tostring(u.applied and u.applied.mode)
+  local driving
+  if mode == "race" then
+    driving = string.format("race driver on a %s corridor", tostring(r.kind or "?"))
+  elseif mode:sub(1, 2) == "ai" then
+    local why = t < (r.offUntil or -math.huge) and r.reason
+    driving = string.format("the game's AI (%s%s)", mode, why and ("; no race corridor: " .. tostring(why)) or "")
+  else
+    driving = "our " .. mode .. " controller"
+  end
+  local MPH = 1 / 0.44704
+  local line = string.format("unit %d dropping back: %.0f m behind (+%.0f m in %.0f s) at %.0f mph, suspect %.0f mph;"
+    .. " driving: %s", u.vehId, gapM, grew, span, speed * MPH, suspectSpeed * MPH, driving)
+  if tel and tel.throttle then
+    line = line .. string.format("; throttle %.2f, wants %.0f mph, grip scale %.2f", tel.throttle,
+      (tel.speedCmd or 0) * MPH, tel.gripScale or 1)
+  end
+  return line
 end
 
 --- For status pages: { kind, reason, fallback (why the tracks stand in for a road route), corridors, length,

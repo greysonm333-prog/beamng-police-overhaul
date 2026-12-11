@@ -66,6 +66,7 @@ export default defineComponent({
       try { link.engineLua(code) } catch (e) { st.note = "call failed: " + (e && e.message ? e.message : e) }
     }
     function chase(call) { lua("if pog_chase_main then pog_chase_main." + call + " end"); lua(PUSH) }
+    function heli(call) { lua("if pog_police_heli then pog_police_heli." + call + " end"); lua(PUSH) }
     function setting(key, value) {
       const v = typeof value === "string" ? JSON.stringify(value) : String(value)
       lua("if pog_core_main then pog_core_main.setSetting(" + JSON.stringify(key) + ", " + v + ") end")
@@ -122,6 +123,13 @@ export default defineComponent({
           tags.push(d.force === "free" ? "cleared to fire" + (d.forceReason ? " (" + d.forceReason + ")" : "") : "guns out")
         }
         if (d.onFoot) tags.push("officer on foot: " + d.onFoot)
+        const hs = d.heli
+        if (hs && hs.phase && hs.phase !== "idle" && hs.phase !== "off") {
+          const what = { launched: "launched, ETA " + (hs.etaS != null ? hs.etaS + " s" : "?"), inbound: "flying in",
+            onStation: hs.track === "tracking" ? "has you" : (hs.track === "searching" ? "lost visual" : "lost you"),
+            leaving: "going home" }[hs.phase] || hs.phase
+          tags.push("helicopter: " + what + (hs.fuelS != null ? " (fuel " + Math.ceil(hs.fuelS / 60) + " min)" : ""))
+        }
         if (tags.length) out.push(h("div", { style: S.small }, tags.join(" | ")))
       }
       out.push(h("div", { style: S.grid }, [
@@ -132,7 +140,14 @@ export default defineComponent({
         btn("Reset chase", "#475569", () => chase("reset()")),
         btn(d && d.onFoot ? "Officer back in car" : "Officer steps out (test)", "#7c3aed",
           () => chase("officerStepOut()")),
+        btn("Make me 4 stars", "#b45309", () => { chase("offense(\"stolen\")"); chase("offense(\"ramPolice\")") }),
+        btn("Helicopter now (test)", "#0f766e", () => heli("launch(10)")),
+        btn("Helicopter go home", "#475569", () => heli("dismiss()")),
+        btn("Loudspeaker (test)", "#0f766e", () => heli("megaphone()")),
       ]))
+      if (d && d.heli && typeof d.heli.enabled === "boolean") {
+        out.push(toggle("Helicopter at 4 stars", d.heli.enabled, "heli.enabled"))
+      }
       const s = d && d.settings
       if (s) {
         const agg = Number(s.aggression) || 0

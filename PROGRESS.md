@@ -1,6 +1,14 @@
 # PROGRESS
 
 ## Done
+- **Police helicopter "Air-1" (2026-12-10, unit-tested only, 39 tests; PR open, not merged):** launched at heat 4
+  with a radio call and an alert, ETA 35-55 s, appears out of view, follows beside the car (left-hand orbit when
+  it is slow), relays the car into the police picture (`pog_chase_main.airSighting`) and on the radio, searchlight
+  of real Nightsun size at night, eight loudspeaker lines, cover breaks its view (25 s hidden loses it), 8 min
+  fuel. Not a vehicle: three TSStatic models, a SpotLight, sounds. Vanilla has no helicopter, so the model, livery
+  and sounds are generated (`tools/make_heli.py`, `tools/make_heli_sounds.py`). Subsystem `pog_police_heli`,
+  logic `pog_lib/heli_crew` + `pog_lib/heli_flight`, settings `heli.*`, self-test row `heli.engine`, POG Cops
+  buttons. Design, sources and engine calls: `docs/heli.md`; run sheet `docs/heli/RUN_SHEET.md`.
 - **Cop cars by wanted level (2026-12-10, Greyson's picks, unit-tested only, 1804 tests):** no SUVs, no Sunburst,
   no unmarked cars. Patrol (0-2 stars): police Bastion V8 AWD + our `etk800/pog_patrol` (844 Police with the stock
   stage 1 ECU and heavy internals); 3 stars: `bastion/pog_sportgt` (Sport GT drivetrain, limiter off, police
@@ -202,6 +210,14 @@
   seat-swap prompt off on every car within 40 m in outside views (enterSeat_* trigger translationOffset moved
   500 m down, console-tested by Greyson on his car; setting gun.orbitSeatPrompt); muzzle flash about twice the
   size, 60 ms, at least 3 frames, drawn from both faces.
+- **Police rounds start at the officer's window (2026-12-11, unit-tested only):** Greyson saw police rounds
+  start "in strange places, not close to the driver window". Found in `chase/firepos.lua`: a stopped unit fired
+  from a point a metre ahead of the seats, 0.45 m outside the car and above the roof line (an officer standing
+  in an open door, but the figures stay seated), and a moving one from 0.25 m past the mirrors. Now every seated
+  officer fires from his own window opening (only a partner leaning out to fire ahead is further out); the
+  "firing" log line gives the muzzle's place relative to the car. His log was not read (no folder access in
+  that thread), so other causes are not ruled out. Note: with a partner aboard, rounds also come from the
+  right window, and in realistic mode a driver does not fire while driving.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
@@ -351,6 +367,26 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
+  loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
+  flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`
+  is an untested 3D mode to try). Unknown: whether trees block its sight ray; how the model, the searchlight
+  brightness and the synthesized voice come across in game.
+- 2026-12-11, ROOT CAUSE of "no race corridor (noRoute / uTurn)" right behind the suspect (in his logs since
+  2026-12-10; 25 times + 14 "no way by road" in the two sessions of the evening of 12-10): the game's road
+  graph keeps every link on one side only (`map.lua` `convertToSingleSided()`, checked in game Lua 0.40.6;
+  his log: 8482 nodes with 9227 link entries, about one per road instead of two). `pog_chase_roads` read
+  them as two-sided, so every road could be followed in one direction only: routes, predicted paths,
+  cut-off points and spawn headings were all built on half a graph. Fix: the index fills in the missing
+  side (`mirrorLinks`; log "road index ready: N nodes, M roads between them (K stored on one side only)").
+  Unit-tested (the corridor test fails without it in one direction of a road, as in game); NOT run in game.
+- 2026-12-11: "the cop always falls super far behind" in the same car (Greyson, in game). His PC could not be
+  reached for the log, so the cause is from simulation and code, NOT confirmed in game: race driver never on
+  full throttle and capped at 60 m/s; on tracks beside the map's road (his highway lane) capped near 40 m/s
+  by the corridor's end and sent to the map's road 45 m behind; the 25 m/s follow controller behind a faster
+  off-road suspect. Fixed and simulated (`docs/driver.md`, "Keeping up"). Still open: time on the game's AI
+  after "no race corridor" (3 s each) and "driver gave up" (8 s); the new "dropping back" log line shows
+  which of these it is in his next run.
 - 2026-12-10, in game: Greyson heard a siren for a split second when units came to his shots on a silent
   approach. His log shows no light bar switching on for the lead unit in those moments, so it was not the
   silent-approach logic. Cause found in the code (NOT confirmed in game): a car going back to the hidden pool

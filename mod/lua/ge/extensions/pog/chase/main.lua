@@ -733,7 +733,8 @@ local function applyPro(u, tac, callsign, gap, up, pp, pitAllowed, press)
     if wantNew and (u.applied.mode ~= "aiGoto" or t - u.applied.t >= GOTO_MIN_INTERVAL_S) then
       commandUnit(u, { mode = "aiGoto", node = dec.node, hot = true, aggression = cfg("chase.pursuitAggression") })
     end
-  elseif dec.mode == "trail" then
+  elseif dec.mode == "trail" and (pp.speed or 0) <= cfg("drivers.maxSpeed") - 3 then
+    -- (Our follow controller is capped at drivers.maxSpeed: behind a faster suspect the game's AI below.)
     trailCommand(u, gap)
   elseif dec.mode == "pit" then
     if u.applied.mode ~= "pit" or u.applied.side ~= dec.side then
@@ -1898,7 +1899,8 @@ local function indexStep()
     state.graphNodes = graph.nodes
   end
   if Roads().indexStep(state.index, state.graphNodes) then
-    log().info("chase", "road index ready: %d nodes, %d edges", #state.index.list, state.index.edges)
+    log().info("chase", "road index ready: %d nodes, %d roads between them (%d stored on one side only)",
+      #state.index.list, state.index.edges, state.index.mirrored or 0)
     state.ctx.scheduler.cancelOwner("chase.index")
   end
 end
@@ -1930,6 +1932,30 @@ function M.wanted()
   return { level = H().level(state.heat), armed = state.heat.violent == true,
     state = state.brain and state.brain.state or "patrol", seen = state.seen == true,
     force = state.force and state.force.name or "holstered", forceReason = state.force and state.force.reason }
+end
+
+--- A radio call from another police system (the helicopter): same channel and queue as the units' calls.
+function M.radioSay(speaker, key, fields, priority)
+  if not state.ctx or not state.channel then return false end
+  say(speaker, key, fields, priority or 2)
+  return true
+end
+
+--- A sighting from the air (pog_police_heli, while its crew has eyes on the car). It goes into the police
+-- picture like a ground unit's sighting, so units that cannot see the car keep driving at it instead of
+-- searching; a search that had already begun turns back into a response. r = { pos, vel, speed, source }.
+-- Returns true if it was used (only in a pursuit, lost or search state).
+function M.airSighting(r)
+  if not state.ctx or not state.track or not state.brain or type(r) ~= "table" or type(r.pos) ~= "table" then
+    return false
+  end
+  local s = state.brain.state
+  if s ~= "pursuit" and s ~= "lost" and s ~= "search" then return false end
+  local t = now()
+  K().report(state.track, { t = t, pos = r.pos, vel = r.vel, speed = r.speed, source = r.source or "Air-1" })
+  if s == "search" then state.pendingAlert = { saw = false, why = "air unit has the vehicle" } end
+  state.airSightingT = t
+  return true
 end
 
 --- Put the unit on a road near the player now (replaces the current one).
@@ -2084,6 +2110,8 @@ function M.pushTestUi()
       if not bk.leaving then add(bk.vehId, bk.callsign, bk.lastLights) end
     end
   end
+  local heli = g("pog_police_heli")
+  if heli and heli.uiStatus then data.heli = heli.uiStatus() end
   adapter().uiTrigger(TEST_UI_EVENT, data)
   return data
 end
