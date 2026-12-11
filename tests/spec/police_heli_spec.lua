@@ -312,6 +312,38 @@ describe("police helicopter", function()
     expect(heli.pogStatus().spawned).toBe(false)
   end)
 
+  it("keeps the searchlight on the car at highway speed, a little ahead of it", function()
+    car.vel = { x = 0, y = 35, z = 0 } -- 78 mph
+    arrive()
+    run(5)
+    local st = heli._state()
+    expect(st.crew.track).toBe("tracking")
+    local ahead = st.aim.y - car.pos.y
+    expect(ahead >= 0).toBe(true)  -- never trailing the car (it trailed 12 m before)
+    expect(ahead < 9).toBe(true)   -- and the car stays inside the spot (radius about 10 m at 150 m)
+    expect(math.abs(st.aim.x - car.pos.x) < 2).toBe(true)
+  end)
+
+  it("fades the rotor in after it appears and out as it leaves, and is only removed once quiet", function()
+    chase.state = { level = 4, state = "pursuit", seen = false }
+    run(1)
+    run(heli._state().crew.spawnT - 1 + 0.2)
+    expect(heli.pogStatus().spawned).toBe(true)
+    local fadeIn = heli._state().rotorFade
+    expect(fadeIn < 0.2).toBe(true)
+    run(5)
+    expect(heli._state().rotorFade).toBe(1)
+    run(10)
+    chase.state = { level = 0, state = "clear", seen = false }
+    run(Crew.DEFAULTS.endGraceS + 1)
+    expect(heli.pogStatus().crew.phase).toBe("leaving")
+    local fading = heli._state().rotorFade
+    expect(fading < 1 and fading > 0).toBe(true)
+    run(30)
+    expect(heli.pogStatus().spawned).toBe(false)
+    expect(heli._state().rotorFade == nil or heli._state().rotorFade <= 0.02).toBe(true)
+  end)
+
   it("plays a loudspeaker line as a sound check with no helicopter in the air, and logs every line", function()
     expect(heli.pogStatus().spawned).toBe(false)
     local calls = #sounds("heli_pa_")
