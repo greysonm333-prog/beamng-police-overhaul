@@ -19,6 +19,7 @@ pog_core_main                     entry point, on/off switch, subsystem lifecycl
     pog_police_pool               hidden pre-spawned police cars; materialize / dematerialize
     pog_police_drivers            GE side of the police driver (pose feed + commands)
     pog_chase_main                patrol unit, perception, pursuit brain, radio (M2)
+    pog_police_heli               police helicopter at heat 4: model, searchlight, sounds (docs/heli.md)
     pog_dragy_main                Dragy-style performance meter
     pog_weapons_main              bullet system test bench (R&D, idle until something fires)
     pog_selftest_main             one-button in-game self-test (docs/selftest.md; idle until started)
@@ -81,6 +82,7 @@ it is not started.
 | `chase.stateChanged` | `{from, to, why, callsign}` |
 | `chase.radio` | `{speaker, text, priority, t, duration}` |
 | `chase.outcome` | scorecard `{kind, reason, callsign, durationS, topSpeedMph, offenses, points, level, at}` |
+| `heli.launched`, `heli.arrived`, `heli.megaphone`, `heli.left` | `{eta}` / `{}` / `{line, text}` / `{why}` |
 | `weapons.shot` | `{shotId, weapon, shooterId, pellets}` |
 | `weapons.hit` | `{kind = world\|vehicle, vehId, weapon, material, result, crossings, effects, ms}` |
 

@@ -23,6 +23,7 @@ local GLOBALS = {
   "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
   "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse",
+  "Sim", "loadJsonMaterialsFile",
 }
 
 local saved
@@ -165,8 +166,11 @@ function M.install(opts)
 
   _G.vec3 = v3
   _G.RESET_PHYSICS = 2 -- opaque engine constant; only its identity matters here
-  _G.quatFromDir = function(d)
-    return { x = d.x, y = d.y, z = d.z, w = 0 }
+  _G.quatFromDir = function(d, up)
+    -- not a real rotation: it carries the direction (and up) so tests can read what was asked for
+    local q = { x = d.x, y = d.y, z = d.z, w = 0, dir = d, up = up }
+    function q.toTorqueQuat() return { x = d.x, y = d.y, z = d.z, w = 90 } end
+    return q
   end
   _G.getObjectByID = function(id)
     local veh = engine.vehicles[id]
@@ -321,18 +325,42 @@ function M.install(opts)
   engine.sounds = {}
   _G.Engine = { Render = { DynamicDecalMgr = { addDecal = function(d) table.insert(engine.decals, d) end } },
     Audio = { playOnce = function(channel, event, data)
-      table.insert(engine.sounds, { channel = channel, event = event, volume = data.volume, pitch = data.pitch,
-        position = data.position })
+      -- like the game: returns { sourceId, len }; the source is a scene object (setVolume, stop, delete)
+      engine.nextObjectId = engine.nextObjectId + 1
+      local sound = { channel = channel, event = event, volume = data.volume, pitch = data.pitch,
+        position = data.position, id = engine.nextObjectId, stopped = false }
+      function sound.setVolume(_, v) sound.volume = v end
+      function sound.stop() sound.stopped = true end
+      function sound.delete() sound.deleted = true; engine.byId[sound.id] = nil end
+      table.insert(engine.sounds, sound)
+      if engine.failPlayOnce then return nil end
+      engine.byId[sound.id] = sound
+      return { sourceId = sound.id, len = 1 }
     end } }
+  engine.nextObjectId, engine.byId = 9000, {}
+  engine.materialFiles = {}
+  _G.loadJsonMaterialsFile = function(path) table.insert(engine.materialFiles, path) end
+  _G.Sim = { getUniqueName = function(base)
+    engine.uniqueNames = (engine.uniqueNames or 0) + 1
+    return base .. engine.uniqueNames
+  end }
   _G.createObject = function(class)
-    local o = { class = class, fields = {}, deleted = false }
+    engine.nextObjectId = engine.nextObjectId + 1
+    local o = { class = class, fields = {}, deleted = false, id = engine.nextObjectId, moves = 0 }
+    function o.getId() return o.id end
     function o.setPosition(_, p) o.pos = p end
+    function o.setPosRot(_, x, y, z, qx, qy, qz, qw)
+      o.pos, o.rot, o.moves = { x = x, y = y, z = z }, { x = qx, y = qy, z = qz, w = qw }, o.moves + 1
+    end
     function o.setField(_, k, _, val) o.fields[k] = val end
-    function o.registerObject(_, name) o.name = name end
-    function o.delete() o.deleted = true end
+    function o.registerObject(_, name) o.name = name; engine.byId[o.id] = o end
+    function o.postApply() o.applied = (o.applied or 0) + 1 end
+    function o.play() o.playing = true end
+    function o.delete() o.deleted = true; engine.byId[o.id] = nil end
     function o.setActive(_, a) o.active = a end
     table.insert(engine.objects, o)
     if engine.failCreateObject then return nil end
+    if engine.failCreateClass and engine.failCreateClass[class] then return nil end
     return o
   end
   -- The game window (Canvas): engine.cursor = { x, y } in screen pixels (nil = no cursor; { -1, -1 } = hidden,
@@ -347,7 +375,8 @@ function M.install(opts)
     clientToScreenXY = function(_, p) return p.x + engine.window.ox, p.y + engine.window.oy end,
   }
   _G.scenetree = { MissionGroup = { addObject = function() end },
-    findObject = function(name) return name == "Canvas" and canvas or nil end }
+    findObject = function(name) return name == "Canvas" and canvas or nil end,
+    findObjectById = function(id) return engine.byId[id] end }
   _G.cameraMouseRayCast = function() return engine.mouseHit end
   _G.core_camera = {
     getPosition = function() return engine.camera.pos end,

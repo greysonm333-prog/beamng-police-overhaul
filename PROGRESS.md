@@ -1,6 +1,14 @@
 # PROGRESS
 
 ## Done
+- **Police helicopter "Air-1" (2026-12-10, unit-tested only, 39 tests; PR open, not merged):** launched at heat 4
+  with a radio call and an alert, ETA 35-55 s, appears out of view, follows beside the car (left-hand orbit when
+  it is slow), relays the car into the police picture (`pog_chase_main.airSighting`) and on the radio, searchlight
+  of real Nightsun size at night, eight loudspeaker lines, cover breaks its view (25 s hidden loses it), 8 min
+  fuel. Not a vehicle: three TSStatic models, a SpotLight, sounds. Vanilla has no helicopter, so the model, livery
+  and sounds are generated (`tools/make_heli.py`, `tools/make_heli_sounds.py`). Subsystem `pog_police_heli`,
+  logic `pog_lib/heli_crew` + `pog_lib/heli_flight`, settings `heli.*`, self-test row `heli.engine`, POG Cops
+  buttons. Design, sources and engine calls: `docs/heli.md`; run sheet `docs/heli/RUN_SHEET.md`.
 - **Cop cars by wanted level (2026-12-10, Greyson's picks, unit-tested only, 1804 tests):** no SUVs, no Sunburst,
   no unmarked cars. Patrol (0-2 stars): police Bastion V8 AWD + our `etk800/pog_patrol` (844 Police with the stock
   stage 1 ECU and heavy internals); 3 stars: `bastion/pog_sportgt` (Sport GT drivetrain, limiter off, police
@@ -343,6 +351,11 @@
 - Dragy: mph first, km/h second; compact meter + timeslip popup; bests per car setup (model + parts + vars hash).
 
 ## Known bugs / unverified
+- Helicopter: every engine call is read from the 0.40.6 game Lua but none has run in game: the mod's materials
+  loading (`loadJsonMaterialsFile`), TSStatic + `setPosRot` with `quatFromDir`, SpotLight fields and aiming,
+  flares, `playOnce` source ids (`setVolume`, `stop`). Rotor sound has no direction (`heli.rotorSound = emitter`
+  is an untested 3D mode to try). Unknown: whether trees block its sight ray; how the model, the searchlight
+  brightness and the synthesized voice come across in game.
 - 2026-12-11, ROOT CAUSE of "no race corridor (noRoute / uTurn)" right behind the suspect (in his logs since
   2026-12-10; 25 times + 14 "no way by road" in the two sessions of the evening of 12-10): the game's road
   graph keeps every link on one side only (`map.lua` `convertToSingleSided()`, checked in game Lua 0.40.6;
