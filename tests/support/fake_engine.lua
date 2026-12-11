@@ -22,7 +22,7 @@ local GLOBALS = {
   "debugDrawer", "ColorF", "ColorI", "String", "spawn", "beamng_versiond", "log", "core_vehicle_manager",
   "core_environment", "gameplay_seatOccupants", "settings",
   "castRay", "Engine", "createObject", "cameraMouseRayCast", "scenetree", "RESET_PHYSICS", "color",
-  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse",
+  "RenderViewManagerInstance", "QuatF", "Point2I", "RectI", "Frustum", "ui_imgui", "getCEFFocusMouse", "setCEFTyping",
   "Sim", "loadJsonMaterialsFile", "MatrixF",
 }
 
@@ -481,6 +481,7 @@ function M.install(opts)
   engine.screen = { w = 1920, h = 1080 }
   engine.shapeDraws, engine.imMouse, engine.cefMouse = {}, nil, false
   _G.getCEFFocusMouse = function() return engine.cefMouse end
+  _G.setCEFTyping = function(on) engine.cefTyping = on end
   _G.gameplay_police = {
     enabled = true,
     getPursuitVars = function() return engine.policeVars end,

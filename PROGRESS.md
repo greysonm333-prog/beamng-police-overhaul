@@ -347,6 +347,15 @@
   x ramp; the car is pushed forward on the throttle (up to 2 m/s2 at 100) and down (0.3 g at 100) with
   `thrusters.applyAccel` [unverified] every frame, and the race driver plans on `gripGain`. Settings rows may
   now be sliders (`slider = true` with min and max).
+- HUD app dropdowns and typing (2026-12-11, Greyson: "the dropdowns dont work, and i cant type/edit values" in
+  every POG app; unit-tested + headless jsdom click/typing checks, untested in game). Causes: a native `<select>`
+  never opens in the game's off-screen browser, and text/number boxes get no keys unless the app calls the
+  engine's `setCEFTyping(true)` on focus (what the game's own `bngLinkInput` / `BngTextInput` do); also, live
+  re-renders wrote the old value back into a box while typing. Each app (PogControl, PogWeapons, PogGun) now has
+  `makeFields`: `dropdown` (button + rows, one open at a time, closes on a press outside) and `box` (keyboard via
+  new `adapter.setTyping` [unverified, self-test probe], draft kept while focused, commit on Enter/blur, Escape
+  reverts, lets go on `CEFTypingLostFocus`). The settings slider keeps its dragged value too. Run sheet
+  docs/apps/RUN_SHEET.md U4-U4c.
 
 ## Next
 - **Aiming and gun FX fixes from the 2026-12-10 evening run (2026-12-11, unit-tested only, 1822 tests):** the
