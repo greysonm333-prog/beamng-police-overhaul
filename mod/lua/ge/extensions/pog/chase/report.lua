@@ -151,8 +151,10 @@ function M.status()
   s.framePerf = state.framePerf
   s.roles = {}
   for _, r in ipairs(state.command and Cmd().status(state.command) or {}) do
+    local car = (state.unit and state.unit.vehId == r.id) and state.unit or C().backupById(r.id)
     s.roles[#s.roles + 1] = { callsign = callsignOf(r.id), vehId = r.id, role = r.role, node = r.node,
-      follows = r.followId and callsignOf(r.followId) or nil }
+      follows = r.followId and callsignOf(r.followId) or nil,
+      leading = car and car.lead ~= nil or nil } -- placed ahead of him, driving on until he catches it
   end
   s.gunfire = state.gunfire and G().status(state.gunfire) or nil
   s.armedSuspect = state.heat and state.heat.violent == true or false

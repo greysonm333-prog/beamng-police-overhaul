@@ -16,7 +16,9 @@ local SPAWN_FAIL_LOG_EVERY = 5
 -- Steps are reference point to reference point along the player's heading: 8 m leaves about a 3 m bumper gap
 -- between two ~5 m cars; the later steps are tried when a car or wall is in the way. Last resort: any road
 -- spot within FALLBACK_M of the player (in view is fine; it is a test button).
-local SOLO = { STEPS_M = { 8, 10, 13, 17, 22 }, LIFT_M = 1.0, FALLBACK_MIN_M = 6, FALLBACK_M = 40 }
+local SOLO = { STEPS_M = { 8, 10, 13, 17, 22 }, LIFT_M = 1.0, FALLBACK_MIN_M = 6, FALLBACK_M = 40,
+  STOPPED_SPEED = 3,  -- m/s: a player slower than this may get the fallback car beside or ahead of him
+  ROAD_SLACK_M = 0.5 } -- m outside the road edge an in-line spot may be
 local BACKUP_AHEAD_M = 300         -- m along the predicted road where backup is placed (ahead of the suspect)
 local BACKUP_MIN_M, BACKUP_MAX_M = 40, 180    -- m around that point
 local BACKUP_FALLBACK_MIN_M, BACKUP_FALLBACK_MAX_M = 200, 350 -- m from the suspect when no prediction fits
@@ -141,10 +143,12 @@ function M.poolMaterialized(p)
   if state.straggle then g("pog_chase_straggler").forget(state.straggle, p.vehId) end -- a fresh start
   log().info("chase", "%s: %s car on its way (slot %d)", pend.purpose,
     tostring(pool() and pool().tierOf(p.vehId) or "untiered"), p.slot)
+  -- Placed ahead of him on his road: it leads (drives on ahead) until he catches it (pog_chase_drive.leadDrive).
+  local lead = pend.spot and pend.spot.kind == "ahead" and { since = now() } or nil
   if pend.purpose == "backup" then
     local n = #state.backups + 1
     local b = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(), slowFor = 0,
-      tactics = T().new(), callsign = newCallsign(), leaving = false, pinned = pend.pinned == true }
+      tactics = T().new(), callsign = newCallsign(), leaving = false, pinned = pend.pinned == true, lead = lead }
     M.crewUp(p.vehId)
     state.backups[n] = b
     state.spawns = state.spawns + 1
@@ -152,7 +156,7 @@ function M.poolMaterialized(p)
     return
   end
   state.unit = { vehId = p.vehId, slot = p.slot, eye = P().newEye(), applied = {}, spawnedAt = now(),
-    slowFor = 0, farFor = 0 }
+    slowFor = 0, farFor = 0, lead = lead }
   M.crewUp(p.vehId, state.solo and true or nil)
   state.lastLights, state.searchWp, state.pendingAbort = nil, nil, nil
   state.lastHeadlights = nil
@@ -199,6 +203,16 @@ function M.releaseAllBackups()
 end
 
 -- Ask the pool for one more backup car: ahead of the suspect on its predicted road if possible.
+--- Is `pos` on a road (within SOLO.ROAD_SLACK_M of its edge)? Unknown (no road index) counts as yes.
+function M.onRoad(pos)
+  local state = C().state
+  if not (state.index and state.index.done) then return true end
+  local n1, n2 = adapter().closestRoad(pos)
+  if not n1 then return false end
+  local off = Roads().offRoadDistance(state.index, n1, n2, pos)
+  return off == nil or off <= SOLO.ROAD_SLACK_M
+end
+
 -- One-on-one test (POG Cops "1 cop behind me"): a fast sedan right behind the player's car, facing the same
 -- way at the player's speed. Tries the SOLO steps straight back (no wall between), then any nearby road spot.
 -- (The squad test places its backups the same way, further back: steps, tiers and purpose.) `tiers`: pool tiers or
@@ -236,15 +250,22 @@ function M.placeSolo(pp, steps, tiers, purpose, pinned)
       why = "wall behind the player"
       break -- further back is behind the same wall
     end
-    local ok, err = place(pos, f, fwdSpeed, "in line")
-    if ok then return true end
-    why = err
+    if M.onRoad(pos) then
+      local ok, err = place(pos, f, fwdSpeed, "in line")
+      if ok then return true end
+      why = err
+    else
+      why = "behind the player is off the road" -- a bend: straight back is the verge or a wall
+    end
   end
   -- Nearest road nodes first (a random sample rarely lands in so small a circle), facing the player's way.
   local near = {}
   for _, node in ipairs(state.index and state.index.list or {}) do
     local d = dist2d(node, pp.pos)
-    if d >= SOLO.FALLBACK_MIN_M and d <= SOLO.FALLBACK_M then near[#near + 1] = { node = node, d = d } end
+    -- A standing car beside or ahead of a moving player is in his way: behind him only, unless he is stopped.
+    local back = (pp.pos.x - node.x) * f.x + (pp.pos.y - node.y) * f.y
+    local fine = fwdSpeed < SOLO.STOPPED_SPEED or back >= SOLO.FALLBACK_MIN_M
+    if fine and d >= SOLO.FALLBACK_MIN_M and d <= SOLO.FALLBACK_M then near[#near + 1] = { node = node, d = d } end
   end
   table.sort(near, function(a, b) return a.d < b.d end)
   for _, c in ipairs(near) do
@@ -256,9 +277,10 @@ function M.placeSolo(pp, steps, tiers, purpose, pinned)
   return false
 end
 
---- Put a fresh car where the suspect is about to be (pog_lib/swap_spots): ahead on his predicted road facing his way
--- and rolling, or on a side road leaving it, standing, out of the player's view. Only with the suspect on a road
--- (chase.swapAhead, chase.swapLeadS). Returns true if a car is on its way, or false and why.
+--- Put a fresh car where the suspect is about to be (pog_lib/swap_spots): ahead on his predicted road, in his lane,
+-- facing his way and rolling, out of the player's view. It leads until he catches it (pog_chase_drive.leadDrive).
+-- Only with the suspect on a road (chase.swapAhead, chase.swapLeadS). Returns true if a car is on its way, or false
+-- and why.
 function M.placeAhead(pp, purpose, tiers)
   local state = C().state
   if not cfg("chase.swapAhead") then return false, "off" end
@@ -284,8 +306,8 @@ function M.placeAhead(pp, purpose, tiers)
           spot = { pos = s.pos, dir = s.dir, node = s.node, kind = s.kind, along = s.along } }
         state.lastSpawnError = nil
         state.placedAhead = (state.placedAhead or 0) + 1
-        log().info("chase", "%s: fresh car placed %.0f m ahead of the suspect (%s road, %s, %.0f m/s)", purpose,
-          s.along, s.kind == "side" and "side" or "his", tostring(s.node), s.speed)
+        log().info("chase", "%s: fresh car placed %.0f m ahead of the suspect (%.0f m away, his lane, %s, %.0f m/s)",
+          purpose, s.along, dist2d(s.pos, pp.pos), tostring(s.node), s.speed)
         return true
       end
       why = err or why
@@ -301,10 +323,14 @@ function M.requestBackup(pp)
     return
   end
   state.lastBackupTry = t
-  if state.solo then
+  if state.solo and (state.soloPlaced or 0) < (state.soloBackups or 0) then
     -- Squad test (POG Cops "several cops behind me"): in line behind the player, each further back than the last.
+    -- Only while the squad forms: a replacement later in that chase (a straggler, a wreck) comes in the usual way,
+    -- out of view (his 2026-12-11 evening run: refills kept landing 29 m behind him at his speed, one off the road).
     local base = 18 + 11 * #state.backups
-    M.placeSolo(pp, { base, base + 3, base + 7, base + 12 }, state.soloTiers or M.tierPrefs(), "backup")
+    if M.placeSolo(pp, { base, base + 3, base + 7, base + 12 }, state.soloTiers or M.tierPrefs(), "backup") then
+      state.soloPlaced = (state.soloPlaced or 0) + 1
+    end
     return
   end
   if not state.backupCalled then

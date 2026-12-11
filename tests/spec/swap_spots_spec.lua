@@ -46,18 +46,12 @@ describe("swap spots", function()
     for i = 2, #c do expect(c[i].cost >= c[i - 1].cost).toBeTruthy() end
   end)
 
-  it("offers a side road leaving his road, standing and facing the junction", function()
+  it("puts the car in his lane, right of the centre line, and never on the side road", function()
     local p, idx = path(index(), 800)
-    local side
     for _, s in ipairs(Spots.candidates(idx, p, { speed = 40 })) do
-      if s.kind == "side" then side = s end
+      expect(s.kind).toBe("ahead")
+      expect(s.pos.y).toBe(-2.5) -- driving east, right is south: half the 5 m half-width
     end
-    expect(side ~= nil).toBeTruthy()
-    expect(side.node).toBe("s1")
-    expect(side.junction).toBe("e6")
-    expect(side.speed).toBe(0)
-    expect(side.dir.y).toBe(-1) -- towards his road
-    expect(side.along).toBe(300)
   end)
 
   it("keeps the spots between MIN_AHEAD_M and the end of the prediction", function()

@@ -1,6 +1,11 @@
 # PROGRESS
 
 ## Done
+- **Cops no longer spawn in his way (2026-12-11 evening run, unit-tested only):** after the squad test every refill
+  had gone in line 29 m behind him at his speed (one off the road into a wall, one standing 5 m ahead of him at
+  80 mph); now only while the squad forms, in-line spots must be on the road, fallback only behind a moving player.
+  A fresh car placed ahead goes in his lane and leads (drives on ahead at 0.8x his speed) until he catches it,
+  instead of taking a cutoff and stopping in his lane (he hit one at 80 mph). Side-road spots dropped.
 - **Right-click panning with the gun out + quieter cases (2026-12-11 night, Greyson's playthrough, unit-tested
   only):** the gun hid the game's pointer in orbit (PR 70) and right mouse no longer swung the camera; the pointer is
   now shown while right mouse is down (`adapter.rightMouseDown` = ui_imgui.IsMouseDown(1) [unverified], probe added)
